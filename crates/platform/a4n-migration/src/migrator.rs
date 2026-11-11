@@ -24,6 +24,8 @@ impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         vec![
             Box::new(crate::migrations::postgres_baseline::Migration),
+            // Legacy backfills deserialize current project models, including this column.
+            Box::new(crate::migrations::project_content_revision::Migration),
             Box::new(crate::migrations::user_default_ai_config::Migration),
             Box::new(crate::migrations::invite_codes::Migration),
             Box::new(crate::migrations::generation_runs::Migration),
@@ -185,7 +187,6 @@ impl MigratorTrait for Migrator {
             Box::new(crate::migrations::task_queue_created_index::Migration),
             Box::new(crate::migrations::task_queue_pending_created_index::Migration),
             Box::new(crate::migrations::generation_run_workflow_created_index::Migration),
-            Box::new(crate::migrations::project_content_revision::Migration),
             Box::new(crate::migrations::manga_pipeline_artifact_project_fk_cascade::Migration),
             Box::new(crate::migrations::creator_notification_table_names::Migration),
             Box::new(crate::migrations::manga_page_slots_reset_repair::Migration),
@@ -338,6 +339,30 @@ mod tests {
     use a4n_db_models::REQUIRED_SCHEMA_MIGRATION;
     use sea_orm_migration::prelude::MigratorTrait;
 
+    #[tokio::test]
+    async fn upgrades_legacy_projects_before_media_backfill_reads_current_models() {
+        use a4n_db_models::models::project::novel_project;
+        use sea_orm::{ConnectionTrait, EntityTrait};
+
+        let db = crate::test_support::connect_unmigrated_test_database().await;
+        let before_media = Migrator::migrations()
+            .iter()
+            .position(|migration| migration.name() == "media_authoring")
+            .expect("media authoring migration must be registered");
+        Migrator::up(&db, Some(before_media as u32)).await.unwrap();
+        // Recreate deployed projects from before the content revision column existed.
+        db.execute_unprepared(
+            "ALTER TABLE novel_project DROP COLUMN content_revision; \
+             DELETE FROM seaql_migrations WHERE version = 'project_content_revision'",
+        )
+        .await
+        .unwrap();
+
+        Migrator::up(&db, None).await.unwrap();
+        novel_project::Entity::find().all(&db).await.unwrap();
+        Migrator::up(&db, None).await.unwrap();
+    }
+
     #[test]
     fn migrations_keep_user_default_ai_config_history_marker() {
         let names: Vec<_> = Migrator::migrations()
@@ -476,7 +501,6 @@ mod tests {
             "task_queue_created_index",
             "task_queue_pending_created_index",
             "generation_run_workflow_created_index",
-            "project_content_revision",
             "manga_pipeline_artifact_project_fk_cascade",
         ];
         let history_start = names

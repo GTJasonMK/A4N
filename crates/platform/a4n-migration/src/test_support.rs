@@ -5,7 +5,15 @@ use uuid::Uuid;
 static SCHEMA_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub async fn connect_test_database() -> DatabaseConnection {
-    connect_test_database_result()
+    let db = connect_unmigrated_test_database().await;
+    crate::migrator::run_migrations(&db)
+        .await
+        .expect("PostgreSQL 测试数据库迁移失败");
+    db
+}
+
+pub async fn connect_unmigrated_test_database() -> DatabaseConnection {
+    connect_unmigrated_test_database_result()
         .await
         .expect("PostgreSQL 测试数据库初始化失败")
 }
@@ -35,7 +43,7 @@ pub async fn connect_test_database_with_url() -> (DatabaseConnection, String) {
     )
 }
 
-async fn connect_test_database_result() -> Result<DatabaseConnection, DbErr> {
+async fn connect_unmigrated_test_database_result() -> Result<DatabaseConnection, DbErr> {
     let database_url = std::env::var("A4N_TEST_DATABASE_URL").map_err(|_| {
         DbErr::Custom("缺少 A4N_TEST_DATABASE_URL，数据库测试必须显式指定 PostgreSQL 测试库".into())
     })?;
@@ -59,6 +67,5 @@ async fn connect_test_database_result() -> Result<DatabaseConnection, DbErr> {
     let mut opts = ConnectOptions::new(database_url);
     opts.set_schema_search_path(schema);
     let db = Database::connect(opts).await?;
-    crate::migrator::run_migrations(&db).await?;
     Ok(db)
 }
