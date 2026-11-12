@@ -4,9 +4,7 @@ mod streaming;
 
 use a4n_error::AppError;
 
-use self::request::{
-    chat_with_video_cancel, ensure_video_output_not_truncated, log_video_prompt_usage,
-};
+use self::request::log_video_prompt_usage;
 use self::streaming::{StreamVideoPromptInput, stream_chat_with_video_cancel};
 use super::super::super::video_llm_step_error;
 
@@ -35,7 +33,7 @@ pub(super) async fn render_and_chat_trace_with_context(
         chunks,
         structured_progress,
     } = input;
-    let mut request = build_video_prompt_request_with_call_trace(
+    let request = build_video_prompt_request_with_call_trace(
         prompt_renderer,
         prompt_name,
         project_id,
@@ -44,43 +42,27 @@ pub(super) async fn render_and_chat_trace_with_context(
         temperature,
         llm_call_trace,
     )
-    .await?;
-    if chunks.is_some() {
-        request = request.with_stream_usage();
-        let trace_request = request.clone();
-        let streamed = stream_chat_with_video_cancel(StreamVideoPromptInput {
-            service,
-            request,
-            cancel_token,
-            step,
-            progress,
-            chunks,
-            structured_progress,
-        })
-        .await
-        .map_err(|err| video_llm_step_error(prompt_name, err))?;
-        log_video_prompt_usage(prompt_name, streamed.usage.as_ref(), true);
-        contracts::report_video_prompt_usage(progress, step, streamed.usage.as_ref())?;
-        return Ok(RenderedVideoPromptTrace {
-            prompt_name: prompt_name.to_string(),
-            request: trace_request,
-            response_text: streamed.content,
-            usage: streamed.usage,
-            finish_reason: streamed.finish_reason,
-        });
-    }
+    .await?
+    .with_stream_usage();
     let trace_request = request.clone();
-    let response = chat_with_video_cancel(service.llm_backend(), request, cancel_token)
-        .await
-        .map_err(|err| video_llm_step_error(prompt_name, err))?;
-    ensure_video_output_not_truncated(prompt_name, response.finish_reason.as_deref())?;
-    log_video_prompt_usage(prompt_name, response.usage.as_ref(), false);
-    contracts::report_video_prompt_usage(progress, step, response.usage.as_ref())?;
+    let streamed = stream_chat_with_video_cancel(StreamVideoPromptInput {
+        service,
+        request,
+        cancel_token,
+        step,
+        progress,
+        chunks,
+        structured_progress,
+    })
+    .await
+    .map_err(|err| video_llm_step_error(prompt_name, err))?;
+    log_video_prompt_usage(prompt_name, streamed.usage.as_ref());
+    contracts::report_video_prompt_usage(progress, step, streamed.usage.as_ref())?;
     Ok(RenderedVideoPromptTrace {
         prompt_name: prompt_name.to_string(),
         request: trace_request,
-        response_text: response.message.content,
-        usage: response.usage,
-        finish_reason: response.finish_reason,
+        response_text: streamed.content,
+        usage: streamed.usage,
+        finish_reason: streamed.finish_reason,
     })
 }

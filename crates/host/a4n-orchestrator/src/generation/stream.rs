@@ -28,7 +28,7 @@ use crate::OrchestratorContext;
 const BATCH_DELAY: Duration = Duration::from_millis(50);
 const BATCH_BYTES: usize = MAX_TEXT_DELTA_BYTES;
 pub(crate) const REASONING_STREAM_ID: &str = "reasoning";
-pub(crate) const MODEL_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(8);
+const MODEL_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(8);
 
 pub(crate) struct LlmGenerationCheckpoint<'a> {
     pub(crate) writer: &'a GenerationCheckpointWriter,
@@ -58,52 +58,6 @@ pub(crate) struct LlmGenerationOutput {
     pub(crate) usage: Option<GenerationUsage>,
     pub(crate) finish_reason: GenerationFinishReason,
     pub(crate) content_sha256: String,
-}
-
-/// 工作流领域在尚未接入 generation session 时使用的 publisher。
-/// 仍走统一 stream driver（超时/截断/finish_reason）；有 session 的任务必须用
-/// `SessionGenerationEventPublisher`。
-struct WorkflowStreamPublisher<'a> {
-    stream_reporter: Option<&'a (dyn Fn(&str) + Send + Sync)>,
-}
-
-#[async_trait]
-impl GenerationEventPublisher for WorkflowStreamPublisher<'_> {
-    async fn progress(&self, _event: ProgressEvent) -> Result<(), GenerationSessionError> {
-        Ok(())
-    }
-
-    async fn text_delta(&self, stream_id: &str, delta: &str) -> Result<(), GenerationSessionError> {
-        if stream_id == "main"
-            && let Some(reporter) = self.stream_reporter
-        {
-            reporter(delta);
-        }
-        Ok(())
-    }
-
-    async fn usage(&self, _event: UsageEvent) -> Result<(), GenerationSessionError> {
-        Ok(())
-    }
-}
-
-/// 生产完整响应替代入口：真实 `chat_stream` + 统一超时/截断规则，返回 ChatResponse。
-pub(crate) async fn execute_llm_chat_response(
-    llm: &dyn LlmProvider,
-    request: ChatRequest,
-    cancellation: CancellationToken,
-) -> Result<ChatResponse, AppError> {
-    execute_llm_chat_response_with_sink(llm, request, cancellation, None).await
-}
-
-pub(crate) async fn execute_llm_chat_response_with_sink(
-    llm: &dyn LlmProvider,
-    request: ChatRequest,
-    cancellation: CancellationToken,
-    stream_reporter: Option<&(dyn Fn(&str) + Send + Sync)>,
-) -> Result<ChatResponse, AppError> {
-    let publisher = WorkflowStreamPublisher { stream_reporter };
-    execute_llm_chat_response_with_publisher(llm, request, cancellation, &publisher).await
 }
 
 pub(crate) async fn execute_llm_chat_response_with_publisher(
@@ -187,6 +141,10 @@ pub(crate) async fn execute_task_llm_chat_response<T>(
         },
         parsed,
     ))
+}
+
+pub(crate) fn map_session_error_to_app(error: GenerationSessionError) -> AppError {
+    map_generation_error_to_app(session_error(error))
 }
 
 pub(crate) fn map_generation_error_to_app(error: GenerationError) -> AppError {
@@ -866,14 +824,7 @@ fn map_finish_reason(reason: &str) -> Result<GenerationFinishReason, GenerationE
 }
 
 fn session_error(error: super::events::GenerationSessionError) -> GenerationError {
-    if matches!(
-        &error,
-        GenerationSessionError::InvalidState {
-            status: a4n_service_protocol::GenerationTaskStatus::Cancelled
-                | a4n_service_protocol::GenerationTaskStatus::Interrupted,
-            ..
-        }
-    ) {
+    if error.code() == "generation_interrupted" {
         return cancelled_error();
     }
     public_error(
@@ -920,6 +871,27 @@ mod tests {
     struct FakeProvider(Vec<ChatChunk>);
 
     struct FailingProvider;
+
+    #[test]
+    fn progress_error_conversion_preserves_cancellation() {
+        let error = GenerationSessionError::from(AppError::Cancelled);
+        assert!(matches!(
+            map_session_error_to_app(error),
+            AppError::Cancelled
+        ));
+        for status in [
+            a4n_service_protocol::GenerationTaskStatus::Cancelling,
+            a4n_service_protocol::GenerationTaskStatus::Interrupted,
+        ] {
+            assert!(matches!(
+                map_session_error_to_app(GenerationSessionError::InvalidState {
+                    status,
+                    operation: "progress",
+                }),
+                AppError::Cancelled
+            ));
+        }
+    }
 
     #[async_trait]
     impl LlmProvider for FakeProvider {

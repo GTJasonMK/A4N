@@ -297,14 +297,6 @@
       "receiver": null
     },
     {
-      "callee": "chat_with_video_cancel",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/llm_chat.rs",
-      "function": "render_and_chat_trace_with_context",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "check_character_conflict_validated",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/character/conflict/execution.rs",
@@ -1025,14 +1017,6 @@
       "receiver": null
     },
     {
-      "callee": "execute_llm_chat_response",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/llm_chat/request.rs",
-      "function": "chat_with_video_cancel",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "execute_llm_chat_response_with_publisher",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/context/providers.rs",
@@ -1045,22 +1029,6 @@
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/context/providers.rs",
       "function": "validate_llm_response",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "execute_llm_chat_response_with_publisher",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/generation/stream.rs",
-      "function": "execute_llm_chat_response_with_sink",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "execute_llm_chat_response_with_sink",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/generation/stream.rs",
-      "function": "execute_llm_chat_response",
       "ordinal": 1,
       "receiver": null
     },

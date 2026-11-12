@@ -55,12 +55,32 @@ const chapterResultRef = { kind: "chapter", id: "42", revision: fixedHash };
 
 describe("generation web transport", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     mocks.httpBackend = true;
     mocks.apiInvoke.mockReset();
     mocks.runtimeChannel = null;
     mocks.runtimeInvoke.mockReset();
     mocks.authenticatedWebFetch.mockReset();
     useGenerationTasksStore.getState().clear(generationTaskKey(taskId, 1));
+  });
+
+  it("rejects and detaches when a later progress observer throws", async () => {
+    const { generationClient } = await import("./generationTasks");
+    const key = generationTaskKey(taskId, 1);
+    useGenerationTasksStore.getState().retain(handle);
+    vi.spyOn(generationClient, "attach").mockResolvedValue();
+    const detach = vi.spyOn(generationClient, "detach").mockResolvedValue();
+    const failure = new Error("progress observer failed");
+    let updates = 0;
+    const result = generationClient.waitForTerminal(handle, () => {
+      if (++updates > 1) throw failure;
+    });
+    const rejected = expect(result).rejects.toBe(failure);
+    expect(() => useGenerationTasksStore.getState().dispatch(key, {
+      type: "recovery_state", state: "recovering",
+    })).not.toThrow();
+    await rejected;
+    expect(detach).toHaveBeenCalledWith(handle);
   });
 
   it("reads a hundred-page terminal frame through SSE without snapshot recovery", async () => {

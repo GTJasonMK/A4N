@@ -10,9 +10,7 @@ use serde_json::Value;
 
 use crate::{
     OrchestratorContext,
-    structured_llm::{
-        ChatJsonStreamInput, ensure_checkpoint_parsed_output_matches, stream_error_or_cancelled,
-    },
+    structured_llm::{ChatJsonStreamInput, ensure_checkpoint_parsed_output_matches},
     workflow::{
         self, CompletedLlmCallCheckpoint, CompletedLlmCallCheckpointInput,
         workflow_checkpoint_contract_app_error,
@@ -257,23 +255,15 @@ impl OrchestratorContext {
                             span: OBJECT_DISCOVERY_LLM_SPAN,
                         }),
                         cancel_token: progress.and_then(|progress| progress.cancel_token),
-                        cancelled_message: "物体档案发现已停止",
                     },
                     |current, message| {
                         report_object_discovery_progress(progress, current, message)
-                            .map_err(|error| error.to_string())
                     },
                     stream_sink
                         .as_mut()
                         .map(|sink| sink as &mut (dyn FnMut(&str) + Send)),
                 )
-                .await
-                .map_err(|error| {
-                    stream_error_or_cancelled(
-                        error,
-                        progress.and_then(|progress| progress.cancel_token),
-                    )
-                })?;
+                .await?;
             report_object_discovery_progress(progress, 80, "模型已返回，正在校验物体发现结果")?;
             let (response, (parsed_drafts, parsed_output)) = self
                 .validate_llm_response(

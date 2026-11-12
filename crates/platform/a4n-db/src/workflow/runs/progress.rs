@@ -21,10 +21,56 @@ pub async fn record_workflow_progress_event(
     db: &impl crate::DbExecutor,
     input: WorkflowProgressEventInput<'_>,
 ) -> Result<(), WorkflowWriteError> {
-    validate_positive_i64(input.workflow_run_id, "workflow_run_id")?;
     validate_workflow_progress_range(input.current, input.total)?;
-    let current = input.current;
-    let total = input.total;
+    write_workflow_progress(
+        db,
+        WorkflowProgressPhaseInput {
+            workflow_run_id: input.workflow_run_id,
+            task_id: input.task_id,
+            message: input.message,
+            meta: input.meta,
+        },
+        Some((input.current, input.total)),
+    )
+    .await
+}
+
+pub async fn record_workflow_progress_phase(
+    db: &impl crate::DbExecutor,
+    input: WorkflowProgressPhaseInput<'_>,
+) -> Result<(), WorkflowWriteError> {
+    write_workflow_progress(db, input, None).await
+}
+
+async fn write_workflow_progress(
+    db: &impl crate::DbExecutor,
+    input: WorkflowProgressPhaseInput<'_>,
+    counts: Option<(u32, u32)>,
+) -> Result<(), WorkflowWriteError> {
+    validate_positive_i64(input.workflow_run_id, "workflow_run_id")?;
+    let tx = db.begin().await.map_err(WorkflowWriteError::Database)?;
+    let run = locked_workflow_run_by_id(&tx, input.workflow_run_id).await?;
+    ensure_workflow_write_open(&run.status, "记录工作流进度")?;
+    let (current, total) = match counts {
+        Some(counts) => counts,
+        None => {
+            if run.active_task_id.as_deref() != input.task_id {
+                return Err(WorkflowWriteError::StatusConflict {
+                    current: "workflow_task_changed".into(),
+                    operation: "记录模型阶段进度".into(),
+                });
+            }
+            // Preserve counters under the workflow row lock; model phases never advance business work.
+            run.progress_json
+                .as_ref()
+                .map(super::projections::workflow_run_progress_summary)
+                .transpose()
+                .map_err(WorkflowWriteError::from)?
+                .flatten()
+                .map(|progress| (progress.current, progress.total))
+                .unwrap_or((0, 1))
+        }
+    };
     let stored_current = i32::try_from(current).map_err(|_| {
         WorkflowWriteError::InvalidData(format!("工作流进度 current 超出 i32 范围: {current}"))
     })?;
@@ -37,9 +83,6 @@ pub async fn record_workflow_progress_event(
         .map(serde_json::to_value)
         .transpose()
         .map_err(|error| WorkflowWriteError::InvalidData(error.to_string()))?;
-    let tx = db.begin().await.map_err(WorkflowWriteError::Database)?;
-    let run = locked_workflow_run_by_id(&tx, input.workflow_run_id).await?;
-    ensure_workflow_write_open(&run.status, "记录工作流进度")?;
     let now = Utc::now().naive_utc();
     let event_index = workflow_progress_event::Entity::find()
         .filter(workflow_progress_event::Column::WorkflowRunId.eq(input.workflow_run_id))

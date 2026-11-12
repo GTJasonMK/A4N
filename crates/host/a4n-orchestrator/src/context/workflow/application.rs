@@ -338,6 +338,15 @@ impl WorkflowApplication {
             .map_err(workflow_write_app_error)
     }
 
+    pub(in crate::context) async fn record_workflow_progress_phase(
+        &self,
+        input: WorkflowProgressPhaseInput<'_>,
+    ) -> Result<(), AppError> {
+        a4n_db::workflow::record_workflow_progress_phase(self.database.executor(), input)
+            .await
+            .map_err(workflow_write_app_error)
+    }
+
     pub(in crate::context) async fn persist_workflow_progress_snapshot(
         &self,
         workflow_run_id: i64,

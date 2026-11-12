@@ -46,6 +46,13 @@ impl GenerationSessionError {
             }
             Self::SessionCapacityExceeded => "generation_session_capacity_exceeded",
             Self::SubscriptionCapacityExceeded => "generation_subscription_capacity_exceeded",
+            Self::InvalidState {
+                status:
+                    GenerationTaskStatus::Cancelling
+                    | GenerationTaskStatus::Cancelled
+                    | GenerationTaskStatus::Interrupted,
+                ..
+            } => "generation_interrupted",
             Self::TerminalAlreadySet | Self::InvalidState { .. } => {
                 "generation_terminal_already_set"
             }
@@ -55,6 +62,18 @@ impl GenerationSessionError {
             | Self::InvalidSession(_)
             | Self::UsageRegression
             | Self::InvalidTimestamp => "generation_event_invalid",
+        }
+    }
+}
+
+impl From<a4n_error::AppError> for GenerationSessionError {
+    fn from(error: a4n_error::AppError) -> Self {
+        match error {
+            a4n_error::AppError::Cancelled => Self::InvalidState {
+                status: GenerationTaskStatus::Cancelled,
+                operation: "model progress",
+            },
+            error => Self::InvalidSession(error.to_string()),
         }
     }
 }

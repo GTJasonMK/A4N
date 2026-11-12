@@ -1,10 +1,9 @@
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use a4n_domain::workflow::WorkflowRunSummary;
 use a4n_error::AppError;
 use a4n_llm_provider_contract::provider::ChatRequest;
-use a4n_progress::{ProgressMeta, ProgressPhaseKind};
+use a4n_progress::ProgressMeta;
 use a4n_service_protocol::{ProgressEvent, UsageEvent};
 use a4n_task_runtime::channel::TaskHandle;
 use async_trait::async_trait;
@@ -15,7 +14,7 @@ use crate::generation::events::{
     GenerationEventPublisher, GenerationSessionError, GenerationTaskSession,
     SessionGenerationEventPublisher,
 };
-use crate::workflow::WorkflowProgressEventInput;
+use crate::workflow::WorkflowProgressPhaseInput;
 
 /// Both task transports consume the same model lifecycle; business counters stay authoritative.
 pub(super) struct ModelProgressPublisher<'a> {
@@ -26,7 +25,6 @@ pub(super) struct ModelProgressPublisher<'a> {
     stream_reporter: Option<&'a (dyn Fn(&str) + Send + Sync)>,
     stream_id: String,
     correcting: bool,
-    last_progress: Mutex<Option<(Instant, String)>>,
 }
 
 impl<'a> ModelProgressPublisher<'a> {
@@ -63,7 +61,6 @@ impl<'a> ModelProgressPublisher<'a> {
                 format!("preview_{}", &hash[..16])
             },
             correcting,
-            last_progress: Mutex::new(None),
         })
     }
 
@@ -79,20 +76,6 @@ impl<'a> ModelProgressPublisher<'a> {
 #[async_trait]
 impl GenerationEventPublisher for ModelProgressPublisher<'_> {
     async fn progress(&self, mut event: ProgressEvent) -> Result<(), GenerationSessionError> {
-        {
-            let mut last = self
-                .last_progress
-                .lock()
-                .expect("model progress mutex poisoned");
-            if event.phase_kind == ProgressPhaseKind::ModelStream
-                && last.as_ref().is_some_and(|(at, stage)| {
-                    stage == &event.stage_code && at.elapsed() < Duration::from_secs(1)
-                })
-            {
-                return Ok(());
-            }
-            *last = Some((Instant::now(), event.stage_code.clone()));
-        }
         if self.correcting {
             event.stage_code = "model_output_correction".into();
             event.message = format!("正在纠正模型输出：{}", event.message);
@@ -108,15 +91,6 @@ impl GenerationEventPublisher for ModelProgressPublisher<'_> {
         let Some(run) = &self.run else {
             return Ok(());
         };
-        let (current, total) = if let Some(task) = &self.task {
-            let progress = task.progress.read();
-            (progress.current, progress.total.max(1))
-        } else {
-            run.progress
-                .as_ref()
-                .map(|progress| (progress.current, progress.total.max(1)))
-                .unwrap_or((0, 1))
-        };
         let meta = ProgressMeta::new(
             &run.workflow_kind,
             &event.stage_code,
@@ -125,18 +99,16 @@ impl GenerationEventPublisher for ModelProgressPublisher<'_> {
         )
         .with_detail(&event.message);
         self.service
-            .record_workflow_progress_event(WorkflowProgressEventInput {
+            .record_workflow_progress_phase(WorkflowProgressPhaseInput {
                 workflow_run_id: run.id,
                 task_id: run.active_task_id.as_deref(),
-                current,
-                total,
                 message: &event.message,
                 meta: Some(meta.clone()),
             })
             .await
-            .map_err(Self::error)?;
+            .map_err(GenerationSessionError::from)?;
         if let Some(task) = &self.task {
-            task.update_progress_with_meta(current, total, &event.message, Some(meta));
+            task.update_progress_phase(&event.message, Some(meta));
         }
         Ok(())
     }
@@ -171,13 +143,118 @@ impl GenerationEventPublisher for ModelProgressPublisher<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflow::WorkflowProgressEventInput;
     use a4n_api_contract::{
         blueprint::StartBlueprintGenerationInput, generation_tasks::GenerationStartRequestMeta,
     };
     use a4n_db_models::models::generation::workflow_run;
     use a4n_llm_provider_contract::provider::{ChatMessage, ChatResponse, LlmTraceContext};
+    use a4n_progress::ProgressPhaseKind;
     use sea_orm::{ActiveModelTrait, Set};
     use serde_json::Value;
+
+    #[tokio::test]
+    async fn structured_progress_cancellation_remains_a_typed_cancellation() {
+        let db = Arc::new(a4n_migration::test_support::connect_test_database().await);
+        let service = crate::test_support::TestOrchestratorBuilder::new(db)
+            .build()
+            .await;
+        let error = service
+            .chat_json_stream_result_with_sink(
+                crate::structured_llm::ChatJsonStreamInput {
+                    request: ChatRequest::system_user("JSON", "task", None, Some(100)),
+                    prompt_name: "cancel-test",
+                    truncated_message: "truncated",
+                    structured_progress: None,
+                    cancel_token: None,
+                },
+                |_, _| Err(AppError::Cancelled),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn model_phase_keeps_business_counters_advanced_after_the_call_started() {
+        let db = Arc::new(a4n_migration::test_support::connect_test_database().await);
+        let service = crate::test_support::TestOrchestratorBuilder::new(db.clone())
+            .build()
+            .await;
+        let now = chrono::Utc::now().naive_utc();
+        let run = workflow_run::ActiveModel {
+            business_key: Set(uuid::Uuid::new_v4().to_string()),
+            workflow_kind: Set("progress_test".into()),
+            status: Set("running".into()),
+            can_resume: Set(true),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(db.as_ref())
+        .await
+        .unwrap();
+        let mut request = ChatRequest::system_user("JSON", "task", None, Some(100));
+        request.trace_context = Some(LlmTraceContext {
+            workflow: "progress_test".into(),
+            step_key: "plan".into(),
+            workflow_run_id: Some(run.id),
+            project_id: None,
+            root_project_id: None,
+            generation_run_id: None,
+            call_key: Some("plan".into()),
+            input_fingerprint_sha256: None,
+            context_plan_json: None,
+            context_pack_refs_json: None,
+        });
+        let publisher = ModelProgressPublisher::new(&service, &request, None, false)
+            .await
+            .unwrap();
+        service
+            .record_workflow_progress_event(WorkflowProgressEventInput {
+                workflow_run_id: run.id,
+                task_id: None,
+                current: 63,
+                total: 100,
+                message: "已完成业务条目",
+                meta: None,
+            })
+            .await
+            .unwrap();
+        publisher
+            .progress(crate::generation::generation_progress(
+                "provider_wait",
+                ProgressPhaseKind::ModelWait,
+                "等待模型输出",
+            ))
+            .await
+            .unwrap();
+        let progress = service
+            .workflow_run_summary(run.id)
+            .await
+            .unwrap()
+            .progress
+            .unwrap();
+        assert_eq!((progress.current, progress.total), (63, 100));
+        workflow_run::ActiveModel {
+            id: Set(run.id),
+            active_task_id: Set(Some("replacement-task".into())),
+            ..Default::default()
+        }
+        .update(db.as_ref())
+        .await
+        .unwrap();
+        let error = publisher
+            .progress(crate::generation::generation_progress(
+                "provider_wait",
+                ProgressPhaseKind::ModelWait,
+                "迟到的旧任务进度",
+            ))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("workflow_task_changed"));
+    }
 
     #[tokio::test]
     async fn correction_automatically_reaches_the_bound_generation_session() {

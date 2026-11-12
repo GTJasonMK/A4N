@@ -76,6 +76,14 @@ pub struct WorkflowProgressEventInput<'a> {
     pub meta: Option<ProgressMeta>,
 }
 
+#[derive(Debug, Clone)]
+pub struct WorkflowProgressPhaseInput<'a> {
+    pub workflow_run_id: i64,
+    pub task_id: Option<&'a str>,
+    pub message: &'a str,
+    pub meta: Option<ProgressMeta>,
+}
+
 /// 视频生成等路径的独占 workflow claim 输入。
 #[derive(Debug, Clone)]
 pub struct ClaimExclusiveWorkflowRunInput {

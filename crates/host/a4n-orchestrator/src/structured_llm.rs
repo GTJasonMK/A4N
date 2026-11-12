@@ -27,18 +27,6 @@ pub(crate) struct ChatJsonStreamInput<'a> {
     pub(crate) truncated_message: &'a str,
     pub(crate) structured_progress: Option<StructuredLlmProgress>,
     pub(crate) cancel_token: Option<&'a CancellationToken>,
-    pub(crate) cancelled_message: &'a str,
-}
-
-pub(crate) fn stream_error_or_cancelled(
-    error: String,
-    cancel_token: Option<&CancellationToken>,
-) -> AppError {
-    if cancel_token.is_some_and(CancellationToken::is_cancelled) {
-        AppError::Cancelled
-    } else {
-        AppError::LlmError(error)
-    }
 }
 
 pub(crate) fn parse_strict_json_response<T>(raw: &str, context: &str) -> Result<T, AppError>
@@ -161,24 +149,4 @@ fn json_response_preview(trimmed: &str) -> String {
         .replace('\r', "\\r")
         .replace('\n', "\\n")
         .replace('\t', "\\t")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stream_error_preserves_cancellation() {
-        let token = CancellationToken::new();
-        token.cancel();
-
-        assert!(matches!(
-            stream_error_or_cancelled("stopped".to_string(), Some(&token)),
-            AppError::Cancelled
-        ));
-        assert!(matches!(
-            stream_error_or_cancelled("transport".to_string(), None),
-            AppError::LlmError(message) if message == "transport"
-        ));
-    }
 }

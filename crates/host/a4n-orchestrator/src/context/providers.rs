@@ -5,6 +5,7 @@ use a4n_rag_core::{ChapterRagChunkingMode, RagRecord};
 use tokio_util::sync::CancellationToken;
 
 mod progress;
+use crate::generation::stream::{map_generation_error_to_app, map_session_error_to_app};
 use crate::generation::{events::GenerationEventPublisher, generation_progress};
 use a4n_progress::ProgressPhaseKind;
 use progress::ModelProgressPublisher;
@@ -32,7 +33,7 @@ impl OrchestratorContext {
                 "正在校验模型输出",
             ))
             .await
-            .map_err(|error| AppError::LlmError(error.to_string()))?;
+            .map_err(map_session_error_to_app)?;
         crate::structured_llm::correct_llm_response(
             request,
             response,
@@ -49,7 +50,7 @@ impl OrchestratorContext {
                         "输出未通过校验，正在进行唯一一次纠正",
                     ))
                     .await
-                    .map_err(|error| AppError::LlmError(error.to_string()))?;
+                    .map_err(map_session_error_to_app)?;
                 let workflow_run_id = corrective_request
                     .trace_context
                     .as_ref()
@@ -126,23 +127,19 @@ impl OrchestratorContext {
     pub(crate) async fn chat_json_stream_result_with_sink(
         &self,
         input: ChatJsonStreamInput<'_>,
-        mut report_progress: impl FnMut(u32, &str) -> Result<(), String> + Send,
+        mut report_progress: impl FnMut(u32, &str) -> Result<(), AppError> + Send,
         mut on_delta: Option<&mut (dyn FnMut(&str) + Send)>,
-    ) -> Result<StructuredLlmStreamResult, String> {
+    ) -> Result<StructuredLlmStreamResult, AppError> {
         let ChatJsonStreamInput {
             request,
             prompt_name,
             truncated_message,
             structured_progress,
             cancel_token,
-            cancelled_message,
         } = input;
-        let observer = ModelProgressPublisher::new(self, &request, None, false)
-            .await
-            .map_err(|error| error.to_string())?;
+        let observer = ModelProgressPublisher::new(self, &request, None, false).await?;
         let mut report = |event: a4n_service_protocol::ProgressEvent| {
             report_progress(event.current.unwrap_or(0) as u32, &event.message)
-                .map_err(AppError::LlmError)
         };
         let has_delta = on_delta.is_some();
         let mut delta = |text: &str| {
@@ -171,9 +168,9 @@ impl OrchestratorContext {
         )
         .await
         .map_err(|error| match error.code.as_str() {
-            "llm_output_truncated" => truncated_message.to_string(),
-            "generation_interrupted" => cancelled_message.to_string(),
-            _ => format!("{prompt_name}：{}", error.message),
+            "llm_output_truncated" => AppError::InvalidArgument(truncated_message.into()),
+            "generation_interrupted" => AppError::Cancelled,
+            _ => AppError::LlmError(format!("{prompt_name}：{}", error.message)),
         })?;
         Ok(StructuredLlmStreamResult {
             response_content: output.content,
@@ -182,7 +179,7 @@ impl OrchestratorContext {
                 .as_ref()
                 .map(crate::generation::stream::provider_usage)
                 .transpose()
-                .map_err(|error| error.message)?,
+                .map_err(map_generation_error_to_app)?,
             finish_reason: Some(crate::generation::generation_finish_reason_text(
                 output.finish_reason,
             )),

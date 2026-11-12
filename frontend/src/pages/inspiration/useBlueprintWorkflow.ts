@@ -179,6 +179,7 @@ export const useBlueprintWorkflow = ({
       if (!resultReadStarted && task && generationTaskRecoveryIssue(task) && task.resultRef) {
         try { await readResult(task); } catch (failure) { error = failure; }
       }
+      if (!isCurrent()) return;
       const message = extractErrorMessage(error, t("inspiration.blueprintFailed"));
       if (!isCancelledOperation(message)) addToast(message, "error");
     }).finally(() => {

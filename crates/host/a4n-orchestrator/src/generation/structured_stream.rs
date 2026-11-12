@@ -23,16 +23,6 @@ struct StructuredStreamPublisher<'a> {
     observer: Option<&'a dyn GenerationEventPublisher>,
 }
 
-fn progress_error(error: AppError) -> GenerationSessionError {
-    match error {
-        AppError::Cancelled => GenerationSessionError::InvalidState {
-            status: a4n_service_protocol::GenerationTaskStatus::Cancelled,
-            operation: "progress",
-        },
-        error => GenerationSessionError::InvalidSession(error.to_string()),
-    }
-}
-
 #[async_trait]
 impl GenerationEventPublisher for StructuredStreamPublisher<'_> {
     async fn progress(&self, mut event: ProgressEvent) -> Result<(), GenerationSessionError> {
@@ -44,7 +34,7 @@ impl GenerationEventPublisher for StructuredStreamPublisher<'_> {
                 })?);
             }
             event.current = Some(state.current.into());
-            (state.report)(event.clone()).map_err(progress_error)?;
+            (state.report)(event.clone()).map_err(GenerationSessionError::from)?;
         }
         if let Some(observer) = self.observer {
             // The business callback owns task-wide counters; a field span is local to this call.
@@ -66,7 +56,7 @@ impl GenerationEventPublisher for StructuredStreamPublisher<'_> {
             let mut state = self.state.lock().expect("structured stream mutex poisoned");
             let forward = state.delta.is_none();
             if let Some(sink) = state.delta.as_deref_mut() {
-                sink(delta).map_err(progress_error)?;
+                sink(delta).map_err(GenerationSessionError::from)?;
             }
             let milestones = state
                 .tracker
@@ -200,6 +190,36 @@ mod tests {
         );
         assert_eq!(events.last().unwrap().current, Some(80));
         assert_eq!(events.last().unwrap().phase_kind, ProgressPhaseKind::Parse);
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_final_parse_keeps_the_cancellation_code() {
+        let provider = a4n_test_support::llm::SequenceLlmProvider::new(vec![r#"{"items":[]}"#]);
+        let mut report = |event: ProgressEvent| {
+            if event.phase_kind == ProgressPhaseKind::Parse {
+                return Err(AppError::Cancelled);
+            }
+            Ok(())
+        };
+        let error = execute_structured_llm_generation(
+            &provider,
+            request(),
+            Some(StructuredLlmProgress {
+                spec: StructuredJsonProgressSpec {
+                    root_array_key: "items",
+                    item_label: "条目",
+                    expected_items: Some(0),
+                    milestones: &[],
+                },
+                span: ProgressSpan::new(20, 80),
+            }),
+            &mut report,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code.as_str(), "generation_interrupted");
     }
 
     #[tokio::test]

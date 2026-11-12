@@ -32,9 +32,7 @@ interface ProgressDialogProps {
   events?: ProgressTimelineItem[];
   error?: string | null;
   progressError?: string | null;
-  errorHint?: React.ReactNode;
   onClose: () => void;
-  closeLabel?: string;
   onCancel?: () => void;
   cancelLabel?: string;
   cancelling?: boolean;
@@ -55,9 +53,7 @@ export const ProgressDialog: React.FC<ProgressDialogProps> = ({
   events = [],
   error,
   progressError,
-  errorHint,
   onClose,
-  closeLabel,
   onCancel,
   cancelLabel,
   cancelling = false,
@@ -65,7 +61,6 @@ export const ProgressDialog: React.FC<ProgressDialogProps> = ({
   formatProgress,
 }) => {
   const { locale, t } = useI18n();
-  const effectiveCloseLabel = closeLabel ?? t("feedback.progressClose");
   const effectiveCancelLabel = cancelLabel ?? t("feedback.progressCancel");
   const effectiveRunningHint = runningHint ?? t("feedback.progressRunningHint");
   const pacedStream = usePacedStreamText(
@@ -176,7 +171,7 @@ export const ProgressDialog: React.FC<ProgressDialogProps> = ({
       footer={
         canClose ? (
           <BookButton variant="primary" size="sm" onClick={onClose} className="!min-h-8 !text-xs">
-            {effectiveCloseLabel}
+            {t("feedback.progressClose")}
           </BookButton>
         ) : onCancel ? (
           <>
@@ -278,7 +273,6 @@ export const ProgressDialog: React.FC<ProgressDialogProps> = ({
         {error ? (
           <div role="alert" className="rounded-[var(--pyqt-radius-lg)] border border-error/45 bg-error-bg px-3.5 py-3 text-xs leading-relaxed text-book-text-main">
             {error}
-            {errorHint ? <p className="mt-2 border-t border-error/25 pt-2 text-book-text-sub">{errorHint}</p> : null}
           </div>
         ) : null}
         {progressError ? (
