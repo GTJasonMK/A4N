@@ -24,7 +24,9 @@ use a4n_db_models::models::{
     },
 };
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, TransactionTrait,
+};
 use serde_json::json;
 
 async fn create_project(db: &sea_orm::DatabaseConnection, description: &str) -> i64 {
@@ -40,6 +42,111 @@ async fn create_project(db: &sea_orm::DatabaseConnection, description: &str) -> 
     .await
     .unwrap()
     .id
+}
+
+#[tokio::test]
+async fn manual_blueprint_writes_do_not_lock_unrelated_material_tables() {
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let project_id = create_project(&db, "蓝图修改只读取自身资料").await;
+    let blocker = db.begin().await.unwrap();
+    blocker
+        .execute_unprepared(
+            "LOCK TABLE chapter, chapter_outline, chapter_outline_provenance, part_outline,
+         protagonist_profile, object_profile, scene_profile, foreshadowing_index
+         IN ACCESS EXCLUSIVE MODE",
+        )
+        .await
+        .unwrap();
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        let saved = save_manual_blueprint_records_transaction(
+            &db,
+            SaveManualBlueprintInput {
+                project_id,
+                expected_current_version: None,
+                genre: "悬疑".into(),
+                style: None,
+                tone: None,
+                target_audience: None,
+                one_sentence_summary: None,
+                full_synopsis: Some("保留手工梗概".into()),
+                created_by: "user:1".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let updated = update_blueprint_world_setting_records_transaction(
+            &db,
+            UpdateBlueprintWorldSettingInput {
+                project_id,
+                expected_current_version: saved.blueprint.current_version.clone(),
+                world_setting: json!({"premise": "新世界观"}),
+                created_by: "user:1".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            updated.blueprint.full_synopsis.as_deref(),
+            Some("保留手工梗概")
+        );
+        let restored = a4n_db::project::restore_blueprint_version_record(
+            &db,
+            project_id,
+            &saved.blueprint.current_version,
+        )
+        .await
+        .unwrap();
+        assert_eq!(restored.blueprint.world_setting, None);
+        assert_eq!(
+            restored.blueprint.full_synopsis.as_deref(),
+            Some("保留手工梗概")
+        );
+    })
+    .await;
+    blocker.rollback().await.unwrap();
+    result.expect("蓝图保存、世界观更新和版本恢复不能等待无关资料表");
+}
+
+#[tokio::test]
+async fn blueprint_restore_rejects_non_text_projects() {
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let project_id = create_project(&db, "非文本项目不能恢复故事蓝图").await;
+    let now = Utc::now().naive_utc();
+    blueprint_version::ActiveModel {
+        project_id: Set(project_id),
+        version: Set("1.0".into()),
+        change_description: Set(Some("已保存蓝图".into())),
+        blueprint_data: Set(
+            json!({"title":"钟楼旧稿", "genre":"悬疑", "characters":[], "relationships":[]}),
+        ),
+        created_at: Set(now),
+        created_by: Set(Some("user:1".into())),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    novel_project::ActiveModel {
+        id: Set(project_id),
+        project_kind: Set("canvas".into()),
+        ..Default::default()
+    }
+    .update(&db)
+    .await
+    .unwrap();
+    let error = a4n_db::project::restore_blueprint_version_record(&db, project_id, "1.0")
+        .await
+        .expect_err("非文本项目不得恢复蓝图");
+    assert!(error.to_string().contains("文本"));
+    assert!(
+        novel_blueprint::Entity::find()
+            .filter(novel_blueprint::Column::ProjectId.eq(project_id))
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]

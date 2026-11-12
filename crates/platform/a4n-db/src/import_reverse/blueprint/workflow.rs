@@ -7,14 +7,15 @@ use crate::import_reverse::{
     ImportReverseDbError, ReverseBlueprintApplyDraft, ReverseBlueprintApplyRecord,
     ReverseBlueprintApplyResult,
 };
+use crate::outline::OutlineGenerationSourceRows;
 
-pub async fn apply_reverse_blueprint_records(
+pub(crate) async fn apply_reverse_blueprint_records(
     db: &DatabaseTransaction,
-    project_id: i64,
+    locked_sources: &OutlineGenerationSourceRows,
     draft: ReverseBlueprintApplyDraft,
 ) -> Result<ReverseBlueprintApplyResult, ImportReverseDbError> {
-    let locked_sources =
-        crate::blueprint::locked_blueprint_sources(db, project_id, "归纳正式蓝图").await?;
+    let project_id = locked_sources.project.id;
+    crate::blueprint::validate_blueprint_project(&locked_sources.project, "归纳正式蓝图")?;
     let next_version = crate::blueprint::next_blueprint_version_record(
         db,
         project_id,
@@ -55,13 +56,16 @@ pub async fn apply_reverse_blueprint_records(
     let relationships = crate::project::blueprint_relationships_for_project(db, project_id).await?;
     let snapshot =
         crate::blueprint::blueprint_version_snapshot(&blueprint, &characters, &relationships);
+    let raw_blueprint = serde_json::to_string_pretty(&snapshot).map_err(|error| {
+        ImportReverseDbError::InvalidArgument(format!("序列化蓝图快照失败: {error}"))
+    })?;
     crate::blueprint::insert_blueprint_version_record(
         db,
         crate::blueprint::InsertBlueprintVersionInput {
             project_id,
             version: record.current_version.clone(),
             change_description: "依据当前正式资料归纳蓝图".to_string(),
-            blueprint_data: snapshot.clone(),
+            blueprint_data: snapshot,
             now,
             created_by: "system".to_string(),
         },
@@ -79,9 +83,7 @@ pub async fn apply_reverse_blueprint_records(
             project_id,
             title: blueprint.title.clone(),
             status: project_status,
-            raw_blueprint: serde_json::to_string_pretty(&snapshot).map_err(|error| {
-                ImportReverseDbError::InvalidArgument(format!("序列化蓝图快照失败: {error}"))
-            })?,
+            raw_blueprint,
             now,
         },
     )
@@ -103,7 +105,10 @@ where
     T: TransactionTrait,
 {
     let txn = db.begin().await?;
-    let result = apply_reverse_blueprint_records(&txn, project_id, draft).await?;
+    let sources = crate::outline::load_outline_generation_source_rows_for_update(&txn, project_id)
+        .await?
+        .ok_or_else(|| ImportReverseDbError::NotFound(format!("项目不存在: {project_id}")))?;
+    let result = apply_reverse_blueprint_records(&txn, &sources, draft).await?;
     txn.commit().await?;
     Ok(result)
 }

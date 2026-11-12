@@ -388,6 +388,67 @@ async fn later_outline_task_with_the_same_snapshot_cannot_overwrite_first_commit
 }
 
 #[tokio::test]
+async fn concurrent_outline_commits_for_different_projects_do_not_deadlock() {
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let first_id = create_project(&db, "第一个并发项目").await;
+    let second_id = create_project(&db, "第二个并发项目").await;
+    let first_snapshot = outline_source_snapshot(&db, first_id).await;
+    let second_snapshot = outline_source_snapshot(&db, second_id).await;
+    let first_tx = db.begin().await.unwrap();
+    lock_outline_generation_sources(&first_tx, first_id, &first_snapshot)
+        .await
+        .unwrap();
+
+    let second_db = db.clone();
+    let (attempting, attempted) = oneshot::channel();
+    let mut second = tokio::spawn(async move {
+        let tx = second_db.begin().await?;
+        attempting.send(()).unwrap();
+        lock_outline_generation_sources(&tx, second_id, &second_snapshot).await?;
+        sync_chapter_outline_records_by_number(
+            &tx,
+            second_id,
+            None,
+            vec![generated_outline_draft("第二个项目新章纲")],
+            Utc::now().naive_utc(),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok::<_, OutlineDbError>(())
+    });
+    attempted.await.unwrap();
+    assert!(
+        timeout(TokioDuration::from_millis(200), &mut second)
+            .await
+            .is_err()
+    );
+
+    sync_chapter_outline_records_by_number(
+        &first_tx,
+        first_id,
+        None,
+        vec![generated_outline_draft("第一个项目新章纲")],
+        Utc::now().naive_utc(),
+    )
+    .await
+    .expect("已有源锁的事务必须可以写入，不能等待另一事务升级共享表锁");
+    first_tx.commit().await.unwrap();
+    timeout(TokioDuration::from_secs(5), second)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    for id in [first_id, second_id] {
+        assert!(
+            formal_chapter_outline_by_project_number(&db, id, 1)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+}
+
+#[tokio::test]
 async fn outline_generation_does_not_write_while_project_is_resetting() {
     let db = a4n_migration::test_support::connect_test_database().await;
     let project_id = create_project(&db, "重置期间禁止大纲写入").await;

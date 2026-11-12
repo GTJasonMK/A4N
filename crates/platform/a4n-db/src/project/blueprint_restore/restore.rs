@@ -24,16 +24,19 @@ pub async fn restore_blueprint_version_record(
         .await
         .map_err(|error| BlueprintRestoreError::database("启动蓝图版本恢复事务失败", error))?;
     let locked_sources =
-        crate::outline::load_outline_generation_source_rows_for_update(&txn, project_id)
+        crate::blueprint::locked_blueprint_materials(&txn, project_id, "恢复蓝图版本")
             .await
-            .map_err(|error| BlueprintRestoreError::database("锁定蓝图恢复来源失败", error))?
-            .ok_or(BlueprintRestoreError::ProjectNotFound { project_id })?;
-    if locked_sources.project.lifecycle_gate != crate::generation::PROJECT_GATE_ACTIVE {
-        return Err(BlueprintRestoreError::InvalidArgument(format!(
-            "项目当前状态不允许恢复蓝图版本: {}",
-            locked_sources.project.lifecycle_gate
-        )));
-    }
+            .map_err(|error| match error {
+                crate::blueprint::BlueprintDbError::Database(source) => {
+                    BlueprintRestoreError::database("锁定蓝图恢复来源失败", source)
+                }
+                crate::blueprint::BlueprintDbError::NotFound(_) => {
+                    BlueprintRestoreError::ProjectNotFound { project_id }
+                }
+                crate::blueprint::BlueprintDbError::InvalidArgument(message) => {
+                    BlueprintRestoreError::InvalidArgument(message)
+                }
+            })?;
     let version = blueprint_version::Entity::find()
         .filter(blueprint_version::Column::ProjectId.eq(project_id))
         .filter(blueprint_version::Column::Version.eq(version_name))

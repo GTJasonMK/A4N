@@ -4,7 +4,8 @@ mod context;
 mod outlines;
 mod types;
 
-pub use blueprint::{apply_reverse_blueprint_records, apply_reverse_blueprint_records_transaction};
+pub(crate) use blueprint::apply_reverse_blueprint_records;
+pub use blueprint::apply_reverse_blueprint_records_transaction;
 pub use candidate_apply::apply_reverse_candidate_records;
 pub use context::reverse_context_rows;
 pub use outlines::{

@@ -12,7 +12,6 @@ pub(super) use persistence::{
     sync_part_outlines_and_assign_chapters_in, update_part_outline_and_rebind_chapters_in,
     update_part_outline_from_json,
 };
-#[cfg(test)]
 pub(super) use plan::validate_part_generation_inputs;
 pub(super) use plan::{
     infer_chapters_per_part_from_existing, resolve_part_generation_plan,

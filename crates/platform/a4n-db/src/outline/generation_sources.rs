@@ -17,8 +17,7 @@ use a4n_domain::project::{
 use a4n_domain::scene_profile::SceneProfileRecord;
 use a4n_domain::source_text_hash;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Select, Statement,
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde_json::{Value, json};
 
@@ -116,7 +115,6 @@ async fn load_outline_generation_source_rows_with_lock<C>(
 where
     C: ConnectionTrait,
 {
-    let backend = db.get_database_backend();
     let project = if lock {
         crate::project::project_by_id_for_update(db, project_id).await?
     } else {
@@ -129,7 +127,7 @@ where
     };
     let project = crate::project::project_record_from_model(project);
     if lock {
-        lock_outline_source_insert_tables(db, backend).await?;
+        lock_outline_source_insert_tables(db).await?;
     }
     if !lock {
         let (
@@ -256,99 +254,69 @@ where
                 .collect(),
         }));
     }
-    let chapters = maybe_lock(
-        chapter::Entity::find_current()
-            .filter(chapter::Column::ProjectId.eq(project_id))
-            .order_by_asc(chapter::Column::ChapterNumber)
-            .order_by_asc(chapter::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
-    let blueprint = maybe_lock(
-        novel_blueprint::Entity::find()
-            .filter(novel_blueprint::Column::ProjectId.eq(project_id))
-            .order_by_asc(novel_blueprint::Column::Id),
-        backend,
-        lock,
-    )
-    .one(db)
-    .await?;
-    let blueprint_characters = maybe_lock(
-        blueprint_character::Entity::find()
-            .filter(blueprint_character::Column::ProjectId.eq(project_id))
-            .order_by_asc(blueprint_character::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
-    let blueprint_relationships = maybe_lock(
-        blueprint_relationship::Entity::find()
-            .filter(blueprint_relationship::Column::ProjectId.eq(project_id))
-            .order_by_asc(blueprint_relationship::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
-    let character_profiles = maybe_lock(
-        protagonist_profile::Entity::find()
-            .filter(protagonist_profile::Column::ProjectId.eq(project_id))
-            .order_by_asc(protagonist_profile::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
-    let objects = maybe_lock(
-        object_profile::Entity::find()
-            .filter(object_profile::Column::ProjectId.eq(project_id))
-            .order_by_asc(object_profile::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
-    let scenes = maybe_lock(
-        scene_profile::Entity::find()
-            .filter(scene_profile::Column::ProjectId.eq(project_id))
-            .order_by_asc(scene_profile::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
-    let foreshadowing = maybe_lock(
-        foreshadowing_index::Entity::find()
-            .filter(foreshadowing_index::Column::ProjectId.eq(project_id))
-            .order_by_asc(foreshadowing_index::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
-    let parts = maybe_lock(
-        part_outline::Entity::find()
-            .filter(part_outline::Column::ProjectId.eq(project_id))
-            .order_by_asc(part_outline::Column::PartNumber)
-            .order_by_asc(part_outline::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
-    let chapter_outlines = maybe_lock(
-        chapter_outline::Entity::find()
-            .filter(chapter_outline::Column::ProjectId.eq(project_id))
-            .order_by_asc(chapter_outline::Column::ChapterNumber)
-            .order_by_asc(chapter_outline::Column::Id),
-        backend,
-        lock,
-    )
-    .all(db)
-    .await?;
+    let chapters = chapter::Entity::find_current()
+        .filter(chapter::Column::ProjectId.eq(project_id))
+        .order_by_asc(chapter::Column::ChapterNumber)
+        .order_by_asc(chapter::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    let blueprint = novel_blueprint::Entity::find()
+        .filter(novel_blueprint::Column::ProjectId.eq(project_id))
+        .order_by_asc(novel_blueprint::Column::Id)
+        .lock_exclusive()
+        .one(db)
+        .await?;
+    let blueprint_characters = blueprint_character::Entity::find()
+        .filter(blueprint_character::Column::ProjectId.eq(project_id))
+        .order_by_asc(blueprint_character::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    let blueprint_relationships = blueprint_relationship::Entity::find()
+        .filter(blueprint_relationship::Column::ProjectId.eq(project_id))
+        .order_by_asc(blueprint_relationship::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    let character_profiles = protagonist_profile::Entity::find()
+        .filter(protagonist_profile::Column::ProjectId.eq(project_id))
+        .order_by_asc(protagonist_profile::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    let objects = object_profile::Entity::find()
+        .filter(object_profile::Column::ProjectId.eq(project_id))
+        .order_by_asc(object_profile::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    let scenes = scene_profile::Entity::find()
+        .filter(scene_profile::Column::ProjectId.eq(project_id))
+        .order_by_asc(scene_profile::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    let foreshadowing = foreshadowing_index::Entity::find()
+        .filter(foreshadowing_index::Column::ProjectId.eq(project_id))
+        .order_by_asc(foreshadowing_index::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    let parts = part_outline::Entity::find()
+        .filter(part_outline::Column::ProjectId.eq(project_id))
+        .order_by_asc(part_outline::Column::PartNumber)
+        .order_by_asc(part_outline::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
+    let chapter_outlines = chapter_outline::Entity::find()
+        .filter(chapter_outline::Column::ProjectId.eq(project_id))
+        .order_by_asc(chapter_outline::Column::ChapterNumber)
+        .order_by_asc(chapter_outline::Column::Id)
+        .lock_exclusive()
+        .all(db)
+        .await?;
     let outline_ids = chapter_outlines
         .iter()
         .map(|outline| outline.id)
@@ -356,15 +324,12 @@ where
     let chapter_outline_provenance = if outline_ids.is_empty() {
         Vec::new()
     } else {
-        maybe_lock(
-            chapter_outline_provenance::Entity::find()
-                .filter(chapter_outline_provenance::Column::OutlineId.is_in(outline_ids))
-                .order_by_asc(chapter_outline_provenance::Column::OutlineId),
-            backend,
-            lock,
-        )
-        .all(db)
-        .await?
+        chapter_outline_provenance::Entity::find()
+            .filter(chapter_outline_provenance::Column::OutlineId.is_in(outline_ids))
+            .order_by_asc(chapter_outline_provenance::Column::OutlineId)
+            .lock_exclusive()
+            .all(db)
+            .await?
     };
 
     Ok(Some(OutlineGenerationSourceRows {
@@ -413,17 +378,12 @@ where
     }))
 }
 
-async fn lock_outline_source_insert_tables<C>(db: &C, backend: DbBackend) -> Result<(), DbErr>
+async fn lock_outline_source_insert_tables<C>(db: &C) -> Result<(), DbErr>
 where
     C: ConnectionTrait,
 {
-    if backend != DbBackend::Postgres {
-        return Ok(());
-    }
-    // ponytail: these brief SHARE locks close insert phantoms without adding a second revision
-    // system; replace with project-scoped source revisions only if cross-project contention is real.
-    db.execute(Statement::from_string(
-        backend,
+    // Serialize source writers before reads so compatible SHARE locks cannot deadlock on upgrade.
+    db.execute_unprepared(
         r#"LOCK TABLE
             "chapter",
             "chapter_outline",
@@ -437,22 +397,10 @@ where
             "object_profile",
             "scene_profile",
             "foreshadowing_index"
-           IN SHARE MODE"#
-            .to_string(),
-    ))
+           IN SHARE ROW EXCLUSIVE MODE"#,
+    )
     .await?;
     Ok(())
-}
-
-fn maybe_lock<E>(query: Select<E>, backend: DbBackend, lock: bool) -> Select<E>
-where
-    E: EntityTrait,
-{
-    if lock && backend != DbBackend::Sqlite {
-        query.lock_exclusive()
-    } else {
-        query
-    }
 }
 
 fn outline_generation_source_changed() -> OutlineDbError {

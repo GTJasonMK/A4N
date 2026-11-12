@@ -9,29 +9,16 @@ pub(super) fn plan_next_parts(
     part_count: i32,
     chapters_per_part: i32,
 ) -> Result<Vec<(i32, i32, i32)>, AppError> {
-    if part_count <= 0 {
-        return Err(AppError::InvalidArgument(
-            "分部大纲 part_count 必须大于 0".to_string(),
-        ));
-    }
-    if chapters_per_part <= 0 {
-        return Err(AppError::InvalidArgument(
-            "分部大纲 chapters_per_part 必须大于 0".to_string(),
-        ));
-    }
+    crate::outline::part_contract::validate_part_generation_inputs(part_count, chapters_per_part)?;
 
     let range_overflow = || AppError::InvalidArgument("分部章节范围超出整数范围".to_string());
-    let (next_part_number, next_start_chapter) = existing_parts
+    let (last_part_number, last_chapter) = existing_parts
         .iter()
-        .max_by_key(|part| part.part_number)
-        .map(|part| -> Result<_, AppError> {
-            Ok((
-                part.part_number.checked_add(1).ok_or_else(range_overflow)?,
-                part.end_chapter.checked_add(1).ok_or_else(range_overflow)?,
-            ))
-        })
-        .transpose()?
-        .unwrap_or((1, 1));
+        .fold((0_i32, 0_i32), |(number, end), part| {
+            (number.max(part.part_number), end.max(part.end_chapter))
+        });
+    let next_part_number = last_part_number.checked_add(1).ok_or_else(range_overflow)?;
+    let next_start_chapter = last_chapter.checked_add(1).ok_or_else(range_overflow)?;
     next_part_number
         .checked_add(part_count - 1)
         .ok_or_else(range_overflow)?;
@@ -137,6 +124,20 @@ mod tests {
             id: part.id,
             expected_updated_at: part.updated_at.to_string(),
         }
+    }
+
+    #[test]
+    fn append_planning_starts_after_all_existing_chapter_ranges() {
+        let mut first = part(1, 1);
+        first.start_chapter = 51;
+        first.end_chapter = 100;
+        let mut second = part(2, 1);
+        second.start_chapter = 1;
+        second.end_chapter = 50;
+        assert_eq!(
+            plan_next_parts(&[first, second], 1, 10).unwrap(),
+            vec![(3, 101, 110)]
+        );
     }
 
     #[test]

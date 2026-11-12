@@ -1,5 +1,5 @@
 use a4n_db_models::models::project::blueprint_version;
-use a4n_domain::project::BlueprintRecord;
+use a4n_domain::project::{BlueprintRecord, ProjectRecord};
 use a4n_domain::project::{
     ProjectStatus, ProjectStatusHistoryInput, increment_blueprint_version,
     project_status_after_blueprint_generation,
@@ -8,7 +8,6 @@ use chrono::Utc;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
 };
-use serde_json::Value;
 use std::collections::HashSet;
 
 use super::{
@@ -16,13 +15,12 @@ use super::{
     InsertBlueprintVersionInput, ManualBlueprintUpsertInput, SaveManualBlueprintInput,
     SyncProjectAfterBlueprintInput, UpdateBlueprintWorldSettingInput,
     VersionedBlueprintMutationResult, apply_blueprint_refine_patch_record,
-    blueprint_version_snapshot, insert_blueprint_version_record,
+    blueprint_version_snapshot, insert_blueprint_version_record, locked_blueprint_materials,
     sync_project_after_blueprint_record, upsert_manual_blueprint_record,
 };
-use crate::{
-    generation::PROJECT_GATE_ACTIVE,
-    outline::{OutlineGenerationSourceRows, load_outline_generation_source_rows_for_update},
-    project::{PROJECT_KIND_TEXT, ProjectStatusWriteError, insert_project_status_history},
+use crate::project::{
+    ProjectStatusWriteError, blueprint_characters_for_project, blueprint_relationships_for_project,
+    insert_project_status_history,
 };
 
 pub async fn save_manual_blueprint_records_transaction<T>(
@@ -35,7 +33,7 @@ where
     validate_project_id(input.project_id)?;
     let input = normalize_manual_input(input)?;
     let txn = db.begin().await?;
-    let rows = locked_blueprint_sources(&txn, input.project_id, "保存正式蓝图").await?;
+    let rows = locked_blueprint_materials(&txn, input.project_id, "保存正式蓝图").await?;
     if rows
         .blueprint
         .as_ref()
@@ -70,21 +68,15 @@ where
             current_version: next_version.clone(),
             now,
         },
-        rows.blueprint.clone(),
+        rows.blueprint,
     )
     .await?;
-    let snapshot = blueprint_version_snapshot(
-        &blueprint,
-        &rows.blueprint_characters,
-        &rows.blueprint_relationships,
-    );
     let status_change = persist_blueprint_version_and_project(
         &txn,
-        &rows,
+        &rows.project,
         &blueprint,
         next_version,
         "用户保存正式蓝图",
-        snapshot,
         input.created_by,
         now,
     )
@@ -112,10 +104,9 @@ where
     }
     let created_by = required_text(input.created_by, "created_by", 256)?;
     let txn = db.begin().await?;
-    let rows = locked_blueprint_sources(&txn, input.project_id, "保存世界观").await?;
+    let rows = locked_blueprint_materials(&txn, input.project_id, "保存世界观").await?;
     let existing = rows
         .blueprint
-        .clone()
         .ok_or_else(|| BlueprintDbError::NotFound("蓝图不存在".to_string()))?;
     if existing.current_version != input.expected_current_version.trim() {
         return Err(BlueprintDbError::InvalidArgument(
@@ -141,18 +132,12 @@ where
         },
     )
     .await?;
-    let snapshot = blueprint_version_snapshot(
-        &blueprint,
-        &rows.blueprint_characters,
-        &rows.blueprint_relationships,
-    );
     let status_change = persist_blueprint_version_and_project(
         &txn,
-        &rows,
+        &rows.project,
         &blueprint,
         next_version,
         "用户更新世界观",
-        snapshot,
         created_by,
         now,
     )
@@ -163,31 +148,6 @@ where
         blueprint,
         status_change,
     })
-}
-
-pub(crate) async fn locked_blueprint_sources<C>(
-    db: &C,
-    project_id: i64,
-    operation: &str,
-) -> Result<OutlineGenerationSourceRows, BlueprintDbError>
-where
-    C: ConnectionTrait,
-{
-    let rows = load_outline_generation_source_rows_for_update(db, project_id)
-        .await?
-        .ok_or_else(|| BlueprintDbError::NotFound(format!("项目不存在: {project_id}")))?;
-    if rows.project.lifecycle_gate != PROJECT_GATE_ACTIVE {
-        return Err(BlueprintDbError::InvalidArgument(format!(
-            "项目当前状态不允许{operation}: {}",
-            rows.project.lifecycle_gate
-        )));
-    }
-    if rows.project.project_kind != PROJECT_KIND_TEXT {
-        return Err(BlueprintDbError::InvalidArgument(
-            "只有文本创作项目可以保存故事蓝图".to_string(),
-        ));
-    }
-    Ok(rows)
 }
 
 fn normalize_manual_input(
@@ -246,35 +206,39 @@ where
     Ok(candidate)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn persist_blueprint_version_and_project<C>(
     db: &C,
-    rows: &OutlineGenerationSourceRows,
+    project: &ProjectRecord,
     blueprint: &BlueprintRecord,
     version: String,
     change_description: &str,
-    snapshot: Value,
     created_by: String,
     now: chrono::NaiveDateTime,
 ) -> Result<Option<BlueprintMutationStatusChange>, BlueprintDbError>
 where
     C: ConnectionTrait,
 {
+    let characters = blueprint_characters_for_project(db, project.id).await?;
+    let relationships = blueprint_relationships_for_project(db, project.id).await?;
+    let snapshot = blueprint_version_snapshot(blueprint, &characters, &relationships);
+    let raw_blueprint = serde_json::to_string_pretty(&snapshot).map_err(|error| {
+        BlueprintDbError::InvalidArgument(format!("序列化蓝图快照失败: {error}"))
+    })?;
     insert_blueprint_version_record(
         db,
         InsertBlueprintVersionInput {
             project_id: blueprint.project_id,
             version,
             change_description: change_description.to_string(),
-            blueprint_data: snapshot.clone(),
+            blueprint_data: snapshot,
             now,
             created_by: created_by.clone(),
         },
     )
     .await?;
 
-    let previous_status = ProjectStatus::parse(&rows.project.status).ok_or_else(|| {
-        BlueprintDbError::InvalidArgument(format!("项目状态无效: {}", rows.project.status))
+    let previous_status = ProjectStatus::parse(&project.status).ok_or_else(|| {
+        BlueprintDbError::InvalidArgument(format!("项目状态无效: {}", project.status))
     })?;
     let next_status = project_status_after_blueprint_generation(previous_status);
     sync_project_after_blueprint_record(
@@ -283,9 +247,7 @@ where
             project_id: blueprint.project_id,
             title: blueprint.title.clone(),
             status: next_status,
-            raw_blueprint: serde_json::to_string_pretty(&snapshot).map_err(|error| {
-                BlueprintDbError::InvalidArgument(format!("序列化蓝图快照失败: {error}"))
-            })?,
+            raw_blueprint,
             now,
         },
     )

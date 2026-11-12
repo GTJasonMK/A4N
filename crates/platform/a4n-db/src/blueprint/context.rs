@@ -26,30 +26,18 @@ where
 }
 
 pub fn blueprint_model_llm_context(blueprint: &impl Serialize) -> Value {
-    let source = serde_json::to_value(blueprint).expect("blueprint record must serialize");
-    let fields = [
-        "title",
-        "genre",
-        "style",
-        "tone",
-        "target_audience",
-        "one_sentence_summary",
-        "full_synopsis",
-        "world_setting",
-    ];
-    Value::Object(
-        fields
-            .into_iter()
-            .map(|field| {
-                (
-                    field.to_string(),
-                    source
-                        .get(field)
-                        .cloned()
-                        .expect("blueprint context field must exist"),
-                )
-            })
-            .collect(),
+    serialize_fields(
+        blueprint,
+        &[
+            "title",
+            "genre",
+            "style",
+            "tone",
+            "target_audience",
+            "one_sentence_summary",
+            "full_synopsis",
+            "world_setting",
+        ],
     )
 }
 

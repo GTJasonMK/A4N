@@ -14,7 +14,7 @@ use a4n_domain::{
 
 use crate::{
     generation::PROJECT_GATE_ACTIVE,
-    outline::load_outline_generation_source_rows_for_update,
+    outline::{OutlineGenerationSourceRows, load_outline_generation_source_rows_for_update},
     project::{ProjectStatusWriteError, update_project_status_record_in},
     workflow::completed_llm_call_checkpoint_from_model,
 };
@@ -186,7 +186,7 @@ where
         }
     }
 
-    let applied = apply_candidate_data(&txn, project_id, input.apply_data).await?;
+    let applied = apply_candidate_data(&txn, &locked_sources, input.apply_data).await?;
     let now = Utc::now().naive_utc();
     let current_status = ProjectStatus::parse_storage(&locked_sources.project.status)
         .map_err(|error| ImportReverseDbError::InvalidArgument(error.to_string()))?;
@@ -232,12 +232,13 @@ where
 
 async fn apply_candidate_data(
     txn: &DatabaseTransaction,
-    project_id: i64,
+    sources: &OutlineGenerationSourceRows,
     input: ReverseCandidateApplyData,
 ) -> Result<Value, ImportReverseDbError> {
+    let project_id = sources.project.id;
     match input {
         ReverseCandidateApplyData::Blueprint(draft) => {
-            let result = super::apply_reverse_blueprint_records(txn, project_id, draft).await?;
+            let result = super::apply_reverse_blueprint_records(txn, sources, draft).await?;
             Ok(reverse_blueprint_result(result))
         }
         ReverseCandidateApplyData::Outline(rows) => {
