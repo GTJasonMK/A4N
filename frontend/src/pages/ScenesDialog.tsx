@@ -322,7 +322,6 @@ export const ScenesDialog: React.FC<ScenesDialogProps> = ({
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           title: t("scenes.generateTitle", { number: formatNumber(nextNumber, locale) }),
           startMessage: t("scenes.preparing"),
           successMessage: t("scenes.generated"),

@@ -343,7 +343,7 @@ export function MediaAuthoringPanel({ projectId, kind, workspace, loading, error
     if (requestedInstruction == null || scopeRef.current !== requestScope) return;
     const input = generationInput(requestedInstruction);
     const result = await runProgressTask({ title, startMessage: t("common.mediaAuthoring.generating"), successMessage: t("common.mediaAuthoring.draftSaved"), errorMessage: t("common.mediaAuthoring.generationFailed"), total: 1, streaming: true,
-      cancelTaskId: input.task_id, cancelTask: cancelWorkflowTask, pollTaskProgress: true,
+      cancelTaskId: input.task_id, cancelTask: cancelWorkflowTask,
     }, () => generateMediaAdaptationPlan(input));
     if (scopeRef.current === requestScope) {
       commitEditor(result);

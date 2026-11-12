@@ -1,12 +1,12 @@
 use std::collections::{BTreeSet, HashMap};
 
+use crate::structured_llm::StructuredLlmProgress;
 use a4n_api_contract::character::{
     DiscoverCharacterProfilesInput, DiscoverCharacterProfilesResult,
 };
 use a4n_character_host_contract::validate_character_discovery_input;
 use a4n_error::AppError;
 use a4n_llm_context::chat_request_with_workflow_run_id;
-use a4n_llm_structured_stream::StructuredLlmProgress;
 use a4n_progress::StructuredJsonProgressSpec;
 use a4n_prompt::rendering::PromptRenderer;
 use serde_json::Value;

@@ -55,7 +55,6 @@ pub(super) async fn render_and_chat_trace_with_context(
             step,
             progress,
             chunks,
-            prompt_name,
             structured_progress,
         })
         .await

@@ -3,6 +3,20 @@
 use super::*;
 
 impl GenerationApplication {
+    pub(in crate::context) fn model_progress_session(
+        &self,
+        task_id: &str,
+    ) -> Option<(SessionGenerationEventPublisher, Arc<GenerationTaskSession>)> {
+        let session = self.terminal.registry().get_for_task(task_id)?;
+        let publisher = SessionGenerationEventPublisher::new(
+            session.clone(),
+            Arc::new(DatabaseGenerationSequenceLeaseReplenisher::new(
+                self.database.clone(),
+            )),
+        );
+        Some((publisher, session))
+    }
+
     async fn load_task_checkpoint(
         &self,
         task_id: &str,

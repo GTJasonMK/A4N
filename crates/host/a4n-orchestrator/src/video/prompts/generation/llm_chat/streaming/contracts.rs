@@ -26,7 +26,6 @@ pub(in crate::video::prompts::generation::llm_chat) struct StreamVideoPromptInpu
         &'a mut Option<VideoPromptProgress<'progress>>,
     pub(in crate::video::prompts::generation::llm_chat) chunks:
         &'a mut Option<VideoPromptChunk<'chunk>>,
-    pub(in crate::video::prompts::generation::llm_chat) prompt_name: &'a str,
     pub(in crate::video::prompts::generation::llm_chat) structured_progress:
         Option<StructuredJsonProgressSpec>,
 }

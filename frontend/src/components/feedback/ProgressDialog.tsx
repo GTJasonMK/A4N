@@ -73,12 +73,7 @@ export const ProgressDialog: React.FC<ProgressDialogProps> = ({
     streaming && status === "running",
     streaming,
   );
-  const displayStatus = pacedStream.isStreamDisplayEnabled
-    && streaming
-    && status !== "running"
-    && !pacedStream.isDrained
-    ? "running"
-    : status;
+  const displayStatus = status;
   const [timing, setTiming] = useState<{ startedAt: number | null; now: number }>({
     startedAt: null,
     now: Date.now(),
@@ -135,20 +130,15 @@ export const ProgressDialog: React.FC<ProgressDialogProps> = ({
   const barDetail = display.detail ?? statusDetailLabel(displayStatus, t);
   const barCountLabel =
     display.countLabel && !barDetail.includes(display.countLabel) ? display.countLabel : null;
-  const isMangaPipeline =
-    meta?.taskKind === "manga_generation" ||
-    events.some((event) => event.meta?.taskKind === "manga_generation");
-  const mangaImageRunning =
+  const assetRunning =
     displayStatus === "running" &&
-    isMangaPipeline &&
-    meta?.stageCode === "manga_image_progress" &&
+    meta?.phaseKind === "asset_generation" &&
     percent < 100;
   const displayedStreamText = streamLineFromBuffer(pacedStream.displayedText);
   const hasStreamText = displayedStreamText.length > 0;
   const showStreamPreview = hasStreamText
     || (pacedStream.isStreamDisplayEnabled && streaming && pacedStream.isThinking);
-  const timeline = compactProgressEvents(events, isMangaPipeline ? events.length : 12);
-  if (isMangaPipeline) timeline.reverse();
+  const timeline = compactProgressEvents(events, 12);
 
   useEffect(() => {
     if (!open) {
@@ -244,7 +234,7 @@ export const ProgressDialog: React.FC<ProgressDialogProps> = ({
               }`}
               style={{ width: `${percent}%` }}
             />
-            {mangaImageRunning && (
+            {assetRunning && (
               <div
                 aria-hidden="true"
                 className="absolute inset-y-0 overflow-hidden"
@@ -297,15 +287,12 @@ export const ProgressDialog: React.FC<ProgressDialogProps> = ({
           </p>
         ) : null}
 
-        {timeline.length > (isMangaPipeline ? 0 : 1) ? (
+        {timeline.length > 1 ? (
           <details
-            open={isMangaPipeline}
             className="border-t border-book-border/55 pt-3 text-xs text-book-text-muted"
           >
             <summary className="cursor-pointer select-none font-medium transition-colors hover:text-book-text-main focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-book-primary">
-              {isMangaPipeline
-                ? t("comic.pipelineProgressHistory", { count: formatNumber(timeline.length, locale) })
-                : t("feedback.recentProgress", { count: formatNumber(timeline.length, locale) })}
+              {t("feedback.recentProgress", { count: formatNumber(timeline.length, locale) })}
             </summary>
             <ol className="mt-2 max-h-64 divide-y divide-book-border/45 overflow-y-auto pr-1">
               {timeline.map((item) => (

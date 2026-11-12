@@ -8,8 +8,18 @@ use crate::source_markers::SourceMarkerMap;
 mod recovery;
 pub(crate) use recovery::{correct_llm_response, structured_chat_response};
 
-pub(crate) use a4n_llm_structured_stream::StructuredLlmProgress;
-pub(crate) use a4n_llm_structured_stream::StructuredLlmStreamResult;
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StructuredLlmProgress {
+    pub(crate) spec: a4n_progress::StructuredJsonProgressSpec,
+    pub(crate) span: a4n_progress::ProgressSpan,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StructuredLlmStreamResult {
+    pub(crate) response_content: String,
+    pub(crate) usage: Option<a4n_llm_provider_contract::provider::UsageInfo>,
+    pub(crate) finish_reason: Option<String>,
+}
 
 pub(crate) struct ChatJsonStreamInput<'a> {
     pub(crate) request: ChatRequest,

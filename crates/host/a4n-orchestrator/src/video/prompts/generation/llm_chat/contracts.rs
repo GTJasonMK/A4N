@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::time::Duration;
 
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -144,18 +143,6 @@ pub(in crate::video::prompts::generation) fn report_video_prompt_checkpoint(
     Ok(())
 }
 
-pub(super) fn report_video_prompt_waiting(
-    progress: &mut Option<VideoPromptProgress<'_>>,
-    step: VideoPromptStepProgress<'_>,
-    current: u32,
-    elapsed: Duration,
-    phase: &str,
-) -> Result<(), AppError> {
-    let elapsed_secs = elapsed.as_secs().max(1);
-    let message = format!("{phase}：{}（已等待 {} 秒）", step.message, elapsed_secs);
-    report_video_prompt_progress(progress, current, step.total, &message)
-}
-
 pub(super) fn report_video_prompt_usage(
     progress: &mut Option<VideoPromptProgress<'_>>,
     step: VideoPromptStepProgress<'_>,
@@ -172,36 +159,9 @@ pub(super) fn report_video_prompt_usage(
 #[cfg(test)]
 mod tests {
     use super::{
-        AppError, Duration, VideoPromptProgress, VideoPromptProgressUpdate,
-        VideoPromptStepProgress, report_video_prompt_item_committed, report_video_prompt_waiting,
+        AppError, VideoPromptProgress, VideoPromptProgressUpdate,
+        report_video_prompt_item_committed,
     };
-
-    #[test]
-    fn reports_waiting_progress_at_current_floor() {
-        let mut calls = Vec::<(u32, u32, String)>::new();
-        {
-            let mut progress_fn = |update: VideoPromptProgressUpdate| -> Result<(), AppError> {
-                calls.push((update.current, update.total, update.message));
-                Ok(())
-            };
-            let mut progress: Option<VideoPromptProgress<'_>> =
-                Some(&mut progress_fn as VideoPromptProgress<'_>);
-
-            report_video_prompt_waiting(
-                &mut progress,
-                VideoPromptStepProgress::new(20, 100, "生成中"),
-                57,
-                Duration::from_secs(9),
-                "等待模型继续输出",
-            )
-            .expect("waiting progress should report");
-        }
-
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].0, 57);
-        assert_eq!(calls[0].1, 100);
-        assert!(calls[0].2.contains("等待模型继续输出：生成中"));
-    }
 
     #[test]
     fn committed_progress_has_stable_item_identity() {

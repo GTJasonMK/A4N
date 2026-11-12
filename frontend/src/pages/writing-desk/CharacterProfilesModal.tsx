@@ -368,7 +368,6 @@ export const CharacterProfilesModal: React.FC<CharacterProfilesModalProps> = ({
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           streaming: true,
           title: t("characterDetail.discoverProfiles"),
           startMessage: t("characterDetail.preparingDiscovery"),
@@ -505,7 +504,6 @@ export const CharacterProfilesModal: React.FC<CharacterProfilesModalProps> = ({
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           title: t("characterDetail.syncAllTitle"),
           startMessage: t("characterDetail.syncAllPreparing"),
           successMessage: t("characterDetail.syncAllComplete"),

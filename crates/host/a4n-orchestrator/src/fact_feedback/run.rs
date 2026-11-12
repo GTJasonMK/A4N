@@ -249,12 +249,13 @@ impl OrchestratorContext {
             )
             .await?
         } else {
-            let response = crate::generation::stream::execute_llm_chat_response(
-                self.llm_backend(),
-                prepared.request.clone(),
-                progress.cancel_token.cloned().unwrap_or_default(),
-            )
-            .await?;
+            let response = self
+                .stream_complete_llm_with_sink(
+                    prepared.request.clone(),
+                    None,
+                    progress.cancel_token,
+                )
+                .await?;
             if a4n_llm_provider_contract::provider::is_truncated_finish_reason(
                 response.finish_reason.as_deref(),
             ) {

@@ -1,4 +1,3 @@
-import type { ProgressDialogStatus } from "../../components/feedback/ProgressDialog";
 import type { InspirationMessageSummary } from "../../api/generated/host";
 import { parseApiTimestampMs } from "../../utils/timestamp";
 import { parseInspirationResponse } from "./responseParser";
@@ -6,24 +5,6 @@ import type { Message } from "./shared";
 import type { MessageTranslator } from "../../i18n";
 
 export type Stage = "conversation" | "confirm" | "display";
-
-export interface BlueprintProgressState {
-  status: ProgressDialogStatus;
-  current: number;
-  total: number;
-  message: string;
-  error: string | null;
-}
-
-export const createBlueprintProgressState = (initialMessage: string): BlueprintProgressState => ({
-  status: "idle",
-  current: 0,
-  // The backend is the only source of the workflow's total; it is learned
-  // from the first progress event instead of duplicated in the page.
-  total: 0,
-  message: initialMessage,
-  error: null,
-});
 
 export const msgId = (() => {
   let n = 0;

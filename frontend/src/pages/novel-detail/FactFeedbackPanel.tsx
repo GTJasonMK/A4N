@@ -156,6 +156,7 @@ export const FactFeedbackPanel = ({ projectId, canEdit, refreshKey, onChanged }:
         startMessage: tRef.current("novel.factFeedback.running"), successMessage: tRef.current("novel.factFeedback.finished"),
         errorMessage: tRef.current("novel.factFeedback.runFailed"), total: 100,
         cancelTaskId: taskId, cancelTask: cancelWorkflowTask,
+        streaming: true,
       }, async () => {
         const next = await runProjectFactFeedback({ project_id: requestProject, mode, workflow_run_id: resume ? data?.workflow_run_id ?? null : null }, taskId);
         return next;

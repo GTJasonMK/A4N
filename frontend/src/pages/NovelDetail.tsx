@@ -526,7 +526,6 @@ export const NovelDetail: React.FC = () => {
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           title: tRef.current("novel.syncMaterials"),
           startMessage: tRef.current("novel.countingSync"),
           successMessage: tRef.current("novel.syncCompleted"),

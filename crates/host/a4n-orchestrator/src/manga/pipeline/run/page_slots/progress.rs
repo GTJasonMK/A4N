@@ -187,17 +187,10 @@ impl<'a, 'context> PagePlanningProgress<'a, 'context> {
         )
         .await?;
         let started = Instant::now();
-        let correction = || {
-            self.notify(
-                Some(step),
-                &format!("{}：输出未通过校验，正在进行唯一一次纠正", step.title()),
-                ProgressPhaseKind::Validate,
-            )
-        };
         let result = self
             .context
             .service
-            .render_and_validate_manga_call_observed(
+            .render_and_validate_manga_call(
                 MangaRenderTraceInput {
                     prompt_renderer: self.context.prompt_renderer,
                     prompt_name: step.prompt_name(),
@@ -214,7 +207,6 @@ impl<'a, 'context> PagePlanningProgress<'a, 'context> {
                     stream_reporter: self.context.stream_reporter,
                 },
                 |value| validate(&self.context.source_markers.decode_output(value)?),
-                Some(&correction),
             )
             .await;
         let (trace, output) = match result {

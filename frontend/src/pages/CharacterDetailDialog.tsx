@@ -493,7 +493,6 @@ export const CharacterDetailDialog: React.FC<CharacterDetailDialogProps> = ({
           {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
             title: t("characterDetail.consistencyCheck"),
             startMessage: t("characterDetail.preparingConsistencyCheck"),
             successMessage: t("characterDetail.consistencyCheckComplete"),
@@ -644,7 +643,6 @@ export const CharacterDetailDialog: React.FC<CharacterDetailDialogProps> = ({
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           title: t("characterDetail.syncTitleWithName", { name: requestName }),
           startMessage: t("characterDetail.preparingSync"),
           successMessage: t("characterDetail.syncComplete"),

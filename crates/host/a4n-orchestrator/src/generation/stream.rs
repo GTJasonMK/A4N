@@ -28,6 +28,7 @@ use crate::OrchestratorContext;
 const BATCH_DELAY: Duration = Duration::from_millis(50);
 const BATCH_BYTES: usize = MAX_TEXT_DELTA_BYTES;
 pub(crate) const REASONING_STREAM_ID: &str = "reasoning";
+pub(crate) const MODEL_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(8);
 
 pub(crate) struct LlmGenerationCheckpoint<'a> {
     pub(crate) writer: &'a GenerationCheckpointWriter,
@@ -102,9 +103,18 @@ pub(crate) async fn execute_llm_chat_response_with_sink(
     stream_reporter: Option<&(dyn Fn(&str) + Send + Sync)>,
 ) -> Result<ChatResponse, AppError> {
     let publisher = WorkflowStreamPublisher { stream_reporter };
+    execute_llm_chat_response_with_publisher(llm, request, cancellation, &publisher).await
+}
+
+pub(crate) async fn execute_llm_chat_response_with_publisher(
+    llm: &dyn LlmProvider,
+    request: ChatRequest,
+    cancellation: CancellationToken,
+    publisher: &dyn GenerationEventPublisher,
+) -> Result<ChatResponse, AppError> {
     let output = execute_llm_generation(
         llm,
-        &publisher,
+        publisher,
         LlmGenerationRequest {
             request,
             stream_id: "main".to_string(),
@@ -179,7 +189,7 @@ pub(crate) async fn execute_task_llm_chat_response<T>(
     ))
 }
 
-fn map_generation_error_to_app(error: GenerationError) -> AppError {
+pub(crate) fn map_generation_error_to_app(error: GenerationError) -> AppError {
     if error.code.as_str() == "generation_interrupted" {
         return AppError::Cancelled;
     }
@@ -208,12 +218,25 @@ pub(crate) async fn execute_llm_generation(
         "正在连接模型",
     )
     .await?;
-    let mut stream = a4n_llm_provider_contract::provider::open_chat_stream(
+    let opening = a4n_llm_provider_contract::provider::open_chat_stream(
         llm.chat_stream(request),
         cancellation.clone(),
-    )
-    .await
-    .map_err(|error| {
+    );
+    tokio::pin!(opening);
+    let mut heartbeat = tokio::time::interval_at(
+        Instant::now() + MODEL_HEARTBEAT_INTERVAL,
+        MODEL_HEARTBEAT_INTERVAL,
+    );
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let opened = loop {
+        tokio::select! {
+            result = &mut opening => break result,
+            _ = heartbeat.tick() => {
+                publish_progress(publisher, "provider_connect", ProgressPhaseKind::ModelConnect, "正在连接模型，等待响应").await?;
+            }
+        }
+    };
+    let mut stream = opened.map_err(|error| {
         if matches!(error, AppError::Cancelled) {
             return cancelled_error();
         }
@@ -240,6 +263,7 @@ pub(crate) async fn execute_llm_generation(
 
     let mut flush_deadline = None;
     let mut saw_content = false;
+    let mut saw_reasoning = false;
     let mut content = String::new();
     let mut pending_text = String::new();
     let mut pending_reasoning = String::new();
@@ -257,15 +281,30 @@ pub(crate) async fn execute_llm_generation(
         enum Next<T> {
             Item(T),
             Flush,
+            Heartbeat,
             Cancelled,
         }
         let next = tokio::select! {
             _ = cancellation.cancelled() => Next::Cancelled,
             _ = wait_until(flush_deadline) => Next::Flush,
+            _ = heartbeat.tick() => Next::Heartbeat,
             item = stream.next() => Next::Item(item),
         };
 
         match next {
+            Next::Heartbeat => {
+                publish_progress(
+                    publisher,
+                    "provider_wait",
+                    ProgressPhaseKind::ModelWait,
+                    if saw_reasoning && !saw_content {
+                        "模型正在思考，等待结果输出"
+                    } else {
+                        "正在等待模型继续输出"
+                    },
+                )
+                .await?;
+            }
             Next::Flush => {
                 flush_text(publisher, &stream_id, &mut pending_text).await?;
                 flush_text(publisher, REASONING_STREAM_ID, &mut pending_reasoning).await?;
@@ -326,6 +365,13 @@ pub(crate) async fn execute_llm_generation(
                 ));
             }
             Next::Item(Some(Ok(chunk))) => {
+                if chunk
+                    .content
+                    .as_deref()
+                    .is_some_and(|text| !text.is_empty())
+                {
+                    heartbeat.reset();
+                }
                 if finish_reason.is_some()
                     && chunk
                         .content
@@ -371,6 +417,16 @@ pub(crate) async fn execute_llm_generation(
                     .as_deref()
                     .filter(|delta| !delta.is_empty())
                 {
+                    if !saw_reasoning {
+                        saw_reasoning = true;
+                        publish_progress(
+                            publisher,
+                            "provider_reasoning",
+                            ProgressPhaseKind::ModelStream,
+                            "模型正在思考",
+                        )
+                        .await?;
+                    }
                     pending_reasoning.push_str(delta);
                     flush_deadline.get_or_insert(Instant::now() + BATCH_DELAY);
                 }
@@ -392,11 +448,16 @@ pub(crate) async fn execute_llm_generation(
 struct ValidatedOutputPublisher<'a> {
     inner: &'a dyn GenerationEventPublisher,
     adopted_stream: &'a str,
+    correcting: bool,
 }
 
 #[async_trait]
 impl GenerationEventPublisher for ValidatedOutputPublisher<'_> {
-    async fn progress(&self, event: ProgressEvent) -> Result<(), GenerationSessionError> {
+    async fn progress(&self, mut event: ProgressEvent) -> Result<(), GenerationSessionError> {
+        if self.correcting {
+            event.stage_code = "model_output_correction".into();
+            event.message = format!("正在纠正模型输出：{}", event.message);
+        }
         self.inner.progress(event).await
     }
 
@@ -404,13 +465,12 @@ impl GenerationEventPublisher for ValidatedOutputPublisher<'_> {
         if stream_id != self.adopted_stream {
             return self.inner.text_delta(stream_id, delta).await;
         }
-        self.inner
-            .progress(generation_progress(
-                "provider_read",
-                ProgressPhaseKind::ModelStream,
-                "模型正在输出，完整结果校验通过后采用",
-            ))
-            .await
+        self.progress(generation_progress(
+            "provider_read",
+            ProgressPhaseKind::ModelStream,
+            "模型正在输出，完整结果校验通过后采用",
+        ))
+        .await
     }
 
     async fn usage(&self, _event: UsageEvent) -> Result<(), GenerationSessionError> {
@@ -434,6 +494,7 @@ pub(crate) async fn execute_validated_llm_generation<T>(
     let buffered = ValidatedOutputPublisher {
         inner: publisher,
         adopted_stream: &stream_id,
+        correcting: false,
     };
     let initial = execute_llm_generation(llm, &buffered, input).await?;
     let initial = ChatResponse {
@@ -442,6 +503,13 @@ pub(crate) async fn execute_validated_llm_generation<T>(
         finish_reason: Some(generation_finish_reason_text(initial.finish_reason)),
         reasoning_content: None,
     };
+    publish_progress(
+        publisher,
+        "model_output_validation",
+        ProgressPhaseKind::Validate,
+        "正在校验模型输出",
+    )
+    .await?;
     let (response, parsed) = crate::structured_llm::correct_llm_response(
         &request,
         initial,
@@ -449,9 +517,22 @@ pub(crate) async fn execute_validated_llm_generation<T>(
         Some(&cancellation),
         validate,
         |corrective_request| async {
+            publish_progress(
+                publisher,
+                "model_output_correction",
+                ProgressPhaseKind::Validate,
+                "输出未通过校验，正在进行唯一一次纠正",
+            )
+            .await
+            .map_err(map_generation_error_to_app)?;
+            let correction = ValidatedOutputPublisher {
+                inner: publisher,
+                adopted_stream: &stream_id,
+                correcting: true,
+            };
             let output = execute_llm_generation(
                 llm,
-                &buffered,
+                &correction,
                 LlmGenerationRequest {
                     request: corrective_request,
                     stream_id: stream_id.clone(),
@@ -785,9 +866,19 @@ fn map_finish_reason(reason: &str) -> Result<GenerationFinishReason, GenerationE
 }
 
 fn session_error(error: super::events::GenerationSessionError) -> GenerationError {
+    if matches!(
+        &error,
+        GenerationSessionError::InvalidState {
+            status: a4n_service_protocol::GenerationTaskStatus::Cancelled
+                | a4n_service_protocol::GenerationTaskStatus::Interrupted,
+            ..
+        }
+    ) {
+        return cancelled_error();
+    }
     public_error(
         error.code(),
-        "generation session 无法持久接收模型事件",
+        &format!("模型事件发布失败：{error}"),
         true,
         "checkpoint",
     )
@@ -886,6 +977,7 @@ mod tests {
 
     #[derive(Default)]
     struct RecordingPublisher {
+        progress: Mutex<Vec<ProgressEvent>>,
         text: Mutex<Vec<String>>,
         reasoning: Mutex<Vec<String>>,
         usage: Mutex<Option<GenerationUsage>>,
@@ -896,8 +988,9 @@ mod tests {
     impl GenerationEventPublisher for RecordingPublisher {
         async fn progress(
             &self,
-            _event: ProgressEvent,
+            event: ProgressEvent,
         ) -> Result<(), super::super::events::GenerationSessionError> {
+            self.progress.lock().unwrap().push(event);
             Ok(())
         }
 
@@ -956,6 +1049,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(id, 1);
+        assert!(
+            publisher
+                .progress
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| event.stage_code == "model_output_correction")
+        );
         let streams = publisher.streams.lock().unwrap();
         assert_eq!(
             streams.len(),
@@ -967,6 +1068,72 @@ mod tests {
             output.content_sha256,
             format!("{:x}", Sha256::digest(streams["raw_json"].as_bytes()))
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reports_connection_and_output_waits_until_cancellation() {
+        struct WaitingProvider;
+        #[async_trait]
+        impl LlmProvider for WaitingProvider {
+            async fn chat_stream(
+                &self,
+                _request: ChatRequest,
+            ) -> Result<Pin<Box<dyn Stream<Item = Result<ChatChunk, AppError>> + Send>>, AppError>
+            {
+                tokio::time::sleep(MODEL_HEARTBEAT_INTERVAL * 2).await;
+                Ok(Box::pin(stream::pending()))
+            }
+            fn model_name(&self) -> &str {
+                "waiting"
+            }
+            fn capabilities(&self) -> ModelCapabilities {
+                FakeProvider(Vec::new()).capabilities()
+            }
+        }
+        let publisher = RecordingPublisher::default();
+        let cancellation = CancellationToken::new();
+        let work = execute_llm_generation(
+            &WaitingProvider,
+            &publisher,
+            LlmGenerationRequest {
+                request: ChatRequest::system_user("system", "task", None, None),
+                stream_id: "raw_json".into(),
+                cancellation: cancellation.clone(),
+                checkpoint: None,
+                usage_base: None,
+            },
+        );
+        tokio::pin!(work);
+        tokio::select! {
+            result = &mut work => panic!("pending provider finished: {result:?}"),
+            _ = tokio::time::sleep(MODEL_HEARTBEAT_INTERVAL * 4) => {}
+        }
+        {
+            let events = publisher.progress.lock().unwrap();
+            assert!(
+                events
+                    .iter()
+                    .filter(|event| event.phase_kind == ProgressPhaseKind::ModelConnect)
+                    .count()
+                    >= 2
+            );
+            assert!(
+                events
+                    .iter()
+                    .filter(|event| event.phase_kind == ProgressPhaseKind::ModelWait)
+                    .count()
+                    >= 2
+            );
+            assert!(
+                events.iter().all(|event| event.current.is_none()),
+                "waiting cannot invent completed work"
+            );
+        }
+        cancellation.cancel();
+        let error = work
+            .await
+            .expect_err("cancellation interrupts an idle model");
+        assert_eq!(error.code.as_str(), "generation_interrupted");
     }
 
     #[tokio::test]
