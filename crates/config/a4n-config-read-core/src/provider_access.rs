@@ -55,6 +55,7 @@ pub fn adapter_descriptors() -> Vec<ModelAdapterDescriptor> {
                 modality: adapter.modality(),
                 requires_connection: adapter.requires_connection(),
                 requires_api_key: adapter.requires_api_key(),
+                supports_model_discovery: adapter.supports_model_discovery(),
                 limits,
                 min_duration_secs,
             }

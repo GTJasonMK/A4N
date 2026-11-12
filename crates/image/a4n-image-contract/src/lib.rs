@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const IMAGE_SERVICE_NAME: &str = "image";
-pub const IMAGE_PROVIDER_CAPABILITY_VERSION: &str = "image-provider-v5";
+pub const IMAGE_PROVIDER_CAPABILITY_VERSION: &str = "image-provider-v6";
 pub const IMAGE_SERVICE_ADDR_ENV: &str = "A4N_IMAGE_SERVICE_ADDR";
 pub const IMAGE_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47645";
 
@@ -66,8 +66,31 @@ mod tests {
     #[test]
     fn image_contract_rejects_unknown_fields() {
         let error = serde_json::from_value::<ImageProviderPayload>(serde_json::json!({
-            "backend": "openai-compatible-image",
+            "identity": {
+                "owner_user_id": null,
+                "provider_id": "custom",
+                "service_id": "image",
+                "provider_revision": 1,
+                "adapter": "openai-compatible-image",
+                "api_key_required": true,
+                "connection_id": 1,
+                "connection_version": 1,
+                "limits": {
+                    "max_reference_images": null,
+                    "max_duration_secs": null,
+                    "tools": null,
+                    "vision": null,
+                    "last_frame": null
+                },
+                "text_options": {
+                    "reasoning_replay": false,
+                    "prompt_cache_options": false,
+                    "native_json_schema": false
+                },
+                "trusted_internal_origin": null
+            },
             "base_url": "https://example.invalid/v1",
+            "api_key": "test-key",
             "request": {
                 "prompt": "test",
                 "width": 1024,
@@ -78,6 +101,9 @@ mod tests {
             "legacy_mode": true
         }))
         .expect_err("unknown image payload fields must fail");
-        assert!(error.to_string().contains("unknown field `legacy_mode`"));
+        assert!(
+            error.to_string().contains("unknown field `legacy_mode`"),
+            "{error}"
+        );
     }
 }

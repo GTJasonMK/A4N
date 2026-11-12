@@ -57,13 +57,66 @@ async fn fixture(backend: &'static str, scenario: &'static str) -> LocalProvider
         if status!=200 {return ProviderResponse::json(status,json!({"error":{"message":"injected video fault"}}));}
         if scenario=="malformed-envelope" {return ProviderResponse::bytes("application/json",b"{invalid".to_vec());}
         if scenario=="disconnect" {let mut response=ProviderResponse::bytes("application/json",b"{".to_vec());response.stream_error=true;return response;}
-        if request.uri.starts_with("/fixture") || request.uri.contains("/content") {
+        if request.uri.starts_with("/fixture") || request.uri.ends_with("/content") {
             if matches!(scenario,"download-failure"|"completed-no-artifact") {return ProviderResponse::json(404,json!({"error":"gone"}));}
             let bytes=match scenario {"corrupt-artifact"=>&VALID_VIDEO_MP4[..32],"no-video-stream"=>AUDIO_ONLY_MP4,"empty-artifact"=>b"".as_slice(),_=>VALID_VIDEO_MP4};
             return ProviderResponse::bytes("video/mp4",bytes.to_vec());
         }
         let url=format!("http://{}/fixture.mp4",request.headers["host"]);
         if request.method=="DELETE" {return ProviderResponse::json(200,json!({"deleted":true}));}
+        if backend == "ark-video" {
+            if request.method == "POST" {
+                return if scenario == "missing-job" {
+                    ProviderResponse::json(200, json!({"status":"queued"}))
+                } else {
+                    ProviderResponse::json(200, json!({"id":"matrix-job","status":"queued"}))
+                };
+            }
+            let state = match scenario {
+                "unknown-status" => "alien-state",
+                "pending" => "queued",
+                "failed" => "failed",
+                _ => "succeeded",
+            };
+            let mut body = json!({"id":"matrix-job","status":state,"error":{"message":"failed by provider"}});
+            if state == "succeeded" { body["content"] = json!({"video_url":url}); }
+            return ProviderResponse::json(200, body);
+        }
+        if backend == "dashscope-video" {
+            if request.method == "POST" {
+                return if scenario == "missing-job" {
+                    ProviderResponse::json(200, json!({"output":{"task_status":"PENDING"}}))
+                } else {
+                    ProviderResponse::json(200, json!({"output":{"task_id":"matrix-job","task_status":"PENDING"}}))
+                };
+            }
+            let state = match scenario {
+                "unknown-status" => "ALIEN",
+                "pending" => "RUNNING",
+                "failed" => "FAILED",
+                _ => "SUCCEEDED",
+            };
+            let mut body = json!({"output":{"task_id":"matrix-job","task_status":state,"message":"failed by provider"}});
+            if state == "SUCCEEDED" { body["output"]["video_url"] = json!(url); }
+            return ProviderResponse::json(200, body);
+        }
+        if backend == "vertex-veo-video" {
+            if request.uri.contains(":predictLongRunning") {
+                return if scenario == "missing-job" {
+                    ProviderResponse::json(200, json!({}))
+                } else {
+                    ProviderResponse::json(200, json!({"name":"projects/p/locations/l/publishers/google/models/matrix-video/operations/matrix-job"}))
+                };
+            }
+            let body = match scenario {
+                "unknown-status" => json!({"name":"projects/p/locations/l/publishers/google/models/matrix-video/operations/matrix-job","done":"yes"}),
+                "pending" => json!({"name":"projects/p/locations/l/publishers/google/models/matrix-video/operations/matrix-job","done":false}),
+                "failed" => json!({"name":"projects/p/locations/l/publishers/google/models/matrix-video/operations/matrix-job","done":true,"error":{"message":"failed by provider"}}),
+                "completed-no-artifact" => json!({"name":"projects/p/locations/l/publishers/google/models/matrix-video/operations/matrix-job","done":true}),
+                _ => json!({"name":"projects/p/locations/l/publishers/google/models/matrix-video/operations/matrix-job","done":true,"response":{"generatedVideos":[{"video":{"uri":url}}]}}),
+            };
+            return ProviderResponse::json(200, body);
+        }
         if request.method=="POST" {
             if scenario=="missing-job" {return ProviderResponse::json(200,json!({"status":"pending"}));}
             return match backend {
@@ -208,6 +261,21 @@ async fn model_contract_matrix_video_actual_parameters_and_artifacts() {
                     assert_eq!(body["parameters"]["aspectRatio"], "16:9");
                     assert_eq!(body["parameters"]["resolution"], "720p");
                 }
+                "ark-video" => {
+                    assert_eq!(body["duration"], 6);
+                    assert_eq!(body["ratio"], "16:9");
+                    assert_eq!(body["resolution"], "720p");
+                }
+                "dashscope-video" => {
+                    assert_eq!(body["parameters"]["duration"], 6);
+                    assert_eq!(body["parameters"]["ratio"], "16:9");
+                    assert_eq!(body["parameters"]["resolution"], "720P");
+                }
+                "vertex-veo-video" => {
+                    assert_eq!(body["parameters"]["durationSeconds"], 6);
+                    assert_eq!(body["parameters"]["aspectRatio"], "16:9");
+                    assert_eq!(body["parameters"]["resolution"], "720p");
+                }
                 "seedance2-video" => {
                     assert_eq!(body["seconds"], "6");
                     assert_eq!(body["size"], "1280x720");
@@ -222,6 +290,9 @@ async fn model_contract_matrix_video_actual_parameters_and_artifacts() {
             if capability.backend == "gemini-veo-video" {
                 assert!(post.uri.contains("matrix-video:predictLongRunning"));
                 assert_eq!(post.headers["x-goog-api-key"], "matrix-key");
+            } else if capability.backend == "vertex-veo-video" {
+                assert!(post.uri.contains(":predictLongRunning"));
+                assert_eq!(post.headers["authorization"], "Bearer matrix-key");
             } else {
                 assert_eq!(body["model"], "matrix-video");
                 assert_eq!(post.headers["authorization"], "Bearer matrix-key");
@@ -242,7 +313,8 @@ async fn model_contract_matrix_video_actual_parameters_and_artifacts() {
                 json!(
                     captured
                         .iter()
-                        .filter(|request| request.method == "POST")
+                        .filter(|request| request.method == "POST"
+                            && (!request.uri.contains(":fetchPredictOperation")))
                         .count()
                         == 1
                 ),
@@ -524,13 +596,14 @@ async fn model_contract_matrix_video_provider_failure_and_job_states() {
                 scenario,
                 json!(true),
                 json!(passed),
-                json!({"requests":server.requests().len(),"submissions":server.requests().iter().filter(|request|request.method=="POST").count()}),
+                json!({"requests":server.requests().len(),"submissions":server.requests().iter().filter(|request|request.method=="POST" && !request.uri.contains(":fetchPredictOperation")).count()}),
             );
             assert_eq!(
                 server
                     .requests()
                     .iter()
-                    .filter(|request| request.method == "POST")
+                    .filter(|request| request.method == "POST"
+                        && !request.uri.contains(":fetchPredictOperation"))
                     .count(),
                 1,
                 "uncertain jobs must not be resubmitted"

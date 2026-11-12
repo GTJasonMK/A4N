@@ -7,16 +7,23 @@ import { FormField } from "../config-list/FormField";
 import { ConfigurationDialog } from "./ConfigurationDialog";
 import { createModelProvider, updateModelProvider, deleteModelProvider, listModelProviderCatalog } from "../../../api/providerAccess";
 import { rebaseDraft } from "./rebaseDraft";
-import type { ModelAdapterDescriptor, ModelProvider, ModelProviderCatalog, ProviderService, ServiceLimits } from "../../../api/generated/config";
+import type { ModelAdapterDescriptor, ModelProvider, ModelProviderCatalog, ProviderModelPreset, ProviderService, ServiceLimits } from "../../../api/generated/config";
 import { confirmDialog } from "../../../components/feedback/ConfirmDialog";
 import { extractErrorMessage } from "../../../api";
 import { useI18n, type MessageKey } from "../../../i18n";
 
 function newService(adapter: ModelAdapterDescriptor, id: string): ProviderService {
   return { id, name: adapter.display_name, adapter: adapter.id, enabled: true, api_key_required: adapter.requires_api_key, default_base_url: null, trusted_internal_origin: false,
+    model_presets: [],
     limits: { max_reference_images: null, max_duration_secs: null, tools: null, vision: null, last_frame: null },
     text_options: { reasoning_replay: false, prompt_cache_options: false, native_json_schema: false },
   };
+}
+
+function newPreset(adapter: ModelAdapterDescriptor, index: number): ProviderModelPreset {
+  if (adapter.modality === "llm") return { model: "", name: "Model " + index, parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096 } };
+  if (adapter.modality === "image") return { model: "", name: "Image " + index, parameters: { modality: "image", supported_sizes: [{ width: 1024, height: 1024 }] } };
+  return { model: "", name: "Video " + index, parameters: { modality: "video", default_width: 1280, default_height: 720, default_duration_secs: 5, min_duration_secs: adapter.min_duration_secs ?? 1, max_duration_secs: adapter.limits.max_duration_secs ?? 60, default_fps: 24, supported_durations: [] } };
 }
 
 export function ProviderDirectory({ catalog, onClose, onChanged }: { catalog: ModelProviderCatalog; onClose: () => void; onChanged: () => void }) {
@@ -67,6 +74,15 @@ function ProviderEditor({ provider, adapters, onClose, onSaved }: { provider?: M
           const next = adapters.find((adapter) => adapter.id === id);
           if (next) update(index, { ...newService(next, service.id), name: service.name, enabled: service.enabled });
         }}>{adapters.map((adapter) => <option key={adapter.id} value={adapter.id}>{t(`modelAccess.${adapter.modality}`)} / {adapter.display_name}</option>)}</ThemedSelect></FormField>
+        {adapter?.modality !== "embedding" && <details className="border-t border-book-border/40 pt-3">
+          <summary className="cursor-pointer text-sm font-semibold">{t("modelAccess.presets")}</summary>
+          <div className="mt-3 space-y-3">{service.model_presets.map((preset, presetIndex) => <div key={presetIndex} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+            <BookInput required placeholder={t("modelAccess.model")} value={preset.model} onChange={(event) => update(index, { ...service, model_presets: service.model_presets.map((item, itemIndex) => itemIndex === presetIndex ? { ...item, model: event.target.value } : item) })} />
+            <BookInput required placeholder={t("modelAccess.name")} value={preset.name} onChange={(event) => update(index, { ...service, model_presets: service.model_presets.map((item, itemIndex) => itemIndex === presetIndex ? { ...item, name: event.target.value } : item) })} />
+            <BookButton size="sm" variant="ghost" onClick={() => update(index, { ...service, model_presets: service.model_presets.filter((_, itemIndex) => itemIndex !== presetIndex) })}>{t("common.delete")}</BookButton>
+          </div>)}</div>
+          <BookButton size="sm" variant="secondary" onClick={() => update(index, { ...service, model_presets: [...service.model_presets, newPreset(adapter!, service.model_presets.length + 1)] })}>{t("modelAccess.addPreset")}</BookButton>
+        </details>}
         <div className="flex flex-wrap gap-5"><Toggle label={t("modelAccess.enabled")} value={service.enabled} onChange={(enabled) => update(index, { ...service, enabled })} />{adapter?.requires_connection && <Toggle label={t("modelAccess.authRequired")} disabled={adapter.requires_api_key} value={service.api_key_required} onChange={(api_key_required) => update(index, { ...service, api_key_required })} />}</div>
         {adapter?.requires_connection && <><FormField label={t("modelAccess.defaultAddress")}><BookInput type="url" value={service.default_base_url ?? ""} onChange={(event) => update(index, { ...service, default_base_url: event.target.value || null })} /></FormField><Toggle label={t("modelAccess.trustedInternal")} value={service.trusted_internal_origin} onChange={(trusted_internal_origin) => update(index, { ...service, trusted_internal_origin })} /></>}
         {adapter?.modality !== "embedding" && <div className="grid gap-4 sm:grid-cols-2">{([

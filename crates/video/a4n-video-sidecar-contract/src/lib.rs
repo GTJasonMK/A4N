@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const VIDEO_SERVICE_NAME: &str = "video";
-pub const VIDEO_PROVIDER_CAPABILITY_VERSION: &str = "video-provider-v9";
+pub const VIDEO_PROVIDER_CAPABILITY_VERSION: &str = "video-provider-v10";
 pub const VIDEO_SERVICE_ADDR_ENV: &str = "A4N_VIDEO_SERVICE_ADDR";
 pub const VIDEO_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47646";
 pub const MAX_VIDEO_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -409,8 +409,31 @@ mod tests {
     #[test]
     fn sidecar_contract_rejects_unknown_fields() {
         let error = serde_json::from_value::<VideoProviderPayload>(serde_json::json!({
-            "backend": "openai-compatible-video",
+            "identity": {
+                "owner_user_id": null,
+                "provider_id": "custom",
+                "service_id": "video",
+                "provider_revision": 1,
+                "adapter": "openai-compatible-video",
+                "api_key_required": true,
+                "connection_id": 1,
+                "connection_version": 1,
+                "limits": {
+                    "max_reference_images": null,
+                    "max_duration_secs": null,
+                    "tools": null,
+                    "vision": null,
+                    "last_frame": null
+                },
+                "text_options": {
+                    "reasoning_replay": false,
+                    "prompt_cache_options": false,
+                    "native_json_schema": false
+                },
+                "trusted_internal_origin": null
+            },
             "base_url": "https://example.invalid/v1",
+            "api_key": "test-key",
             "request": {
                 "prompt": "test",
                 "negative_prompt": null,

@@ -171,6 +171,12 @@ fn completion_budget_uses_the_model_protocol_without_duplicate_limits() {
         assert!(body.get("max_completion_tokens").is_none());
         assert!(body.get("temperature").is_some());
     }
+    let gpt6 =
+        HttpLlmProvider::new_with_timeout("https://example.test/v1", "gpt-6.1-sol", None, 30);
+    let body = request_body_json(gpt6.build_request(&request, true));
+    assert_eq!(body["max_completion_tokens"], 4096);
+    assert!(body.get("max_tokens").is_none());
+    assert!(body.get("temperature").is_none());
 }
 
 #[test]

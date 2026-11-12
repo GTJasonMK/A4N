@@ -3,6 +3,9 @@ use std::collections::HashSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod presets;
+pub use presets::{ProviderModelPreset, ProviderModelPresetParameters};
+
 pub use a4n_provider_access_contract::{
     ModelAdapter, ModelAdapterDescriptor, ModelModality, ProviderExecutionIdentity, ServiceLimits,
     TextAdapterOptions,
@@ -20,6 +23,8 @@ pub struct ProviderService {
     pub trusted_internal_origin: bool,
     pub limits: ServiceLimits,
     pub text_options: TextAdapterOptions,
+    #[serde(default)]
+    pub model_presets: Vec<ProviderModelPreset>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -62,6 +67,16 @@ impl ModelProvider {
 
 impl ProviderService {
     pub fn validate(&self) -> Result<(), String> {
+        let mut models = HashSet::new();
+        if self.model_presets.len() > 256 {
+            return Err("每个接入服务最多允许 256 个模型预设".into());
+        }
+        for preset in &self.model_presets {
+            preset.validate(self.adapter.modality())?;
+            if !models.insert(&preset.model) {
+                return Err(format!("模型预设重复：{}", preset.model));
+            }
+        }
         if self.name.trim().is_empty() || self.name.len() > 256 {
             return Err("接入服务名称必须为 1 至 256 个 UTF-8 字节".into());
         }
@@ -312,10 +327,53 @@ pub fn builtin_providers() -> Vec<ModelProvider> {
                         | "custom-gemini"
                 ),
             },
+            model_presets: Vec::new(),
         };
         add_service(&mut providers, provider_id, provider_name, service);
     }
     for (provider_id, name, adapter, service_id, url) in [
+        (
+            "openai",
+            "OpenAI / ChatGPT",
+            ModelAdapter::OpenaiCompatibleImageEdit,
+            "image",
+            Some("https://api.openai.com/v1"),
+        ),
+        (
+            "doubao",
+            "豆包 / 火山方舟",
+            ModelAdapter::SeedreamImage,
+            "image",
+            Some("https://ark.cn-beijing.volces.com/api/v3"),
+        ),
+        (
+            "doubao",
+            "豆包 / 火山方舟",
+            ModelAdapter::ArkVideo,
+            "video",
+            Some("https://ark.cn-beijing.volces.com/api/v3"),
+        ),
+        (
+            "qwen",
+            "通义千问 / 万相",
+            ModelAdapter::DashscopeImage,
+            "image",
+            Some("https://dashscope.aliyuncs.com/api/v1"),
+        ),
+        (
+            "qwen",
+            "通义千问 / 万相",
+            ModelAdapter::DashscopeVideo,
+            "video",
+            Some("https://dashscope.aliyuncs.com/api/v1"),
+        ),
+        (
+            "google-vertex",
+            "Google Vertex AI / Veo",
+            ModelAdapter::VertexVeoVideo,
+            "video",
+            None,
+        ),
         (
             "custom",
             "自定义兼容接入",
@@ -440,9 +498,11 @@ pub fn builtin_providers() -> Vec<ModelProvider> {
                 ),
                 limits: ServiceLimits::default(),
                 text_options: TextAdapterOptions::default(),
+                model_presets: Vec::new(),
             },
         );
     }
+    presets::configure_builtin_presets(&mut providers);
     providers
 }
 
@@ -472,10 +532,13 @@ pub fn legacy_provider_service(kind: ModelModality, backend: &str) -> Result<(&s
         (ModelModality::Llm, "gemini") => ("gemini", "text"),
         (
             ModelModality::Llm,
-            "deepseek" | "qwen" | "moonshot" | "zhipu" | "doubao" | "siliconflow" | "ollama",
+            "deepseek" | "grok" | "qwen" | "moonshot" | "zhipu" | "doubao" | "siliconflow"
+            | "ollama",
         ) => (backend, "text"),
         (ModelModality::Image, "openai-compatible-image") => ("custom", "image"),
         (ModelModality::Image, "openai-compatible-image-edit") => ("custom", "image-edit"),
+        (ModelModality::Image, "seedream-image") => ("doubao", "image"),
+        (ModelModality::Image, "dashscope-image") => ("qwen", "image"),
         (ModelModality::Image, "openai-chat-image") => ("custom", "image-chat"),
         (ModelModality::Image, "cliproxy-image") => ("cliproxy", "image"),
         (ModelModality::Image, "stable-diffusion") => ("stable-diffusion", "image"),
@@ -485,6 +548,9 @@ pub fn legacy_provider_service(kind: ModelModality, backend: &str) -> Result<(&s
         (ModelModality::Video, "newapi-video") => ("newapi", "video"),
         (ModelModality::Video, "gemini-veo-video") => ("gemini", "video"),
         (ModelModality::Video, "seedance2-video") => ("seedance", "video"),
+        (ModelModality::Video, "ark-video") => ("doubao", "video"),
+        (ModelModality::Video, "dashscope-video") => ("qwen", "video"),
+        (ModelModality::Video, "vertex-veo-video") => ("google-vertex", "video"),
         (ModelModality::Video, "cliproxy-openai-video") => ("cliproxy", "video"),
         (ModelModality::Embedding, "api") => ("custom", "embedding"),
         (ModelModality::Embedding, "fastembed") => ("fastembed", "embedding"),
@@ -519,6 +585,7 @@ mod tests {
                 trusted_internal_origin: false,
                 limits: ServiceLimits::default(),
                 text_options: TextAdapterOptions::default(),
+                model_presets: Vec::new(),
             }],
         }
     }

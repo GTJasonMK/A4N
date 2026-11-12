@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 use crate::OrchestratorContext;
 
 use super::{
-    CLIPROXY_OPENAI_VIDEO_BACKEND, SEEDANCE2_VIDEO_BACKEND, VIDEO_GENERATION_PROGRESS_TOTAL,
-    VideoGenerationProgress, VideoGenerationRecordInput, VideoProviderExecutionInput,
+    ARK_VIDEO_BACKEND, CLIPROXY_OPENAI_VIDEO_BACKEND, SEEDANCE2_VIDEO_BACKEND,
+    VIDEO_GENERATION_PROGRESS_TOTAL, VideoGenerationProgress, VideoGenerationRecordInput,
+    VideoProviderExecutionInput,
     reference_media_rules::{
         ResolvedReferenceMediaVideoInput, ValidatedReferenceMediaUpload,
         build_reference_media_video_request, reference_media_prompt_from_recipe,
@@ -133,6 +134,7 @@ impl OrchestratorContext {
         };
         let provider_reference_mode = match prepared.config.backend.as_str() {
             SEEDANCE2_VIDEO_BACKEND => "input_reference",
+            ARK_VIDEO_BACKEND => "content",
             CLIPROXY_OPENAI_VIDEO_BACKEND => "image_reference",
             backend => {
                 return Err(AppError::InvalidArgument(format!(

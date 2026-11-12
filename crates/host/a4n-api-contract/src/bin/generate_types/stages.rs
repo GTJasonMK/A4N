@@ -144,6 +144,8 @@ pub(super) fn run() {
         &typescript_interface::<ModelAdapterDescriptor>("ModelAdapterDescriptor"),
         &typescript_enum::<ModelModality>("ModelModality"),
         &typescript_interface::<ModelProvider>("ModelProvider"),
+        &typescript_interface::<ProviderModelPreset>("ProviderModelPreset"),
+        &typescript_type::<ProviderModelPresetParameters>("ProviderModelPresetParameters"),
         &typescript_interface::<ProviderService>("ProviderService"),
         &typescript_interface::<ServiceLimits>("ServiceLimits"),
         &typescript_interface::<TextAdapterOptions>("TextAdapterOptions"),

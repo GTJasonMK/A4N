@@ -142,9 +142,9 @@ pub(in crate::video) use tokio_util::sync::CancellationToken;
 
 pub(crate) use self::config::validate_video_duration_for_provider_config_secs;
 pub(in crate::video) use self::config::{
-    CLIPROXY_OPENAI_VIDEO_BACKEND, GEMINI_VEO_VIDEO_BACKEND, NEWAPI_VIDEO_BACKEND,
-    OPENAI_CHAT_VIDEO_BACKEND, OPENAI_COMPATIBLE_VIDEO_BACKEND, SEEDANCE2_VIDEO_BACKEND,
-    duration_capability_for_provider_config,
+    ARK_VIDEO_BACKEND, CLIPROXY_OPENAI_VIDEO_BACKEND, GEMINI_VEO_VIDEO_BACKEND,
+    NEWAPI_VIDEO_BACKEND, OPENAI_CHAT_VIDEO_BACKEND, OPENAI_COMPATIBLE_VIDEO_BACKEND,
+    SEEDANCE2_VIDEO_BACKEND, duration_capability_for_provider_config,
 };
 
 pub(crate) use errors::video_db_error;

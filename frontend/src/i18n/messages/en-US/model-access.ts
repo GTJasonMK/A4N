@@ -5,7 +5,7 @@ export const modelAccess = {
   provider: "Provider", service: "Service", connection: "Connection", name: "Name", address: "API address", key: "API key",
   credentialAction: "Key action", keepKey: "Keep saved key", replaceKey: "Replace key", clearKey: "Clear key",
   keySaved: "Key saved", keyMissing: "No key set", disabled: "Disabled", localService: "Built-in computation; no API connection",
-  llm: "Text", image: "Image", video: "Video", embedding: "Embedding", model: "Model ID",
+  llm: "Text", image: "Image", video: "Video", embedding: "Embedding", model: "Model ID", preset: "Model preset", manualModel: "Enter a model ID", presets: "Model presets", addPreset: "Add preset",
   default: "Default", selectDefault: "Set default", systemTemplate: "System default template", bindTemplate: "Bind connection and use",
   selectConnection: "Choose connection", selectService: "Choose service", templateConnection: "Personal connection for the system template",
   discover: "Load model list", discoverEmpty: "No models available", preview: "Preview test request", test: "Test connection", testSuccess: "Connection test passed",

@@ -2,10 +2,10 @@ const commands = { llm: "list_llm_config", image: "list_image_configs", video: "
 const limits = { max_reference_images: null, max_duration_secs: null, tools: null, vision: null, last_frame: null };
 const textOptions = { reasoning_replay: false, prompt_cache_options: false, native_json_schema: true };
 const adapters = Object.entries({ llm: "llm-chat-completions", image: "openai-compatible-image", video: "openai-compatible-video", embedding: "embedding-api" })
-  .map(([modality, id]) => ({ id, modality, display_name: modality, requires_connection: true, requires_api_key: false, limits, min_duration_secs: modality === "video" ? 1 : null }));
+  .map(([modality, id]) => ({ id, modality, display_name: modality, requires_connection: true, requires_api_key: false, supports_model_discovery: true, limits, min_duration_secs: modality === "video" ? 1 : null }));
 
 export function providerModelFixtures(input, scope = "system") {
-  const services = adapters.map((adapter) => ({ id: adapter.modality, name: adapter.display_name, adapter: adapter.id, enabled: true, api_key_required: false, default_base_url: "https://ui.invalid/v1", trusted_internal_origin: false, limits, text_options: adapter.modality === "llm" ? textOptions : { ...textOptions, native_json_schema: false } }));
+  const services = adapters.map((adapter) => ({ id: adapter.modality, name: adapter.display_name, adapter: adapter.id, enabled: true, api_key_required: false, default_base_url: "https://ui.invalid/v1", trusted_internal_origin: false, model_presets: [], limits, text_options: adapter.modality === "llm" ? textOptions : { ...textOptions, native_json_schema: false } }));
   const result = {
     list_model_provider_catalog: { providers: [{ id: "ui-fixture", name: "示例厂家", enabled: true, revision: 1, services }], adapters },
     list_provider_connections: [{ id: 1, provider_id: "ui-fixture", name: "创作连接", scope, base_url: "https://ui.invalid/v1", has_api_key: false, revision: 1 }],

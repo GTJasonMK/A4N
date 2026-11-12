@@ -4,8 +4,11 @@ use serde_json::json;
 use crate::endpoints::{
     ModelDiscoveryAuth, ModelDiscoveryParser, model_discovery_endpoint, openai_model_list_url,
 };
-use crate::http::model_discovery_status_error;
+use crate::http::{ensure_model_discovery_supported, model_discovery_status_error};
 use crate::parsing::parse_discovered_models;
+use a4n_domain::provider_access::{
+    ModelAdapter, ProviderExecutionIdentity, ServiceLimits, TextAdapterOptions,
+};
 
 #[test]
 fn strips_known_openai_suffixes() {
@@ -85,4 +88,24 @@ fn status_errors_do_not_echo_url() {
     assert!(message.contains("OpenAI-compatible 模型列表端点 返回 401 Unauthorized"));
     assert!(message.contains("bad key; code=unauthorized"));
     assert!(!message.contains("https://"));
+}
+
+#[test]
+fn unsupported_adapters_are_rejected_before_http() {
+    let identity = ProviderExecutionIdentity {
+        owner_user_id: None,
+        provider_id: "qwen".into(),
+        service_id: "image".into(),
+        provider_revision: 1,
+        adapter: ModelAdapter::DashscopeImage,
+        api_key_required: true,
+        connection_id: Some(1),
+        connection_version: Some(1),
+        limits: ServiceLimits::default(),
+        text_options: TextAdapterOptions::default(),
+        trusted_internal_origin: None,
+    };
+    let error = ensure_model_discovery_supported(&identity)
+        .expect_err("DashScope image discovery must be explicit");
+    assert!(error.contains("不支持自动模型发现"));
 }

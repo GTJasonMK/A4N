@@ -138,7 +138,7 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
           </div>
         </div>)}</div>
       </section>
-      {dialog?.type === "connection" && <ConnectionEditor provider={provider} connection={dialog.connection} scope={scope} onClose={() => setDialog(null)} onSaved={(connection) => { setConnectionId(String(connection.id)); saved(); }} />}
+      {dialog?.type === "connection" && <ConnectionEditor provider={provider} connection={dialog.connection} modality={activeKind} scope={scope} onClose={() => setDialog(null)} onSaved={(connection) => { setConnectionId(String(connection.id)); saved(); }} />}
       {dialog?.type === "model" && <ModelEditor kind={activeKind} model={dialog.model} provider={provider} connections={connections} adapters={data.catalog.adapters} connectionId={currentConnection?.id.toString() ?? ""} scope={scope} onClose={() => setDialog(null)} onSaved={saved} />}
       {dialog?.type === "template" && <TemplateConnection kind={activeKind} connections={connections} initialId={currentConnection?.id.toString() ?? ""} onClose={() => setDialog(null)} onSaved={saved} />}
       {dialog?.type === "directory" && <ProviderDirectory catalog={data.catalog} onClose={() => setDialog(null)} onChanged={() => { void refresh(); }} />}

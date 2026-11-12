@@ -2,7 +2,8 @@ pub use a4n_domain::provider_access::{
     ConfigScope, CreateProviderConnection, CredentialChange, DeleteModelProvider,
     DeleteProviderConnection, ModelAdapter, ModelAdapterDescriptor, ModelConfigBinding,
     ModelModality, ModelProvider, ProviderConnectionSummary, ProviderExecutionIdentity,
-    ProviderService, ServiceLimits, TextAdapterOptions, UpdateProviderConnection,
+    ProviderModelPreset, ProviderModelPresetParameters, ProviderService, ServiceLimits,
+    TextAdapterOptions, UpdateProviderConnection,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

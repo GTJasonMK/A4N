@@ -294,9 +294,9 @@ use a4n_api_contract::{
         DeleteProviderConnection, EmbeddingProviderDescriptor, ImageProviderDescriptor,
         ListProviderConnectionsInput, LlmProviderDescriptor, ModelAdapter, ModelAdapterDescriptor,
         ModelConfigBinding, ModelModality, ModelProvider, ModelProviderCatalog,
-        ProviderConnectionSummary, ProviderExecutionIdentity, ProviderService,
-        SelectSystemModelInput, ServiceLimits, TextAdapterOptions, UpdateProviderConnection,
-        VideoProviderDescriptor,
+        ProviderConnectionSummary, ProviderExecutionIdentity, ProviderModelPreset,
+        ProviderModelPresetParameters, ProviderService, SelectSystemModelInput, ServiceLimits,
+        TextAdapterOptions, UpdateProviderConnection, VideoProviderDescriptor,
     },
     rag::{
         ClientRagIngestPrepareOutput, ClientRagIngestUploadInput, EnhancedSearchInput,

@@ -1,6 +1,7 @@
 use super::chat::ChatCompletionsImageProvider;
 use super::cliproxy::CliProxyImageProvider;
 use super::comfyui::ComfyUiImageProvider;
+use super::native::{NativeImageProtocol, NativeImageProvider};
 use super::openai::OpenAiCompatibleImageProvider;
 use super::openai_edit::OpenAiCompatibleImageEditProvider;
 use super::sd_webui::StableDiffusionWebUiImageProvider;
@@ -31,6 +32,18 @@ pub fn pick_image_provider(
     let backend = identity.adapter.backend_id();
     let client = a4n_provider_http::ProviderHttpClient::new(identity, base_url, 300, 20, true)?;
     let inner: Result<Box<dyn ImageProvider>, AppError> = match backend {
+        "seedream-image" => Ok(Box::new(NativeImageProvider::new(
+            NativeImageProtocol::Seedream,
+            base_url,
+            api_key,
+            client,
+        )?)),
+        "dashscope-image" => Ok(Box::new(NativeImageProvider::new(
+            NativeImageProtocol::Dashscope,
+            base_url,
+            api_key,
+            client,
+        )?)),
         OPENAI_COMPATIBLE_IMAGE_BACKEND => Ok(Box::new(OpenAiCompatibleImageProvider::new(
             base_url, api_key, client,
         )?)),
@@ -101,6 +114,8 @@ pub fn image_provider_request_body_preview(
 ) -> Result<Value, AppError> {
     validate_request(backend, request)?;
     match backend {
+        "seedream-image" => NativeImageProtocol::Seedream.request_body(request),
+        "dashscope-image" => NativeImageProtocol::Dashscope.request_body(request),
         OPENAI_COMPATIBLE_IMAGE_BACKEND => {
             OpenAiCompatibleImageProvider::request_body_preview(request)
         }

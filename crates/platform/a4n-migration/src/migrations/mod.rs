@@ -130,6 +130,7 @@ pub mod project_derivation_identity_cleanup;
 pub mod project_source_mode_identity_cleanup;
 pub mod project_status_history_project_changed_index;
 pub mod provider_default_config_integrity_contract;
+pub mod provider_model_presets;
 pub mod retire_stale_live_text_anchors;
 pub mod segment_card_video_workflow;
 pub mod segment_execution_recipe_identity;

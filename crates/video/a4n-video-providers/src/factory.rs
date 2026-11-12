@@ -4,11 +4,13 @@ use super::chat::ChatCompletionsVideoProvider;
 use super::cliproxy_openai::CliProxyOpenAiVideoProvider;
 use super::gemini_veo::GeminiVeoVideoProvider;
 use super::http::HttpVideoProvider;
+use super::native::{NativeVideoProtocol, NativeVideoProvider};
 use super::newapi::NewApiVideoProvider;
 use super::seedance2::Seedance2VideoProvider;
 use a4n_video_provider_contract::{
-    CLIPROXY_OPENAI_VIDEO_BACKEND, GEMINI_VEO_VIDEO_BACKEND, NEWAPI_VIDEO_BACKEND,
-    OPENAI_CHAT_VIDEO_BACKEND, OPENAI_COMPATIBLE_VIDEO_BACKEND, SEEDANCE2_VIDEO_BACKEND,
+    ARK_VIDEO_BACKEND, CLIPROXY_OPENAI_VIDEO_BACKEND, DASHSCOPE_VIDEO_BACKEND,
+    GEMINI_VEO_VIDEO_BACKEND, NEWAPI_VIDEO_BACKEND, OPENAI_CHAT_VIDEO_BACKEND,
+    OPENAI_COMPATIBLE_VIDEO_BACKEND, SEEDANCE2_VIDEO_BACKEND, VERTEX_VEO_VIDEO_BACKEND,
     VideoProvider,
 };
 use a4n_video_sidecar_contract::{
@@ -42,6 +44,24 @@ pub fn pick_video_provider(
         SEEDANCE2_VIDEO_BACKEND => Ok(Box::new(Seedance2VideoProvider::new(
             base_url, api_key, client,
         ))),
+        ARK_VIDEO_BACKEND => Ok(Box::new(NativeVideoProvider::new(
+            NativeVideoProtocol::Ark,
+            base_url,
+            api_key,
+            client,
+        )?)),
+        DASHSCOPE_VIDEO_BACKEND => Ok(Box::new(NativeVideoProvider::new(
+            NativeVideoProtocol::Dashscope,
+            base_url,
+            api_key,
+            client,
+        )?)),
+        VERTEX_VEO_VIDEO_BACKEND => Ok(Box::new(NativeVideoProvider::new(
+            NativeVideoProtocol::Vertex,
+            base_url,
+            api_key,
+            client,
+        )?)),
         CLIPROXY_OPENAI_VIDEO_BACKEND => Ok(Box::new(CliProxyOpenAiVideoProvider::new(
             base_url, api_key, client,
         ))),
@@ -143,6 +163,15 @@ pub fn video_provider_request_body_preview(
         NEWAPI_VIDEO_BACKEND => NewApiVideoProvider::request_body(request),
         GEMINI_VEO_VIDEO_BACKEND => GeminiVeoVideoProvider::request_body_preview(request),
         SEEDANCE2_VIDEO_BACKEND => Seedance2VideoProvider::request_body(request),
+        ARK_VIDEO_BACKEND => {
+            NativeVideoProvider::request_body_preview(NativeVideoProtocol::Ark, request)
+        }
+        DASHSCOPE_VIDEO_BACKEND => {
+            NativeVideoProvider::request_body_preview(NativeVideoProtocol::Dashscope, request)
+        }
+        VERTEX_VEO_VIDEO_BACKEND => {
+            NativeVideoProvider::request_body_preview(NativeVideoProtocol::Vertex, request)
+        }
         CLIPROXY_OPENAI_VIDEO_BACKEND => {
             CliProxyOpenAiVideoProvider::request_body_preview_for_base_url(request, base_url)
         }

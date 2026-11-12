@@ -5,7 +5,7 @@ export const modelAccess = {
   provider: "厂家", service: "接入服务", connection: "连接", name: "名称", address: "接口地址", key: "API Key",
   credentialAction: "密钥操作", keepKey: "保留已保存密钥", replaceKey: "替换密钥", clearKey: "清除密钥",
   keySaved: "已保存密钥", keyMissing: "未设置密钥", disabled: "已停用", localService: "内置计算，无需 API 连接",
-  llm: "文本", image: "图片", video: "视频", embedding: "Embedding", model: "模型 ID",
+  llm: "文本", image: "图片", video: "视频", embedding: "Embedding", model: "模型 ID", preset: "模型预设", manualModel: "手动填写模型 ID", presets: "模型预设", addPreset: "添加预设",
   default: "默认", selectDefault: "设为默认", systemTemplate: "系统默认模板", bindTemplate: "绑定连接并使用",
   selectConnection: "选择连接", selectService: "选择接入服务", templateConnection: "系统模板使用的个人连接",
   discover: "读取模型列表", discoverEmpty: "没有可用模型", preview: "预览测试请求", test: "测试连接", testSuccess: "连接测试通过",

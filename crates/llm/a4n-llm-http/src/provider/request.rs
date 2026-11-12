@@ -137,13 +137,13 @@ impl HttpLlmProvider {
         body.insert("n".into(), json!(1));
         let model = model.rsplit('/').next().unwrap_or(model);
         let o_series = matches!(model.split('-').next(), Some("o1" | "o3" | "o4"));
-        // o-series uses a completion budget including reasoning and does not
-        // accept the generic workflow sampling temperature.
-        if !o_series {
+        let gpt6_reasoning = model.starts_with("gpt-6");
+        // Reasoning models use a completion budget and reject generic sampling temperature.
+        if !o_series && !gpt6_reasoning {
             insert_optional(&mut body, "temperature", request.temperature);
         }
         body.insert(
-            if o_series {
+            if o_series || gpt6_reasoning {
                 "max_completion_tokens"
             } else {
                 "max_tokens"

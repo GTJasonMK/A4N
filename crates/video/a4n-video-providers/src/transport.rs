@@ -41,6 +41,29 @@ pub(crate) async fn post_json(
     provider_idempotency_key_sha256: Option<&str>,
     label: &str,
 ) -> Result<Value, AppError> {
+    post_json_with_headers(
+        client,
+        api_key,
+        auth,
+        url,
+        body,
+        provider_idempotency_key_sha256,
+        label,
+        &[],
+    )
+    .await
+}
+
+pub(crate) async fn post_json_with_headers(
+    client: &a4n_provider_http::ProviderHttpClient,
+    api_key: &str,
+    auth: ApiKeyAuth,
+    url: &str,
+    body: &Value,
+    provider_idempotency_key_sha256: Option<&str>,
+    label: &str,
+    headers: &[(&str, &str)],
+) -> Result<Value, AppError> {
     let body = serde_json::to_vec(body)
         .map_err(|error| AppError::Internal(format!("{label}请求体序列化失败：{error}")))?;
     let request_body_bytes = body.len();
@@ -49,7 +72,7 @@ pub(crate) async fn post_json(
         provider_label = label,
         "视频 provider 请求体已准备"
     );
-    let request = apply_api_key(
+    let mut request = apply_api_key(
         client
             .post(url)?
             .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -57,6 +80,9 @@ pub(crate) async fn post_json(
         api_key,
         auth,
     );
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
     let request = with_provider_idempotency_key(request, provider_idempotency_key_sha256)?;
     let response = send(request, label).await?;
     parse_json_response(response, label)
@@ -94,6 +120,28 @@ pub(crate) async fn get_status_json(
     label: &str,
 ) -> Result<Option<Value>, AppError> {
     let response = send(apply_api_key(client.get(url)?, api_key, auth), label).await?;
+    parse_json_response_allow_not_found(response, label).await
+}
+
+pub(crate) async fn post_status_json(
+    client: &a4n_provider_http::ProviderHttpClient,
+    api_key: &str,
+    auth: ApiKeyAuth,
+    url: &str,
+    body: &Value,
+    label: &str,
+) -> Result<Option<Value>, AppError> {
+    let body = serde_json::to_vec(body)
+        .map_err(|error| AppError::Internal(format!("{label}请求体序列化失败：{error}")))?;
+    let request = apply_api_key(
+        client
+            .post(url)?
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body),
+        api_key,
+        auth,
+    );
+    let response = send(request, label).await?;
     parse_json_response_allow_not_found(response, label).await
 }
 

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { modelForm, modelInput, parseImageSizes } from "./modelForm";
+import { applyModelPreset, modelForm, modelInput, parseImageSizes } from "./modelForm";
 const binding = { provider_id: "vendor", service_id: "image", connection_id: 4, scope: "personal" as const };
 it("parses supported image sizes without accepting empty or malformed dimensions", () => {
   expect(parseImageSizes("1024x1024, 1536 × 1024")).toEqual([{ width: 1024, height: 1024 }, { width: 1536, height: 1024 }]);
@@ -15,4 +15,15 @@ it("keeps connection bindings separate from text parameters and rejects non-obje
   expect(input).not.toHaveProperty("base_url");
   form.options = "[]";
   expect(() => modelInput("llm", form, binding)).toThrow("invalid_options");
+});
+it("applies a server preset without changing the connection binding", () => {
+  const form = modelForm(undefined, "responses", "9");
+  const next = applyModelPreset(form, {
+    model: "gpt-test",
+    name: "GPT test",
+    parameters: { modality: "llm", max_context_tokens: 128000, max_output_tokens: 8192 },
+  }, "llm");
+  expect(next.model).toBe("gpt-test");
+  expect(next.numbers.max_context_tokens).toBe(128000);
+  expect(next.connectionId).toBe("9");
 });

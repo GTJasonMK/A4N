@@ -343,7 +343,7 @@ export interface LegacyModelImportReceipt {
 
 export type ConfigScope = "personal" | "system";
 
-export type ModelAdapter = "llm-chat-completions" | "llm-responses" | "llm-anthropic" | "llm-gemini" | "openai-compatible-image" | "openai-compatible-image-edit" | "openai-chat-image" | "cliproxy-image" | "stable-diffusion" | "comfyui" | "openai-compatible-video" | "newapi-video" | "gemini-veo-video" | "seedance2-video" | "cliproxy-openai-video" | "openai-chat-video" | "embedding-api" | "fastembed" | "local-hash";
+export type ModelAdapter = "llm-chat-completions" | "llm-responses" | "llm-anthropic" | "llm-gemini" | "openai-compatible-image" | "openai-compatible-image-edit" | "seedream-image" | "dashscope-image" | "openai-chat-image" | "cliproxy-image" | "stable-diffusion" | "comfyui" | "openai-compatible-video" | "newapi-video" | "gemini-veo-video" | "seedance2-video" | "ark-video" | "dashscope-video" | "vertex-veo-video" | "cliproxy-openai-video" | "openai-chat-video" | "embedding-api" | "fastembed" | "local-hash";
 
 export interface ModelAdapterDescriptor {
   display_name: string;
@@ -353,6 +353,7 @@ export interface ModelAdapterDescriptor {
   modality: ModelModality;
   requires_api_key: boolean;
   requires_connection: boolean;
+  supports_model_discovery: boolean;
 }
 
 export type ModelModality = "llm" | "image" | "video" | "embedding";
@@ -365,6 +366,14 @@ export interface ModelProvider {
   services: ProviderService[];
 }
 
+export interface ProviderModelPreset {
+  model: string;
+  name: string;
+  parameters: ProviderModelPresetParameters;
+}
+
+export type ProviderModelPresetParameters = { extra_body_json?: unknown; max_context_tokens: number; max_output_tokens: number; modality: "llm" } | { modality: "image"; supported_sizes: ImageSize[] } | { default_duration_secs: number; default_fps: number; default_height: number; default_width: number; max_duration_secs: number; min_duration_secs: number; modality: "video"; supported_durations: number[] };
+
 export interface ProviderService {
   adapter: ModelAdapter;
   api_key_required: boolean;
@@ -372,6 +381,7 @@ export interface ProviderService {
   enabled: boolean;
   id: string;
   limits: ServiceLimits;
+  model_presets: ProviderModelPreset[];
   name: string;
   text_options: TextAdapterOptions;
   trusted_internal_origin: boolean;

@@ -49,6 +49,8 @@ async fn fixture(output: Vec<u8>, status: u16, malformed: bool) -> LocalProvider
             "/sdapi/v1/txt2img" => ProviderResponse::json(200,json!({"images":[b64]})),
             "/chat/completions" => ProviderResponse::json(200,json!({"choices":[{"message":{"content":[{"type":"image_url","image_url":{"url":format!("data:image/png;base64,{b64}")}}]}}]})),
             "/images/generations" | "/images/edits" => ProviderResponse::json(200,json!({"data":[{"b64_json":b64}]})),
+            "/services/aigc/multimodal-generation/generation" => ProviderResponse::json(200,json!({"output":{"choices":[{"message":{"content":[{"image":format!("http://{}/result.png", request.headers["host"])}]}}]}})),
+            "/result.png" => ProviderResponse::bytes("image/png", output.clone()),
             uri => panic!("unexpected actual image endpoint: {uri}"),
         }
     }).await
@@ -163,7 +165,11 @@ async fn model_contract_matrix_image_real_requests_and_decodable_results() {
                     assert_eq!(body["resolution"], "1k");
                 }
                 _ => {
-                    assert!(text.contains("1024x768"));
+                    assert!(text.contains(if capability.backend == "dashscope-image" {
+                        "1024*768"
+                    } else {
+                        "1024x768"
+                    }));
                 }
             }
             assert_case(

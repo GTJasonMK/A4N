@@ -6,15 +6,16 @@ import { ConfigurationDialog } from "./ConfigurationDialog";
 import { createProviderConnection, updateProviderConnection, listProviderConnections } from "../../../api/providerAccess";
 import { rebaseDraft } from "./rebaseDraft";
 import { confirmDialog } from "../../../components/feedback/ConfirmDialog";
-import type { ConfigScope, ModelProvider, ProviderConnectionSummary } from "../../../api/generated/config";
+import type { ConfigScope, ModelModality, ModelProvider, ProviderConnectionSummary } from "../../../api/generated/config";
 import { useI18n } from "../../../i18n";
 
-export function ConnectionEditor({ provider, connection, scope, onClose, onSaved }: {
-  provider: ModelProvider; connection?: ProviderConnectionSummary; scope: ConfigScope;
+export function ConnectionEditor({ provider, connection, scope, modality, onClose, onSaved }: {
+  provider: ModelProvider; connection?: ProviderConnectionSummary; scope: ConfigScope; modality?: ModelModality;
   onClose: () => void; onSaved: (connection: ProviderConnectionSummary) => void;
 }) {
   const { t } = useI18n();
-  const initial = { name: connection?.name ?? provider.name, address: connection?.base_url ?? provider.services.find((service) => service.enabled && service.default_base_url)?.default_base_url ?? "", key: "", action: connection ? "keep" : "replace" };
+  const service = provider.services.find((item) => item.enabled && (!modality || (modality === "llm" ? item.adapter.startsWith("llm-") : item.adapter.includes(modality))) && item.default_base_url) ?? provider.services.find((item) => item.enabled && item.default_base_url);
+  const initial = { name: connection?.name ?? provider.name, address: connection?.base_url ?? service?.default_base_url ?? "", key: "", action: connection ? "keep" : "replace" };
   const [form, setForm] = useState(initial);
   const [baseline, setBaseline] = useState(initial);
   const [revision, setRevision] = useState(connection?.revision ?? 1);

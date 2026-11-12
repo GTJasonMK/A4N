@@ -12,7 +12,7 @@ pub use a4n_worker_contract::{WorkerEnvelope, WorkerResponse};
 use serde::{Deserialize, Serialize};
 
 pub const CONFIG_READ_WORKER_ID: &str = "config-read-worker";
-pub const CONFIG_READ_WORKER_CONTRACT_VERSION: &str = "config-read-v3";
+pub const CONFIG_READ_WORKER_CONTRACT_VERSION: &str = "config-read-v4";
 pub const CONFIG_PROVIDER_CATALOG_OPERATION: &str = "config.providers.catalog";
 pub const CONFIG_PROVIDER_CREATE_OPERATION: &str = "config.providers.create";
 pub const CONFIG_PROVIDER_UPDATE_OPERATION: &str = "config.providers.update";

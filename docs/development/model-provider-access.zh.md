@@ -8,6 +8,16 @@
 
 管理员在后台的模型服务中管理厂家、接入服务及系统默认模板。普通用户在“设置 → 模型服务”中选择厂家、添加个人连接，再按模态添加模型并设为默认。连接可被同厂家不同模态的模型复用。更新密钥时明确选择保留、替换或清除；接口与页面均不返回已保存的密钥。
 
+内置目录提供这些可直接选择的模型预设：
+
+| 模态 | 厂家与协议 | 代表预设 |
+| --- | --- | --- |
+| 文本 | OpenAI/ChatGPT Responses、Claude、Gemini、Grok、DeepSeek、Qwen、Kimi、GLM | gpt-6.1-sol、claude-sonnet-5-5、gemini-3.8-flash、grok-4.7、deepseek-flash、qwen3.7-plus、kimi-k3.1-pro、glm-5.3 |
+| 图片 | OpenAI Image、Seedream、Qwen Image | gpt-image-2.5-sunburst、doubao-seedream-5-5-261028、qwen-image-2.0-pro |
+| 视频 | Seedance（火山方舟原生任务）、Wan（百炼异步任务）、Veo（Vertex AI 长任务） | doubao-seedance-2-5-260628、wan2.7-t2v、veo-3.1-generate-001 |
+
+预设由服务目录保存，管理员可以增删模型 ID；用户仍可手动填写未列出的模型。Seedance、Wan 和 Vertex 使用各自原生请求与轮询协议，不会把接口名称当成兼容协议。Vertex 连接保存 OAuth Access Token，Base URL 需要管理员按项目、区域和 publisher model endpoint 配置；当前没有自动刷新 OAuth Token。模型发现按钮只对适配器声明支持的协议开放，DashScope 图片/视频和 Vertex 直接使用预设或手动模型 ID。
+
 个人连接、模型和默认项按登录账号保存在服务器。普通用户只能引用自己的正数模型 ID；文本、图片和视频的 `-1` 表示系统默认模板，必须先绑定同厂家个人连接。系统连接的凭证不会借给个人使用。Embedding 独立选择个人默认模型，不使用系统模板。
 
 配置 Worker 验证账号、权限、归属及乐观版本。`a4n-config-read-core::provider_access` 是运行时绑定解析的唯一入口，Orchestrator 和 Runtime 复用它。模型执行身份携带厂家、服务、适配器、连接版本和有效能力；Sidecar 核对模态与调用账号，再按适配器选择协议实现。厂家名称不参与协议分派。
@@ -33,6 +43,8 @@
 Web、Tauri 和 CLI 在登录后认领旧本机模型配置。服务器以来源 ID、账号与内容指纹登记迁移回执，同一来源重试返回原映射，另一个账号不能再次认领。导入在单个数据库事务中完成，不覆盖账号已有默认项。客户端核对回执及登录身份后才清除旧模型密钥；失败会保留原数据，可在模型服务页重试。
 
 CLI 的旧 schema 2 只在本地存储迁移层读取。运行期请求只接收 schema 3，保留搜索、抓取和设备上下文，不接受客户端传入模型、地址或模型密钥。设备模型文件、路径及下载操作保留本机；路径按服务器、账号及迁移后的模型 ID 关联。
+
+旧数据库在完成 model_provider_access 后还会执行 provider_model_presets。该迁移只为缺少预设的内置服务补目录，不覆盖管理员已有的目录、名称、启停状态或连接配置。
 
 ## 异步视频与删除
 

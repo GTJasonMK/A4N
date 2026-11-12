@@ -1,5 +1,5 @@
 import type { ModelInputs, ModelSummaries } from "../../../api/modelConfigs";
-import type { ModelConfigBinding, ModelModality, PricingPlan } from "../../../api/generated/config";
+import type { ModelConfigBinding, ModelModality, PricingPlan, ProviderModelPreset } from "../../../api/generated/config";
 import { clonePricingPlan } from "../config-list/pricing";
 
 export type ModelSummary = ModelSummaries[ModelModality];
@@ -15,6 +15,22 @@ export interface ModelForm {
   agentProtocol: string;
   options: string;
   pricing: PricingPlan;
+}
+
+export function applyModelPreset(form: ModelForm, preset: ProviderModelPreset, kind: ModelModality): ModelForm {
+  const next = { ...form, model: preset.model, name: form.name || preset.name };
+  if (preset.parameters.modality === "llm" && kind === "llm") {
+    next.numbers = { ...next.numbers, max_context_tokens: preset.parameters.max_context_tokens, max_output_tokens: preset.parameters.max_output_tokens };
+    next.options = preset.parameters.extra_body_json ? JSON.stringify(preset.parameters.extra_body_json, null, 2) : "";
+  } else if (preset.parameters.modality === "image" && kind === "image") {
+    next.sizes = preset.parameters.supported_sizes.map((size) => size.width + "x" + size.height).join(", ");
+  } else if (preset.parameters.modality === "video" && kind === "video") {
+    const parameters = preset.parameters;
+    next.numbers = { ...next.numbers, default_width: parameters.default_width, default_height: parameters.default_height, default_duration_secs: parameters.default_duration_secs, min_duration_secs: parameters.min_duration_secs, max_duration_secs: parameters.max_duration_secs, default_fps: parameters.default_fps };
+    next.durationMode = parameters.supported_durations.length ? "fixed" : "range";
+    next.durations = parameters.supported_durations.join(", ");
+  }
+  return next;
 }
 
 export function modelForm(model: ModelSummary | undefined, serviceId: string, connectionId: string): ModelForm {

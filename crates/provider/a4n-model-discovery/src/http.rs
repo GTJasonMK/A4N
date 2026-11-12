@@ -32,6 +32,7 @@ pub async fn discover_models(
     base_url: &str,
     api_key: Option<&str>,
 ) -> Result<ModelDiscoveryResult, String> {
+    ensure_model_discovery_supported(identity)?;
     let base_url = required_model_discovery_base_url(base_url)?;
     identity.validate_api_key(api_key)?;
     let endpoint = model_discovery_endpoint(identity.adapter.backend_id(), &base_url);
@@ -49,6 +50,18 @@ pub async fn discover_models(
         return Err(format!("{}：响应中没有可识别模型", endpoint.label));
     }
     Ok(ModelDiscoveryResult { models })
+}
+
+pub(crate) fn ensure_model_discovery_supported(
+    identity: &a4n_domain::provider_access::ProviderExecutionIdentity,
+) -> Result<(), String> {
+    if identity.adapter.supports_model_discovery() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} 不支持自动模型发现，请直接从厂家模型预设中选择或手动填写模型 ID",
+        identity.adapter.display_name()
+    ))
 }
 
 fn required_model_discovery_base_url(base_url: &str) -> Result<String, String> {

@@ -33,6 +33,8 @@ pub enum ModelAdapter {
     LlmGemini,
     OpenaiCompatibleImage,
     OpenaiCompatibleImageEdit,
+    SeedreamImage,
+    DashscopeImage,
     OpenaiChatImage,
     CliproxyImage,
     StableDiffusion,
@@ -41,6 +43,9 @@ pub enum ModelAdapter {
     NewapiVideo,
     GeminiVeoVideo,
     Seedance2Video,
+    ArkVideo,
+    DashscopeVideo,
+    VertexVeoVideo,
     CliproxyOpenaiVideo,
     OpenaiChatVideo,
     EmbeddingApi,
@@ -56,6 +61,8 @@ impl ModelAdapter {
         Self::LlmGemini,
         Self::OpenaiCompatibleImage,
         Self::OpenaiCompatibleImageEdit,
+        Self::SeedreamImage,
+        Self::DashscopeImage,
         Self::OpenaiChatImage,
         Self::CliproxyImage,
         Self::StableDiffusion,
@@ -64,6 +71,9 @@ impl ModelAdapter {
         Self::NewapiVideo,
         Self::GeminiVeoVideo,
         Self::Seedance2Video,
+        Self::ArkVideo,
+        Self::DashscopeVideo,
+        Self::VertexVeoVideo,
         Self::CliproxyOpenaiVideo,
         Self::OpenaiChatVideo,
         Self::EmbeddingApi,
@@ -78,6 +88,8 @@ impl ModelAdapter {
             | Self::LlmGemini => ModelModality::Llm,
             Self::OpenaiCompatibleImage
             | Self::OpenaiCompatibleImageEdit
+            | Self::SeedreamImage
+            | Self::DashscopeImage
             | Self::OpenaiChatImage
             | Self::CliproxyImage
             | Self::StableDiffusion
@@ -86,6 +98,9 @@ impl ModelAdapter {
             | Self::NewapiVideo
             | Self::GeminiVeoVideo
             | Self::Seedance2Video
+            | Self::ArkVideo
+            | Self::DashscopeVideo
+            | Self::VertexVeoVideo
             | Self::CliproxyOpenaiVideo
             | Self::OpenaiChatVideo => ModelModality::Video,
             Self::EmbeddingApi | Self::Fastembed | Self::LocalHash => ModelModality::Embedding,
@@ -99,6 +114,11 @@ impl ModelAdapter {
             self,
             Self::OpenaiCompatibleImage
                 | Self::OpenaiCompatibleImageEdit
+                | Self::SeedreamImage
+                | Self::DashscopeImage
+                | Self::ArkVideo
+                | Self::DashscopeVideo
+                | Self::VertexVeoVideo
                 | Self::OpenaiChatImage
                 | Self::CliproxyImage
         )
@@ -111,6 +131,8 @@ impl ModelAdapter {
             Self::LlmGemini => "custom-gemini",
             Self::OpenaiCompatibleImage => "openai-compatible-image",
             Self::OpenaiCompatibleImageEdit => "openai-compatible-image-edit",
+            Self::SeedreamImage => "seedream-image",
+            Self::DashscopeImage => "dashscope-image",
             Self::OpenaiChatImage => "openai-chat-image",
             Self::CliproxyImage => "cliproxy-image",
             Self::StableDiffusion => "stable-diffusion",
@@ -119,6 +141,9 @@ impl ModelAdapter {
             Self::NewapiVideo => "newapi-video",
             Self::GeminiVeoVideo => "gemini-veo-video",
             Self::Seedance2Video => "seedance2-video",
+            Self::ArkVideo => "ark-video",
+            Self::DashscopeVideo => "dashscope-video",
+            Self::VertexVeoVideo => "vertex-veo-video",
             Self::CliproxyOpenaiVideo => "cliproxy-openai-video",
             Self::OpenaiChatVideo => "openai-chat-video",
             Self::EmbeddingApi => "api",
@@ -134,6 +159,8 @@ impl ModelAdapter {
             Self::LlmGemini => "Gemini GenerateContent",
             Self::OpenaiCompatibleImage => "Images Generations",
             Self::OpenaiCompatibleImageEdit => "Images Edits",
+            Self::SeedreamImage => "Seedream / Ark Images",
+            Self::DashscopeImage => "Qwen Image / DashScope",
             Self::OpenaiChatImage => "Chat Completions Image",
             Self::CliproxyImage => "CLIProxy Image",
             Self::StableDiffusion => "Stable Diffusion WebUI",
@@ -142,12 +169,25 @@ impl ModelAdapter {
             Self::NewapiVideo => "New API Video",
             Self::GeminiVeoVideo => "Gemini Veo",
             Self::Seedance2Video => "Seedance Video",
+            Self::ArkVideo => "Seedance / Ark Tasks",
+            Self::DashscopeVideo => "Wan / DashScope Tasks",
+            Self::VertexVeoVideo => "Veo / Vertex AI (Access Token)",
             Self::CliproxyOpenaiVideo => "CLIProxy Video",
             Self::OpenaiChatVideo => "Chat Completions Video",
             Self::EmbeddingApi => "Embeddings API",
             Self::Fastembed => "FastEmbed",
             Self::LocalHash => "Local Hash (Development)",
         }
+    }
+    pub const fn supports_model_discovery(self) -> bool {
+        !matches!(
+            self,
+            Self::DashscopeImage
+                | Self::DashscopeVideo
+                | Self::VertexVeoVideo
+                | Self::Fastembed
+                | Self::LocalHash
+        )
     }
 }
 
@@ -289,6 +329,7 @@ pub struct ModelAdapterDescriptor {
     pub modality: ModelModality,
     pub requires_connection: bool,
     pub requires_api_key: bool,
+    pub supports_model_discovery: bool,
     pub limits: ServiceLimits,
     pub min_duration_secs: Option<u32>,
 }

@@ -74,8 +74,17 @@ pub(crate) fn request_body(
     if let Some(value) = request.max_tokens {
         body.insert("max_output_tokens".into(), json!(value));
     }
-    if let Some(value) = request.temperature {
-        body.insert("temperature".into(), json!(value));
+    // GPT-6 reasoning defaults reject temperature; the model guide requires the
+    // reasoning completion budget instead.
+    if !model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .starts_with("gpt-6")
+    {
+        if let Some(value) = request.temperature {
+            body.insert("temperature".into(), json!(value));
+        }
     }
     if let Some(format) = &request.response_format {
         let output_format = match (&*format.r#type, &format.json_schema) {

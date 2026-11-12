@@ -98,7 +98,7 @@ impl GeminiVeoVideoProvider {
         })
     }
 
-    fn request_body_with_image_mapper(
+    pub(crate) fn request_body_with_image_mapper(
         req: &VideoGenerationRequest,
         image_value: fn(&str, &str) -> Result<Value, AppError>,
     ) -> Result<Value, AppError> {

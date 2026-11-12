@@ -30,6 +30,20 @@ pub struct ImageProviderCapabilities {
 
 pub const IMAGE_PROVIDER_CAPABILITIES: &[ImageProviderCapabilities] = &[
     ImageProviderCapabilities {
+        backend: "seedream-image",
+        display_name: "Seedream（火山方舟）",
+        requires_api_key: true,
+        supports_reference_images: true,
+        max_reference_images: Some(14),
+    },
+    ImageProviderCapabilities {
+        backend: "dashscope-image",
+        display_name: "Qwen Image（百炼）",
+        requires_api_key: true,
+        supports_reference_images: true,
+        max_reference_images: Some(3),
+    },
+    ImageProviderCapabilities {
         backend: OPENAI_COMPATIBLE_IMAGE_BACKEND,
         display_name: "OpenAI 兼容图像",
         requires_api_key: true,

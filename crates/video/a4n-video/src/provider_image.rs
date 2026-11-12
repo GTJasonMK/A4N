@@ -1,6 +1,9 @@
 //! 视频 provider 参考图输入的纯规则。
 
-use a4n_video_provider_contract::{GEMINI_VEO_VIDEO_BACKEND, ProviderImageInputTransport};
+use a4n_video_provider_contract::{
+    ARK_VIDEO_BACKEND, DASHSCOPE_VIDEO_BACKEND, GEMINI_VEO_VIDEO_BACKEND,
+    ProviderImageInputTransport, VERTEX_VEO_VIDEO_BACKEND,
+};
 
 pub fn provider_image_input_transport_for_backend(
     backend: &str,
@@ -27,7 +30,13 @@ pub fn provider_image_input_transport_for_backend(
             "A4N_VIDEO_IMAGE_INPUT_TRANSPORT 无效：{other}；允许值为 auto、inline_data_url、public_url 或 remote_temp_upload"
         )),
     }?;
-    if backend == GEMINI_VEO_VIDEO_BACKEND {
+    if matches!(
+        backend,
+        GEMINI_VEO_VIDEO_BACKEND
+            | ARK_VIDEO_BACKEND
+            | DASHSCOPE_VIDEO_BACKEND
+            | VERTEX_VEO_VIDEO_BACKEND
+    ) {
         if matches!(
             transport,
             Some(
