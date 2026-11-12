@@ -385,7 +385,6 @@ pub(super) fn blueprint_generation_input_fingerprint(
         input.project_id,
         &input.title,
         &input.genre,
-        input.target_length,
         &variables,
     )
 }

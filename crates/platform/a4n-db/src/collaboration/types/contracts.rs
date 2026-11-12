@@ -34,10 +34,7 @@ pub struct AccessibleProjectRecord {
     pub source_sync_status: String,
     pub status: String,
     pub lifecycle_gate: String,
-    pub target_chapters: i32,
     pub current_chapter: i32,
-    pub total_chapters: Option<i32>,
-    pub chapters_per_part: Option<i32>,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
 }
@@ -78,10 +75,7 @@ impl AccessibleProjectRecord {
             source_sync_status: self.source_sync_status,
             status: self.status,
             lifecycle_gate: self.lifecycle_gate,
-            target_chapters: self.target_chapters,
             current_chapter: self.current_chapter,
-            total_chapters: self.total_chapters,
-            chapters_per_part: self.chapters_per_part,
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

@@ -9,7 +9,6 @@ async function enterBlueprint(projectId) {
   await clickButton("直接录入蓝图");
   const dialog = await currentDialog();
   await setField("题材", "都市时间悬疑", "input", dialog);
-  await setField("总章节数", "1", "input", dialog);
   await setField("写作风格", "克制、具象、以细节推进谜团", "input", dialog);
   await setField("情感基调", "紧张中保留温暖", "input", dialog);
   await setField("目标读者", "喜欢都市悬疑与轻科幻的成年读者", "input", dialog);

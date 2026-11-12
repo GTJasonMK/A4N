@@ -79,7 +79,6 @@ where
             source_snapshot_id: original.source_snapshot_id,
             status: original.status.clone(),
             current_chapter: original.current_chapter,
-            total_chapters: original.total_chapters,
             raw_blueprint,
         },
         now,

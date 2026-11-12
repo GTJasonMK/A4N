@@ -59,6 +59,8 @@ Models shown in the demo are deterministic test-provider models, not names to se
 
 ## 4. Complete a chapter and its feedback
 
+Writing does not require a book-length target, and no default chapter count is assigned. Develop a blueprint, append parts or chapter outlines as needed, and continue writing. The author decides when the story ends; part ranges and generation counts apply only to the current task.
+
 From the project list, choose **Create project → Free creation** (创建项目 → 自由创作). Name the project **Between Mountains and Sea** (山海之间), and prepare its blueprint, characters and chapter outline manually or with a model. In **Chapters → Import chapter** (已生成章节 → 导入章节), enter chapter `1`, title **The Unsent Letter**, and this fictional example:
 
 > Rain slanted down the last train's windows as Lin Lan read the unstamped letter for the third time. Her name was on the front; the date on the back was ten years in the future. Enter the old station's clock tower before midnight, or the city will lose seven minutes. The handwriting was identical to hers.

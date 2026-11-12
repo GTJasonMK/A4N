@@ -61,10 +61,7 @@ async fn insert_project(db: &DatabaseConnection, project_id: i64) {
         project_kind: Set("text".to_string()),
         source_sync_status: Set("current".to_string()),
         status: Set("writing".to_string()),
-        target_chapters: Set(30),
         current_chapter: Set(0),
-        total_chapters: Set(Some(30)),
-        chapters_per_part: Set(Some(10)),
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()

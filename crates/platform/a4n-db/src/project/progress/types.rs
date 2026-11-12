@@ -11,7 +11,6 @@ pub struct ProjectProgressQuery {
     pub source_mode: ProjectSourceMode,
     pub status: ProjectStatus,
     pub current_chapter: i32,
-    pub target_chapters: i32,
 }
 
 impl ProjectProgressQuery {
@@ -37,11 +36,10 @@ impl ProjectProgressQuery {
             project_id: project.id,
             source,
         })?;
-        if project.current_chapter < 0 || project.target_chapters < 0 {
+        if project.current_chapter < 0 {
             return Err(ProjectProgressReadError::InvalidChapterProgress {
                 project_id: project.id,
                 current: project.current_chapter,
-                target: project.target_chapters,
             });
         }
         Ok(Self {
@@ -50,7 +48,6 @@ impl ProjectProgressQuery {
             source_mode,
             status,
             current_chapter: project.current_chapter,
-            target_chapters: project.target_chapters,
         })
     }
 }
@@ -69,12 +66,8 @@ pub enum ProjectProgressReadError {
         #[source]
         source: ProjectSourceModeError,
     },
-    #[error("项目 #{project_id} 的章节进度无效: {current}/{target}")]
-    InvalidChapterProgress {
-        project_id: i64,
-        current: i32,
-        target: i32,
-    },
+    #[error("项目 #{project_id} 的当前章节无效: {current}")]
+    InvalidChapterProgress { project_id: i64, current: i32 },
     #[error("{table} #{record_id} 的状态无效: {value}")]
     InvalidPersistedStatus {
         table: &'static str,
@@ -136,10 +129,7 @@ mod tests {
             source_sync_status: "current".to_string(),
             status: "writing".to_string(),
             lifecycle_gate: "active".to_string(),
-            target_chapters: 10,
             current_chapter: 3,
-            total_chapters: Some(10),
-            chapters_per_part: None,
             created_at: now,
             updated_at: now,
         }
@@ -173,7 +163,6 @@ mod tests {
             Err(ProjectProgressReadError::InvalidChapterProgress {
                 project_id: 17,
                 current: -1,
-                target: 10,
             })
         ));
     }

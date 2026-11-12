@@ -18,8 +18,6 @@ fn blueprint_summary(blueprint: BlueprintRecord, sources_need_review: bool) -> B
         full_synopsis: blueprint.full_synopsis,
         world_setting: blueprint.world_setting,
         current_version: blueprint.current_version,
-        total_chapters: blueprint.total_chapters,
-        chapters_per_part: blueprint.chapters_per_part,
         source_review_status: if sources_need_review {
             "needs_review"
         } else {

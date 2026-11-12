@@ -80,15 +80,10 @@ where
         .col_expr(novel_project::Column::UpdatedAt, Expr::value(changed_at))
         .filter(novel_project::Column::Id.eq(project_id));
     if to_status == ProjectStatus::Draft {
-        update = update
-            .col_expr(
-                novel_project::Column::RawBlueprint,
-                Expr::value(Option::<String>::None),
-            )
-            .col_expr(
-                novel_project::Column::TotalChapters,
-                Expr::value(Option::<i32>::None),
-            );
+        update = update.col_expr(
+            novel_project::Column::RawBlueprint,
+            Expr::value(Option::<String>::None),
+        );
     }
     let result = update.exec(db).await?;
     if result.rows_affected != 1 {

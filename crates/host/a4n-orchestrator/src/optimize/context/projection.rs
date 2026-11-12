@@ -15,10 +15,7 @@ pub(super) fn optimization_project_context(project: &ProjectOptimizationContextR
         "description": project.description,
         "project_type": project.project_type,
         "status": project.status,
-        "target_chapters": project.target_chapters,
         "current_chapter": project.current_chapter,
-        "total_chapters": project.total_chapters,
-        "chapters_per_part": project.chapters_per_part,
         "raw_blueprint": project.raw_blueprint.as_deref().map(str::trim).filter(|text| !text.is_empty()),
         "export_config": project.export_config.as_deref().map(str::trim).filter(|text| !text.is_empty()),
     })

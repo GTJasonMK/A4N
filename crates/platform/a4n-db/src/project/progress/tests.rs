@@ -16,7 +16,6 @@ async fn project_progress_rejects_invalid_id_before_database_access() {
             source_mode: ProjectSourceMode::Self_,
             status: ProjectStatus::Draft,
             current_chapter: 0,
-            target_chapters: 10,
         },
     )
     .await
@@ -40,7 +39,6 @@ async fn project_progress_pure_kinds_and_empty_batch_do_not_access_database() {
             source_mode: ProjectSourceMode::Self_,
             status: ProjectStatus::Completed,
             current_chapter: 10,
-            target_chapters: 10,
         },
     )
     .await
@@ -66,7 +64,6 @@ async fn project_progress_batch_rejects_duplicate_project_ids() {
                 source_mode: ProjectSourceMode::Self_,
                 status: ProjectStatus::Draft,
                 current_chapter: 0,
-                target_chapters: 10,
             },
             ProjectProgressQuery {
                 project_id: 3,
@@ -74,7 +71,6 @@ async fn project_progress_batch_rejects_duplicate_project_ids() {
                 source_mode: ProjectSourceMode::Self_,
                 status: ProjectStatus::Completed,
                 current_chapter: 10,
-                target_chapters: 10,
             },
         ],
     )
@@ -96,9 +92,8 @@ fn project_progress_text_completed_from_query() {
         source_mode: ProjectSourceMode::Self_,
         status: ProjectStatus::Completed,
         current_chapter: 10,
-        target_chapters: 10,
     });
 
     assert_eq!(progress.label, "已完成");
-    assert_eq!(progress.detail.as_deref(), Some("当前章节 10/10"));
+    assert_eq!(progress.detail.as_deref(), Some("当前章节 10"));
 }

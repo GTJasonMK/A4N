@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { extractErrorMessage } from "../../api";
-import { isPositiveSafeInteger, isSafeInteger } from "../../utils/numberRange";
+import { isPositiveSafeInteger } from "../../utils/numberRange";
 import {
   type Blueprint,
   generateBlueprint,
@@ -36,15 +36,9 @@ import { useI18n } from "../../i18n";
 
 type AddToast = (message: string, type: ToastType) => void;
 type BlueprintOperation = "generation" | "refinement";
-const DEFAULT_BLUEPRINT_CHAPTERS = 100;
 const FREE_BLUEPRINT_GENRE = "自由创作";
 const FREE_BLUEPRINT_INSTRUCTION =
   "用户尚未提供具体灵感，请自由随机生成一个完整、自洽、可写作的小说蓝图，并自行决定题材、人物、世界观与核心冲突。";
-
-const validChapterCount = (value: unknown): value is number =>
-  isSafeInteger(value)
-  && value >= 5
-  && value <= 10000;
 
 interface UseBlueprintWorkflowOptions {
   projectId: number;
@@ -70,15 +64,10 @@ export const buildBlueprintGenerationInput = ({
 > & {
   project: Pick<
     NovelProject,
-    "id" | "title" | "status" | "project_type" | "description" | "target_chapters"
+    "id" | "title" | "status" | "project_type" | "description"
   >;
 }) => {
   const conversationState = latestConversationState ?? {};
-  const targetLength = validChapterCount(conversationState.chapter_count)
-    ? conversationState.chapter_count
-    : validChapterCount(project.target_chapters)
-      ? project.target_chapters
-      : DEFAULT_BLUEPRINT_CHAPTERS;
   const genre = typeof conversationState.genre === "string"
     ? conversationState.genre.trim()
     : "";
@@ -90,7 +79,6 @@ export const buildBlueprintGenerationInput = ({
     project_id: project.id,
     title: project.title,
     genre: genre || FREE_BLUEPRINT_GENRE,
-    target_length: targetLength,
     variables: {
       inspiration_transcript: inspirationTranscript,
       ...(inspirationTranscript ? {} : { generation_instruction: FREE_BLUEPRINT_INSTRUCTION }),
@@ -103,7 +91,6 @@ export const buildBlueprintGenerationInput = ({
         status: project.status,
         project_type: project.project_type,
         description: project.description,
-        target_chapters: project.target_chapters,
       },
     },
   };

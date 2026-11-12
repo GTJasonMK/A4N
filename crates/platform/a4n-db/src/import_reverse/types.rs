@@ -136,13 +136,6 @@ pub struct ReverseCandidateApplyResult {
 }
 
 #[derive(Debug, Clone)]
-pub struct ReverseBlueprintApplyPlanRecord {
-    pub project_total_chapters: Option<i32>,
-    pub existing_blueprint_total_chapters: Option<i32>,
-    pub next_version: String,
-}
-
-#[derive(Debug, Clone)]
 pub struct ReverseBlueprintApplyRecord {
     pub applied_at: NaiveDateTime,
     pub title: String,
@@ -153,9 +146,6 @@ pub struct ReverseBlueprintApplyRecord {
     pub one_sentence_summary: String,
     pub full_synopsis: String,
     pub world_setting: Value,
-    pub total_chapters: i32,
-    pub needs_part_outlines: bool,
-    pub chapters_per_part: Option<i32>,
     pub current_version: String,
 }
 
@@ -169,8 +159,6 @@ pub struct ReverseBlueprintApplyDraft {
     pub one_sentence_summary: String,
     pub full_synopsis: String,
     pub world_setting: Value,
-    pub incoming_total_chapters: Option<i32>,
-    pub incoming_needs_part_outlines: Option<bool>,
     pub characters: Vec<crate::project::BlueprintCharacterDraft>,
     pub relationships: Vec<crate::project::BlueprintRelationshipDraft>,
 }

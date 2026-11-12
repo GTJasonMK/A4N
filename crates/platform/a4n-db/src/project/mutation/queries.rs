@@ -18,10 +18,7 @@ struct ProjectSummaryRow {
     source_sync_status: String,
     status: String,
     lifecycle_gate: String,
-    target_chapters: i32,
     current_chapter: i32,
-    total_chapters: Option<i32>,
-    chapters_per_part: Option<i32>,
     created_at: chrono::NaiveDateTime,
     updated_at: chrono::NaiveDateTime,
 }
@@ -41,10 +38,7 @@ impl ProjectSummaryRow {
             source_sync_status: self.source_sync_status,
             status: self.status,
             lifecycle_gate: self.lifecycle_gate,
-            target_chapters: self.target_chapters,
             current_chapter: self.current_chapter,
-            total_chapters: self.total_chapters,
-            chapters_per_part: self.chapters_per_part,
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
@@ -91,10 +85,7 @@ where
         .column(novel_project::Column::SourceSyncStatus)
         .column(novel_project::Column::Status)
         .column(novel_project::Column::LifecycleGate)
-        .column(novel_project::Column::TargetChapters)
         .column(novel_project::Column::CurrentChapter)
-        .column(novel_project::Column::TotalChapters)
-        .column(novel_project::Column::ChaptersPerPart)
         .column(novel_project::Column::CreatedAt)
         .column(novel_project::Column::UpdatedAt)
         .into_model::<ProjectSummaryRow>()
@@ -165,10 +156,7 @@ mod tests {
             source_sync_status: "current".to_string(),
             status: "writing".to_string(),
             lifecycle_gate: "active".to_string(),
-            target_chapters: 10,
             current_chapter: 2,
-            total_chapters: Some(10),
-            chapters_per_part: Some(5),
             created_at: now,
             updated_at: now,
         }

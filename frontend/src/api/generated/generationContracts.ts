@@ -563,7 +563,6 @@ export interface StartBlueprintGenerationInput {
   genre: string;
   meta: GenerationStartRequestMeta;
   project_id: number;
-  target_length: number;
   title: string;
   variables?: {
     [k: string]: unknown;

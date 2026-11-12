@@ -73,9 +73,6 @@ async fn reverse_blueprint_preserves_omitted_materials_and_records_version() {
         full_synopsis: Set(Some("旧梗概".to_string())),
         world_setting: Set(Some(json!({"premise": "旧城钟声倒流"}))),
         current_version: Set("1.0".to_string()),
-        needs_part_outlines: Set(false),
-        total_chapters: Set(Some(30)),
-        chapters_per_part: Set(None),
         avatar_svg: Set(None),
         avatar_animal: Set(None),
         created_at: Set(now),
@@ -132,8 +129,6 @@ async fn reverse_blueprint_preserves_omitted_materials_and_records_version() {
             one_sentence_summary: "追查倒走钟声背后的失踪案。".to_string(),
             full_synopsis: "林岚依据旧钥匙和钟楼记录追查母亲失踪真相。".to_string(),
             world_setting: json!({"premise": "旧城钟声会倒走"}),
-            incoming_total_chapters: Some(30),
-            incoming_needs_part_outlines: Some(false),
             characters: vec![BlueprintCharacterDraft {
                 name: "林岚".to_string(),
                 character_type: "protagonist".to_string(),
@@ -209,8 +204,6 @@ async fn reverse_blueprint_preserves_omitted_materials_and_records_version() {
         "陈恪"
     );
     assert_eq!(project.title, "钟楼回声");
-    assert_eq!(project.target_chapters, 30);
-    assert_eq!(project.total_chapters, Some(30));
     assert_eq!(profile.background.as_deref(), Some("用户手工录入"));
     let raw_blueprint: serde_json::Value =
         serde_json::from_str(project.raw_blueprint.as_deref().unwrap()).unwrap();
@@ -221,15 +214,15 @@ async fn reverse_blueprint_preserves_omitted_materials_and_records_version() {
 }
 
 #[tokio::test]
-async fn reverse_blueprint_rejects_total_before_existing_materials_without_partial_write() {
+async fn reverse_blueprint_accepts_existing_chapters_beyond_the_retired_limit() {
     let db = a4n_migration::test_support::connect_test_database().await;
     let project_id = create_project(&db, "已有正文，稍后归纳蓝图").await;
     let now = Utc::now().naive_utc();
     chapter::ActiveModel {
         project_id: Set(project_id),
         outline_id: Set(None),
-        chapter_number: Set(20),
-        title: Set(Some("第二十章".to_string())),
+        chapter_number: Set(10_001),
+        title: Set(Some("第一万零一章".to_string())),
         content: Set("正文".to_string()),
         word_count: Set(2),
         status: Set("imported".to_string()),
@@ -244,7 +237,7 @@ async fn reverse_blueprint_rejects_total_before_existing_materials_without_parti
     .await
     .unwrap();
 
-    let error = apply_reverse_blueprint_records_transaction(
+    let result = apply_reverse_blueprint_records_transaction(
         &db,
         project_id,
         ReverseBlueprintApplyDraft {
@@ -256,36 +249,27 @@ async fn reverse_blueprint_rejects_total_before_existing_materials_without_parti
             one_sentence_summary: "追查钟楼。".to_string(),
             full_synopsis: "林岚追查钟楼失踪案。".to_string(),
             world_setting: json!({"premise": "钟声倒流"}),
-            incoming_total_chapters: Some(19),
-            incoming_needs_part_outlines: Some(false),
             characters: Vec::new(),
             relationships: Vec::new(),
         },
     )
     .await
-    .unwrap_err();
+    .unwrap();
 
-    assert!(
-        error
-            .to_string()
-            .contains("不能小于现有正式资料覆盖的第 20 章")
-    );
-    assert!(
-        novel_blueprint::Entity::find()
-            .filter(novel_blueprint::Column::ProjectId.eq(project_id))
-            .one(&db)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        blueprint_version::Entity::find()
-            .filter(blueprint_version::Column::ProjectId.eq(project_id))
-            .all(&db)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(result.version, "1.0");
+    let blueprint = a4n_db::project::novel_blueprint_for_project(&db, project_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(blueprint.title, "钟楼回声");
+    let existing = chapter::Entity::find()
+        .filter(chapter::Column::ProjectId.eq(project_id))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(existing.chapter_number, 10_001);
+    assert_eq!(existing.content, "正文");
 }
 
 #[tokio::test]
@@ -418,9 +402,6 @@ async fn manual_blueprint_save_preserves_owned_materials_and_creates_restorable_
         full_synopsis: Set(None),
         world_setting: Set(Some(json!({"premise": "钟声会倒流"}))),
         current_version: Set("1.0".to_string()),
-        needs_part_outlines: Set(false),
-        total_chapters: Set(Some(30)),
-        chapters_per_part: Set(None),
         avatar_svg: Set(Some("<svg/>".to_string())),
         avatar_animal: Set(Some("owl".to_string())),
         created_at: Set(now),
@@ -462,7 +443,6 @@ async fn manual_blueprint_save_preserves_owned_materials_and_creates_restorable_
             target_audience: None,
             one_sentence_summary: Some("追查倒走钟声。".to_string()),
             full_synopsis: None,
-            total_chapters: 1,
             created_by: "user:1".to_string(),
         },
     )
@@ -488,7 +468,6 @@ async fn manual_blueprint_save_preserves_owned_materials_and_creates_restorable_
         .unwrap();
 
     assert_eq!(result.blueprint.genre, "都市悬疑");
-    assert_eq!(result.blueprint.total_chapters, Some(1));
     assert_eq!(
         result.blueprint.world_setting,
         Some(json!({"premise": "钟声会倒流"}))
@@ -502,8 +481,6 @@ async fn manual_blueprint_save_preserves_owned_materials_and_creates_restorable_
         "钟声会倒流"
     );
     assert_eq!(project.status, "blueprint_ready");
-    assert_eq!(project.target_chapters, 1);
-    assert_eq!(project.total_chapters, Some(1));
     assert!(
         !blueprint_sources_need_review(&db, project_id, result.blueprint.updated_at)
             .await
@@ -526,7 +503,6 @@ async fn blueprint_source_review_tracks_changes_after_last_blueprint_save() {
             target_audience: None,
             one_sentence_summary: None,
             full_synopsis: None,
-            total_chapters: 1,
             created_by: "user:1".to_string(),
         },
     )
@@ -592,14 +568,14 @@ async fn blueprint_source_review_tracks_changes_after_last_blueprint_save() {
 }
 
 #[tokio::test]
-async fn manual_blueprint_save_rejects_total_before_existing_materials_without_partial_write() {
+async fn manual_blueprint_save_and_restore_preserve_chapters_beyond_the_retired_limit() {
     let db = a4n_migration::test_support::connect_test_database().await;
     let project_id = create_project(&db, "已有正文、章纲和分部").await;
     let now = Utc::now().naive_utc();
     chapter::ActiveModel {
         project_id: Set(project_id),
         outline_id: Set(None),
-        chapter_number: Set(12),
+        chapter_number: Set(10_001),
         title: Set(Some("钟楼来信".to_string())),
         content: Set("已有正文".to_string()),
         word_count: Set(4),
@@ -617,7 +593,7 @@ async fn manual_blueprint_save_rejects_total_before_existing_materials_without_p
     chapter_outline::ActiveModel {
         project_id: Set(project_id),
         part_id: Set(None),
-        chapter_number: Set(14),
+        chapter_number: Set(10_002),
         title: Set(Some("地宫回声".to_string())),
         summary: Set(None),
         beats: Set(None),
@@ -640,7 +616,7 @@ async fn manual_blueprint_save_rejects_total_before_existing_materials_without_p
         part_number: Set(1),
         title: Set("旧钟初鸣".to_string()),
         start_chapter: Set(1),
-        end_chapter: Set(20),
+        end_chapter: Set(10_020),
         summary: Set(None),
         theme: Set(None),
         key_events: Set(None),
@@ -653,7 +629,7 @@ async fn manual_blueprint_save_rejects_total_before_existing_materials_without_p
     .await
     .unwrap();
 
-    let error = save_manual_blueprint_records_transaction(
+    let result = save_manual_blueprint_records_transaction(
         &db,
         SaveManualBlueprintInput {
             project_id,
@@ -664,34 +640,42 @@ async fn manual_blueprint_save_rejects_total_before_existing_materials_without_p
             target_audience: None,
             one_sentence_summary: None,
             full_synopsis: None,
-            total_chapters: 19,
             created_by: "user:1".to_string(),
         },
     )
     .await
-    .unwrap_err();
+    .unwrap();
 
-    assert!(
-        error
-            .to_string()
-            .contains("不能小于现有正式资料覆盖的第 20 章")
-    );
-    assert!(
-        novel_blueprint::Entity::find()
-            .filter(novel_blueprint::Column::ProjectId.eq(project_id))
-            .one(&db)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        blueprint_version::Entity::find()
-            .filter(blueprint_version::Column::ProjectId.eq(project_id))
-            .all(&db)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let restored = a4n_db::project::restore_blueprint_version_record(
+        &db,
+        project_id,
+        &result.blueprint.current_version,
+    )
+    .await
+    .unwrap();
+    assert_eq!(restored.blueprint.genre, "悬疑");
+    let existing = chapter::Entity::find()
+        .filter(chapter::Column::ProjectId.eq(project_id))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(existing.chapter_number, 10_001);
+    assert_eq!(existing.content, "已有正文");
+    let outline = chapter_outline::Entity::find()
+        .filter(chapter_outline::Column::ProjectId.eq(project_id))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(outline.chapter_number, 10_002);
+    let part = part_outline::Entity::find()
+        .filter(part_outline::Column::ProjectId.eq(project_id))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(part.end_chapter, 10_020);
 }
 
 #[tokio::test]
@@ -710,7 +694,6 @@ async fn world_setting_update_creates_version_without_replacing_other_blueprint_
             target_audience: None,
             one_sentence_summary: Some("追查钟楼。".to_string()),
             full_synopsis: Some("林岚追查钟楼失踪案。".to_string()),
-            total_chapters: 12,
             created_by: "user:1".to_string(),
         },
     )
@@ -784,7 +767,6 @@ async fn manual_blueprint_save_rejects_a_stale_version() {
             target_audience: None,
             one_sentence_summary: Some("初始概要".to_string()),
             full_synopsis: None,
-            total_chapters: 8,
             created_by: "user:1".to_string(),
         },
     )
@@ -801,7 +783,6 @@ async fn manual_blueprint_save_rejects_a_stale_version() {
             target_audience: None,
             one_sentence_summary: Some("更新概要".to_string()),
             full_synopsis: None,
-            total_chapters: 8,
             created_by: "user:1".to_string(),
         },
     )
@@ -819,7 +800,6 @@ async fn manual_blueprint_save_rejects_a_stale_version() {
             target_audience: None,
             one_sentence_summary: Some("旧窗口概要".to_string()),
             full_synopsis: None,
-            total_chapters: 8,
             created_by: "user:1".to_string(),
         },
     )
@@ -850,7 +830,6 @@ async fn blueprint_profile_seed_only_fills_missing_manual_profile_fields() {
             target_audience: None,
             one_sentence_summary: None,
             full_synopsis: None,
-            total_chapters: 1,
             created_by: "user:1".to_string(),
         },
     )

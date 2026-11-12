@@ -25,9 +25,6 @@ pub struct NovelBlueprintUpsertInput {
     pub one_sentence_summary: String,
     pub full_synopsis: String,
     pub world_setting: Value,
-    pub needs_part_outlines: bool,
-    pub total_chapters: i32,
-    pub chapters_per_part: Option<i32>,
     pub current_version: String,
     pub now: NaiveDateTime,
 }
@@ -43,9 +40,6 @@ pub struct ManualBlueprintUpsertInput {
     pub target_audience: Option<String>,
     pub one_sentence_summary: Option<String>,
     pub full_synopsis: Option<String>,
-    pub needs_part_outlines: bool,
-    pub total_chapters: i32,
-    pub chapters_per_part: Option<i32>,
     pub current_version: String,
     pub now: NaiveDateTime,
 }
@@ -60,7 +54,6 @@ pub struct SaveManualBlueprintInput {
     pub target_audience: Option<String>,
     pub one_sentence_summary: Option<String>,
     pub full_synopsis: Option<String>,
-    pub total_chapters: i32,
     pub created_by: String,
 }
 
@@ -112,9 +105,6 @@ pub struct SyncProjectAfterBlueprintInput {
     pub project_id: i64,
     pub title: String,
     pub status: ProjectStatus,
-    pub target_chapters: i32,
-    pub total_chapters: Option<i32>,
-    pub chapters_per_part: Option<i32>,
     pub raw_blueprint: String,
     pub now: NaiveDateTime,
 }

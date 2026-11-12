@@ -159,7 +159,6 @@ pub async fn reset_project_generated_data_record(
     let mut active: novel_project::ActiveModel = project.into();
     active.status = Set(ProjectStatus::Draft.as_str().to_string());
     active.current_chapter = Set(0);
-    active.total_chapters = Set(None);
     active.raw_blueprint = Set(None);
     active.import_analysis_progress = Set(None);
     active.avatar_svg = Set(None);

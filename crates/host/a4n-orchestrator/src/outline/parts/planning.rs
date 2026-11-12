@@ -20,16 +20,32 @@ pub(super) fn plan_next_parts(
         ));
     }
 
+    let range_overflow = || AppError::InvalidArgument("分部章节范围超出整数范围".to_string());
     let (next_part_number, next_start_chapter) = existing_parts
         .iter()
         .max_by_key(|part| part.part_number)
-        .map(|part| (part.part_number + 1, part.end_chapter + 1))
+        .map(|part| -> Result<_, AppError> {
+            Ok((
+                part.part_number.checked_add(1).ok_or_else(range_overflow)?,
+                part.end_chapter.checked_add(1).ok_or_else(range_overflow)?,
+            ))
+        })
+        .transpose()?
         .unwrap_or((1, 1));
+    next_part_number
+        .checked_add(part_count - 1)
+        .ok_or_else(range_overflow)?;
+    let covered_chapters = part_count
+        .checked_mul(chapters_per_part)
+        .ok_or_else(range_overflow)?;
+    next_start_chapter
+        .checked_add(covered_chapters - 1)
+        .ok_or_else(range_overflow)?;
     Ok((0..part_count)
         .map(|offset| {
             let part_number = next_part_number + offset;
             let start_chapter = next_start_chapter + offset * chapters_per_part;
-            let end_chapter = start_chapter + chapters_per_part - 1;
+            let end_chapter = start_chapter + (chapters_per_part - 1);
             (part_number, start_chapter, end_chapter)
         })
         .collect())
@@ -94,7 +110,7 @@ mod tests {
     use a4n_domain::chapter::PartOutlineRecord;
     use chrono::DateTime;
 
-    use super::validate_replacement_part_sources;
+    use super::{plan_next_parts, validate_replacement_part_sources};
 
     fn part(id: i64, updated_at_seconds: i64) -> PartOutlineRecord {
         let updated_at = DateTime::from_timestamp(updated_at_seconds, 0)
@@ -121,6 +137,25 @@ mod tests {
             id: part.id,
             expected_updated_at: part.updated_at.to_string(),
         }
+    }
+
+    #[test]
+    fn append_planning_has_no_book_length_limit_and_rejects_integer_overflow() {
+        let mut existing = part(1, 1);
+        existing.end_chapter = 10_000;
+        assert_eq!(
+            plan_next_parts(&[existing.clone()], 1, 2).unwrap(),
+            vec![(2, 10_001, 10_002)]
+        );
+        existing.end_chapter = i32::MAX - 1;
+        assert_eq!(
+            plan_next_parts(&[existing.clone()], 1, 1).unwrap(),
+            vec![(2, i32::MAX, i32::MAX)]
+        );
+        assert!(plan_next_parts(&[existing.clone()], 1, 2).is_err());
+        existing.end_chapter = i32::MAX;
+        assert!(plan_next_parts(&[existing], 1, 1).is_err());
+        assert!(plan_next_parts(&[], 2, i32::MAX).is_err());
     }
 
     #[test]

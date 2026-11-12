@@ -11,13 +11,13 @@ pub use outlines::{
     apply_reverse_outline_records, apply_reverse_outline_records_transaction,
     apply_reverse_part_outline_records, apply_reverse_part_outline_records_transaction,
 };
+pub(crate) use types::ReverseBlueprintApplyRecord;
 pub use types::{
     ImportReverseDbError, ReverseBlueprintApplyDraft, ReverseBlueprintApplyResult,
     ReverseBlueprintContextRows, ReverseCandidateApplyData, ReverseCandidateApplyInput,
     ReverseCandidateApplyResult, ReverseCandidateProjectStatusChange, ReverseContextRows,
     ReverseOutlineApplyRow, ReversePartOutlineApplyRow,
 };
-pub(crate) use types::{ReverseBlueprintApplyPlanRecord, ReverseBlueprintApplyRecord};
 
 #[cfg(test)]
 mod tests;

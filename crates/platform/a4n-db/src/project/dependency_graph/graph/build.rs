@@ -39,7 +39,6 @@ pub(super) fn build_asset_dependency_graph(
             details: json!({
                 "project_kind": scope.root_project.project_kind,
                 "project_type": scope.root_project.project_type,
-                "target_chapters": scope.root_project.target_chapters,
                 "current_chapter": scope.root_project.current_chapter,
                 "graph_root_project_id": root_project_id,
                 "family_project_ids": scope.family_project_ids,

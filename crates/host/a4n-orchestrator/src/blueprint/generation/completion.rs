@@ -2,7 +2,7 @@ use a4n_db::DbTransaction;
 use a4n_db::blueprint::{
     NovelBlueprintUpsertInput, SyncProjectAfterBlueprintInput, blueprint_version_snapshot,
     next_blueprint_version_record, sync_project_after_blueprint_record,
-    upsert_novel_blueprint_record, validate_blueprint_chapter_plan,
+    upsert_novel_blueprint_record,
 };
 use a4n_db::generation::record_completed_generation_run_in_transaction;
 use a4n_db::project::{
@@ -80,8 +80,6 @@ pub(super) async fn persist_generated_blueprint_in_transaction(
             operation: "保存生成的蓝图（项目正式资料已变化，请重新生成）".to_string(),
         });
     }
-    validate_blueprint_chapter_plan(&locked_sources, parsed.total_chapters)
-        .map_err(blueprint_db_error)?;
     let existing = locked_sources.blueprint.clone();
     let next_version = next_blueprint_version_record(
         tx,
@@ -93,9 +91,6 @@ pub(super) async fn persist_generated_blueprint_in_transaction(
     .await
     .map_err(blueprint_db_error)?;
     let now = Utc::now().naive_utc();
-    let chapters_per_part = parsed
-        .needs_part_outlines
-        .then_some(parsed.chapters_per_part);
     progress_events.push(blueprint_persist_progress(9, "正在保存蓝图主体"));
     let blueprint = upsert_novel_blueprint_record(
         tx,
@@ -109,9 +104,6 @@ pub(super) async fn persist_generated_blueprint_in_transaction(
             one_sentence_summary: parsed.one_sentence_summary.clone(),
             full_synopsis: parsed.full_synopsis.clone(),
             world_setting: parsed.world_setting.clone(),
-            needs_part_outlines: parsed.needs_part_outlines,
-            total_chapters: parsed.total_chapters,
-            chapters_per_part,
             current_version: next_version.clone(),
             now,
         },
@@ -178,11 +170,6 @@ pub(super) async fn persist_generated_blueprint_in_transaction(
             project_id,
             title: blueprint.title.clone(),
             status: next_status,
-            target_chapters: blueprint.total_chapters.ok_or_else(|| {
-                AppError::InvalidArgument("蓝图缺少 total_chapters，无法同步项目".to_string())
-            })?,
-            total_chapters: blueprint.total_chapters,
-            chapters_per_part: blueprint.chapters_per_part,
             raw_blueprint: serde_json::to_string_pretty(&snapshot)?,
             now,
         },

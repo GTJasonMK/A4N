@@ -442,7 +442,6 @@ async fn insert_project(
         project_kind: Set(project_kind.to_string()),
         source_sync_status: Set(SOURCE_SYNC_CURRENT.to_string()),
         status: Set("draft".to_string()),
-        target_chapters: Set(12),
         current_chapter: Set(0),
         created_at: Set(now),
         updated_at: Set(now),

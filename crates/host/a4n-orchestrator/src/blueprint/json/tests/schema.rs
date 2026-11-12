@@ -3,7 +3,7 @@ fn rejects_unknown_top_level_blueprint_field() {
     let mut value: serde_json::Value = serde_json::from_str(&valid_blueprint()).unwrap();
     value["legacy_notes"] = json!("旧字段");
 
-    let err = parse_blueprint_json(&value.to_string(), 30)
+    let err = parse_blueprint_json(&value.to_string())
         .expect_err("unknown top-level fields must fail");
 
     assert!(err.to_string().contains("未知字段 legacy_notes"));
@@ -25,7 +25,7 @@ fn rejects_unknown_character_field() {
     let mut value: serde_json::Value = serde_json::from_str(&valid_blueprint()).unwrap();
     value["characters"][0]["power_tags"] = json!(["记忆"]);
 
-    let err = parse_blueprint_json(&value.to_string(), 30)
+    let err = parse_blueprint_json(&value.to_string())
         .expect_err("unknown character fields must fail");
 
     assert!(err.to_string().contains("未知字段 power_tags"));
@@ -35,7 +35,7 @@ fn rejects_unknown_character_field() {
 fn rejects_old_relationship_alias_fields() {
     let raw = valid_blueprint().replace("\"character_a\":\"林澈\"", "\"character_from\":\"林澈\"");
 
-    assert!(parse_blueprint_json(&raw, 30).is_err());
+    assert!(parse_blueprint_json(&raw).is_err());
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn rejects_unknown_world_setting_nested_field() {
     let mut value: serde_json::Value = serde_json::from_str(&valid_blueprint()).unwrap();
     value["world_setting"]["key_locations"][0]["legacy_function"] = json!("旧字段");
 
-    let err = parse_blueprint_json(&value.to_string(), 30)
+    let err = parse_blueprint_json(&value.to_string())
         .expect_err("unknown world setting fields must fail");
 
     assert!(err.to_string().contains("未知字段 legacy_function"));
@@ -56,7 +56,7 @@ fn rejects_thin_world_setting_schema() {
         "",
     );
 
-    assert!(parse_blueprint_json(&raw, 30).is_err());
+    assert!(parse_blueprint_json(&raw).is_err());
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn forward_blueprint_still_requires_complete_world_arrays() {
     let mut value: serde_json::Value = serde_json::from_str(&valid_blueprint()).unwrap();
     value["world_setting"]["factions"] = json!([]);
 
-    let err = parse_blueprint_json(&value.to_string(), 30)
+    let err = parse_blueprint_json(&value.to_string())
         .expect_err("forward blueprint must keep the complete-world contract");
 
     assert!(err.to_string().contains("world_setting.factions"));
@@ -75,7 +75,7 @@ fn rejects_character_without_rich_arc_stages() {
     let raw =
         valid_blueprint().replace(r#""core_wound":"妹妹失踪时自己选择遵守流程而非救人","#, "");
 
-    assert!(parse_blueprint_json(&raw, 30).is_err());
+    assert!(parse_blueprint_json(&raw).is_err());
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn rejects_character_without_canonical_identity_fields() {
     character.remove("age");
     let raw = value.to_string();
 
-    let err = parse_blueprint_json(&raw, 30).expect_err("missing gender and age must fail");
+    let err = parse_blueprint_json(&raw).expect_err("missing gender and age must fail");
 
     assert!(err.to_string().contains("gender"));
 }
@@ -95,7 +95,7 @@ fn rejects_character_without_canonical_identity_fields() {
 fn rejects_relationship_without_dynamic_evolution() {
     let raw = valid_blueprint().replace(r#""story_function":"把个人寻亲线推向制度真相线","#, "");
 
-    assert!(parse_blueprint_json(&raw, 30).is_err());
+    assert!(parse_blueprint_json(&raw).is_err());
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn rejects_relationship_without_strength() {
         .remove("strength");
     let raw = value.to_string();
 
-    let err = parse_blueprint_json(&raw, 30).expect_err("missing strength must fail");
+    let err = parse_blueprint_json(&raw).expect_err("missing strength must fail");
 
     assert!(err.to_string().contains("strength"));
 }
@@ -116,7 +116,7 @@ fn rejects_relationship_without_strength() {
 fn rejects_noncanonical_relationship_type() {
     let raw = valid_blueprint().replace("\"relationship_type\":\"rival\"", "\"relationship_type\":\"rivalry\"");
 
-    let err = parse_blueprint_json(&raw, 30)
+    let err = parse_blueprint_json(&raw)
         .expect_err("relationship_type outside the canonical enum must fail");
 
     assert!(err.to_string().contains("rivalry"));

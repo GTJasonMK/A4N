@@ -250,7 +250,6 @@ describe("非线性创作资料同步", () => {
     await browser.url(`/novel/${freeProjectId}`);
     await clickButton("直接录入蓝图");
     await (await dialogField("题材")).setValue("都市悬疑");
-    await (await dialogField("总章节数")).setValue("12");
     await (await dialogField("一句话概要", "textarea")).setValue(
       "失忆记者追查一封来自未来的信。",
     );

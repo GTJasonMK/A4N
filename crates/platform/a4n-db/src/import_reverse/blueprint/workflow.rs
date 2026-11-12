@@ -2,9 +2,9 @@ use a4n_domain::project::ProjectStatus;
 use chrono::Utc;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 
-use super::{apply_reverse_blueprint_record, resolve_reverse_blueprint_apply_record};
+use super::apply_reverse_blueprint_record;
 use crate::import_reverse::{
-    ImportReverseDbError, ReverseBlueprintApplyDraft, ReverseBlueprintApplyPlanRecord,
+    ImportReverseDbError, ReverseBlueprintApplyDraft, ReverseBlueprintApplyRecord,
     ReverseBlueprintApplyResult,
 };
 
@@ -24,17 +24,19 @@ pub async fn apply_reverse_blueprint_records(
             .map(|blueprint| blueprint.current_version.as_str()),
     )
     .await?;
-    let apply_plan = ReverseBlueprintApplyPlanRecord {
-        project_total_chapters: locked_sources.project.total_chapters,
-        existing_blueprint_total_chapters: locked_sources
-            .blueprint
-            .as_ref()
-            .and_then(|blueprint| blueprint.total_chapters),
-        next_version,
-    };
     let now = Utc::now().naive_utc();
-    let record = resolve_reverse_blueprint_apply_record(&draft, &apply_plan, now)?;
-    crate::blueprint::validate_blueprint_chapter_plan(&locked_sources, record.total_chapters)?;
+    let record = ReverseBlueprintApplyRecord {
+        applied_at: now,
+        title: draft.title,
+        genre: draft.genre,
+        style: draft.style,
+        tone: draft.tone,
+        target_audience: draft.target_audience,
+        one_sentence_summary: draft.one_sentence_summary,
+        full_synopsis: draft.full_synopsis,
+        world_setting: draft.world_setting,
+        current_version: next_version,
+    };
     let blueprint = apply_reverse_blueprint_record(db, project_id, &record).await?;
 
     crate::project::merge_blueprint_characters(db, project_id, draft.characters, now).await?;
@@ -77,9 +79,6 @@ pub async fn apply_reverse_blueprint_records(
             project_id,
             title: blueprint.title.clone(),
             status: project_status,
-            target_chapters: record.total_chapters,
-            total_chapters: Some(record.total_chapters),
-            chapters_per_part: record.chapters_per_part,
             raw_blueprint: serde_json::to_string_pretty(&snapshot).map_err(|error| {
                 ImportReverseDbError::InvalidArgument(format!("序列化蓝图快照失败: {error}"))
             })?,

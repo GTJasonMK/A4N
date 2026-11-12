@@ -17,14 +17,6 @@ pub(super) fn reverse_blueprint_output_contract() -> Value {
             "characters",
             "relationships"
         ],
-        "optional_top_level_fields": [
-            "total_chapters",
-            "needs_part_outlines"
-        ],
-        "consistency_rules": {
-            "total_chapters": "如输出，必须为正整数；已有蓝图总章节数时必须一致",
-            "needs_part_outlines": "如输出，必须是布尔值，且必须与有效总章节数推导结果一致"
-        },
         "system_derived_or_downstream_fields_do_not_output": [
             "chapters_per_part",
             "chapter_outline",

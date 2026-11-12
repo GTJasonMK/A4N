@@ -99,7 +99,6 @@ async fn blueprint(
             target_audience: None,
             one_sentence_summary: None,
             full_synopsis: Some("未来剧情由作者决定".into()),
-            total_chapters: 20,
             created_by: "user:1".into(),
         },
     )
@@ -149,9 +148,6 @@ async fn partial_feedback_is_versioned_source_fenced_and_reversible() {
     novel_project::ActiveModel {
         id: Set(id),
         title: Set("作者修改的书名".into()),
-        target_chapters: Set(64),
-        total_chapters: Set(Some(64)),
-        chapters_per_part: Set(Some(8)),
         ..Default::default()
     }
     .update(&db)
@@ -195,9 +191,6 @@ async fn partial_feedback_is_versioned_source_fenced_and_reversible() {
         .unwrap()
         .unwrap();
     assert_eq!(project.title, "作者修改的书名");
-    assert_eq!(project.target_chapters, 64);
-    assert_eq!(project.total_chapters, Some(64));
-    assert_eq!(project.chapters_per_part, Some(8));
     let covered: Vec<a4n_domain::fact_feedback::FactSourceRevision> = serde_json::from_value(
         feedback_config(&db, id)
             .await

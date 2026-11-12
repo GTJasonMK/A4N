@@ -22,7 +22,6 @@ name: reverse_blueprint
 {
   "novel_title": "小说标题",
   "project_description": "用户已经填写的项目简介或创作意图",
-  "total_chapters": 50,
   "sampled_chapters_count": 50,
   "chapter_summaries": [
     {"chapter_number": 1, "title": "...", "summary": "...", "content_preview": "...", "key_characters": [...], "key_events": [...]},
@@ -120,7 +119,6 @@ name: reverse_blueprint
   "target_audience": "目标读者群体描述（如：喜欢热血爽文的男性读者、追求情感细腻的女性读者等）",
   "one_sentence_summary": "一句话概括整个故事（30字以内，要抓住故事核心）",
   "full_synopsis": "完整故事大纲（300-500字，包含起承转合，要体现主角成长弧线和核心冲突，不展开到章节级）",
-  "total_chapters": 50,
   "world_setting": {
     "premise": "世界前提与故事成立条件",
     "core_rules": "这个世界的核心规则或设定（如修仙体系、科技水平、社会结构、魔法系统等）",
@@ -245,8 +243,8 @@ name: reverse_blueprint
 4. **世界观要有依据**：只提取文中明确描述或强烈暗示的设定
 5. **风格判断多维度**：从文字、节奏、情感多角度综合判断
 6. **善用预提取数据**：extracted_characters 和 extracted_foreshadowing 是重要参考
-7. **不要重新推断章节数**：有 `input.source_context.total_chapters` 时必须原样使用；没有结构化上下文时，只能根据输入样本中明确出现的章节数量填写
-8. **系统派生和下游字段不要输出**：不要输出 `needs_part_outlines`、`chapters_per_part`、`chapter_outline`、`chapter_outlines`、`part_outlines`；这些字段由系统根据 `total_chapters` 计算，或由后续大纲链路生成
+7. **保留创作空间**：依据已有资料归纳故事方向，后续内容可继续发展，不推断全书篇幅或终章位置
+8. **下游内容单独规划**：不要输出 `chapter_outline`、`chapter_outlines`、`part_outlines`；后续任务按需要逐步规划
 9. **使用当前 canonical 字段**：角色必须包含 gender、age、appearance、background、motivation、arc_stages；关系必须包含 strength、evolution；不要输出 role、identity、goals、abilities、character_from、character_to、relation_type 等旧字段
 10. **正式资料优先**：已有正式蓝图、角色关系、场景和物品没有被新证据否定时必须保留，不要用抽样缺失替代用户已经确认的事实
 
@@ -264,8 +262,7 @@ name: reverse_blueprint
 - [ ] genre 是否符合小说实际类型
 - [ ] one_sentence_summary 是否在30字以内且抓住核心
 - [ ] full_synopsis 是否包含起承转合（300-500字）
-- [ ] total_chapters 是否与输入 source_context.total_chapters 完全一致
-- [ ] 是否没有输出 needs_part_outlines、chapters_per_part、chapter_outline、chapter_outlines、part_outlines 等系统派生或下游字段
+- [ ] 是否只归纳已有故事方向，没有预设全书篇幅或输出下游章节、分部大纲
 - [ ] world_setting 是否包含 premise、core_rules、technology_or_magic、key_locations、factions、history_timeline、culture_and_society、conflict_sources、mysteries_and_foreshadowing、genre_promises
 - [ ] characters 是否都有 gender、age、appearance、background、motivation、relationship_to_protagonist、arc_stages
 - [ ] relationships 描述是否具体有故事性
@@ -295,7 +292,6 @@ name: reverse_blueprint
 | target_audience | 字符串 | 目标读者群体 |
 | one_sentence_summary | 字符串 | 30字以内的一句话概括 |
 | full_synopsis | 字符串 | 300-500字的完整大纲 |
-| total_chapters | 整数 | 必须与输入 source_context.total_chapters 完全一致 |
 | world_setting | 对象 | 必含当前 canonical 世界观字段 |
 | characters | 数组 | 每个角色必含当前 canonical 角色字段 |
 | relationships | 数组 | 每段关系必含 description、strength、evolution |
@@ -305,7 +301,7 @@ name: reverse_blueprint
 ## 重要提醒
 
 <!-- @include _partials/json_only_rule.md -->
-2. **所有允许的顶层字段必须存在**：缺少必需字段会导致解析失败，但不要输出 needs_part_outlines、chapters_per_part、chapter_outline、chapter_outlines、part_outlines 等系统派生或下游字段
+2. **所有允许的顶层字段必须存在**：缺少必需字段会导致解析失败；只输出蓝图合同字段，下游章节和分部单独规划
 3. **one_sentence_summary必须30字以内**：超过会被截断
 4. **full_synopsis必须300-500字**：不能过短或过长
 5. **角色数量不超过8个**：可以少于3个，只保留有资料依据、对剧情有重要影响的角色

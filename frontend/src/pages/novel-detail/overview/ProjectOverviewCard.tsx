@@ -18,11 +18,6 @@ export const ProjectOverviewCard: React.FC<ProjectOverviewCardProps> = ({
   const { locale, t } = useI18n();
   const projectDescription = project.description.trim();
   const chapterCurrent = project.current_chapter;
-  const chapterTotal = project.target_chapters;
-  const chapterProgress =
-    chapterTotal > 0
-      ? Math.min(100, Math.round((chapterCurrent / chapterTotal) * 100))
-      : 0;
   const blueprintMeta = [
     { label: t("writing.blueprintFieldAudience"), value: blueprint?.target_audience?.trim() },
     { label: t("novel.writingStyle"), value: blueprint?.style?.trim() },
@@ -40,19 +35,12 @@ export const ProjectOverviewCard: React.FC<ProjectOverviewCardProps> = ({
         </div>
       ) : null}
 
-      {chapterTotal > 0 ? (
+      {chapterCurrent > 0 ? (
         <div className="mb-3 flex flex-wrap items-center gap-2 border-y border-book-border/35 py-2 text-small">
           <span className="font-medium text-book-text-sub">{t("novel.chapterProgress")}</span>
           <span className="font-mono text-book-text-main">
-            {formatNumber(chapterCurrent, locale)} / {formatNumber(chapterTotal, locale)}
+            {formatNumber(chapterCurrent, locale)}
           </span>
-          <div className="order-last h-1.5 min-w-0 basis-full overflow-hidden rounded-full bg-book-bg-tertiary sm:order-none sm:min-w-[8rem] sm:basis-auto sm:flex-1">
-            <div
-              className="h-full rounded-full bg-book-primary/70 transition-[width] duration-300"
-              style={{ width: `${chapterProgress}%` }}
-            />
-          </div>
-          <span className="font-mono text-book-text-muted">{formatNumber(chapterProgress, locale)}%</span>
         </div>
       ) : null}
 

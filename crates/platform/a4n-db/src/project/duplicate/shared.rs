@@ -14,7 +14,6 @@ pub(super) struct ProjectCopyInsert {
     pub(super) source_snapshot_id: Option<i64>,
     pub(super) status: String,
     pub(super) current_chapter: i32,
-    pub(super) total_chapters: Option<i32>,
     pub(super) raw_blueprint: Option<String>,
 }
 
@@ -37,10 +36,7 @@ where
         source_snapshot_id: Set(values.source_snapshot_id),
         source_sync_status: Set(original.source_sync_status.clone()),
         status: Set(values.status),
-        target_chapters: Set(original.target_chapters),
         current_chapter: Set(values.current_chapter),
-        total_chapters: Set(values.total_chapters),
-        chapters_per_part: Set(original.chapters_per_part),
         avatar_svg: Set(original.avatar_svg.clone()),
         avatar_animal: Set(original.avatar_animal.clone()),
         raw_blueprint: Set(values.raw_blueprint),

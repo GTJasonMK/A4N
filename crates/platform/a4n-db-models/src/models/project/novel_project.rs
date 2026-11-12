@@ -38,13 +38,8 @@ pub struct Model {
     #[serde(skip)]
     pub lifecycle_gate: String,
 
-    /// 创作进度
-    pub target_chapters: i32,
+    /// 当前已写章节位置
     pub current_chapter: i32,
-    pub total_chapters: Option<i32>,
-
-    /// 分部大纲配置
-    pub chapters_per_part: Option<i32>,
 
     /// 头像 SVG
     #[sea_orm(column_type = "Text")]

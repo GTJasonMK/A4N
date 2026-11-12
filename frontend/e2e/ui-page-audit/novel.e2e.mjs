@@ -231,7 +231,7 @@ async function checkRequestPreview(scope, command) {
   if (command === "preview_inspiration_request") assert.equal(request.message, step.user_prompt);
   if (command === "preview_refine_blueprint_request") assert.equal(request.focus, step.user_prompt);
   if (command === "preview_generate_blueprint_request") {
-    assert.equal(request.target_length, 9);
+    assert.equal(Object.hasOwn(request, "target_length"), false);
     assert.ok(request.variables.inspiration_transcript.includes(seed.commands.get_inspiration_history[0].content));
   }
   return { previewCommand: command, promptMessages: step.messages.length, promptCharacters: step.total_chars, messageViewport };
@@ -6049,7 +6049,6 @@ describe("Novel page audit - Runtime blueprints and bound optimizer", function (
     resetCompleted.content_revision = 1;
     resetCompleted.status = "draft";
     resetCompleted.current_chapter = 0;
-    resetCompleted.total_chapters = null;
     resetCompleted.updated_at = "2026-10-15T01:00:00Z";
     await browser.execute((project) => {
       const record = window.__uiAudit.fixtures.projectRecords.find((item) => item.id === project.id);

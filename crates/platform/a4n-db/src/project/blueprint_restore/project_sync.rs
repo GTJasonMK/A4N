@@ -29,17 +29,10 @@ where
     })?;
     let next_status =
         a4n_domain::project::project_status_after_blueprint_generation(previous_status);
-    let total_chapters = blueprint.total_chapters.ok_or_else(|| {
-        BlueprintRestoreError::invalid_snapshot("蓝图版本缺少 total_chapters，无法同步项目章节目标")
-    })?;
-
     novel_project::ActiveModel {
         id: Set(project_id),
         title: Set(blueprint.title.clone()),
         status: Set(next_status.as_str().to_string()),
-        target_chapters: Set(total_chapters),
-        total_chapters: Set(blueprint.total_chapters),
-        chapters_per_part: Set(blueprint.chapters_per_part),
         raw_blueprint: Set(Some(
             serde_json::to_string_pretty(data)
                 .map_err(|source| BlueprintRestoreError::Serialization { source })?,

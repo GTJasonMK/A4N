@@ -119,7 +119,7 @@ Sidecar 每个 chunk 外包 `CapabilityTaskEvent {task_id, event_kind, sequence,
 | 4 | [蓝图阶段生成](../crates/host/a4n-orchestrator/src/blueprint/generation/stage/transport.rs#L32) | 阶段专属 `ChatRequest` 和 `BlueprintStageSpec`；流 ID 为 `raw_json`。 | `BlueprintStageLlmOutput {response_content, usage?, finish_reason?}`；上层按该阶段 schema 检查 JSON/截断。 |
 | 5 | [优化 Agent 决策](../crates/host/a4n-orchestrator/src/optimize/agent_loop/executor/decision/execution/call.rs#L148) | `chat_request`，由 system prompt、基础 user message、observation、step 和当前决策上下文构造。 | 模型 JSON 必须是 `{thought, public_update?, action, arguments}`；`action` 为 `think/run_tool/final`，`arguments` 必须为对象。内部结果为 `{response, decision, action, restored}`。 |
 | 6 | [章节视觉规划](../crates/host/a4n-orchestrator/src/chapter_visual_plan/generation.rs#L326) | `StartVisualPlanPromptGenerationInput {meta, project_id, source_chapter_id, record_id, expected_revision, segment_id, user_description}`，再由服务补充章节/片段上下文生成 `ChatRequest`。 | `content` 写入 `candidate.prompt`；验证非空且不超过 100,000 字符后持久化候选。 |
-| 7 | [灵感对话](../crates/host/a4n-orchestrator/src/inspiration/application.rs#L213) | `StartInspirationGenerationInput {meta, project_id, message}` 加服务读取的对话历史和渲染 prompt。 | `content` 必须是 `InspirationResponse` JSON：`ai_message`、`next_question`、`progress_summary`、`ui_control {type, options?, placeholder?}`、`conversation_state`、`is_complete`。`options[]` 含 `id`、`label`、`description`、`key_elements`；完成态还要求 `conversation_state.chapter_count`、`genre`。 |
+| 7 | [灵感对话](../crates/host/a4n-orchestrator/src/inspiration/application.rs#L213) | `StartInspirationGenerationInput {meta, project_id, message}` 加服务读取的对话历史和渲染 prompt。 | `content` 必须是 `InspirationResponse` JSON：`ai_message`、`next_question`、`progress_summary`、`ui_control {type, options?, placeholder?}`、`conversation_state`、`is_complete`。`options[]` 含 `id`、`label`、`description`、`key_elements`；完成态还要求 `conversation_state.genre`。 |
 
 ### B. 返回 `ChatResponse` 的业务包装器：11 个旧 driver 家族项
 
@@ -314,13 +314,13 @@ system 由公共导演约束和阶段模板组成，温度 `0.2`，JSON mode。�
 | 节拍映射 | 复用上述章节大纲两包与 `outline` system，温度 `0.6`。[组装](../crates/host/a4n-orchestrator/src/outline/chapters/beat_mapping/request.rs#L14) | 与章节大纲相同的引用和目标范围，另加 `beat_sheet`（非空 JSON 对象）；按目标分部生成整批章节。 |
 | 两个立绘调用 | system `character_portrait_generation`；`portrait_profile_project_context={profile_name,appearance,gender,age,personality,background,profile_context,project_context}`。温度 `0.8`，纯文本。[组装](../crates/host/a4n-orchestrator/src/portrait/prompt_generation/request.rs#L21) | `character_portrait_generation_user` 渲染 payload：`context_refs,character_name,portrait_type,profile_context,project_context,art_style,expression,existing_portrait_count`，其中两项 context 为包内引用或 null；另有三视图约束 `image_goal,required_views,breakdown_sections,layout_spec,detail_focus,composition_constraints,detail_policy,negative_constraints`。 |
 
-大纲 `blueprint` 是面向模型的投影，含已有蓝图字段或项目基础信息，另有 `blueprint_available,chapters_per_part,blueprint_chapters_per_part,characters,relationships,formal_materials`；`formal_materials` 包含 `character_profiles,objects,scenes,foreshadowing`，伏笔排除 resolved/abandoned。角色与正式档案相同的外貌等字段会去重，`total_chapters` 被移除。[来源投影](../crates/host/a4n-orchestrator/src/outline/context/projections.rs#L14) `parts[]` 仅含 `part_number,title,start_chapter,end_chapter,summary,theme,key_events,character_focus`。
+大纲 `blueprint` 是面向模型的投影，含已有蓝图字段或项目基础信息，另有 `blueprint_available,chapters_per_part,characters,relationships,formal_materials`；`chapters_per_part` 来自本次任务或已有分部范围，不是全书篇幅。`formal_materials` 包含 `character_profiles,objects,scenes,foreshadowing`，伏笔排除 resolved/abandoned。角色与正式档案相同的外貌等字段会去重，不传全书章数目标。[来源投影](../crates/host/a4n-orchestrator/src/outline/context/projections.rs#L14) `parts[]` 仅含 `part_number,title,start_chapter,end_chapter,summary,theme,key_events,character_focus`。
 
 章节大纲响应 `chapters[]` 必含 `title,summary`，可选且只可增加 `beats,key_scenes,pacing_score,foreshadowing_setup,foreshadowing_payoff,characters_involved,word_count_target`；`chapter_number` 由系统按数组顺序补齐。[输出合同](../crates/host/a4n-orchestrator/src/outline/chapter_contract/prompt.rs#L37)
 
 ## 2.7 导入反推 target 输出字段
 
-主表 #9 的 `target` 有三个固定合同：`blueprint` 必须有 `title,genre,style,tone,target_audience,one_sentence_summary,full_synopsis,world_setting,characters[],relationships[]`，可选 `total_chapters,needs_part_outlines`；人物项必须有 `name,character_type,gender,age,appearance,personality,background,motivation,arc_summary,relationship_to_protagonist`，`arc_stages?` 可选；关系项必须有 `character_a,character_b,relationship_type,description`，`strength?`、`evolution?` 可选。`world_setting` 字段见 2.8。`outline` 为 `{outlines:[{chapter_number,title,summary,word_count_target?}]}`；`part_outline` 为 `{parts:[{part_number,title,start_chapter,end_chapter,summary,theme,key_events[],character_focus}]}`。候选封套为 `{workflow_run_id,target,state,warnings[],result,applied?}`。
+主表 #9 的 `target` 有三个固定合同：`blueprint` 必须有 `title,genre,style,tone,target_audience,one_sentence_summary,full_synopsis,world_setting,characters[],relationships[]`；人物项必须有 `name,character_type,gender,age,appearance,personality,background,motivation,arc_summary,relationship_to_protagonist`，`arc_stages?` 可选；关系项必须有 `character_a,character_b,relationship_type,description`，`strength?`、`evolution?` 可选。`world_setting` 字段见 2.8。`outline` 为 `{outlines:[{chapter_number,title,summary,word_count_target?}]}`；`part_outline` 为 `{parts:[{part_number,title,start_chapter,end_chapter,summary,theme,key_events[],character_focus}]}`。候选封套为 `{workflow_run_id,target,state,warnings[],result,applied?}`。
 
 ## 2.8 蓝图生成阶段字段
 
@@ -395,7 +395,7 @@ shot/frame number、时长、画幅和引用素材 ID 由已知片段或默认�
 | 1 章节正文 | system `writing`；`writing_chapter_outline={kind,chapter_outline}`；前文非空时加 `writing_context_before={kind,context_before}`，均 required/stable/full_raw。[请求](../crates/prompt/a4n-prompt/src/chapter_generation/request.rs#L19) | 动态 `{task:{name,instruction},context_refs:{chapter_outline,context_before},output_contract}`。`chapter_outline` 已拼入章纲/写作指令/字数范围、关键参考和本次检索的 RAG 文本；`context_before` 的组成见表后。 |
 | 2 蓝图优化 | `inspiration_conversation_context={kind,conversation:{messages:[{role,content}]}}`；`existing_blueprint_context={kind,blueprint_context:{blueprint,characters,relationships}}`。[上下文](../crates/prompt/a4n-prompt/src/blueprint_generation/refine/context.rs#L11) | user 模板 payload 为 `{context_refs,focus?,output_contract}`；灵感历史先于现有蓝图，二者都是 required/stable/full_raw。 |
 | 3 局部补丁 | `optimization_patch_chapter_content={kind,content}`；`optimization_patch_project_context={kind,context}`，context 来自分析上下文。[请求](../crates/host/a4n-orchestrator/src/optimize/patch/request.rs#L1) | `{task:{name,requirement},context_refs,chapter:{base_content_hash},selected_issues}`。项目上下文移除重复 `current_chapter.content` 和 `project_detail.export_config`；有独立 blueprint 时还移除 `raw_blueprint`。system 模板另渲染权限、能力及 Agent 指令变量。 |
-| 4 蓝图阶段生成 | `blueprint_project_seed_context={kind,source_input}`；有前序结果时加 `blueprint_previous_stage_outputs={kind,previous_context}`。[上下文](../crates/prompt/a4n-prompt/src/blueprint_generation/stage_request/context.rs#L11) | source_input 必含 `novel_title,genre,requested_chapter_count`，仅在传入时增加 `inspiration_transcript,generation_instruction,conversation_state,progress_summary,next_question,project`；动态 `{context_refs,current_stage:{key,name,output_schema}}`。previous_context 为已完成阶段输出。 |
+| 4 蓝图阶段生成 | `blueprint_project_seed_context={kind,source_input}`；有前序结果时加 `blueprint_previous_stage_outputs={kind,previous_context}`。[上下文](../crates/prompt/a4n-prompt/src/blueprint_generation/stage_request/context.rs#L11) | source_input 必含 `novel_title,genre`，仅在传入时增加 `inspiration_transcript,generation_instruction,conversation_state,progress_summary,next_question,project`；动态 `{context_refs,current_stage:{key,name,output_schema}}`。previous_context 为已完成阶段输出，不注入全书章数。 |
 | 5 优化 Agent 决策 | system 优化 Agent 规则；`optimization_agent_rules={completion_policy}`、`optimization_agent_base_task={kind,base_task}` 及独立输出契约。[消息组装](../crates/host/a4n-orchestrator/src/optimize/agent_loop/request/envelope.rs#L1) | 每个 observation 作为单独 user 消息 `{loop_observation:{sequence,value}}`；最后 user 为 `{context_refs:{base_task},loop_state:{step,progress:{observation_count},observations_ref}}`。此处 observation 不是原生 tool 消息。 |
 | 6 章节视觉规划 | 稳定 `director_scene_context={chapter_title,chapter_summary,scenes}`；可变 `director_segment_prompt={duration_ms,existing_prompt,scene_binding,keyframes:[{relative_at_ms,label,description}],explicit_end_frame,user_description}`。[组装](../crates/host/a4n-orchestrator/src/chapter_visual_plan/generation.rs#L194) | 动态指令为生成当前镜头段的变化描述。`existing_prompt` 与新描述相同时置 null；`explicit_end_frame` 为 `{relative_at_ms,description}` 或 null。record/revision/计划 hash 属于校验和 trace，不整体加入消息。 |
 | 7 灵感对话 | system `inspiration`；`inspiration_project_context={guard,project_context}`。project_context 含 `project`，可选 `blueprint,recent_chapters`；recent_chapters 只投影 `chapter_number,title,summary,word_count`。[请求](../crates/host/a4n-orchestrator/src/inspiration/request.rs#L1) | 首条 user 提供 manifest 任务和输出契约，随后追加历史 role/content 和本轮 user_input；不是只发送用户当前一句话。 |
@@ -545,7 +545,7 @@ shot/frame number、时长、画幅和引用素材 ID 由已知片段或默认�
 | `InspirationResponse.ai_message` / `next_question` / `progress_summary` | 面向用户的回答 / 下一轮需要用户补充的问题 / 当前已收集信息的摘要。 |
 | `ui_control.type` / `options` / `placeholder` | 前端应显示的交互控件类型 / 可选项列表 / 文本输入提示语。 |
 | `InspirationOption.id` / `label` / `description` / `key_elements` | 选项稳定 ID、显示标题、选项说明、该选项代表的 2–3 个关键要素。 |
-| `conversation_state` / `is_complete` | 可跨轮保留的问答状态 JSON / 是否已达到完成条件；完成态还需提供 `chapter_count` 和 `genre`。 |
+| `conversation_state` / `is_complete` | 可跨轮保留的问答状态 JSON / 是否已达到完成条件；完成态还需提供 `genre`，不收集全书章数。 |
 
 #### 6.4.2 WorkflowLlmOnce 与 AdaptationPlan
 
@@ -597,7 +597,6 @@ shot/frame number、时长、画幅和引用素材 ID 由已知片段或默认�
 | `ReverseEngineeringCandidate.state` / `warnings` / `result` / `applied` | 候选当前状态 / 处理提示或告警 / 模型生成的候选数据 / 已应用到项目后的结果（尚未应用时为空）。 |
 | blueprint `title` / `genre` / `style` / `tone` / `target_audience` | 蓝图标题 / 题材 / 文风 / 情绪基调 / 目标读者。 |
 | `one_sentence_summary` / `full_synopsis` | 一句话故事概述 / 带起承转合的完整梗概。 |
-| `total_chapters` / `needs_part_outlines` | 计划总章数 / 是否需要先生成分部大纲。 |
 | `world_setting` | 世界观结构，包含规则、科技/魔法、地点、阵营、历史、社会文化、冲突和谜团。其具体子字段见 2.8。 |
 | `character_type` / `gender` / `age` | 人物叙事类型 / 性别描述 / 年龄描述。 |
 | `appearance` / `personality` / `background` | 外貌 / 性格 / 背景经历。 |
@@ -611,7 +610,7 @@ shot/frame number、时长、画幅和引用素材 ID 由已知片段或默认�
 | `characters_involved` / `word_count_target` | 本章涉及人物 / 目标字数。 |
 | `part_number` / `start_chapter` / `end_chapter` | 分部序号 / 覆盖的第一章 / 覆盖的最后一章。 |
 | `theme` / `key_events` / `character_focus` | 分部主题 / 本部分关键事件 / 按角色组织的成长或剧情重点。 |
-| `total_chapters` / `chapters_per_part` / `requested_part_count` | 全书目标章数 / 每部分章数 / 用户指定的分部数量。 |
+| `chapters_per_part` / `requested_part_count` | 本次分部任务的每部覆盖章数 / 用户指定的生成分部数量，不限定全书规模。 |
 
 #### 6.4.5 视觉规划与立绘提示词
 

@@ -14,7 +14,7 @@ const report = Object.fromEntries(stages.slice(0, lastStage + 1).map((stage) => 
 const artifact = process.env.A4N_BROWSER_E2E_ARTIFACT_DIR;
 let projectId;
 let videoId;
-const firstIdea = "主角林岚必须保留旧怀表；创作六章都市时间悬疑，背景是旧车站。";
+const firstIdea = "主角林岚必须保留旧怀表；创作都市时间悬疑，背景是旧车站，后续跟随人物行动继续发展。";
 const outlineMarker = "用户修改章纲：林岚在门口检查旧怀表。";
 const bodyMarker = "作者补充：林岚在门口停顿片刻。";
 

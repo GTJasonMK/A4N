@@ -38,28 +38,28 @@ fn validate_part_generation_inputs_accepts_part_count_and_part_size() {
 
 #[test]
 fn resolve_part_generation_plan_defaults_to_one_part() {
-    let plan = resolve_part_generation_plan(None, Some(20), Some(25), Some(10)).unwrap();
+    let plan = resolve_part_generation_plan(None, Some(20)).unwrap();
     assert_eq!(plan.chapters_per_part, 20);
     assert_eq!(plan.requested_part_count, 1);
 }
 
 #[test]
 fn resolve_part_generation_plan_uses_requested_part_count() {
-    let plan = resolve_part_generation_plan(Some(3), None, Some(25), Some(10)).unwrap();
+    let plan = resolve_part_generation_plan(Some(3), Some(25)).unwrap();
     assert_eq!(plan.requested_part_count, 3);
     assert_eq!(plan.chapters_per_part, 25);
 }
 
 #[test]
-fn resolve_part_generation_plan_uses_blueprint_part_size_when_project_missing_it() {
-    let plan = resolve_part_generation_plan(None, None, None, Some(12)).unwrap();
+fn resolve_part_generation_plan_uses_the_current_task_range() {
+    let plan = resolve_part_generation_plan(None, Some(12)).unwrap();
     assert_eq!(plan.requested_part_count, 1);
     assert_eq!(plan.chapters_per_part, 12);
 }
 
 #[test]
 fn resolve_part_generation_plan_rejects_missing_part_size() {
-    let err = resolve_part_generation_plan(None, None, None, None)
+    let err = resolve_part_generation_plan(None, None)
         .expect_err("missing chapters_per_part must fail explicitly");
     assert!(matches!(err, AppError::InvalidArgument(_)));
 }

@@ -13,10 +13,7 @@ pub(super) fn inspiration_project_context(rows: InspirationProjectContextRows) -
             "description": optional_trimmed_string(&project.description),
             "project_type": project.project_type,
             "status": project.status,
-            "target_chapters": project.target_chapters,
             "current_chapter": project.current_chapter,
-            "total_chapters": project.total_chapters,
-            "chapters_per_part": project.chapters_per_part,
         }),
     );
 

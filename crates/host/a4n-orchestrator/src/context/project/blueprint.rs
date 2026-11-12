@@ -146,7 +146,6 @@ impl OrchestratorContext {
                 target_audience: input.target_audience,
                 one_sentence_summary: input.one_sentence_summary,
                 full_synopsis: input.full_synopsis,
-                total_chapters: input.total_chapters,
                 created_by: format!("user:{user_id}"),
             },
         )

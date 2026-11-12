@@ -97,10 +97,7 @@ fn project_projection_keeps_existing_fields_and_trims_optional_text() {
         description: "悬疑故事".to_string(),
         project_type: "novel_long".to_string(),
         status: "draft".to_string(),
-        target_chapters: 20,
         current_chapter: 4,
-        total_chapters: Some(20),
-        chapters_per_part: Some(5),
         raw_blueprint: Some("  蓝图  ".to_string()),
         export_config: Some("  ".to_string()),
     };

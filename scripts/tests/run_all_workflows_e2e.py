@@ -879,7 +879,6 @@ def fixture_payload(
         input_value.update(
             project_id=state.get("project_id", input_value.get("project_id")),
             genre="都市时间悬疑",
-            total_chapters=1,
             one_sentence_summary="一座车站的钟每天少走七分钟。",
             full_synopsis="管理员 CLI E2E 使用的最小蓝图。",
         )
@@ -1041,7 +1040,6 @@ def fixture_payload(
             project_id=state.get("project_id", input_value.get("project_id")),
             title="逆行时钟",
             genre="都市时间悬疑",
-            target_length=5,
             meta={"start_request_id": str(uuid.uuid4())},
         )
     elif command == "start_outline_generation" and input_value is not None:
@@ -1758,7 +1756,6 @@ def seed_fixtures(
                 "project_id": project_id,
                 "title": "逆行时钟",
                 "genre": "都市时间悬疑",
-                "target_length": 5,
             }
         },
     )
@@ -2222,7 +2219,6 @@ def seed_fixtures(
                 "project_id": project_id,
                 "expected_current_version": expected_blueprint_version,
                 "genre": "都市时间悬疑",
-                "total_chapters": 1,
                 "one_sentence_summary": "一座车站的钟每天少走七分钟。",
                 "full_synopsis": "管理员 CLI E2E 使用的最小蓝图。",
             }

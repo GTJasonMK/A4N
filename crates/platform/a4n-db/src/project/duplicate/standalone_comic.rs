@@ -44,7 +44,6 @@ pub async fn duplicate_standalone_comic_project_record(
             source_snapshot_id: None,
             status: original.status.clone(),
             current_chapter: 0,
-            total_chapters: None,
             raw_blueprint: None,
         },
         now,

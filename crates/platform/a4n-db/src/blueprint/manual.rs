@@ -1,10 +1,8 @@
 use a4n_db_models::models::project::blueprint_version;
-use a4n_domain::chapter::PartOutlineRecord;
 use a4n_domain::project::BlueprintRecord;
 use a4n_domain::project::{
-    BLUEPRINT_MAX_TOTAL_CHAPTERS, BLUEPRINT_MIN_TOTAL_CHAPTERS, CHAPTERS_PER_PART, ProjectStatus,
-    ProjectStatusHistoryInput, increment_blueprint_version, is_valid_blueprint_total_chapters,
-    needs_part_outlines_for_chapters, project_status_after_blueprint_generation,
+    ProjectStatus, ProjectStatusHistoryInput, increment_blueprint_version,
+    project_status_after_blueprint_generation,
 };
 use chrono::Utc;
 use sea_orm::{
@@ -48,7 +46,6 @@ where
             "正式蓝图已被其他操作修改，请刷新后重新编辑".to_string(),
         ));
     }
-    validate_blueprint_chapter_plan(&rows, input.total_chapters)?;
 
     let now = Utc::now().naive_utc();
     let next_version = next_blueprint_version_record(
@@ -59,7 +56,6 @@ where
             .map(|blueprint| blueprint.current_version.as_str()),
     )
     .await?;
-    let needs_part_outlines = needs_part_outlines_for_chapters(input.total_chapters);
     let blueprint = upsert_manual_blueprint_record(
         &txn,
         ManualBlueprintUpsertInput {
@@ -71,9 +67,6 @@ where
             target_audience: input.target_audience,
             one_sentence_summary: input.one_sentence_summary,
             full_synopsis: input.full_synopsis,
-            needs_part_outlines,
-            total_chapters: input.total_chapters,
-            chapters_per_part: needs_part_outlines.then_some(CHAPTERS_PER_PART),
             current_version: next_version.clone(),
             now,
         },
@@ -207,85 +200,7 @@ fn normalize_manual_input(
     input.one_sentence_summary = optional_text(input.one_sentence_summary, "一句话概要", 4096)?;
     input.full_synopsis = optional_text(input.full_synopsis, "完整梗概", 131_072)?;
     input.created_by = required_text(input.created_by, "created_by", 256)?;
-    if !is_valid_blueprint_total_chapters(input.total_chapters) {
-        return Err(BlueprintDbError::InvalidArgument(format!(
-            "总章节数必须是 {BLUEPRINT_MIN_TOTAL_CHAPTERS} 到 {BLUEPRINT_MAX_TOTAL_CHAPTERS} 之间的整数"
-        )));
-    }
     Ok(input)
-}
-
-pub fn validate_blueprint_chapter_plan(
-    rows: &OutlineGenerationSourceRows,
-    total_chapters: i32,
-) -> Result<(), BlueprintDbError> {
-    let content_chapter = max_positive_chapter(
-        rows.chapters
-            .iter()
-            .filter(|chapter| chapter.has_available_content())
-            .map(|chapter| chapter.chapter_number),
-        "正文",
-    )?;
-    let outline_chapter = max_positive_chapter(
-        rows.chapter_outlines
-            .iter()
-            .map(|outline| outline.chapter_number),
-        "章节大纲",
-    )?;
-    let part_chapter = max_part_end_chapter(&rows.parts)?;
-    let required = content_chapter.max(outline_chapter).max(part_chapter);
-    if total_chapters < required {
-        return Err(BlueprintDbError::InvalidArgument(format!(
-            "总章节数不能小于现有正式资料覆盖的第 {required} 章（正文最高 {content_chapter}，章节大纲最高 {outline_chapter}，分部范围最高 {part_chapter}）"
-        )));
-    }
-    Ok(())
-}
-
-fn max_positive_chapter(
-    chapters: impl Iterator<Item = i32>,
-    label: &str,
-) -> Result<i32, BlueprintDbError> {
-    let mut maximum = 0;
-    for chapter in chapters {
-        if chapter <= 0 {
-            return Err(BlueprintDbError::InvalidArgument(format!(
-                "已有{label}章节号无效: {chapter}"
-            )));
-        }
-        maximum = maximum.max(chapter);
-    }
-    Ok(maximum)
-}
-
-fn max_part_end_chapter(parts: &[PartOutlineRecord]) -> Result<i32, BlueprintDbError> {
-    let mut seen_parts = HashSet::new();
-    let mut ranges = Vec::with_capacity(parts.len());
-    for part in parts {
-        if part.part_number <= 0 || !seen_parts.insert(part.part_number) {
-            return Err(BlueprintDbError::InvalidArgument(format!(
-                "已有分部编号无效或重复: {}",
-                part.part_number
-            )));
-        }
-        if part.start_chapter <= 0 || part.end_chapter < part.start_chapter {
-            return Err(BlueprintDbError::InvalidArgument(format!(
-                "已有第 {} 部章节范围无效: {}..={}",
-                part.part_number, part.start_chapter, part.end_chapter
-            )));
-        }
-        ranges.push((part.start_chapter, part.end_chapter, part.part_number));
-    }
-    ranges.sort_unstable();
-    for pair in ranges.windows(2) {
-        if pair[1].0 <= pair[0].1 {
-            return Err(BlueprintDbError::InvalidArgument(format!(
-                "已有分部章节范围重叠：第 {} 部 {}..={} 与第 {} 部 {}..={}",
-                pair[0].2, pair[0].0, pair[0].1, pair[1].2, pair[1].0, pair[1].1
-            )));
-        }
-    }
-    Ok(parts.iter().map(|part| part.end_chapter).max().unwrap_or(0))
 }
 
 pub async fn next_blueprint_version_record<C>(
@@ -362,18 +277,12 @@ where
         BlueprintDbError::InvalidArgument(format!("项目状态无效: {}", rows.project.status))
     })?;
     let next_status = project_status_after_blueprint_generation(previous_status);
-    let total_chapters = blueprint
-        .total_chapters
-        .ok_or_else(|| BlueprintDbError::InvalidArgument("蓝图缺少 total_chapters".to_string()))?;
     sync_project_after_blueprint_record(
         db,
         SyncProjectAfterBlueprintInput {
             project_id: blueprint.project_id,
             title: blueprint.title.clone(),
             status: next_status,
-            target_chapters: total_chapters,
-            total_chapters: Some(total_chapters),
-            chapters_per_part: blueprint.chapters_per_part,
             raw_blueprint: serde_json::to_string_pretty(&snapshot).map_err(|error| {
                 BlueprintDbError::InvalidArgument(format!("序列化蓝图快照失败: {error}"))
             })?,
@@ -473,14 +382,14 @@ fn map_status_write_error(error: ProjectStatusWriteError) -> BlueprintDbError {
 
 #[cfg(test)]
 mod tests {
-    use super::{max_part_end_chapter, normalize_manual_input};
+    use super::normalize_manual_input;
     use crate::blueprint::{SaveManualBlueprintInput, next_blueprint_version_record};
     use a4n_db_models::models::project::blueprint_version;
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, Set};
 
     #[test]
-    fn manual_input_trims_optional_fields_and_accepts_single_chapter() {
+    fn manual_input_trims_optional_fields_without_a_chapter_target() {
         let input = normalize_manual_input(SaveManualBlueprintInput {
             project_id: 1,
             expected_current_version: None,
@@ -490,7 +399,6 @@ mod tests {
             target_audience: None,
             one_sentence_summary: None,
             full_synopsis: None,
-            total_chapters: 1,
             created_by: "user".to_string(),
         })
         .unwrap();
@@ -498,11 +406,6 @@ mod tests {
         assert_eq!(input.genre, "悬疑");
         assert_eq!(input.style.as_deref(), Some("冷峻"));
         assert_eq!(input.tone, None);
-    }
-
-    #[test]
-    fn part_range_validation_accepts_empty_project() {
-        assert_eq!(max_part_end_chapter(&[]).unwrap(), 0);
     }
 
     #[tokio::test]

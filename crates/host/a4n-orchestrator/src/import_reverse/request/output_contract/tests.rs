@@ -1,26 +1,20 @@
 //! 反推输出合同测试。
 
-use super::reverse_output_contract;
+use super::{reverse_output_contract, reverse_output_schema};
 use crate::import_reverse::ReverseEngineeringTarget;
 
 #[test]
-fn blueprint_optional_fields_are_not_required_or_forbidden() {
+fn blueprint_contract_has_no_book_length_fields() {
     let contract = reverse_output_contract(ReverseEngineeringTarget::Blueprint);
     let required = contract["required_top_level_fields"]
         .as_array()
         .expect("required fields should be an array");
-    let optional = contract["optional_top_level_fields"]
-        .as_array()
-        .expect("optional fields should be an array");
-    let forbidden = contract["system_derived_or_downstream_fields_do_not_output"]
-        .as_array()
-        .expect("forbidden fields should be an array");
-
-    assert!(!required.iter().any(|field| field == "total_chapters"));
-    assert!(!required.iter().any(|field| field == "needs_part_outlines"));
-    assert!(optional.iter().any(|field| field == "total_chapters"));
-    assert!(optional.iter().any(|field| field == "needs_part_outlines"));
-    assert!(!forbidden.iter().any(|field| field == "needs_part_outlines"));
+    let schema = reverse_output_schema(ReverseEngineeringTarget::Blueprint);
+    for field in ["total_chapters", "needs_part_outlines", "chapters_per_part"] {
+        assert!(!required.iter().any(|value| value == field), "{field}");
+        assert!(schema["properties"].get(field).is_none(), "{field}");
+    }
+    assert!(contract.get("optional_top_level_fields").is_none());
 }
 
 #[test]

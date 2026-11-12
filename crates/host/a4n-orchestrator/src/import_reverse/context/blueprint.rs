@@ -26,23 +26,11 @@ pub(super) fn blueprint_context(rows: &ReverseContextRows, limit: usize) -> Resu
         &blueprint_rows.scenes,
         &blueprint_rows.foreshadowing,
     );
-    let total_chapters = rows
-        .project
-        .total_chapters
-        .filter(|value| *value > 0)
-        .or_else(|| (rows.project.target_chapters > 0).then_some(rows.project.target_chapters))
-        .or_else(|| {
-            blueprint_rows
-                .existing_blueprint
-                .as_ref()
-                .and_then(|blueprint| blueprint.total_chapters.filter(|value| *value > 0))
-        });
-
     Ok(json!({
         "novel_title": rows.project.title,
         "project_type": rows.project.project_type,
         "project_description": rows.project.description,
-        "total_chapters": total_chapters,
+        "available_chapter_count": rows.chapters.len(),
         "sampled_chapters_count": chapter_context.summaries.len(),
         "chapter_summaries": chapter_context.summaries,
         "chapter_outlines": rows.chapter_outlines
@@ -104,10 +92,7 @@ mod tests {
                 source_sync_status: "current".to_string(),
                 status: "draft".to_string(),
                 lifecycle_gate: "active".to_string(),
-                target_chapters: 30,
                 current_chapter: 0,
-                total_chapters: None,
-                chapters_per_part: Some(10),
                 avatar_svg: None,
                 avatar_animal: None,
                 raw_blueprint: None,
@@ -132,13 +117,14 @@ mod tests {
     }
 
     #[test]
-    fn blueprint_context_uses_project_plan_without_chapter_body() {
+    fn blueprint_context_uses_formal_materials_without_a_length_plan() {
         let rows = rows("从废弃钟楼和旧钥匙继续创作");
 
         let context = blueprint_context(&rows, 50).unwrap();
 
         assert!(has_blueprint_source(&rows));
-        assert_eq!(context["total_chapters"], 30);
+        assert_eq!(context["available_chapter_count"], 0);
+        assert!(context.get("total_chapters").is_none());
         assert_eq!(context["sampled_chapters_count"], 0);
         assert_eq!(context["project_description"], rows.project.description);
         assert_eq!(context["formal_materials"]["objects"], json!([]));

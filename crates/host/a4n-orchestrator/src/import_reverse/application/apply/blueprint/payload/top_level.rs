@@ -18,23 +18,9 @@ pub(in crate::import_reverse::application::apply) fn validate_reverse_blueprint_
             "world_setting",
             "characters",
             "relationships",
-            "total_chapters",
-            "needs_part_outlines",
         ],
         "reverse_blueprint",
     )
-}
-
-pub(in crate::import_reverse::application::apply) fn optional_needs_part_outlines(
-    data: &Value,
-) -> Result<Option<bool>, String> {
-    let Some(value) = data.get("needs_part_outlines") else {
-        return Ok(None);
-    };
-    value
-        .as_bool()
-        .map(Some)
-        .ok_or_else(|| "reverse_blueprint.needs_part_outlines 必须是布尔值".to_string())
 }
 
 #[cfg(test)]

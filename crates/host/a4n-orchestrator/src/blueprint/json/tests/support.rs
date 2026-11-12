@@ -138,10 +138,6 @@ fn valid_blueprint() -> String {
                 }
             }
         ],
-        "chapter_outline": [],
-        "needs_part_outlines": false,
-        "total_chapters": 30,
-        "chapters_per_part": 25
     })
     .to_string()
 }

@@ -52,8 +52,7 @@ mod tests {
             prompt_renderer: &prompt_engine(),
             project_id: 42,
             base_prompt: "基础蓝图规则",
-            user_payload_json:
-                r#"{"novel_title":"星潮档案","genre":"科幻","requested_chapter_count":80}"#,
+            user_payload_json: r#"{"novel_title":"星潮档案","genre":"科幻"}"#,
             stage_key: "world",
             stage_name: "阶段 2/4：世界观",
             output_schema: r#"{"world_setting":{"premise":"string"}}"#,

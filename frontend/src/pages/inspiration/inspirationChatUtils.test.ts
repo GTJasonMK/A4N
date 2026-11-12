@@ -19,7 +19,7 @@ const response = (conversationState: Record<string, unknown>) => JSON.stringify(
 
 describe("inspiration completion contract", () => {
   it("projects the validated completion response", () => {
-    expect(parseInspirationResponse(response({ genre: "科幻悬疑", chapter_count: 80 })))
+    expect(parseInspirationResponse(response({ genre: "科幻悬疑" })))
       .toMatchObject({ isComplete: true });
   });
 

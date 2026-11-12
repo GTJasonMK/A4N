@@ -35,10 +35,7 @@ pub struct ProjectSummaryRecord {
     pub source_sync_status: String,
     pub status: String,
     pub lifecycle_gate: String,
-    pub target_chapters: i32,
     pub current_chapter: i32,
-    pub total_chapters: Option<i32>,
-    pub chapters_per_part: Option<i32>,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
 }
@@ -68,10 +65,7 @@ pub struct ProjectRecord {
     pub status: String,
     #[serde(skip)]
     pub lifecycle_gate: String,
-    pub target_chapters: i32,
     pub current_chapter: i32,
-    pub total_chapters: Option<i32>,
-    pub chapters_per_part: Option<i32>,
     pub avatar_svg: Option<String>,
     pub avatar_animal: Option<String>,
     pub raw_blueprint: Option<String>,
@@ -126,9 +120,6 @@ pub struct BlueprintRecord {
     pub full_synopsis: Option<String>,
     pub world_setting: Option<Value>,
     pub current_version: String,
-    pub needs_part_outlines: bool,
-    pub total_chapters: Option<i32>,
-    pub chapters_per_part: Option<i32>,
     pub avatar_svg: Option<String>,
     pub avatar_animal: Option<String>,
     pub created_at: NaiveDateTime,
@@ -286,13 +277,9 @@ pub struct SourceSnapshotChapterIndex {
 #[cfg(test)]
 mod tests {
     use super::{
-        BLUEPRINT_MAX_TOTAL_CHAPTERS, BLUEPRINT_MIN_GENERATION_CHAPTERS,
-        BLUEPRINT_MIN_TOTAL_CHAPTERS, CleanupAction, PART_OUTLINE_THRESHOLD, ProjectSourceMode,
-        ProjectStatus, ProjectStatusArtifacts, build_blueprint_generation_payload,
-        increment_blueprint_version, is_valid_blueprint_generation_chapters,
-        is_valid_blueprint_total_chapters, needs_part_outlines_for_chapters,
+        CleanupAction, ProjectSourceMode, ProjectStatus, ProjectStatusArtifacts,
+        build_blueprint_generation_payload, increment_blueprint_version,
         project_status_after_blueprint_generation, rollback_actions,
-        validate_blueprint_chapter_count,
     };
     use serde_json::json;
 
@@ -341,28 +328,6 @@ mod tests {
     }
 
     #[test]
-    fn part_outline_threshold_is_strictly_greater_than_limit() {
-        assert!(!needs_part_outlines_for_chapters(PART_OUTLINE_THRESHOLD));
-        assert!(needs_part_outlines_for_chapters(PART_OUTLINE_THRESHOLD + 1));
-    }
-
-    #[test]
-    fn blueprint_chapter_ranges_distinguish_persistence_from_generation() {
-        assert!(is_valid_blueprint_total_chapters(
-            BLUEPRINT_MIN_TOTAL_CHAPTERS
-        ));
-        assert!(!is_valid_blueprint_generation_chapters(
-            BLUEPRINT_MIN_GENERATION_CHAPTERS - 1
-        ));
-        assert!(is_valid_blueprint_generation_chapters(
-            BLUEPRINT_MIN_GENERATION_CHAPTERS
-        ));
-        assert!(!is_valid_blueprint_total_chapters(
-            BLUEPRINT_MAX_TOTAL_CHAPTERS + 1
-        ));
-    }
-
-    #[test]
     fn project_status_storage_parser_accepts_only_canonical_values() {
         assert_eq!(
             ProjectStatus::parse_storage("blueprint_ready"),
@@ -403,14 +368,16 @@ mod tests {
             project_status_after_blueprint_generation(ProjectStatus::Writing),
             ProjectStatus::Writing
         );
-        assert!(validate_blueprint_chapter_count(4, "target").is_err());
         let variables = std::collections::HashMap::from([
             ("project".to_string(), json!({"id": 7})),
             ("ignored".to_string(), json!(true)),
         ]);
-        let payload = build_blueprint_generation_payload("title", "genre", 5, &variables)
+        let payload = build_blueprint_generation_payload("title", "genre", &variables)
             .expect("valid blueprint payload");
         assert_eq!(payload["project"], json!({"id": 7}));
         assert!(payload.get("ignored").is_none());
+        assert!(payload.get("requested_chapter_count").is_none());
+        assert!(build_blueprint_generation_payload("", "genre", &variables).is_err());
+        assert!(build_blueprint_generation_payload("title", "", &variables).is_err());
     }
 }

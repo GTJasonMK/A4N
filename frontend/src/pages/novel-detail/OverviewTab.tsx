@@ -22,7 +22,6 @@ import { SynopsisCard } from "./overview/SynopsisCard";
 import { FactFeedbackPanel } from "./FactFeedbackPanel";
 import { getProjectAccessRoleLabel } from "../../utils/projectRouting";
 import { isCancelledOperation } from "../../utils/cancellation";
-import { isPositiveSafeInteger } from "../../utils/numberRange";
 import { nonEmptyText } from "../../utils/text";
 import { useProgressTask } from "../../hooks/useProgressTask";
 import { runBlueprintRefinementWithProgress } from "./blueprintRefinement";
@@ -48,7 +47,6 @@ interface BlueprintEditorDraft {
   targetAudience: string;
   oneSentenceSummary: string;
   fullSynopsis: string;
-  totalChapters: string;
 }
 
 const EMPTY_BLUEPRINT_DRAFT: BlueprintEditorDraft = {
@@ -58,7 +56,6 @@ const EMPTY_BLUEPRINT_DRAFT: BlueprintEditorDraft = {
   targetAudience: "",
   oneSentenceSummary: "",
   fullSynopsis: "",
-  totalChapters: "",
 };
 
 /**
@@ -295,8 +292,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     blueprintDraft.tone.trim() !== (displayBlueprint?.tone ?? "").trim() ||
     blueprintDraft.targetAudience.trim() !== (displayBlueprint?.target_audience ?? "").trim() ||
     blueprintDraft.oneSentenceSummary.trim() !== (displayBlueprint?.one_sentence_summary ?? "").trim() ||
-    blueprintDraft.fullSynopsis.trim() !== (displayBlueprint?.full_synopsis ?? "").trim() ||
-    blueprintDraft.totalChapters.trim() !== String(displayBlueprint?.total_chapters ?? project.total_chapters ?? ""),
+    blueprintDraft.fullSynopsis.trim() !== (displayBlueprint?.full_synopsis ?? "").trim(),
   );
   const discardBlueprintDraft = useCallback(() => {
     setBlueprintEditorOpen(false);
@@ -308,9 +304,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       targetAudience: displayBlueprint?.target_audience ?? "",
       oneSentenceSummary: displayBlueprint?.one_sentence_summary ?? "",
       fullSynopsis: displayBlueprint?.full_synopsis ?? "",
-      totalChapters: String(displayBlueprint?.total_chapters ?? project.total_chapters ?? ""),
     });
-  }, [displayBlueprint, project.total_chapters]);
+  }, [displayBlueprint]);
   useNovelDetailDirty(`overview:${project.id}`, blueprintDraftDirty, discardBlueprintDraft, () => !blueprintSaving);
   const closeBlueprintEditor = async () => {
     if (blueprintSaving) return;
@@ -359,14 +354,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       targetAudience: displayBlueprint?.target_audience ?? "",
       oneSentenceSummary: displayBlueprint?.one_sentence_summary ?? "",
       fullSynopsis: displayBlueprint?.full_synopsis ?? "",
-      totalChapters:
-        displayBlueprint?.total_chapters != null
-          ? String(displayBlueprint.total_chapters)
-          : project.total_chapters != null
-            ? String(project.total_chapters)
-            : project.current_chapter > 0
-              ? String(project.current_chapter)
-              : "",
     });
     setBlueprintEditorOpen(true);
   };
@@ -374,13 +361,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const handleSaveBlueprint = async () => {
     if (!ensureBlueprintReadCurrent()) return;
     const genre = blueprintDraft.genre.trim();
-    const totalChapters = Number(blueprintDraft.totalChapters);
     if (!genre) {
       addToast(t("novel.blueprintGenreRequired"), "error");
-      return;
-    }
-    if (!isPositiveSafeInteger(totalChapters) || totalChapters > 10_000) {
-      addToast(t("novel.totalChaptersRange"), "error");
       return;
     }
     if (blueprintSaveBusyRef.current) return;
@@ -398,7 +380,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         target_audience: optional(blueprintDraft.targetAudience),
         one_sentence_summary: optional(blueprintDraft.oneSentenceSummary),
         full_synopsis: optional(blueprintDraft.fullSynopsis),
-        total_chapters: totalChapters,
       });
       if (!isCurrentProject(requestProjectId)) return;
       blueprintVersionRef.current = result.current_version;
@@ -413,7 +394,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         target_audience: optional(blueprintDraft.targetAudience),
         one_sentence_summary: optional(blueprintDraft.oneSentenceSummary),
         full_synopsis: optional(blueprintDraft.fullSynopsis),
-        total_chapters: totalChapters,
         current_version: result.current_version,
       } : current);
       setBlueprintEditorOpen(false);
@@ -550,20 +530,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               }
             />
             <BookInput
-              label={t("novel.totalChaptersRequired")}
-              type="number"
-              min={1}
-              max={10000}
-              value={blueprintDraft.totalChapters}
-              disabled={blueprintSaving}
-              onChange={(event) =>
-                setBlueprintDraft((current) => ({
-                  ...current,
-                  totalChapters: event.target.value,
-                }))
-              }
-            />
-            <BookInput
               label={t("novel.writingStyle")}
               value={blueprintDraft.style}
               maxLength={1024}
@@ -581,19 +547,19 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 setBlueprintDraft((current) => ({ ...current, tone: event.target.value }))
               }
             />
+            <BookInput
+              label={t("writing.blueprintFieldAudience")}
+              value={blueprintDraft.targetAudience}
+              maxLength={1024}
+              disabled={blueprintSaving}
+              onChange={(event) =>
+                setBlueprintDraft((current) => ({
+                  ...current,
+                  targetAudience: event.target.value,
+                }))
+              }
+            />
           </div>
-          <BookInput
-            label={t("writing.blueprintFieldAudience")}
-            value={blueprintDraft.targetAudience}
-            maxLength={1024}
-            disabled={blueprintSaving}
-            onChange={(event) =>
-              setBlueprintDraft((current) => ({
-                ...current,
-                targetAudience: event.target.value,
-              }))
-            }
-          />
           <BookTextarea
             label={t("novel.oneLineSummary")}
             rows={2}

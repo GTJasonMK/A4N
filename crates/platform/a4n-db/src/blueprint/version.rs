@@ -64,9 +64,6 @@ where
         "one_sentence_summary": blueprint["one_sentence_summary"],
         "full_synopsis": blueprint["full_synopsis"],
         "world_setting": blueprint["world_setting"],
-        "needs_part_outlines": blueprint["needs_part_outlines"],
-        "total_chapters": blueprint["total_chapters"],
-        "chapters_per_part": blueprint["chapters_per_part"],
         "avatar_svg": blueprint["avatar_svg"],
         "avatar_animal": blueprint["avatar_animal"],
         "characters": characters,
@@ -173,9 +170,6 @@ mod tests {
             full_synopsis: Some("追查倒流迷雾".to_string()),
             world_setting: Some(json!({"premise": "迷雾倒流"})),
             current_version: "2.0".to_string(),
-            needs_part_outlines: false,
-            total_chapters: Some(30),
-            chapters_per_part: None,
             avatar_svg: None,
             avatar_animal: None,
             created_at: now,
@@ -211,7 +205,10 @@ mod tests {
         };
 
         let snapshot = blueprint_version_snapshot(&blueprint, &[character], &[relationship]);
-        assert_eq!(snapshot.as_object().unwrap().len(), 15);
+        assert_eq!(snapshot.as_object().unwrap().len(), 12);
+        for retired in ["total_chapters", "needs_part_outlines", "chapters_per_part"] {
+            assert!(snapshot.get(retired).is_none());
+        }
         for retired in ["current_version", "chapter_outline", "optimization_patch"] {
             assert!(snapshot.get(retired).is_none(), "{retired}");
         }

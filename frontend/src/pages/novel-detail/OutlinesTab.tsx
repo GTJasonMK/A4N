@@ -52,10 +52,7 @@ export const OutlinesTab: React.FC<{ project: NovelProject }> = ({ project }) =>
   const projectId = project.id;
   const canEditOutlines = canEditProjectMaterials(project);
   const defaultPartCount: NumberInputValue = 1;
-  const defaultChaptersPerPart: NumberInputValue =
-    project.chapters_per_part != null && project.chapters_per_part > 0
-      ? project.chapters_per_part
-      : "";
+  const defaultChaptersPerPart: NumberInputValue = "";
   const { addToast } = useToast();
   const { t } = useI18n();
   const addOutlineMutationToast = (message: string, warnings: string[]) => {

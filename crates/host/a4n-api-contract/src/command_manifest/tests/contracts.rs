@@ -287,10 +287,9 @@
             "preview_generate_blueprint_request",
             "start_blueprint_generation",
         ] {
-            let target_length = &command_descriptor(command).unwrap().args_schema["properties"]["input"]
-                ["properties"]["target_length"];
-            assert_eq!(target_length["minimum"], 5, "{command}");
-            assert_eq!(target_length["maximum"], 10_000, "{command}");
+            let properties = command_descriptor(command).unwrap().args_schema["properties"]["input"]
+                ["properties"].as_object().unwrap().clone();
+            assert!(!properties.contains_key("target_length"), "{command}");
         }
     }
 

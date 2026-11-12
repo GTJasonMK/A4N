@@ -2488,12 +2488,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "target_length": {
-          "format": "int32",
-          "maximum": 10000,
-          "minimum": 5,
-          "type": "integer"
-        },
         "title": {
           "maxLength": 1024,
           "minLength": 1,
@@ -2511,8 +2505,7 @@
         "meta",
         "project_id",
         "title",
-        "genre",
-        "target_length"
+        "genre"
       ],
       "type": "object"
     },

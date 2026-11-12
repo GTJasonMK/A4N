@@ -40,10 +40,7 @@ where
     project.root_project_id = None;
     project.source_snapshot_id = None;
     project.source_sync_status = "current".to_string();
-    project.target_chapters = 0;
     project.current_chapter = 0;
-    project.total_chapters = None;
-    project.chapters_per_part = None;
     project.raw_blueprint = None;
     project.import_analysis_progress = None;
     project.export_config = None;

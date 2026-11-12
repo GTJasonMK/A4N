@@ -100,12 +100,6 @@ pub fn blueprint_relationship_identity_keys<'a>(
         .collect()
 }
 
-pub const BLUEPRINT_MIN_TOTAL_CHAPTERS: i32 = 1;
-pub const BLUEPRINT_MIN_GENERATION_CHAPTERS: i32 = 5;
-pub const BLUEPRINT_MAX_TOTAL_CHAPTERS: i32 = 10_000;
-pub const PART_OUTLINE_THRESHOLD: i32 = 50;
-pub const CHAPTERS_PER_PART: i32 = 25;
-
 pub const BLUEPRINT_GENERATION_KIND: &str = "blueprint_generation";
 pub const BLUEPRINT_BASE_PROMPT: &str = "blueprint";
 pub const BLUEPRINT_STAGE_SYSTEM_PROMPT: &str = "blueprint_stage_system";
@@ -154,16 +148,14 @@ pub fn blueprint_generation_input_fingerprint(
     project_id: i64,
     title: &str,
     genre: &str,
-    target_length: i32,
     variables: &Value,
 ) -> Value {
     json!({
-        "version": 1,
+        "version": 2,
         "task_kind": BLUEPRINT_GENERATION_KIND,
         "project_id": project_id,
         "title": title,
         "genre": genre,
-        "target_length": target_length,
         "variables": variables,
     })
 }
@@ -186,34 +178,19 @@ pub fn normalized_blueprint_refinement_focus(focus: Option<&str>) -> Option<&str
     focus.map(str::trim).filter(|value| !value.is_empty())
 }
 
-pub fn validate_blueprint_chapter_count(value: i32, context: &str) -> Result<(), String> {
-    if is_valid_blueprint_generation_chapters(value) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{context} 必须在 {BLUEPRINT_MIN_GENERATION_CHAPTERS} 到 {BLUEPRINT_MAX_TOTAL_CHAPTERS} 之间"
-        ))
-    }
-}
-
 pub fn build_blueprint_generation_payload(
     novel_title: &str,
     genre: &str,
-    target_chapters: i32,
     variables: &std::collections::HashMap<String, Value>,
 ) -> Result<Value, String> {
-    validate_blueprint_chapter_count(target_chapters, "requested_chapter_count")?;
-
+    let novel_title = super::required_text(novel_title, "novel_title")?;
+    let genre = super::required_text(genre, "genre")?;
     let mut payload = serde_json::Map::new();
     payload.insert(
         "novel_title".to_string(),
         Value::String(novel_title.to_string()),
     );
     payload.insert("genre".to_string(), Value::String(genre.to_string()));
-    payload.insert(
-        "requested_chapter_count".to_string(),
-        Value::from(target_chapters),
-    );
     for key in [
         "inspiration_transcript",
         "generation_instruction",
@@ -262,9 +239,6 @@ pub struct ParsedBlueprint {
     pub one_sentence_summary: String,
     pub full_synopsis: String,
     pub world_setting: Value,
-    pub total_chapters: i32,
-    pub needs_part_outlines: bool,
-    pub chapters_per_part: i32,
     pub characters: Vec<ParsedBlueprintCharacter>,
     pub relationships: Vec<ParsedBlueprintRelationship>,
 }
@@ -302,17 +276,4 @@ pub struct ParsedBlueprintOptimization {
     pub world_setting: Option<Value>,
     pub characters: Option<Vec<ParsedBlueprintCharacter>>,
     pub relationships: Option<Vec<ParsedBlueprintRelationship>>,
-}
-
-pub const fn is_valid_blueprint_total_chapters(total_chapters: i32) -> bool {
-    total_chapters >= BLUEPRINT_MIN_TOTAL_CHAPTERS && total_chapters <= BLUEPRINT_MAX_TOTAL_CHAPTERS
-}
-
-pub const fn is_valid_blueprint_generation_chapters(total_chapters: i32) -> bool {
-    total_chapters >= BLUEPRINT_MIN_GENERATION_CHAPTERS
-        && total_chapters <= BLUEPRINT_MAX_TOTAL_CHAPTERS
-}
-
-pub const fn needs_part_outlines_for_chapters(total_chapters: i32) -> bool {
-    total_chapters > PART_OUTLINE_THRESHOLD
 }

@@ -6,7 +6,7 @@ use a4n_api_contract::{
 };
 use a4n_domain::project::{
     BLUEPRINT_BASE_PROMPT, BLUEPRINT_GENERATE_PROGRESS_TOTAL, BLUEPRINT_RAW_JSON_STREAM_ID,
-    CHAPTERS_PER_PART, build_blueprint_generation_payload, needs_part_outlines_for_chapters,
+    build_blueprint_generation_payload,
 };
 use a4n_error::AppError;
 use a4n_progress::{ProgressPhaseKind, ProgressSeverity};
@@ -53,7 +53,6 @@ impl OrchestratorContext {
             project_id,
             title,
             genre,
-            target_length,
             variables,
         } = input;
         let variables = variables
@@ -81,7 +80,6 @@ impl OrchestratorContext {
                 project_id,
                 &title,
                 &genre,
-                target_length,
                 &variables_json,
                 Some(handle.task_id.clone()),
             )
@@ -171,25 +169,24 @@ impl OrchestratorContext {
                 .await;
             }
         };
-        let user_payload =
-            match build_blueprint_generation_payload(&title, &genre, target_length, &variables)
-                .map_err(AppError::InvalidArgument)
-            {
-                Ok(payload) => payload,
-                Err(error) => {
-                    return fail_generation_workflow_execution(
-                        self,
-                        execution,
-                        Some(workflow_run_id),
-                        generation_public_error(
-                            "generation_request_invalid",
-                            "blueprint_prepare",
-                            error,
-                        ),
-                    )
-                    .await;
-                }
-            };
+        let user_payload = match build_blueprint_generation_payload(&title, &genre, &variables)
+            .map_err(AppError::InvalidArgument)
+        {
+            Ok(payload) => payload,
+            Err(error) => {
+                return fail_generation_workflow_execution(
+                    self,
+                    execution,
+                    Some(workflow_run_id),
+                    generation_public_error(
+                        "generation_request_invalid",
+                        "blueprint_prepare",
+                        error,
+                    ),
+                )
+                .await;
+            }
+        };
         let user_payload_json = match serde_json::to_string_pretty(&user_payload) {
             Ok(payload) => payload,
             Err(error) => {
@@ -308,16 +305,6 @@ impl OrchestratorContext {
             )
             .await;
         }
-        assembled.insert("chapter_outline".to_string(), Value::Array(Vec::new()));
-        assembled.insert(
-            "needs_part_outlines".to_string(),
-            Value::Bool(needs_part_outlines_for_chapters(target_length)),
-        );
-        assembled.insert("total_chapters".to_string(), Value::from(target_length));
-        assembled.insert(
-            "chapters_per_part".to_string(),
-            Value::from(CHAPTERS_PER_PART),
-        );
         let assembled = Value::Object(assembled);
         let assembled_content = match serde_json::to_string(&assembled) {
             Ok(value) => value,
@@ -335,7 +322,7 @@ impl OrchestratorContext {
                 .await;
             }
         };
-        let parsed = match parse_blueprint_json(&assembled_content, target_length) {
+        let parsed = match parse_blueprint_json(&assembled_content) {
             Ok(value) => value,
             Err(error) => {
                 return fail_generation_workflow_execution(

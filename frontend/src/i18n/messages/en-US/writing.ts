@@ -284,8 +284,6 @@ export const writing = {
   blueprintFieldStyle: "Style",
   blueprintFieldTone: "Tone",
   blueprintFieldAudience: "Target audience",
-  blueprintFieldTotalChapters: "Planned chapters",
-  blueprintFieldChaptersPerPart: "Chapters per part",
   analysisDetails: {
     foreshadowingCharacterSecret: "Character secret",
     foreshadowingPlotTwist: "Plot twist",

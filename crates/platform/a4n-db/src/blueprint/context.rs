@@ -36,9 +36,6 @@ pub fn blueprint_model_llm_context(blueprint: &impl Serialize) -> Value {
         "one_sentence_summary",
         "full_synopsis",
         "world_setting",
-        "needs_part_outlines",
-        "total_chapters",
-        "chapters_per_part",
     ];
     Value::Object(
         fields
@@ -135,9 +132,6 @@ mod tests {
             full_synopsis: Some("完整主线".to_string()),
             world_setting: Some(json!({"premise": "星潮复苏"})),
             current_version: "1.0.0".to_string(),
-            needs_part_outlines: true,
-            total_chapters: Some(100),
-            chapters_per_part: Some(25),
             avatar_svg: Some("<svg />".to_string()),
             avatar_animal: Some("crest".to_string()),
             created_at: now,

@@ -6,10 +6,9 @@ use a4n_db_models::models::{
         novel_project,
     },
 };
-use a4n_domain::project::CHAPTERS_PER_PART;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect, Set,
+    TransactionTrait,
 };
 use serde_json::json;
 
@@ -43,10 +42,7 @@ async fn insert_project(db: &impl crate::DbExecutor, title: &str) -> novel_proje
         source_snapshot_id: Set(None),
         source_sync_status: Set(SOURCE_SYNC_CURRENT.to_string()),
         status: Set("draft".to_string()),
-        target_chapters: Set(100),
         current_chapter: Set(0),
-        total_chapters: Set(Some(100)),
-        chapters_per_part: Set(Some(CHAPTERS_PER_PART)),
         avatar_svg: Set(None),
         avatar_animal: Set(None),
         raw_blueprint: Set(None),
@@ -61,12 +57,7 @@ async fn insert_project(db: &impl crate::DbExecutor, title: &str) -> novel_proje
     .unwrap()
 }
 
-async fn insert_existing_blueprint(
-    db: &impl crate::DbExecutor,
-    project_id: i64,
-    total_chapters: i32,
-    needs_part_outlines: bool,
-) {
+async fn insert_existing_blueprint(db: &impl crate::DbExecutor, project_id: i64) {
     let now = fixed_time();
     novel_blueprint::ActiveModel {
         project_id: Set(project_id),
@@ -79,9 +70,6 @@ async fn insert_existing_blueprint(
         full_synopsis: Set(Some("旧大纲".to_string())),
         world_setting: Set(Some(json!({"core_rules": ["旧规则"]}))),
         current_version: Set("1.0".to_string()),
-        needs_part_outlines: Set(needs_part_outlines),
-        total_chapters: Set(Some(total_chapters)),
-        chapters_per_part: Set(needs_part_outlines.then_some(CHAPTERS_PER_PART)),
         avatar_svg: Set(None),
         avatar_animal: Set(None),
         created_at: Set(now),
@@ -131,10 +119,7 @@ async fn insert_existing_blueprint_materials(db: &impl crate::DbExecutor, projec
     .unwrap();
 }
 
-fn blueprint_draft(
-    total_chapters: Option<i32>,
-    needs_part_outlines: Option<bool>,
-) -> ReverseBlueprintApplyDraft {
+fn blueprint_draft() -> ReverseBlueprintApplyDraft {
     ReverseBlueprintApplyDraft {
         title: "星潮档案".to_string(),
         genre: "科幻".to_string(),
@@ -144,8 +129,6 @@ fn blueprint_draft(
         one_sentence_summary: "调查星潮真相。".to_string(),
         full_synopsis: "主角追查星潮背后的阴谋。".to_string(),
         world_setting: json!({"premise": "星潮改写记忆"}),
-        incoming_total_chapters: total_chapters,
-        incoming_needs_part_outlines: needs_part_outlines,
         characters: Vec::new(),
         relationships: Vec::new(),
     }
@@ -164,25 +147,17 @@ async fn blueprint_for_project(
 }
 
 #[tokio::test]
-async fn reverse_blueprint_transaction_persists_derived_part_outline_threshold() {
+async fn reverse_blueprint_transaction_creates_versions_without_length_targets() {
     let db = setup_db().await;
     let short_project = insert_project(&db, "五十章项目").await;
     let long_project = insert_project(&db, "五十一章项目").await;
 
-    apply_reverse_blueprint_records_transaction(
-        &db,
-        short_project.id,
-        blueprint_draft(Some(50), Some(false)),
-    )
-    .await
-    .unwrap();
-    apply_reverse_blueprint_records_transaction(
-        &db,
-        long_project.id,
-        blueprint_draft(Some(51), Some(true)),
-    )
-    .await
-    .unwrap();
+    apply_reverse_blueprint_records_transaction(&db, short_project.id, blueprint_draft())
+        .await
+        .unwrap();
+    apply_reverse_blueprint_records_transaction(&db, long_project.id, blueprint_draft())
+        .await
+        .unwrap();
 
     let short = blueprint_for_project(&db, short_project.id).await;
     let long = blueprint_for_project(&db, long_project.id).await;
@@ -191,12 +166,11 @@ async fn reverse_blueprint_transaction_persists_derived_part_outline_threshold()
         .all(&db)
         .await
         .unwrap();
-    assert_eq!(short.total_chapters, Some(50));
-    assert!(!short.needs_part_outlines);
-    assert_eq!(short.chapters_per_part, None);
-    assert_eq!(long.total_chapters, Some(51));
-    assert!(long.needs_part_outlines);
-    assert_eq!(long.chapters_per_part, Some(CHAPTERS_PER_PART));
+    for blueprint in [&short, &long] {
+        let value = serde_json::to_value(blueprint).unwrap();
+        assert!(value.get("total_chapters").is_none());
+        assert!(value.get("needs_part_outlines").is_none());
+    }
     assert_eq!(short.current_version, "1.0");
     assert_eq!(short_versions.len(), 1);
     assert_eq!(short_versions[0].version, "1.0");
@@ -320,13 +294,13 @@ async fn second_reverse_workflow_start_is_rejected_while_the_first_is_running() 
 }
 
 #[tokio::test]
-async fn reverse_blueprint_transaction_preserves_existing_chapter_plan_when_omitted() {
+async fn reverse_blueprint_transaction_preserves_existing_materials_without_a_length_plan() {
     let db = setup_db().await;
     let project = insert_project(&db, "既有五十一章项目").await;
-    insert_existing_blueprint(&db, project.id, 51, true).await;
+    insert_existing_blueprint(&db, project.id).await;
     insert_existing_blueprint_materials(&db, project.id).await;
 
-    apply_reverse_blueprint_records_transaction(&db, project.id, blueprint_draft(None, None))
+    apply_reverse_blueprint_records_transaction(&db, project.id, blueprint_draft())
         .await
         .unwrap();
 
@@ -336,12 +310,6 @@ async fn reverse_blueprint_transaction_preserves_existing_chapter_plan_when_omit
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(blueprint.total_chapters, Some(51));
-    assert!(blueprint.needs_part_outlines);
-    assert_eq!(blueprint.chapters_per_part, Some(CHAPTERS_PER_PART));
-    assert_eq!(project.total_chapters, Some(51));
-    assert_eq!(project.target_chapters, 51);
-    assert_eq!(project.chapters_per_part, Some(CHAPTERS_PER_PART));
     assert_eq!(blueprint.current_version, "1.1");
     let characters = blueprint_character::Entity::find()
         .filter(blueprint_character::Column::ProjectId.eq(project.id))
@@ -372,49 +340,6 @@ async fn reverse_blueprint_transaction_preserves_existing_chapter_plan_when_omit
         version.blueprint_data["relationships"][0]["character_b"],
         "陈恪"
     );
-}
-
-#[tokio::test]
-async fn reverse_blueprint_transaction_rejects_conflict_without_mutation() {
-    let db = setup_db().await;
-    let project = insert_project(&db, "章节数冲突项目").await;
-    insert_existing_blueprint(&db, project.id, 50, false).await;
-
-    let error = apply_reverse_blueprint_records_transaction(
-        &db,
-        project.id,
-        blueprint_draft(Some(51), None),
-    )
-    .await
-    .expect_err("conflicting chapter count must fail");
-
-    assert!(error.to_string().contains("total_chapters"));
-    let blueprint = blueprint_for_project(&db, project.id).await;
-    assert_eq!(blueprint.title, "旧蓝图");
-    assert_eq!(blueprint.total_chapters, Some(50));
-    assert!(!blueprint.needs_part_outlines);
-}
-
-#[tokio::test]
-async fn reverse_blueprint_transaction_rejects_mismatched_flag_without_insert() {
-    let db = setup_db().await;
-    let project = insert_project(&db, "分部标记冲突项目").await;
-
-    let error = apply_reverse_blueprint_records_transaction(
-        &db,
-        project.id,
-        blueprint_draft(Some(100), Some(false)),
-    )
-    .await
-    .expect_err("mismatched part outline flag must fail");
-
-    assert!(error.to_string().contains("needs_part_outlines"));
-    let count = novel_blueprint::Entity::find()
-        .filter(novel_blueprint::Column::ProjectId.eq(project.id))
-        .count(&db)
-        .await
-        .unwrap();
-    assert_eq!(count, 0);
 }
 
 #[tokio::test]

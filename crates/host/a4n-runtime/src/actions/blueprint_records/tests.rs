@@ -12,7 +12,6 @@ fn start_blueprint_generation_input_rejects_unknown_fields() {
         "project_id": 7,
         "title": "标题",
         "genre": "类型",
-        "target_length": 30,
         "projectId": 7
     }))
     .expect_err("unknown fields must fail instead of being ignored");

@@ -49,9 +49,9 @@ export const ProjectsSection: React.FC = () => {
                     {getAdminProjectTypeLabel(p, t)} · {projectStatusLabel(p.status, t)}
                   </div>
                 </div>
-                {(p.total_chapters ?? p.target_chapters) > 0 ? (
+                {p.current_chapter > 0 ? (
                   <span className="shrink-0 tabular-nums text-book-text-sub">
-                    {t("settingsAdmin.chapterCount", { current: p.current_chapter, total: p.total_chapters ?? p.target_chapters })}
+                    {t("settingsAdmin.chapterCount", { current: p.current_chapter })}
                   </span>
                 ) : null}
               </div>

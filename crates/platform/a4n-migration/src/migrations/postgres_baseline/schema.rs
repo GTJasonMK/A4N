@@ -34,6 +34,27 @@ pub(super) async fn up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     create_entity_table!(manager, schema, conversation::Entity);
     create_entity_table!(manager, schema, message::Entity);
     create_entity_table!(manager, schema, novel_blueprint::Entity);
+    // Historical snapshot migrations need their original columns before retirement runs.
+    execute_pg_sql(
+        manager,
+        r#"
+ALTER TABLE novel_project
+    ADD COLUMN IF NOT EXISTS target_chapters INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_chapters INTEGER,
+    ADD COLUMN IF NOT EXISTS chapters_per_part INTEGER;
+"#,
+    )
+    .await?;
+    execute_pg_sql(
+        manager,
+        r#"
+ALTER TABLE novel_blueprint
+    ADD COLUMN IF NOT EXISTS needs_part_outlines BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS total_chapters INTEGER,
+    ADD COLUMN IF NOT EXISTS chapters_per_part INTEGER;
+"#,
+    )
+    .await?;
     create_entity_index!(
         manager,
         "idx_novel_blueprint_project_unique",

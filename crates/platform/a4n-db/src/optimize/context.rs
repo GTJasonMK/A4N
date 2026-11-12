@@ -13,10 +13,7 @@ fn project_optimization_context_record(
         description: project.description,
         project_type: project.project_type,
         status: project.status,
-        target_chapters: project.target_chapters,
         current_chapter: project.current_chapter,
-        total_chapters: project.total_chapters,
-        chapters_per_part: project.chapters_per_part,
         raw_blueprint: project.raw_blueprint,
         export_config: project.export_config,
     }

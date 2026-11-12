@@ -14,7 +14,6 @@ pub(in crate::blueprint) async fn preview_generate_request(
     project_id: i64,
     novel_title: &str,
     genre: &str,
-    target_length: i32,
     prompt_renderer: &dyn PromptRenderer,
     variables: &HashMap<String, Value>,
 ) -> Result<BlueprintGenerationPreviewStep, AppError> {
@@ -26,9 +25,8 @@ pub(in crate::blueprint) async fn preview_generate_request(
             Some(project_id),
         )
         .await?;
-    let user_payload =
-        build_blueprint_generation_payload(novel_title, genre, target_length, variables)
-            .map_err(AppError::InvalidArgument)?;
+    let user_payload = build_blueprint_generation_payload(novel_title, genre, variables)
+        .map_err(AppError::InvalidArgument)?;
     let user_payload_json = serde_json::to_string_pretty(&user_payload)?;
 
     let spec = &BLUEPRINT_GENERATION_STAGES[0];

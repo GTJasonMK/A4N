@@ -59,9 +59,12 @@ pub fn inspiration_output_schema() -> Value {
     let mut schema = crate::json_contract::typed_output_schema::<InspirationResponse>();
     schema["$defs"]["InspirationOption"]["properties"]["key_elements"]["items"] =
         json!({"type":"string","minLength":1,"pattern":"\\S"});
+    schema["properties"]["conversation_state"]["not"] = json!({"anyOf": [
+        {"required":["chapter_count"]}, {"required":["target_chapters"]},
+        {"required":["total_chapters"]}, {"required":["target_length"]}
+    ]});
     schema["allOf"] = json!([
-        {"if":{"properties":{"is_complete":{"const":true}}},"then":{"properties":{"conversation_state":{"required":["chapter_count","genre"],"properties":{
-            "chapter_count":{"type":"integer","minimum":crate::project::BLUEPRINT_MIN_GENERATION_CHAPTERS,"maximum":crate::project::BLUEPRINT_MAX_TOTAL_CHAPTERS},
+        {"if":{"properties":{"is_complete":{"const":true}}},"then":{"properties":{"conversation_state":{"required":["genre"],"properties":{
             "genre":{"type":"string","minLength":1,"pattern":"\\S"}
         }}}}},
         {"if":{"properties":{"ui_control":{"properties":{"type":{"const":"inspired_options"}}}}},"then":{"properties":{"ui_control":{"required":["options"],"properties":{"options":{"minItems":1}}}}}}
@@ -127,7 +130,6 @@ mod tests {
         }
         let mut complete = response.clone();
         complete["is_complete"] = json!(true);
-        complete["conversation_state"] = json!({"chapter_count": 6});
         let error = parse_inspiration_response(&complete.to_string()).unwrap_err();
         assert!(
             error.contains("conversation_state") && error.contains("genre"),
@@ -135,9 +137,18 @@ mod tests {
         );
         complete["conversation_state"]["genre"] = json!("都市悬疑");
         parse_inspiration_response(&complete.to_string()).unwrap();
-        for count in [4.0, 10001.0, 6.5] {
-            complete["conversation_state"]["chapter_count"] = json!(count);
-            assert!(parse_inspiration_response(&complete.to_string()).is_err());
+        for field in [
+            "chapter_count",
+            "target_chapters",
+            "total_chapters",
+            "target_length",
+        ] {
+            let mut retired = complete.clone();
+            retired["conversation_state"][field] = json!(100);
+            assert!(
+                parse_inspiration_response(&retired.to_string()).is_err(),
+                "{field}"
+            );
         }
         let mut options = response;
         options["ui_control"] = json!({"type": "inspired_options", "options": []});

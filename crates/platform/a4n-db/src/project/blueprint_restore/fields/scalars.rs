@@ -1,6 +1,3 @@
-use a4n_domain::project::{
-    BLUEPRINT_MAX_TOTAL_CHAPTERS, BLUEPRINT_MIN_TOTAL_CHAPTERS, is_valid_blueprint_total_chapters,
-};
 use serde_json::Value;
 
 use crate::project::blueprint_restore::BlueprintRestoreError;
@@ -55,36 +52,6 @@ pub(in crate::project::blueprint_restore) fn optional_blueprint_snapshot_string(
     }
 }
 
-pub(super) fn required_blueprint_snapshot_bool(
-    value: &Value,
-    key: &str,
-    label: &str,
-) -> Result<bool, BlueprintRestoreError> {
-    value.get(key).and_then(Value::as_bool).ok_or_else(|| {
-        BlueprintRestoreError::invalid_snapshot(format!("{label} 缺少必填布尔字段: {key}"))
-    })
-}
-
-fn required_blueprint_snapshot_i32(
-    value: &Value,
-    key: &str,
-    label: &str,
-) -> Result<i32, BlueprintRestoreError> {
-    optional_blueprint_snapshot_i32(value, key, label)?.ok_or_else(|| {
-        BlueprintRestoreError::invalid_snapshot(format!("{label} 缺少必填整数字段: {key}"))
-    })
-}
-
-pub(super) fn required_blueprint_snapshot_total_chapters(
-    value: &Value,
-    key: &str,
-    label: &str,
-) -> Result<i32, BlueprintRestoreError> {
-    let total_chapters = required_blueprint_snapshot_i32(value, key, label)?;
-    validate_blueprint_restore_chapter_count(total_chapters, &format!("{label}.{key}"))?;
-    Ok(total_chapters)
-}
-
 fn optional_blueprint_snapshot_i32(
     value: &Value,
     key: &str,
@@ -103,22 +70,6 @@ fn optional_blueprint_snapshot_i32(
             })
         }
     }
-}
-
-pub(super) fn optional_positive_blueprint_snapshot_i32(
-    value: &Value,
-    key: &str,
-    label: &str,
-) -> Result<Option<i32>, BlueprintRestoreError> {
-    let Some(number) = optional_blueprint_snapshot_i32(value, key, label)? else {
-        return Ok(None);
-    };
-    if number <= 0 {
-        return Err(BlueprintRestoreError::invalid_snapshot(format!(
-            "{label}.{key} 必须为正整数"
-        )));
-    }
-    Ok(Some(number))
 }
 
 pub(in crate::project::blueprint_restore) fn optional_blueprint_snapshot_strength(
@@ -142,17 +93,4 @@ pub(in crate::project::blueprint_restore) fn optional_blueprint_snapshot_json(
     key: &str,
 ) -> Option<Value> {
     value.get(key).filter(|item| !item.is_null()).cloned()
-}
-
-fn validate_blueprint_restore_chapter_count(
-    value: i32,
-    context: &str,
-) -> Result<(), BlueprintRestoreError> {
-    if is_valid_blueprint_total_chapters(value) {
-        Ok(())
-    } else {
-        Err(BlueprintRestoreError::invalid_snapshot(format!(
-            "{context} 必须在 {BLUEPRINT_MIN_TOTAL_CHAPTERS} 到 {BLUEPRINT_MAX_TOTAL_CHAPTERS} 之间"
-        )))
-    }
 }

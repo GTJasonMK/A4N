@@ -3,7 +3,7 @@ use a4n_domain::project::*;
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use serde::{Deserialize, Serialize};
 
-pub const PROJECT_FAMILY_PACKAGE_VERSION: &str = "project_family_v8";
+pub const PROJECT_FAMILY_PACKAGE_VERSION: &str = "project_family_v9";
 pub const MANIFEST_PATH: &str = "a4n-project-family.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

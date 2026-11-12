@@ -3,7 +3,7 @@ use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
 
 use super::{BlueprintDbError, SyncProjectAfterBlueprintInput};
 
-/// 蓝图生成完成后同步项目标题、状态、章节规划与 raw-blueprint。
+/// 蓝图生成完成后同步项目标题、状态与 raw-blueprint。
 pub async fn sync_project_after_blueprint_record<C>(
     db: &C,
     input: SyncProjectAfterBlueprintInput,
@@ -15,9 +15,6 @@ where
         id: Set(input.project_id),
         title: Set(input.title),
         status: Set(input.status.as_str().to_string()),
-        target_chapters: Set(input.target_chapters),
-        total_chapters: Set(input.total_chapters),
-        chapters_per_part: Set(input.chapters_per_part),
         raw_blueprint: Set(Some(input.raw_blueprint)),
         updated_at: Set(input.now),
         ..Default::default()

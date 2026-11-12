@@ -24,9 +24,6 @@ where
         active.one_sentence_summary = Set(Some(input.one_sentence_summary));
         active.full_synopsis = Set(Some(input.full_synopsis));
         active.world_setting = Set(Some(input.world_setting));
-        active.needs_part_outlines = Set(input.needs_part_outlines);
-        active.total_chapters = Set(Some(input.total_chapters));
-        active.chapters_per_part = Set(input.chapters_per_part);
         active.current_version = Set(input.current_version);
         active.updated_at = Set(input.now);
         Ok(crate::project::blueprint_record(active.update(db).await?))
@@ -42,9 +39,6 @@ where
             full_synopsis: Set(Some(input.full_synopsis)),
             world_setting: Set(Some(input.world_setting)),
             current_version: Set(input.current_version),
-            needs_part_outlines: Set(input.needs_part_outlines),
-            total_chapters: Set(Some(input.total_chapters)),
-            chapters_per_part: Set(input.chapters_per_part),
             avatar_svg: Set(None),
             avatar_animal: Set(None),
             created_at: Set(input.now),
@@ -76,9 +70,6 @@ where
         active.target_audience = Set(input.target_audience);
         active.one_sentence_summary = Set(input.one_sentence_summary);
         active.full_synopsis = Set(input.full_synopsis);
-        active.needs_part_outlines = Set(input.needs_part_outlines);
-        active.total_chapters = Set(Some(input.total_chapters));
-        active.chapters_per_part = Set(input.chapters_per_part);
         active.current_version = Set(input.current_version);
         active.updated_at = Set(input.now);
         return Ok(crate::project::blueprint_record(active.update(db).await?));
@@ -95,9 +86,6 @@ where
         full_synopsis: Set(input.full_synopsis),
         world_setting: Set(None),
         current_version: Set(input.current_version),
-        needs_part_outlines: Set(input.needs_part_outlines),
-        total_chapters: Set(Some(input.total_chapters)),
-        chapters_per_part: Set(input.chapters_per_part),
         avatar_svg: Set(None),
         avatar_animal: Set(None),
         created_at: Set(input.now),

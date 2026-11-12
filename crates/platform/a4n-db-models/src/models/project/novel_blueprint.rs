@@ -30,10 +30,6 @@ pub struct Model {
     /// 当前版本号（semver）
     pub current_version: String,
 
-    pub needs_part_outlines: bool,
-    pub total_chapters: Option<i32>,
-    pub chapters_per_part: Option<i32>,
-
     #[sea_orm(column_type = "Text")]
     pub avatar_svg: Option<String>,
     pub avatar_animal: Option<String>,

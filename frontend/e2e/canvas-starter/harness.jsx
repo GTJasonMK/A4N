@@ -54,8 +54,6 @@ const project = {
   source_mode: "freeform",
   source_sync_status: "current",
   status: "active",
-  target_chapters: 0,
-  total_chapters: null,
   updated_at: "2026-10-03T00:00:00Z",
 };
 

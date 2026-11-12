@@ -13,9 +13,7 @@ struct AdminProjectSummaryRow {
     project_type: String,
     project_kind: String,
     status: String,
-    target_chapters: i32,
     current_chapter: i32,
-    total_chapters: Option<i32>,
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -101,9 +99,7 @@ pub async fn all_project_summaries(
         .column(novel_project::Column::ProjectType)
         .column(novel_project::Column::ProjectKind)
         .column(novel_project::Column::Status)
-        .column(novel_project::Column::TargetChapters)
         .column(novel_project::Column::CurrentChapter)
-        .column(novel_project::Column::TotalChapters)
         .order_by_desc(novel_project::Column::CreatedAt)
         .into_model::<AdminProjectSummaryRow>()
         .all(db)
@@ -160,8 +156,6 @@ fn project_summary(project: &AdminProjectSummaryRow) -> Result<AdminProjectSumma
         project_type: project.project_type.clone(),
         project_kind,
         status,
-        target_chapters: project.target_chapters,
         current_chapter: project.current_chapter,
-        total_chapters: project.total_chapters,
     })
 }

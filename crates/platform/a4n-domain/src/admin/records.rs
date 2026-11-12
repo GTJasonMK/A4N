@@ -113,7 +113,5 @@ pub struct AdminProjectSummary {
     pub project_type: String,
     pub project_kind: ProjectKind,
     pub status: ProjectStatus,
-    pub target_chapters: i32,
     pub current_chapter: i32,
-    pub total_chapters: Option<i32>,
 }

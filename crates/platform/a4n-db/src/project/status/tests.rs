@@ -259,7 +259,6 @@ async fn update_project_status_record_updates_project_and_history() {
     let mut active: novel_project::ActiveModel = project.into();
     active.status = Set(ProjectStatus::Writing.as_str().to_string());
     active.raw_blueprint = Set(Some("{\"title\":\"状态项目\"}".to_string()));
-    active.total_chapters = Set(Some(12));
     let project = crate::project::project_record_from_model(active.update(&db).await.unwrap());
     let changed_at = test_time(30);
 
@@ -269,7 +268,6 @@ async fn update_project_status_record_updates_project_and_history() {
 
     assert_eq!(updated.status, ProjectStatus::Draft.as_str());
     assert_eq!(updated.raw_blueprint, None);
-    assert_eq!(updated.total_chapters, None);
     assert_eq!(updated.updated_at, changed_at);
 
     let history = project_status_history::Entity::find()

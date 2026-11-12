@@ -62,11 +62,10 @@ fn blueprint_user_message_keeps_contract() {
     assert!(
         payload["output_contract"]["system_derived_or_downstream_fields_do_not_output"].is_array()
     );
-    assert!(payload["output_contract"]["optional_top_level_fields"].is_array());
     assert!(
-        payload["output_contract"]["optional_top_level_fields"]
-            .as_array()
-            .is_some_and(|fields| fields.contains(&json!("needs_part_outlines")))
+        payload["output_contract"]
+            .get("optional_top_level_fields")
+            .is_none()
     );
     assert_eq!(
         payload["output_contract"]["length_limits"]["full_synopsis"],

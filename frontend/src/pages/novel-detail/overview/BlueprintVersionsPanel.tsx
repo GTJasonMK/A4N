@@ -418,7 +418,6 @@ const BLUEPRINT_DIFF_LABELS: Record<string, MessageKey> = {
   target_audience: "novel.blueprintVersions.diffLabels.targetAudience",
   full_synopsis: "novel.blueprintVersions.diffLabels.fullSynopsis",
   world_setting: "novel.blueprintVersions.diffLabels.worldSetting",
-  total_chapters: "novel.blueprintVersions.diffLabels.totalChapters",
   characters: "novel.blueprintVersions.diffLabels.characters",
   added: "novel.blueprintVersions.diffLabels.added",
   removed: "novel.blueprintVersions.diffLabels.removed",

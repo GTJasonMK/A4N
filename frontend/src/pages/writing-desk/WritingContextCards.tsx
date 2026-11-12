@@ -270,8 +270,6 @@ export const WritingContextCards: React.FC<WritingContextCardsProps> = ({
             {blueprintField(t("writing.blueprintFieldStyle"), blueprint.style, locale)}
             {blueprintField(t("writing.blueprintFieldTone"), blueprint.tone, locale)}
             {blueprintField(t("writing.blueprintFieldAudience"), blueprint.target_audience, locale)}
-            {blueprintField(t("writing.blueprintFieldTotalChapters"), blueprint.total_chapters, locale)}
-            {blueprintField(t("writing.blueprintFieldChaptersPerPart"), blueprint.chapters_per_part, locale)}
           </div>
         )}
       </Modal>

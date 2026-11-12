@@ -18,7 +18,7 @@ pub use contracts::{
 pub(crate) use manual::locked_blueprint_sources;
 pub use manual::{
     next_blueprint_version_record, save_manual_blueprint_records_transaction,
-    update_blueprint_world_setting_records_transaction, validate_blueprint_chapter_plan,
+    update_blueprint_world_setting_records_transaction,
 };
 pub use project::sync_project_after_blueprint_record;
 pub use record::{upsert_manual_blueprint_record, upsert_novel_blueprint_record};

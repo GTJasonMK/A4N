@@ -47,10 +47,6 @@ where
     let plan = resolve_part_generation_plan(
         requested_part_count,
         requested_chapters_per_part.or(existing_chapters_per_part),
-        rows.project.chapters_per_part,
-        rows.blueprint
-            .as_ref()
-            .and_then(|blueprint| blueprint.chapters_per_part),
     )?;
     let blueprint_payload =
         outline_blueprint_payload(&rows, formal_materials, Some(plan.chapters_per_part));
@@ -92,11 +88,7 @@ where
             "项目 {project_id} 缺少可用于生成章节大纲的正式资料；请先录入项目简介、角色、场景、物品或伏笔，或建立正式蓝图"
         )));
     }
-    let chapters_per_part = rows.project.chapters_per_part.or_else(|| {
-        rows.blueprint
-            .as_ref()
-            .and_then(|blueprint| blueprint.chapters_per_part)
-    });
+    let chapters_per_part = infer_chapters_per_part_from_existing(&rows.parts)?;
     let blueprint_payload = outline_blueprint_payload(&rows, formal_materials, chapters_per_part);
     let source_snapshot = outline_generation_source_snapshot(&rows);
 

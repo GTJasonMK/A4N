@@ -13,7 +13,6 @@ use a4n_domain::project::{
     BLUEPRINT_GENERATION_KIND, BLUEPRINT_REFINEMENT_WORKFLOW_KIND,
     blueprint_generation_input_fingerprint, blueprint_refinement_input_fingerprint,
     blueprint_stage_call_key, normalized_blueprint_refinement_focus,
-    validate_blueprint_chapter_count,
 };
 use a4n_error::AppError;
 use a4n_llm_provider_contract::provider::ChatRequest;
@@ -69,18 +68,9 @@ impl OrchestratorContext {
         }
         let title = required_fingerprint_string(fingerprint, "title")?;
         let genre = required_fingerprint_string(fingerprint, "genre")?;
-        let target_length = i32::try_from(required_fingerprint_i64(fingerprint, "target_length")?)
-            .map_err(|_| AppError::InvalidArgument("蓝图目标章节数超出范围".to_string()))?;
-        validate_blueprint_chapter_count(target_length, "target_length")
-            .map_err(AppError::InvalidArgument)?;
         let variables = required_fingerprint_variables(fingerprint)?;
-        let expected = blueprint_generation_input_fingerprint(
-            project_id,
-            &title,
-            &genre,
-            target_length,
-            &variables,
-        );
+        let expected =
+            blueprint_generation_input_fingerprint(project_id, &title, &genre, &variables);
         if fingerprint != &expected {
             return Err(AppError::InvalidState {
                 current: "blueprint_generation_workflow_fingerprint_invalid".to_string(),
@@ -92,7 +82,6 @@ impl OrchestratorContext {
             project_id,
             title,
             genre,
-            target_length,
             variables: Some(serde_json::from_value(variables).map_err(|error| {
                 AppError::InvalidState {
                     current: error.to_string(),
@@ -155,7 +144,6 @@ impl OrchestratorContext {
         project_id: i64,
         novel_title: &str,
         genre: &str,
-        target_length: i32,
         prompt_renderer: &dyn PromptRenderer,
         variables: &HashMap<String, Value>,
     ) -> Result<BlueprintGenerationPreviewStep, AppError> {
@@ -165,15 +153,7 @@ impl OrchestratorContext {
             a4n_domain::collaboration::ProjectAccessRole::Editor,
         )
         .await?;
-        preview_generate_request(
-            project_id,
-            novel_title,
-            genre,
-            target_length,
-            prompt_renderer,
-            variables,
-        )
-        .await
+        preview_generate_request(project_id, novel_title, genre, prompt_renderer, variables).await
     }
 }
 
@@ -191,7 +171,6 @@ impl BlueprintGenerationPreviewApplicationPort for OrchestratorContext {
             input.project_id,
             &input.title,
             &input.genre,
-            input.target_length,
             prompt_renderer,
             &variables,
         )
@@ -316,20 +295,14 @@ impl OrchestratorContext {
         project_id: i64,
         title: &str,
         genre: &str,
-        target_length: i32,
         variables: &serde_json::Value,
         task_id: Option<String>,
     ) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError> {
         if project_id <= 0 {
             return Err(AppError::InvalidArgument("项目 ID 必须大于 0".to_string()));
         }
-        let fingerprint = blueprint_generation_input_fingerprint(
-            project_id,
-            title,
-            genre,
-            target_length,
-            variables,
-        );
+        let fingerprint =
+            blueprint_generation_input_fingerprint(project_id, title, genre, variables);
         let business_key = format!("{BLUEPRINT_GENERATION_KIND}:project:{project_id}");
         if let Some(task_id) = task_id.as_deref()
             && let Some(existing) = self
@@ -452,7 +425,7 @@ mod tests {
     #[test]
     fn required_fingerprint_string_preserves_request_value() {
         let fingerprint =
-            blueprint_generation_input_fingerprint(7, "  雾城  ", "  悬疑  ", 20, &json!({}));
+            blueprint_generation_input_fingerprint(7, "  雾城  ", "  悬疑  ", &json!({}));
 
         assert_eq!(
             required_fingerprint_string(&fingerprint, "title").unwrap(),

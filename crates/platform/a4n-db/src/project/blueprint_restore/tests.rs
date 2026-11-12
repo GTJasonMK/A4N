@@ -27,65 +27,19 @@ fn test_time(offset_seconds: i64) -> NaiveDateTime {
 fn valid_restore_snapshot() -> Value {
     json!({
         "title": "星潮档案",
-        "genre": "科幻奇幻",
-        "needs_part_outlines": false,
-        "total_chapters": 30,
-        "chapters_per_part": null
+        "genre": "科幻奇幻"
     })
 }
 
 #[test]
-fn restored_blueprint_fields_rejects_invalid_total_chapters() {
-    let mut snapshot = valid_restore_snapshot();
-    snapshot["total_chapters"] = json!(0);
-
-    let err = RestoredBlueprintFields::from_snapshot(&snapshot, "1.0")
-        .expect_err("invalid total_chapters must fail before restore");
-
-    assert!(matches!(
-        err,
-        BlueprintRestoreError::InvalidSnapshot(message)
-            if message.contains("1 到 10000")
-    ));
-}
-
-#[test]
-fn restored_blueprint_fields_accepts_single_chapter_contract() {
-    let mut snapshot = valid_restore_snapshot();
-    snapshot["total_chapters"] = json!(1);
-
-    RestoredBlueprintFields::from_snapshot(&snapshot, "1.0")
-        .expect("restore must match the canonical 1..=10000 save contract");
-}
-
-#[test]
-fn restored_blueprint_fields_rejects_non_positive_chapters_per_part() {
-    let mut snapshot = valid_restore_snapshot();
-    snapshot["chapters_per_part"] = json!(-1);
-
-    let err = RestoredBlueprintFields::from_snapshot(&snapshot, "1.0")
-        .expect_err("invalid chapters_per_part must fail before restore");
-
-    assert!(matches!(
-        err,
-        BlueprintRestoreError::InvalidSnapshot(message)
-            if message.contains("chapters_per_part 必须为正整数")
-    ));
-}
-
-#[test]
-fn restored_blueprint_fields_rejects_derived_chapter_plan_drift() {
-    let mut snapshot = valid_restore_snapshot();
-    snapshot["chapters_per_part"] = json!(25);
-
-    let err = RestoredBlueprintFields::from_snapshot(&snapshot, "1.0")
-        .expect_err("short blueprints must not carry a part size");
-
-    assert!(matches!(
-        err,
-        BlueprintRestoreError::InvalidSnapshot(message)
-            if message.contains("chapters_per_part 必须为 null")
-    ));
+fn restored_blueprint_fields_accepts_no_book_length_and_rejects_retired_targets() {
+    RestoredBlueprintFields::from_snapshot(&valid_restore_snapshot(), "1.0").unwrap();
+    for field in ["total_chapters", "needs_part_outlines", "chapters_per_part"] {
+        let mut snapshot = valid_restore_snapshot();
+        snapshot[field] = json!(100);
+        let error = RestoredBlueprintFields::from_snapshot(&snapshot, "1.0").unwrap_err();
+        assert!(error.to_string().contains(field));
+    }
 }
 
 #[test]
@@ -227,10 +181,7 @@ async fn restore_blueprint_version_record_restores_rows_and_project_status() {
         source_sync_status: Set("current".to_string()),
         status: Set("draft".to_string()),
         lifecycle_gate: Set("active".to_string()),
-        target_chapters: Set(10),
         current_chapter: Set(1),
-        total_chapters: Set(Some(10)),
-        chapters_per_part: Set(None),
         avatar_svg: Set(None),
         avatar_animal: Set(None),
         raw_blueprint: Set(None),
@@ -247,8 +198,6 @@ async fn restore_blueprint_version_record_restores_rows_and_project_status() {
         title: Set("旧蓝图".to_string()),
         genre: Set("旧类型".to_string()),
         current_version: Set("v1".to_string()),
-        needs_part_outlines: Set(false),
-        total_chapters: Set(Some(10)),
         created_at: Set(old_time),
         updated_at: Set(old_time),
         ..Default::default()
@@ -288,9 +237,6 @@ async fn restore_blueprint_version_record_restores_rows_and_project_status() {
         "one_sentence_summary": "调查星潮真相",
         "full_synopsis": "完整主线",
         "world_setting": {"premise": "星潮复苏"},
-        "needs_part_outlines": false,
-        "total_chapters": 30,
-        "chapters_per_part": null,
         "characters": [
             {
                 "name": "林烬",
@@ -332,7 +278,6 @@ async fn restore_blueprint_version_record_restores_rows_and_project_status() {
 
     assert_eq!(result.blueprint.title, "星潮档案");
     assert_eq!(result.blueprint.current_version, "v2");
-    assert_eq!(result.blueprint.total_chapters, Some(30));
     let status_change = result.status_change.expect("draft should advance");
     assert_eq!(status_change.from, ProjectStatus::Draft);
     assert_eq!(status_change.to, ProjectStatus::BlueprintReady);
@@ -344,8 +289,6 @@ async fn restore_blueprint_version_record_restores_rows_and_project_status() {
         .unwrap();
     assert_eq!(project.title, "星潮档案");
     assert_eq!(project.status, "blueprint_ready");
-    assert_eq!(project.target_chapters, 30);
-    assert_eq!(project.total_chapters, Some(30));
     assert!(
         project
             .raw_blueprint
@@ -389,8 +332,6 @@ async fn restore_blueprint_version_record_restores_rows_and_project_status() {
     let failed_blueprint_data = json!({
         "title": "不应提交的蓝图",
         "genre": "测试",
-        "needs_part_outlines": false,
-        "total_chapters": 40,
         "characters": [
             {"name": "重复角色", "character_type": "supporting"},
             {"name": " 重复角色 ", "character_type": "supporting"}
@@ -459,8 +400,6 @@ async fn restore_blueprint_version_record_restores_rows_and_project_status() {
         blueprint_data: Set(json!({
             "title": "缺少关系快照",
             "genre": "测试",
-            "needs_part_outlines": false,
-            "total_chapters": 40,
             "characters": []
         })),
         created_at: Set(old_time),

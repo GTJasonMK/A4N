@@ -284,8 +284,6 @@ export const writing = {
   blueprintFieldStyle: "风格",
   blueprintFieldTone: "语气",
   blueprintFieldAudience: "目标读者",
-  blueprintFieldTotalChapters: "规划章节数",
-  blueprintFieldChaptersPerPart: "每部分章节数",
   analysisDetails: {
     foreshadowingCharacterSecret: "角色秘密",
     foreshadowingPlotTwist: "剧情转折",

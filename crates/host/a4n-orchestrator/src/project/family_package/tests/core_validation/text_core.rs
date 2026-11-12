@@ -12,7 +12,7 @@ fn legacy_v5_package_without_feedback_remains_importable() {
         0,
     )
     .unwrap();
-    assert_eq!(package.version, "project_family_v8");
+    assert_eq!(package.version, "project_family_v9");
     validate_package_manifest(&package).unwrap();
 }
 

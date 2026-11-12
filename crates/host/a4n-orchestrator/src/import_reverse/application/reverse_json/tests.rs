@@ -19,9 +19,9 @@ fn required_i32_does_not_parse_string_numbers() {
 
 #[test]
 fn optional_i32_rejects_present_non_integer_values() {
-    let value = json!({"total_chapters": "50"});
+    let value = json!({"word_count_target": "50"});
 
-    assert!(optional_i32(&value, "total_chapters", "reverse_blueprint").is_err());
+    assert!(optional_i32(&value, "word_count_target", "reverse_outline").is_err());
 }
 
 #[test]

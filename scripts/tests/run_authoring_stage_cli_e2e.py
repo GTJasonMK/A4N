@@ -105,7 +105,7 @@ def main():
             checked(cli, ["project", "use", str(project_id)], "restore authoring project")
             passed("inspiration", "story event projection CLI read preserves chapter fields and returns counts")
 
-            first_message = "首轮不可丢失：林岚必须保留旧怀表，故事为六章都市时间悬疑。"
+            first_message = "首轮不可丢失：林岚必须保留旧怀表，故事为都市时间悬疑，后续随人物行动发展。"
             request = {"project_id": project_id, "meta": meta(), "message": first_message}
             before = len(calls())
             first = call("start_inspiration_generation", request)
@@ -166,11 +166,13 @@ def main():
                 return 0
 
             before = len(calls())
-            outcome = complete(call("start_blueprint_generation", {"project_id": project_id, "meta": meta(), "title": "逆行时钟", "genre": "都市时间悬疑", "target_length": 6}))
+            outcome = complete(call("start_blueprint_generation", {"project_id": project_id, "meta": meta(), "title": "逆行时钟", "genre": "都市时间悬疑"}))
             blueprint = call("get_blueprint", {"projectId": project_id}, raw=True)
             assert blueprint["id"] == int(outcome["result_ref"]["id"])
             assert blueprint["current_version"] == outcome["result_ref"]["revision"]
             assert blueprint["full_synopsis"] and blueprint["world_setting"] and len(calls()) - before == 4
+            assert all(key not in blueprint for key in ("total_chapters", "chapters_per_part"))
+            assert "requested_chapter_count" not in wire_since(before)
             versions = call("list_blueprint_versions", {"project_id": project_id})
             assert any(row["version"] == blueprint["current_version"] for row in versions)
             passed("blueprint", "four stages publish a readable version matching the task result")
@@ -186,7 +188,6 @@ def main():
             edit.update(
                 project_id=project_id,
                 expected_current_version=refined["current_version"],
-                total_chapters=6,
                 full_synopsis=refined["full_synopsis"] + author_marker,
             )
             before = len(calls())

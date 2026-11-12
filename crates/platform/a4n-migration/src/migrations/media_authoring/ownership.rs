@@ -389,7 +389,7 @@ async fn historical_video<C: ConnectionTrait>(
     }
     let start = integer(&snapshot.chapter_scope_json, "start")?;
     let end = integer(&snapshot.chapter_scope_json, "end")?;
-    let count = i32::try_from(
+    i32::try_from(
         end.checked_sub(start)
             .and_then(|value| value.checked_add(1))
             .filter(|value| *value > 0)
@@ -407,10 +407,7 @@ async fn historical_video<C: ConnectionTrait>(
         source_sync_status: Set("root_updated".into()),
         status: Set("draft".into()),
         lifecycle_gate: Set("active".into()),
-        target_chapters: Set(count),
         current_chapter: Set(0),
-        total_chapters: Set(Some(count)),
-        chapters_per_part: Set(root.chapters_per_part),
         avatar_svg: Set(root.avatar_svg.clone()),
         avatar_animal: Set(root.avatar_animal.clone()),
         created_at: Set(now),

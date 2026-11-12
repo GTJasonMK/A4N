@@ -35,8 +35,6 @@ const blueprint: Blueprint = {
   full_synopsis: null,
   world_setting: null,
   current_version: "2.0",
-  total_chapters: 30,
-  chapters_per_part: null,
   source_review_status: "not_required",
 };
 
@@ -83,7 +81,6 @@ describe("blueprint formal result and material sync", () => {
       project_id: 7,
       title: "雾城",
       genre: "悬疑",
-      target_length: 30,
       variables: null,
     });
     await previewRefineBlueprintRequest({ project_id: 7, focus: "加强动机", variables: null });
@@ -99,7 +96,6 @@ describe("blueprint formal result and material sync", () => {
       target_audience: null,
       one_sentence_summary: null,
       full_synopsis: null,
-      total_chapters: 30,
     });
     await updateWorldSetting({
       project_id: 7,
@@ -114,7 +110,6 @@ describe("blueprint formal result and material sync", () => {
           project_id: 7,
           title: "雾城",
           genre: "悬疑",
-          target_length: 30,
           variables: null,
         },
       }],
@@ -136,7 +131,6 @@ describe("blueprint formal result and material sync", () => {
           target_audience: null,
           one_sentence_summary: null,
           full_synopsis: null,
-          total_chapters: 30,
         },
       }],
       ["update_world_setting", {

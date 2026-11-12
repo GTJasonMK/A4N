@@ -121,7 +121,6 @@ async fn rollback_blueprint_impact_aggregates_all_material_counts() {
         title: Set("测试蓝图".to_string()),
         genre: Set("测试".to_string()),
         current_version: Set("1.0".to_string()),
-        needs_part_outlines: Set(false),
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()

@@ -9,7 +9,6 @@ const project = {
   root_project_id: null, root_project_title: null, collaboration_root_project_id: 1,
   source_mode: "self", source_sync_status: "current", derived_chapter_scope: null,
   owner_username: "写作者", member_count: 1, pending_invite_count: 0, current_chapter: 2,
-  target_chapters: 12, total_chapters: 12, chapters_per_part: null,
   updated_at: "2026-09-11T12:00:00Z", progress: { label: "写作中", detail: null },
 };
 const projects = [project, {

@@ -230,11 +230,6 @@ impl OrchestratorContext {
                 "蓝图标题和题材不能为空".to_string(),
             ));
         }
-        if input.target_length <= 0 {
-            return Err(GenerationTaskAccessError::InvalidArgument(
-                "蓝图目标章节数必须大于 0".to_string(),
-            ));
-        }
         self.verify_project_permission(
             input.project_id,
             user_id,

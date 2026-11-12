@@ -23,16 +23,10 @@ pub fn validate_part_generation_inputs(
 pub fn resolve_part_generation_plan(
     requested_part_count: Option<i32>,
     requested_chapters_per_part: Option<i32>,
-    project_chapters_per_part: Option<i32>,
-    blueprint_chapters_per_part: Option<i32>,
 ) -> Result<PartGenerationPlan, AppError> {
     let requested_part_count = requested_part_count.unwrap_or(1);
     let chapters_per_part = requested_chapters_per_part
-        .or(project_chapters_per_part)
-        .or(blueprint_chapters_per_part)
-        .ok_or_else(|| {
-            AppError::InvalidArgument("项目缺少 chapters_per_part，无法生成分部大纲".to_string())
-        })?;
+        .ok_or_else(|| AppError::InvalidArgument("请指定本次分部大纲覆盖的章节数".to_string()))?;
     validate_part_generation_inputs(requested_part_count, chapters_per_part)?;
 
     Ok(PartGenerationPlan {

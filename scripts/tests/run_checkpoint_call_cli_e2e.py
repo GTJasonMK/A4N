@@ -209,7 +209,7 @@ def main():
             project_id = new_project("blueprint checkpoint boundary")
             task(call("start_inspiration_generation", {"meta": {"start_request_id": str(uuid.uuid4())}, "project_id": project_id,
                 "message": "写一部六章都市时间悬疑小说：暴雨夜、未来来信、旧车站与每天消失的七分钟。"}))
-            blueprint = {"project_id": project_id, "title": "逆行时钟", "genre": "都市时间悬疑", "target_length": 6}
+            blueprint = {"project_id": project_id, "title": "逆行时钟", "genre": "都市时间悬疑"}
             model("blueprint-characters")
             before = len(calls())
             first = call("start_blueprint_generation", {**blueprint, "meta": {"start_request_id": str(uuid.uuid4())}})

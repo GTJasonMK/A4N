@@ -271,8 +271,7 @@ pub(super) fn historical_project(
     project.source_sync_status = "root_updated".into();
     project.status = "draft".into();
     project.lifecycle_gate = "active".into();
-    project.target_chapters = i32::try_from(count).map_err(error)?;
-    project.total_chapters = Some(project.target_chapters);
+    i32::try_from(count).map_err(error)?;
     project.current_chapter = 0;
     project.raw_blueprint = None;
     project.import_analysis_progress = None;

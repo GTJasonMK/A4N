@@ -25,7 +25,6 @@ describe("generation consistency presentation", () => {
         status: "draft",
         project_type: "novel",
         description: "",
-        target_chapters: 0,
       },
       messages: [],
       latestConversationState: undefined,
@@ -35,13 +34,14 @@ describe("generation consistency presentation", () => {
 
     expect(input).toMatchObject({
       genre: "自由创作",
-      target_length: 100,
       variables: {
         conversation_state: {},
         inspiration_transcript: "",
         generation_instruction: expect.stringContaining("自由随机生成"),
       },
     });
+    expect(input).not.toHaveProperty("target_length");
+    expect(input.variables.project).not.toHaveProperty("target_chapters");
   });
 
   it("uses collected inspiration without requiring a complete checklist", () => {
@@ -52,7 +52,6 @@ describe("generation consistency presentation", () => {
         status: "draft",
         project_type: "novel",
         description: "",
-        target_chapters: 60,
       },
       messages: [
         { id: "assistant-1", role: "assistant", content: "先说说你的想法", createdAt: 1 },
@@ -65,7 +64,6 @@ describe("generation consistency presentation", () => {
 
     expect(input).toMatchObject({
       genre: "悬疑",
-      target_length: 60,
       variables: {
         inspiration_transcript: expect.stringContaining("一座每天都会遗忘居民的城市"),
       },
@@ -351,8 +349,6 @@ function blueprint(): Blueprint {
     one_sentence_summary: null,
     world_setting: null,
     current_version: "revision-1",
-    total_chapters: null,
-    chapters_per_part: null,
     source_review_status: "not_applicable",
   };
 }

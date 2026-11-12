@@ -2075,9 +2075,7 @@ export interface AdminProjectSummary {
   project_kind: ProjectKind;
   project_type: string;
   status: ProjectStatus;
-  target_chapters: number;
   title: string;
-  total_chapters: number | null;
   user_id: number;
 }
 
@@ -4416,7 +4414,6 @@ export interface AssetGraphNodeDetail {
 }
 
 export interface ProjectSummary {
-  chapters_per_part: number | null;
   collaboration_root_project_id: number;
   content_revision: number;
   current_chapter: number;
@@ -4437,9 +4434,7 @@ export interface ProjectSummary {
   source_mode: ProjectSourceMode;
   source_sync_status: string;
   status: ProjectStatus;
-  target_chapters: number;
   title: string;
-  total_chapters: number | null;
   updated_at: string;
 }
 
@@ -4575,7 +4570,6 @@ export interface ProjectGeneratedDataResetResponse {
 export interface PreviewBlueprintGenerationInput {
   genre: string;
   project_id: number;
-  target_length: number;
   title: string;
   variables?: Record<string, unknown> | null;
 }
@@ -4610,7 +4604,6 @@ export interface SaveBlueprintInput {
   style?: string | null;
   target_audience?: string | null;
   tone?: string | null;
-  total_chapters: number;
 }
 
 export interface UpdateWorldSettingInput {
@@ -4620,7 +4613,6 @@ export interface UpdateWorldSettingInput {
 }
 
 export interface BlueprintSummary {
-  chapters_per_part: number | null;
   current_version: string;
   full_synopsis: string | null;
   genre: string;
@@ -4632,7 +4624,6 @@ export interface BlueprintSummary {
   target_audience: string | null;
   title: string;
   tone: string | null;
-  total_chapters: number | null;
   world_setting: unknown;
 }
 

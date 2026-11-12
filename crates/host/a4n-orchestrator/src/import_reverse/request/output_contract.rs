@@ -25,8 +25,6 @@ pub(super) fn reverse_output_schema(target: ReverseEngineeringTarget) -> Value {
     match target {
         ReverseEngineeringTarget::Blueprint => {
             let mut schema = a4n_domain::project::blueprint_output_schema();
-            schema["properties"]["total_chapters"] = positive;
-            schema["properties"]["needs_part_outlines"] = json!({"type":"boolean"});
             for (array, optional) in [("characters", "arc_stages"), ("relationships", "evolution")]
             {
                 schema["properties"][array]["items"]["required"]

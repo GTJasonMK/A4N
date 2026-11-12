@@ -14,7 +14,6 @@ pub(super) struct AssetGraphProjectRow {
     pub(super) project_kind: String,
     pub(super) project_type: String,
     pub(super) status: String,
-    pub(super) target_chapters: i32,
     pub(super) current_chapter: i32,
 }
 
@@ -84,6 +83,5 @@ fn asset_graph_project_query(project_id: i64) -> sea_orm::Select<novel_project::
         .column(novel_project::Column::ProjectKind)
         .column(novel_project::Column::ProjectType)
         .column(novel_project::Column::Status)
-        .column(novel_project::Column::TargetChapters)
         .column(novel_project::Column::CurrentChapter)
 }

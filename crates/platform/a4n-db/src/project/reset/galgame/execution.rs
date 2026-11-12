@@ -53,7 +53,6 @@ pub(in crate::project::reset) async fn reset_galgame_generated_data_in_tx(
     let mut active: novel_project::ActiveModel = project.into();
     active.status = Set(ProjectStatus::Draft.as_str().to_string());
     active.current_chapter = Set(0);
-    active.total_chapters = Set(None);
     active.import_analysis_progress = Set(None);
     active.updated_at = Set(now);
     active.update(&tx).await?;

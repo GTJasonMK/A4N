@@ -105,18 +105,12 @@ pub(super) async fn persist_blueprint_refinement_in_transaction(
     .await
     .map_err(blueprint_db_error)?;
     let project_status = ProjectStatus::parse_storage(&locked_sources.project.status)?;
-    let total_chapters = updated.total_chapters.ok_or_else(|| {
-        AppError::InvalidArgument("蓝图缺少 total_chapters，无法同步项目".to_string())
-    })?;
     sync_project_after_blueprint_record(
         tx,
         SyncProjectAfterBlueprintInput {
             project_id,
             title: updated.title.clone(),
             status: project_status,
-            target_chapters: total_chapters,
-            total_chapters: Some(total_chapters),
-            chapters_per_part: updated.chapters_per_part,
             raw_blueprint: serde_json::to_string_pretty(&snapshot)?,
             now,
         },

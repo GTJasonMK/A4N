@@ -114,6 +114,7 @@ pub mod model_usage_ledger;
 pub mod model_usage_request_snapshot;
 pub mod model_usage_root_started_index;
 pub mod neutral_video_segment_plan;
+pub mod novel_chapter_targets_retirement;
 pub mod object_profile_usage_fields;
 pub mod optimization_session_agent_unification;
 pub mod optimization_turn_agent_idempotency;

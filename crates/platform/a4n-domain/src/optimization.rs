@@ -100,10 +100,7 @@ pub struct ProjectOptimizationContextRecord {
     pub description: String,
     pub project_type: String,
     pub status: String,
-    pub target_chapters: i32,
     pub current_chapter: i32,
-    pub total_chapters: Option<i32>,
-    pub chapters_per_part: Option<i32>,
     pub raw_blueprint: Option<String>,
     pub export_config: Option<String>,
 }

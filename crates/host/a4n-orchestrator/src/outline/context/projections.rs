@@ -31,16 +31,11 @@ pub(in crate::outline) fn outline_blueprint_context_json(
     let object = value
         .as_object_mut()
         .expect("outline planning context is constructed as a JSON object");
-    object.remove("total_chapters");
     object.insert(
         "blueprint_available".to_string(),
         json!(blueprint.is_some()),
     );
     object.insert("chapters_per_part".to_string(), json!(chapters_per_part));
-    object.insert(
-        "blueprint_chapters_per_part".to_string(),
-        json!(blueprint.and_then(|value| value.chapters_per_part)),
-    );
     object.insert(
         "characters".to_string(),
         json!(
