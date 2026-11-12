@@ -1,5 +1,9 @@
 # debug 启动重复构建修复（2026-11-07）
 
+[文档首页](../README.md) · [历史归档](README.md)
+
+> 历史记录：结论、数据和验证范围以文中的日期及源码基线为准。
+
 已完成。基线为 `7bf6f53437ada2263e35568062a9b598bb0d7b48`，按用户授权直接在 debug 修改，不新建分支。改动限于开发构建入口、回归测试及说明文档，没有修改 Rust 业务源码、前端页面、依赖或 API 合同。
 
 ## 根因与修复
@@ -26,11 +30,11 @@ Web、桌面 `--no-hot` 和 `scripts/build.sh` 现在共用 `scripts/dev/build-f
 
 ## 关键文件
 
-- [启动入口](../scripts/run.sh)：直接运行迁移器，共享前端缓存入口。
-- [Cargo 运行入口](../scripts/dev/run-cargo-targets.sh)：统一 manifest、包顺序和运行目标，保留调用者的目标目录、features 与 profile。
-- [Runtime watcher](../scripts/dev/watch-runtime-workers.sh)：复用启动构建图。
-- [前端构建入口](../scripts/dev/build-frontend.mjs)及[构建脚本](../scripts/build.sh)：内容指纹与产物校验。
-- [前端缓存回归](../scripts/tests/test_frontend_build_cache.py)、[构建参数回归](../scripts/tests/test_run_cargo_targets.py)、[watcher 回归](../scripts/tests/test_runtime_worker_watcher.py)。
+- [启动入口](../../scripts/run.sh)：直接运行迁移器，共享前端缓存入口。
+- [Cargo 运行入口](../../scripts/dev/run-cargo-targets.sh)：统一 manifest、包顺序和运行目标，保留调用者的目标目录、features 与 profile。
+- [Runtime watcher](../../scripts/dev/watch-runtime-workers.sh)：复用启动构建图。
+- [前端构建入口](../../scripts/dev/build-frontend.mjs)及[构建脚本](../../scripts/build.sh)：内容指纹与产物校验。
+- [前端缓存回归](../../scripts/tests/test_frontend_build_cache.py)、[构建参数回归](../../scripts/tests/test_run_cargo_targets.py)、[watcher 回归](../../scripts/tests/test_runtime_worker_watcher.py)。
 
 ## 实际验证
 

@@ -84,7 +84,7 @@ Nightly Full Checks workflow 会自动运行 `--stage all --browser-feature-flow
 
 原 `resume-existing.e2e.mjs` 的独有断言已并入非线性测试，旧文件退役。现在由同一次运行创建项目、导入第 7 章、完成同步，再验证分部归纳保留稀疏章纲和蓝图正式写入；不再依赖人工留下的项目 ID，也不以自动重试掩盖生成或同步失败。
 
-模型调用登记门禁及显式启用、有预算的真实模型验收入口见 [模型调用可靠性](../../docs/model-call-reliability.zh.md)。完整 Mock 流程继续采用确定性 Provider，真实模型验收单独报告，不混算成功率。
+模型调用登记门禁及显式启用、有预算的真实模型验收入口见 [模型调用可靠性](../../docs/development/model-call-reliability.zh.md)。完整 Mock 流程继续采用确定性 Provider，真实模型验收单独报告，不混算成功率。
 
 非线性测试可用 `cd frontend && npm run test:browser-full-project -- --spec ./e2e/nonlinear-material-sync/nonlinear-material-sync.e2e.mjs` 运行。需要已启动的隔离 Server，通过 `A4N_BROWSER_E2E_BASE_URL`、`A4N_BROWSER_E2E_USERNAME`、`A4N_BROWSER_E2E_PASSWORD` 指定页面与登录信息，并提供 `A4N_NONLINEAR_LLM_API_KEY`。使用自定义模型时同时指定 `A4N_NONLINEAR_LLM_PROVIDER`、`A4N_NONLINEAR_LLM_BASE_URL`、`A4N_NONLINEAR_LLM_MODEL`，否则使用该 Server 的系统 LLM 配置。它使用独立的本地哈希嵌入配置，模型的故事内容必须遵循测试输入；不能把固定返回另一组人物和情节的 Mock 当作真实模型评测。
 

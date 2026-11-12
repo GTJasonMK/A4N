@@ -17,7 +17,7 @@ def main()->int:
     args=parser.parse_args()
     configured=subprocess.run(["git","config","--get","a4n.modelAcceptanceReport"],cwd=ROOT,capture_output=True,text=True).stdout.strip()
     selected=args.report or os.environ.get("A4N_MODEL_ACCEPTANCE_REPORT") or configured
-    if not selected:raise EvidenceError("master 门禁缺少 model-full 报告；请运行 scripts/tests/run_test_matrix.py --profile model-full，见 docs/MODEL_TESTING.md")
+    if not selected:raise EvidenceError("master 门禁缺少 model-full 报告；请运行 scripts/tests/run_test_matrix.py --profile model-full，见 docs/development/model-testing.md")
     report_path=Path(selected).expanduser().resolve()
     result=verify_report(report_path)
     report=json.loads(report_path.read_text())

@@ -78,17 +78,8 @@ CLAUDE.md
 # Local parallel worktrees and coordination state
 /work/
 
-# Public guides and curated README assets; other documentation stays local.
-/docs/*
-!/docs/public/
+# Maintained documentation is versioned; local notes stay in /work/docs/.
 !/docs/public/assets/demo.mp4
-# Internal field map explicitly requested on the debug branch.
-!/docs/llm-call-io-fields.zh.md
-# Chapter writing and continuation logic review requested in session.
-!/docs/chapter-writing-sync-review.zh.md
-!/docs/llm-call-context-assessment.zh.md
-# Functional test center operation and maintenance guide.
-!/docs/TEST_CENTER.md
 
 # OS/editor noise
 .DS_Store

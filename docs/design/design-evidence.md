@@ -1,10 +1,12 @@
 # 设计依据 / Design evidence
 
-[中文首页](../../README.md) · [English README](../../README.en.md) · [实际演示与验证](demo.md)
+[文档首页](../README.md) · [设计与接口](README.md)
+
+[中文首页](../../README.md) · [English README](../../README.en.md) · [实际演示与验证](../public/demo.md)
 
 README 的中英文功能图以应用基线 `23ee94632c15b318f8462b23371b51d61c78ae4e` 的现有入口和流程为依据。图表用于说明能力、执行顺序、数据流与作者决策，不代表每个模型都支持所有输入，也不表示所有步骤都自动执行。
 
-公开演示仍对应原应用基线 `e2f3aa0dcdd7a0ab613e986050eae568a9850c56`，其实际验证范围单独记录在 [validation.json](validation.json)；README 的图表更新没有改写该演示记录。正文事实反馈与导演编辑的当前设计分别见[事实反馈](fact-feedback.zh.md)和[导演编辑](director-native-editing.md)。
+公开演示仍对应原应用基线 `e2f3aa0dcdd7a0ab613e986050eae568a9850c56`，其实际验证范围单独记录在 [validation.json](../public/validation.json)；README 的图表更新没有改写该演示记录。正文事实反馈与导演编辑的当前设计分别见[事实反馈](../public/fact-feedback.zh.md)和[导演编辑](director-native-editing.md)。
 
 ## 图表与实现入口 / Diagram sources
 
@@ -65,7 +67,7 @@ A later horizontal-layout pass on the same day converted another 12 diagrams to 
 
 ## English
 
-The index maps all 18 diagrams in each README to the implementation baseline above. Matching diagrams use the same node relationships in both languages. Fifteen diagrams use left-to-right main flows; the overview and chapter video each use two horizontal rows, while the resource diagram keeps its compact top-down branches. Independent overview capabilities have no connecting arrows. Read in-box steps from top to bottom; solid arrows show process or data flow, dashed arrows optional paths. Grouping does not change stage artifacts or recovery boundaries. Labels wrap at phrases, with longer enumerations in the accompanying text. Native Mermaid spacing and wrapping keep diagrams compact without reducing the base font size. Separate diagrams distinguish writing from patch approval, analysis from retrieval, canvas generation from processing, collaboration from delivery, and entry adapters from runtime resources. The public demo remains tied to its original baseline; [validation.json](validation.json) records that demo's narrower scope, not a new full-feature acceptance run.
+The index maps all 18 diagrams in each README to the implementation baseline above. Matching diagrams use the same node relationships in both languages. Fifteen diagrams use left-to-right main flows; the overview and chapter video each use two horizontal rows, while the resource diagram keeps its compact top-down branches. Independent overview capabilities have no connecting arrows. Read in-box steps from top to bottom; solid arrows show process or data flow, dashed arrows optional paths. Grouping does not change stage artifacts or recovery boundaries. Labels wrap at phrases, with longer enumerations in the accompanying text. Native Mermaid spacing and wrapping keep diagrams compact without reducing the base font size. Separate diagrams distinguish writing from patch approval, analysis from retrieval, canvas generation from processing, collaboration from delivery, and entry adapters from runtime resources. The public demo remains tied to its original baseline; [validation.json](../public/validation.json) records that demo's narrower scope, not a new full-feature acceptance run.
 
 - **Traceable memory:** key extraction references resolve to chapter source spans. Analysis preserves author-owned outlines. Fact feedback updates current facts per chapter and periodically consolidates knowledge; changes to the premise or future plotting remain proposals for the author.
 - **Task-specific, time-bounded retrieval:** candidates come from the current outline, intent, characters, unresolved threads and scene cues. Generation retrieval is limited to earlier chapters and the matching embedding identity. Context is organized into continuity, summaries and source passages with separate budgets.
