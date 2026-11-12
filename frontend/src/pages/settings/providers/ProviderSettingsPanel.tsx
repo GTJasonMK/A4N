@@ -20,6 +20,7 @@ import type { ModelRequestPreview } from "../../../api/requestPreview";
 import { extractErrorMessage } from "../../../api";
 import { useAuthStore } from "../../../store/auth";
 import { useI18n } from "../../../i18n";
+import { useDirty } from "../../../components/navigation/dirtyRegistry";
 
 const kinds = ["llm", "image", "video", "embedding"] as const;
 interface Data {
@@ -46,6 +47,7 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
   const [kind, setKind] = useState<ModelModality>("llm");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
+  useDirty(`provider-operation:${scope}`, busy, undefined, () => !busy);
   const [preview, setPreview] = useState<{ kind: Exclude<ModelModality, "video">; id: number; data: ModelRequestPreview | null } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const requestSequence = useRef(0);

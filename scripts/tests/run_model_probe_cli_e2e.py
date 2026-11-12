@@ -33,7 +33,7 @@ def main():
             for protocol, endpoint in [("openai", "/chat/completions"), ("openai-responses", "/responses"), ("anthropic", "/messages"), ("gemini", ":streamGenerateContent")]:
                 configure(protocol)
                 before = len(provider_log_entries(args.provider_log))
-                checked(cli, ["call", "test_llm_config", "--args", json.dumps({"configId": cli.model_config_ids["llm"]})], "probe " + protocol)
+                checked(cli, ["call", "test_llm_config", "--args", json.dumps({"configId": cli.model_config_ids["llm"], "scope": "personal"})], "probe " + protocol)
                 requests = provider_log_entries(args.provider_log)[before:]
                 assert len(requests) == 1 and endpoint in requests[0]["path"], requests
                 report["checks"].append("actual config probe: " + protocol)
@@ -41,22 +41,22 @@ def main():
             configure("openai")
             for command, config_id, endpoint in [("test_image_config", cli.model_config_ids["image"], "/images/generations"), ("test_embedding_config", cli.model_config_ids["embedding"], "/embeddings")]:
                 before = len(provider_log_entries(args.provider_log))
-                checked(cli, ["call", command, "--args", json.dumps({"configId": config_id})], command)
+                checked(cli, ["call", command, "--args", json.dumps({"configId": config_id, "scope": "personal"})], command)
                 requests = provider_log_entries(args.provider_log)[before:]
                 assert len(requests) == 1 and requests[0]["path"].endswith(endpoint), requests
                 report["checks"].append("actual config probe: " + command)
 
             for command in ["test_llm_config", "test_image_config", "test_embedding_config"]:
                 before = len(provider_log_entries(args.provider_log))
-                result = cli.run(["call", command, "--args", json.dumps({"configId": 123456})])
+                result = cli.run(["call", command, "--args", json.dumps({"configId": 123456, "scope": "personal"})])
                 assert result["exit_code"] != 0, result
                 assert len(provider_log_entries(args.provider_log)) == before, "mismatched config must fail before a provider call"
-                report["checks"].append(command + " rejects mismatched snapshot identity before HTTP")
+                report["checks"].append(command + " rejects an unowned model ID before HTTP")
 
             snapshot=runtime_snapshot(args.provider_url,embedding_dimension=384)
             snapshot["llm"]["agent_protocol"]="json_compat"
             secure_json(work/"runtime.json",snapshot)
-            checked(cli,["config","runtime","set","--input","@"+str(work/"runtime.json")],"JSON Agent runtime")
+            configure_mock_models(cli, work/"runtime.json")
             project=checked(cli,["project","create","--title","JSON Agent probe","--project-type","novel_long","--use-context"],"project")[0]["data"]
             draft=checked(cli,["call","generate_canvas_text_asset_draft","--args",json.dumps({"input":{"project_id":project["id"],"llm_config_id":None,"instruction":"写出雨夜镜头描述","source_asset_id":None,"source_version":None}})],"text asset draft")[0]["data"]
             assert draft["content"].strip(),draft
@@ -80,7 +80,7 @@ def main():
                 snapshot["llm"].update(max_context_tokens=24000,max_output_tokens=1024)
                 if failing:snapshot["llm"]["model"]="a4n-summary-fail-fields"
                 secure_json(work/"runtime.json",snapshot)
-                checked(cli,["config","runtime","set","--input","@"+str(work/"runtime.json")],"summary runtime")
+                configure_mock_models(cli, work/"runtime.json")
                 thread=checked(cli,["agent","thread","create","--kind","main","--capability","main"],"summary thread")[0]["data"]
                 texts=["长期约束：地点名是白塔。最终按最新指令作答，保留这个原始事实。"]+[f"Archived evidence {index}: "+"z"*7600 for index in range(6)]
                 records=io.StringIO();writer=csv.writer(records,lineterminator="\n")

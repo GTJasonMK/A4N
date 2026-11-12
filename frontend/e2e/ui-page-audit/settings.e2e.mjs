@@ -3,14 +3,34 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { installUiFixtures } from "../ui-presentation/fixtures.mjs";
 import { visualFixtures } from "../ui-presentation/visual-fixtures.mjs";
+import { accountModelFixtures } from "../ui-presentation/provider-fixtures.mjs";
 
 const seed = JSON.parse(await readFile(new URL("./settings-fixtures.json", import.meta.url)));
 const output = fileURLToPath(new URL("../../../.dev-runtime/ui-pages/settings/", import.meta.url));
 const phase = process.env.A4N_UI_PAGE_PHASE ?? "current";
 const report = [];
 
+async function openModels(kind) {
+  await browser.url("/");
+  await $(".a4n-home-content").waitForDisplayed();
+  await browser.url("/settings#llm");
+  const types = await $('[role="group"][aria-label="模型配置"]');
+  await types.waitForDisplayed();
+  await types.$(`button=${{ llm: "文本", image: "图片", video: "视频", embedding: "Embedding" }[kind]}`).click();
+  return $(".a4n-settings-content");
+}
+
+async function openModelEditor(kind, name = seed.localModels[kind][0].name) {
+  await openModels(kind);
+  const row = await $(`//span[normalize-space()=${JSON.stringify(name)}]/../../..`);
+  await row.$("button=编辑").click();
+  const editor = await $('[role="dialog"]');
+  await editor.waitForDisplayed();
+  return editor;
+}
+
 function createPageFixtures() {
-  return JSON.parse(JSON.stringify({ ...visualFixtures, ...seed.invoke, pageSessions: seed.rest.pageSessions }), (_key, value) => {
+  return JSON.parse(JSON.stringify({ ...visualFixtures, ...seed.invoke, accountModels: accountModelFixtures(seed.localModels), pageSessions: seed.rest.pageSessions }), (_key, value) => {
     if (typeof value !== "string") return value;
     return value.replace(/https:\/\/ui\.invalid\/image-(\d+)\.png/g, (_match, number) => `${browser.options.baseUrl}/e2e/ui-page-audit/media/image-${number}.svg`);
   });
@@ -128,7 +148,7 @@ async function waitForAssemblyPreview(content, previousReadCount) {
 }
 
 const pages = [
-  ["S01-llm", "llm"], ["S02-image", "image"], ["S03-video", "video"], ["S04-embedding", "embedding"],
+  ["S01-model-services", "llm"],
   ["S05-web-search", "web-search"], ["S06-agent-skills", "agent"], ["S07-prompts", "prompt"],
   ["S08-themes", "theme"], ["S09-backup", "advanced"], ["S10-admin", "admin"],
   ["S17-queue", "queue"], ["S18-analytics", "logs"], ["S19-prompt-assembly", "prompt-assembly"],
@@ -144,10 +164,6 @@ describe("Settings pages with populated records", () => {
     await $(".a4n-home-content").waitForDisplayed();
     await browser.execute(async (models) => {
       const local = await import("/src/api/localRuntimeSettings.ts");
-      for (const item of models.llm) await local.createLocalLlmConfig(item);
-      for (const item of models.image) await local.createLocalImageConfig(item);
-      for (const item of models.video) await local.createLocalVideoConfig(item);
-      for (const item of models.embedding) await local.createLocalEmbeddingConfig(item);
       await local.updateLocalWebToolsConfig(models.webTools.search, models.webTools.fetch);
     }, seed.localModels);
   });
@@ -526,7 +542,7 @@ describe("Settings pages with populated records", () => {
     report.push({ id: "UX-2529", moduleLimitExplained: true, contextBlockUnchanged: true });
   });
 
-  it("UX-2314 regression: create a config while its old list is unreadable", async () => {
+  it("UX-2314 reports a model-list failure and reloads before opening a model draft", async () => {
     await browser.setWindowSize(1440, 1000);
     const query = new URLSearchParams({
       "ui-run": String(Date.now()),
@@ -535,33 +551,23 @@ describe("Settings pages with populated records", () => {
     await browser.url(`/settings?${query}#llm`);
     const region = await $(".a4n-settings-content");
     await region.waitForDisplayed();
-    await $(".a4n-config-editor").waitForDisplayed();
+    await $('[role="group"][aria-label="模型配置"]').waitForDisplayed();
     await browser.execute(() => window.__uiAudit.failNext.push({
       command: "list_llm_config", status: 503, message: "Injected LLM config directory failure",
     }));
-    await region.$('button[aria-label="刷新"]').click();
+    await region.$('button=重新读取').click();
     await browser.waitUntil(async () => (await region.getText()).includes("Injected LLM config directory failure"));
-    const startCreate = await region.$("button*=新增");
+    await region.$('[role="alert"]').waitForDisplayed();
+    await region.$("button=重新读取").click();
+    const startCreate = await region.$("button=添加模型");
     await startCreate.waitForEnabled();
     await startCreate.click();
-    const editor = await $(".a4n-config-editor");
+    const editor = await $('[role="dialog"]');
     await editor.waitForDisplayed();
-    await browser.pause(250);
-    const createState = await browser.execute(() => ({
-      editor: document.querySelector(".a4n-config-editor")?.innerText.slice(0, 100),
-      dialogs: [...document.querySelectorAll('[role="dialog"]')].map((item) => item.innerText),
-    }));
-    assert((await editor.getText()).includes("新建 LLM 配置"), JSON.stringify(createState));
-    await editor.$('//label[contains(normalize-space(.), "配置名称")]//input').setValue("新配置名称");
-    await editor.$('//label[contains(normalize-space(.), "模型")]//input').setValue("deepseek-chat");
-    await editor.$('//label[contains(normalize-space(.), "接口地址")]//input').setValue("https://api.deepseek.com/v1");
-    const createButton = await editor.$("button=创建");
-    assert.equal(await createButton.isEnabled(), true, await editor.getText());
-    await createButton.click();
-    await browser.waitUntil(async () => (await region.getText()).includes("新配置名称"));
-    assert((await browser.$("body").getText()).includes("已创建"));
-    assert((await region.getText()).includes("Injected LLM config directory failure"));
-    report.push({ id: "UX-2314-regression", localConfigCreated: true, staleListErrorPreserved: true });
+    assert((await editor.getText()).includes("添加模型"));
+    assert.equal((await region.getText()).includes("Injected LLM config directory failure"), false);
+    await browser.keys("Escape");
+    report.push({ id: "UX-2314-regression", listFailureVisible: true, reloadedBeforeCreate: true });
   });
 
   it("UX-2316 regression: create a user while the user list read is unavailable", async () => {
@@ -714,12 +720,7 @@ describe("Settings pages with populated records", () => {
   ]) it(`${id} exposes its own pricing and creation form on desktop and phone`, async () => {
     for (const width of [900, 390]) {
       await browser.setWindowSize(width, 1000);
-      await browser.url("/");
-      await browser.url(`/settings#${tab}`);
-      await $('.a4n-settings-content aside button[aria-current="true"]').waitForDisplayed();
-      if (width < 768) await $('.a4n-settings-content aside button[aria-current="true"]').click();
-      const editor = await $(".a4n-config-editor");
-      await editor.waitForDisplayed();
+      const editor = await openModelEditor(tab);
       const pricing = await editor.$('.//summary[contains(.,"模型价格")]');
       await pricing.scrollIntoView({ block: "center" });
       await pricing.click();
@@ -728,54 +729,44 @@ describe("Settings pages with populated records", () => {
       assert.equal((await editor.$$("input[inputmode=decimal]")).length, 7, "Other prices must remain editable");
       await browser.saveScreenshot(`${output}/${phase}-${id}-pricing-${width}.png`);
       report.push({ id, width, view: "pricing", primaryPrice: price });
-      await browser.url("/");
-      await browser.url(`/settings#${tab}`);
-      const region = await $(".a4n-settings-content");
-      await region.waitForDisplayed();
-      const create = await region.$("button*=新增");
-      await create.waitForDisplayed();
-      await create.click();
-      await $(".a4n-config-editor").waitForDisplayed();
-      const fields = await $$(".a4n-config-editor input");
-      assert.equal(await fields[0].getValue(), tab === "embedding" ? "基础本地哈希向量" : "", "Creation must start with its own default draft");
+      await browser.keys("Escape");
+      await editor.waitForExist({ reverse: true });
+      const region = await openModels(tab);
+      await region.$("button=添加模型").click();
+      const creation = await $('[role="dialog"]');
+      await creation.waitForDisplayed();
+      const fields = await creation.$$("input");
+      assert.equal(await fields[0].getValue(), "", "Creation must start with its own empty draft");
       await browser.saveScreenshot(`${output}/${phase}-${id}-create-${width}.png`);
       report.push({ id, width, view: "create", fields: fields.length });
+      await browser.keys("Escape");
     }
   });
 
   it("UX-1899 applies native config bounds and saves the LLM name on Enter", async () => {
     await browser.setWindowSize(1440, 1000);
-    await browser.url("/");
-    await browser.url("/settings#llm");
     const configName = seed.localModels.llm[0].name;
-    const row = await $(`//aside//button[.//span[normalize-space()=${JSON.stringify(configName)}]]`);
-    await row.waitForDisplayed();
-    await row.click();
-
-    const editor = await $(".a4n-config-editor");
-    await editor.waitForDisplayed();
+    let editor = await openModelEditor("llm", configName);
     const save = await editor.$('button[type="submit"]');
     const numericInputs = await editor.$$('input[type="number"]');
     const concurrency = numericInputs[0];
     const originalConcurrency = await concurrency.getValue();
-    const nameInput = await editor.$('input:not([type]):not([inputmode])');
+    let nameInput = await editor.$('input:not([type="number"]):not([list])');
     const originalName = await nameInput.getValue();
 
-    await concurrency.setValue("33");
+    const before = await browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "update_llm_config").length);
+    await concurrency.setValue("0");
     assert.equal(
-      await browser.execute(() => document.querySelector('input[max="32"]')?.validity.rangeOverflow),
+      await concurrency.execute((input) => input.validity.rangeUnderflow),
       true,
     );
     await save.click();
-    const afterRejectedSave = await browser.execute(async (name) => {
-      const local = await import("/src/api/localRuntimeSettings.ts");
-      return local.listLocalLlmConfigs().find((item) => item.name === name)?.max_concurrent;
-    }, configName);
-    assert.equal(afterRejectedSave, Number(originalConcurrency), "Invalid values must not reach the save handler");
+    const afterRejectedSave = await browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "update_llm_config").length);
+    assert.equal(afterRejectedSave, before, "Invalid values must not reach the save handler");
 
     await concurrency.setValue(originalConcurrency);
     const outputValidity = await browser.execute(() => {
-      const input = document.querySelectorAll('.a4n-config-editor input[type="number"]')[3];
+      const input = document.querySelectorAll('[role="dialog"] input[type="number"]')[3];
       return { value: input.value, step: input.step, mismatch: input.validity.stepMismatch };
     });
     assert.deepEqual(outputValidity, { value: "8192", step: "1", mismatch: false });
@@ -783,51 +774,37 @@ describe("Settings pages with populated records", () => {
     const enteredName = `${originalName} Enter`;
     await nameInput.setValue(enteredName);
     await browser.keys("Enter");
-    await browser.waitUntil(() => browser.execute(async (name) => {
-      const local = await import("/src/api/localRuntimeSettings.ts");
-      return local.listLocalLlmConfigs().some((item) => item.name === name);
-    }, enteredName));
-
+    await editor.waitForExist({ reverse: true });
+    editor = await openModelEditor("llm", enteredName);
+    nameInput = await editor.$('input:not([type="number"]):not([list])');
     await nameInput.setValue(originalName);
-    await save.click();
-    await browser.waitUntil(() => browser.execute(async (name) => {
-      const local = await import("/src/api/localRuntimeSettings.ts");
-      return local.listLocalLlmConfigs().some((item) => item.name === name);
-    }, originalName));
+    await editor.$('button[type="submit"]').click();
+    await editor.waitForExist({ reverse: true });
     await browser.saveScreenshot(`${output}/${phase}-UX-1899-config-native-submit.png`);
   });
 
-  for (const [index, item] of seed.localModels.embedding.entries()) it(`S04-backend-${index} renders ${item.backend} and its actual model state`, async () => {
+  for (const [index, item] of seed.localModels.embedding.entries()) it(`S04-model-${index} renders its account model parameters`, async () => {
     for (const width of [900, 390]) {
       await browser.setWindowSize(width, 1000);
-      await browser.url("/");
-      await browser.url("/settings#embedding");
-      const card = await $(`//aside//button[.//span[normalize-space()=${JSON.stringify(item.name)}]]`);
-      await card.waitForDisplayed();
-      await card.click();
-      await $(".a4n-config-editor").waitForDisplayed();
+      const editor = await openModelEditor("embedding", item.name);
       await browser.pause(200);
       await browser.saveScreenshot(`${output}/${phase}-S04-backend-${index}-${width}.png`);
-      const text = await $(".a4n-config-editor").getText();
+      const text = await editor.getText();
       const problems = await browser.execute(() => ({ unexpected: window.__uiAudit.unexpected, errors: window.__uiAudit.errors }));
       assert.deepEqual(problems, { unexpected: [], errors: [] });
       report.push({ id: `S04-backend-${index}`, width, backend: item.backend, text });
+      await browser.keys("Escape");
     }
   });
 
   for (const [id, tab] of [["S01", "llm"], ["S02", "image"], ["S03", "video"]]) {
     for (const width of [1440, 900, 390]) it(`${id}-discovery-${width} discovers, filters and recovers without replacing the selected model`, async () => {
       await browser.setWindowSize(width, 1000);
-      await browser.url("/");
-      await browser.url(`/settings#${tab}`);
-      const selected = await $('.a4n-settings-content aside button[aria-current="true"]');
-      await selected.waitForDisplayed();
-      if (width < 768) await selected.click();
-      const editor = await $(".a4n-config-editor");
-      const input = await editor.$('input[role="combobox"]');
+      const editor = await openModelEditor(tab);
+      const input = await editor.$('input[list]');
       await input.waitForDisplayed();
       const original = await input.getValue();
-      const detect = await editor.$('button[title="检测模型列表"]');
+      const detect = await editor.$('button=读取模型列表');
       const command = `detect_${tab}_config_models`;
       const models = [
         { id: `ui-${tab}-draft`, name: "快速创作 · 草稿预览", owned_by: "UI Audit" },
@@ -847,7 +824,7 @@ describe("Settings pages with populated records", () => {
         const state = await browser.execute(() => ({
           overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           unexpected: window.__uiAudit.unexpected, errors: window.__uiAudit.errors,
-          text: document.querySelector(".a4n-config-editor").innerText,
+          text: document.querySelector('[role="dialog"]').innerText,
         }));
         const file = `${phase}-${id}-discovery-${width}-${stage}.png`;
         await browser.saveScreenshot(`${output}/${file}`);
@@ -860,18 +837,11 @@ describe("Settings pages with populated records", () => {
       await browser.waitUntil(async () => !await detect.isEnabled());
       await capture("loading");
       await resolve({ models });
-      await browser.waitUntil(async () => (await editor.getText()).includes("已加载 3 个模型"));
+      await browser.waitUntil(async () => (await editor.$$("datalist option")).length === 3);
       assert.equal(await input.getValue(), original, "Discovery must preserve the selected model");
-      await input.click();
-      const list = await $('[role="listbox"]');
-      await list.waitForDisplayed();
       await capture("catalog");
-      const clipping = await list.execute((node) => [...node.querySelectorAll('[role="option"] span')].filter((item) => item.scrollWidth > item.clientWidth + 1).map((item) => item.textContent));
-      assert.deepEqual(clipping, [], "Model names must remain readable in the picker");
-      await browser.keys(["Control", "a"]);
-      await browser.keys("balanced");
-      await browser.waitUntil(async () => (await $$('[role="option"]')).length === 1);
-      await browser.keys("Enter");
+      assert.deepEqual(await editor.$$("datalist option").map((option) => option.getAttribute("value")), models.map((model) => model.id));
+      await input.setValue(models[1].id);
       assert.equal(await input.getValue(), models[1].id);
       await detect.click();
       await resolve({ code: "unavailable", message: "模型目录暂时不可用，请重试", retryable: true, trace_id: null, details: {} }, 503);
@@ -881,26 +851,31 @@ describe("Settings pages with populated records", () => {
       await capture("failure");
       await detect.click();
       await resolve({ models: [] });
-      await browser.waitUntil(async () => (await editor.getText()).includes("未发现可用模型"));
+      await browser.waitUntil(async () => (await editor.getText()).includes("没有可用模型"));
       await input.click();
       await browser.keys(["Control", "a"]);
       await browser.keys(`ui-${tab}-manual`);
       assert.equal(await input.getValue(), `ui-${tab}-manual`);
       await capture("manual-entry");
+      await browser.keys("Escape");
+      const discard = await $('button=放弃草稿');
+      await discard.waitForDisplayed();
+      await discard.click();
     });
   }
 
   it("S02-size-edit keeps focus while entering a complete image dimension", async () => {
     await browser.setWindowSize(1440, 1000);
-    await browser.url("/");
-    await browser.url("/settings#image");
-    const width = await $('input[aria-label="宽 1"]');
+    const editor = await openModelEditor("image");
+    const width = await editor.$('input[placeholder="1024x1024, 1536x1024"]');
     await width.waitForDisplayed();
     await width.click();
     await browser.keys(["Control", "a"]);
-    await browser.keys("1536");
-    assert.equal(await $('input[aria-label="宽 1"]').getValue(), "1536");
-    assert.equal(await $('input[aria-label="宽 1"]').isFocused(), true);
+    await browser.keys("1536x1024");
+    assert.equal(await width.getValue(), "1536x1024");
+    assert.equal(await width.isFocused(), true);
+    await browser.keys("Escape");
+    await $('button=放弃草稿').click();
   });
 
   it("S05-web-tools saves search and fetch through the same keyboard form", async () => {
@@ -1043,25 +1018,19 @@ describe("Settings pages with populated records", () => {
 
   it("B196-config-operation keeps a clean settings page open while its default change is pending", async () => {
     await browser.setWindowSize(1440, 1000);
-    await browser.url("/");
-    await browser.url("/settings#llm");
-    const inactive = seed.invoke.list_llm_config.find((item) => !item.is_default);
-    const card = await $(`//aside//button[contains(normalize-space(.), ${JSON.stringify(inactive.name)})]`);
+    await openModels("llm");
+    const inactive = seed.localModels.llm[1];
+    const card = await $(`//span[normalize-space()=${JSON.stringify(inactive.name)}]/../../..`);
     await card.waitForDisplayed();
-    await card.click();
-    await $(".a4n-config-editor").waitForDisplayed();
-
     await browser.execute(() => { window.__uiAudit.deferred.push("set_default_llm_config"); });
-    await $('.a4n-config-editor button*=设为默认').click();
+    await card.$("button=设为默认").click();
     await browser.waitUntil(async () => browser.execute(() =>
       window.__uiAudit.pending.some((item) => item.command === "set_default_llm_config"),
     ));
-    await $('nav[aria-label="设置分类"] button*=生图模型').click();
+    await $('nav[aria-label="设置分类"]').$("button=联网搜索").click();
 
-    const blocker = await $('[role="dialog"]');
-    await blocker.waitForDisplayed();
-    assert((await blocker.getText()).includes("操作仍在进行"));
-    assert.equal(await blocker.$('button*=放弃草稿').isEnabled(), false);
+    await browser.waitUntil(async () => (await $('.a4n-toast').getText()).includes("操作仍在进行"));
+    assert.equal(await $('[role="dialog"]').isExisting(), false);
     assert.equal(new URL(await browser.getUrl()).hash, "#llm");
 
     await browser.execute(() => {
@@ -1071,7 +1040,8 @@ describe("Settings pages with populated records", () => {
       audit.pending = audit.pending.filter((item) => item !== pending);
       audit.deferred = audit.deferred.filter((command) => command !== "set_default_llm_config");
     });
-    await browser.waitUntil(async () => new URL(await browser.getUrl()).hash === "#image");
-    assert.equal(await blocker.isExisting(), false);
+    await $('.a4n-settings-content').$("button=重新读取").waitForEnabled();
+    await $('nav[aria-label="设置分类"]').$("button=联网搜索").click();
+    await browser.waitUntil(async () => new URL(await browser.getUrl()).hash === "#web-search");
   });
 });

@@ -7,21 +7,15 @@ import type { GenerationStartRequestMeta } from "./generationContracts";
 
 import type { GenerationTaskHandle } from "./generationContracts";
 export const HOST_API_COMMANDS = [
-  "admin_create_model_provider",
-  "admin_update_model_provider",
-  "admin_delete_model_provider",
-  "list_provider_connections",
-  "create_provider_connection",
-  "update_provider_connection",
-  "delete_provider_connection",
-  "select_system_model",
-  "import_legacy_models",
   "accept_import_review",
   "accept_project_invite",
   "activate_theme",
   "add_image_config",
   "add_profile_attribute",
   "add_video_config",
+  "admin_create_model_provider",
+  "admin_delete_model_provider",
+  "admin_update_model_provider",
   "adopt_media_authoring_document",
   "advance_galgame_story_runtime",
   "apply_assembly_postprocess_edit",
@@ -63,6 +57,7 @@ export const HOST_API_COMMANDS = [
   "create_optimization_chat_session",
   "create_profile",
   "create_project",
+  "create_provider_connection",
   "create_scene_profile",
   "create_standalone_comic_project",
   "create_theme",
@@ -90,6 +85,7 @@ export const HOST_API_COMMANDS = [
   "delete_optimize_session",
   "delete_profile",
   "delete_project",
+  "delete_provider_connection",
   "delete_scene_profile",
   "delete_test_run",
   "delete_theme",
@@ -196,6 +192,7 @@ export const HOST_API_COMMANDS = [
   "import_canvas_project_upload",
   "import_chapter",
   "import_galgame_audio",
+  "import_legacy_models",
   "import_project_bundle_upload",
   "import_project_family_upload",
   "import_project_text_asset_upload",
@@ -255,6 +252,7 @@ export const HOST_API_COMMANDS = [
   "list_project_invites",
   "list_project_members",
   "list_projects",
+  "list_provider_connections",
   "list_scene_profiles",
   "list_sessions",
   "list_snapshots",
@@ -409,6 +407,7 @@ export const HOST_API_COMMANDS = [
   "save_media_authoring_document",
   "save_part_outline",
   "select_segment_video",
+  "select_system_model",
   "set_default_embedding_config",
   "set_default_image_config",
   "set_default_llm_config",
@@ -466,6 +465,7 @@ export const HOST_API_COMMANDS = [
   "update_package_preferences",
   "update_project",
   "update_project_member_role",
+  "update_provider_connection",
   "update_scene_profile",
   "update_theme",
   "update_theme_preference",
@@ -518,6 +518,7 @@ export const GENERATION_START_PATHS: ReadonlyMap<string, string> = new Map<strin
 export type RuntimeConfigPolicy = "full" | "without_secrets";
 
 export const RUNTIME_CONFIG_POLICIES: Readonly<Record<string, RuntimeConfigPolicy>> = {
+  "accept_import_review": "full",
   "apply_optimization_patches": "full",
   "apply_source_sync_decisions": "full",
   "batch_accept_reviews": "full",
@@ -2383,7 +2384,7 @@ export interface UploadImageInput {
 
 export interface GenerateSceneImageInput {
   chapter_id?: number | null;
-  config_id: number | null;
+  config_id: null | -1 | number;
   height: number;
   project_id: number;
   prompt: string;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { visualFixtures } from "../ui-presentation/visual-fixtures.mjs";
 import { uiFixtures } from "../ui-presentation/fixtures.mjs";
+import { accountModelFixtures } from "../ui-presentation/provider-fixtures.mjs";
 import { directorSnapshot, videoDirectorBridgeSnapshot, videoDirectorSnapshot } from "./home-agent-fixtures.mjs";
 import { authoringWorkspace } from "../media-authoring/fixtures.mjs";
 
@@ -37,24 +38,18 @@ for (const chapter of Object.values(media.byChapter)) {
 }
 
 export async function seedLocalModels(browser) {
-  return browser.execute(async (models) => {
+  await browser.execute(async (models) => {
     const local = await import("/src/api/localRuntimeSettings.ts");
-    for (const item of models.llm) if (!local.listLocalLlmConfigs().some((entry) => entry.name === item.name)) await local.createLocalLlmConfig(item);
-    for (const item of models.image) if (!local.listLocalImageConfigs().some((entry) => entry.name === item.name)) await local.createLocalImageConfig(item);
-    for (const item of models.video) if (!local.listLocalVideoConfigs().some((entry) => entry.name === item.name)) await local.createLocalVideoConfig(item);
-    for (const item of models.embedding) if (!local.listLocalEmbeddingConfigs().some((entry) => entry.name === item.name)) await local.createLocalEmbeddingConfig(item);
     await local.updateLocalWebToolsConfig(models.webTools.search, models.webTools.fetch);
-    return {
-      llm: local.listLocalLlmConfigs().find((entry) => entry.name === models.llm[0].name).id,
-      image: local.listLocalImageConfigs().find((entry) => entry.name === models.image[1].name).id,
-      video: local.listLocalVideoConfigs().find((entry) => entry.name === models.video[0].name).id,
-    };
   }, settings.localModels);
+  const models = accountModelFixtures(settings.localModels);
+  return { llm: models.list_llm_config[0].id, image: models.list_image_configs[1].id, video: models.list_video_configs[0].id };
 }
 
 export async function buildPageFixtures(baseUrl, { includePlaybackData = true } = {}) {
   const data = structuredClone({
     ...visualFixtures, ...settings.invoke, ...media.commands, ...novel.commands, ...runtime.commands,
+    accountModels: accountModelFixtures(settings.localModels),
     [runtime.generation.blueprint.start_command]: runtime.generation.blueprint.handle,
     generationTasks: { [runtime.generation.blueprint.handle.task_id]: runtime.generation.blueprint },
     agentSnapshots: [...uiFixtures.agentSnapshots, runtime.agent.snapshot, directorSnapshot, videoDirectorSnapshot],

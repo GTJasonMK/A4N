@@ -94,6 +94,12 @@ async fn worker_enforces_account_ownership_revisions_defaults_and_provider_disab
         .create_provider_connection(first, create_connection(ConfigScope::Personal))
         .await
         .unwrap();
+    assert!(
+        client
+            .create_provider_connection(first, create_connection(ConfigScope::Personal))
+            .await
+            .is_err()
+    );
     let second_connection = client
         .create_provider_connection(second, create_connection(ConfigScope::Personal))
         .await
@@ -285,6 +291,75 @@ async fn worker_enforces_account_ownership_revisions_defaults_and_provider_disab
             .count(),
         4
     );
+    server.abort();
+}
+
+#[tokio::test]
+async fn bootstrap_modalities_share_a_provider_without_colliding_connections() {
+    use a4n_api_contract::config::{BootstrapModelInput, ImageConfigInput, ImageSize};
+    let db = Arc::new(a4n_migration::test_support::connect_test_database().await);
+    let admin = user(&db, "bootstrap-admin", "admin").await;
+    let token = uuid::Uuid::new_v4().to_string();
+    let worker = ConfigReadWorker::new(a4n_db::DbHandle::new(db), "config-read-worker", &token);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, worker.router()).await.unwrap() });
+    let client = ConfigReadWorkerClient::new(format!("http://{address}"), Some(token));
+    let binding = ModelConfigBinding {
+        provider_id: "custom".into(),
+        service_id: "chat".into(),
+        connection_id: None,
+        scope: ConfigScope::System,
+    };
+    let mut text = model("bootstrap text", 1);
+    text.binding = binding.clone();
+    let text = BootstrapModelInput {
+        config: text,
+        base_url: Some("https://bootstrap.example.test/v1".into()),
+        api_key: Some("synthetic-text-key".into()),
+    };
+    let image = BootstrapModelInput {
+        config: ImageConfigInput {
+            name: "bootstrap image".into(),
+            binding: ModelConfigBinding {
+                service_id: "image".into(),
+                ..binding
+            },
+            model: "image-model".into(),
+            max_concurrent: 1,
+            supported_sizes: vec![ImageSize {
+                width: 1024,
+                height: 1024,
+            }],
+            pricing: Default::default(),
+        },
+        base_url: Some("https://bootstrap.example.test/v1".into()),
+        api_key: Some("synthetic-image-key".into()),
+    };
+    assert!(
+        client
+            .insert_baseline_llm_if_empty(text.clone())
+            .await
+            .unwrap()
+    );
+    assert!(
+        client
+            .insert_baseline_image_if_empty(image.clone())
+            .await
+            .unwrap()
+    );
+    assert!(!client.insert_baseline_llm_if_empty(text).await.unwrap());
+    assert!(!client.insert_baseline_image_if_empty(image).await.unwrap());
+    let connections = client
+        .provider_connections(admin, ConfigScope::System)
+        .await
+        .unwrap();
+    assert_eq!(connections.len(), 2);
+    assert_ne!(connections[0].name, connections[1].name);
+    let llm = client.list_llm(admin, ConfigScope::System).await.unwrap();
+    let image = client.list_image(admin, ConfigScope::System).await.unwrap();
+    assert_ne!(llm[0].binding.connection_id, image[0].binding.connection_id);
+    assert!(llm[0].is_default && image[0].is_default);
     server.abort();
 }
 

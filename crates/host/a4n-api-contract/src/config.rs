@@ -498,7 +498,7 @@ pub struct VideoConfigInput {
 pub type UpdateVideoConfigInput = UpdateModelInput<VideoConfigInput>;
 
 pub fn optional_model_config_id_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"type": ["integer", "null"], "anyOf": [{"const": null}, {"const": -1}, {"minimum": 1}]})
+    schemars::json_schema!({"anyOf": [{"type": "null"}, {"type": "integer", "const": -1}, {"type": "integer", "minimum": 1}]})
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -513,164 +513,127 @@ pub use legacy_import::*;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ImportAllConfigsInput, ModelDiscoveryInput, UpdateEmbeddingInput, UpdateImageConfigInput,
-        UpdateLlmInput, UpdateVideoConfigInput, VideoConfigInput, VideoDurationMode,
-    };
-    use serde_json::{Value, json};
+    use super::*;
+    use serde_json::json;
 
-    fn assert_key_forwarding<T>(base: Value)
-    where
-        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
-    {
-        for key in [None, Some(Value::Null), Some(json!("test-key"))] {
-            let mut input = base.clone();
-            if let Some(key) = key {
-                input["api_key_encrypted"] = key;
-            }
-            let parsed: T = serde_json::from_value(input.clone()).unwrap();
-            let forwarded = serde_json::to_value(&parsed).unwrap();
-            assert_eq!(
-                forwarded.get("api_key_encrypted"),
-                input.get("api_key_encrypted")
-            );
-            assert_eq!(serde_json::from_value::<T>(forwarded).unwrap(), parsed);
+    fn binding() -> Value {
+        json!({"provider_id":"example", "service_id":"service", "connection_id":7, "scope":"personal"})
+    }
+
+    fn rejects_inline_connection<T: serde::de::DeserializeOwned>(base: Value) {
+        assert!(serde_json::from_value::<T>(base.clone()).is_ok());
+        for field in [
+            "base_url",
+            "api_key_encrypted",
+            "backend",
+            "provider",
+            "local_model_path",
+        ] {
+            let mut value = base.clone();
+            value[field] = json!("forbidden-inline-value");
+            assert!(serde_json::from_value::<T>(value).is_err(), "{field}");
         }
     }
 
     #[test]
-    fn config_key_intent_survives_host_to_worker_serialization() {
-        assert_key_forwarding::<UpdateLlmInput>(json!({
-            "name": "llm", "provider": "openai", "base_url": "https://example.invalid/v1",
-            "model": "model", "max_concurrent": 1, "timeout_secs": 30,
-            "max_context_tokens": 4096, "max_output_tokens": 1024, "extra_body_json": null
-        }));
-        assert_key_forwarding::<UpdateImageConfigInput>(json!({
-            "name": "image", "backend": "openai-compatible-image", "base_url": "https://example.invalid/v1",
-            "model": "model", "max_concurrent": 1, "supported_sizes": [{"width": 1024, "height": 1024}]
-        }));
-        assert_key_forwarding::<UpdateVideoConfigInput>(json!({
-            "name": "video", "backend": "openai-compatible-video", "base_url": "https://example.invalid/v1",
-            "model": "model", "max_concurrent": 1, "default_width": 1280, "default_height": 720,
-            "default_duration_secs": 5, "min_duration_secs": 1, "max_duration_secs": 60,
-            "duration_mode": "range", "supported_durations_json": null, "default_fps": 24
-        }));
-        assert_key_forwarding::<UpdateEmbeddingInput>(json!({
-            "name": "embedding", "backend": "api", "base_url": "https://example.invalid/v1",
-            "model": "model", "dimension": 8, "batch_size": 2, "local_model_path": null
-        }));
+    fn models_bind_connections_without_accepting_credentials_or_device_paths() {
+        rejects_inline_connection::<CreateLlmInput>(
+            json!({"binding":binding(), "name":"llm", "model":"model", "max_concurrent":1, "timeout_secs":30, "max_context_tokens":4096, "max_output_tokens":1024, "extra_body_json":null}),
+        );
+        rejects_inline_connection::<ImageConfigInput>(
+            json!({"binding":binding(), "name":"image", "model":"model", "max_concurrent":1, "supported_sizes":[{"width":1024,"height":1024}]}),
+        );
+        rejects_inline_connection::<VideoConfigInput>(video());
+        rejects_inline_connection::<CreateEmbeddingInput>(
+            json!({"binding":binding(), "name":"embedding", "model":"model", "dimension":8, "batch_size":2}),
+        );
     }
 
     #[test]
-    fn config_updates_require_complete_fields_and_preserve_key_intent() {
-        let llm = json!({
-            "name": "updated",
-            "provider": "openai",
-            "base_url": "https://example.invalid/v1",
-            "model": "model",
-            "max_concurrent": 1,
-            "timeout_secs": 30,
-            "max_context_tokens": 4096,
-            "max_output_tokens": 1024,
-            "extra_body_json": null
-        });
-        let input: UpdateLlmInput = serde_json::from_value(llm.clone()).unwrap();
-        assert_eq!(input.api_key_encrypted, None);
-        let mut clear_key = llm.clone();
-        clear_key["api_key_encrypted"] = Value::Null;
-        let input: UpdateLlmInput = serde_json::from_value(clear_key).unwrap();
-        assert_eq!(input.api_key_encrypted, Some(None));
-        let mut missing_name = llm;
-        missing_name.as_object_mut().unwrap().remove("name");
-        assert!(serde_json::from_value::<UpdateLlmInput>(missing_name).is_err());
+    fn model_updates_require_revision_and_complete_fields() {
+        let value = json!({"expected_revision":3, "config":{"binding":binding(), "name":"llm", "model":"model", "max_concurrent":1, "timeout_secs":30, "max_context_tokens":4096, "max_output_tokens":1024, "extra_body_json":null}});
+        let parsed: UpdateLlmInput = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(parsed.expected_revision, 3);
+        assert_eq!(parsed.config.binding.connection_id, Some(7));
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove("expected_revision");
+        assert!(serde_json::from_value::<UpdateLlmInput>(missing).is_err());
+        let mut missing = value;
+        missing["config"].as_object_mut().unwrap().remove("name");
+        assert!(serde_json::from_value::<UpdateLlmInput>(missing).is_err());
+    }
 
-        assert!(
-            serde_json::from_value::<UpdateEmbeddingInput>(json!({
-                "name": "embedding",
-                "backend": "api",
-                "base_url": null,
-                "model": "model",
-                "dimension": 1536,
-                "batch_size": 32
-            }))
-            .is_err()
-        );
+    #[test]
+    fn credential_actions_survive_transport_and_reject_ambiguous_key_updates() {
+        use crate::provider_catalog::UpdateProviderConnection;
+        for credential in [
+            json!({"action":"keep"}),
+            json!({"action":"clear"}),
+            json!({"action":"replace","api_key":"synthetic-key"}),
+        ] {
+            let value = json!({"connection_id":7,"scope":"personal","name":"connection","base_url":"https://example.test/v1","expected_revision":3,"credential":credential});
+            let parsed: UpdateProviderConnection = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), value);
+        }
+        for credential in [
+            json!({}),
+            json!({"action":"replace"}),
+            json!({"action":"keep","api_key":"unintended-key"}),
+            json!({"action":"clear","api_key":"unintended-key"}),
+        ] {
+            assert!(serde_json::from_value::<UpdateProviderConnection>(json!({"connection_id":7,"scope":"personal","name":"connection","base_url":"https://example.test/v1","expected_revision":3,"credential":credential})).is_err());
+        }
     }
 
     #[test]
     fn full_config_import_contract_is_strict() {
-        let input: ImportAllConfigsInput = serde_json::from_value(json!({
-            "settings_json": "{}",
-            "overwrite": false
-        }))
-        .unwrap();
-        assert_eq!(input.settings_json, "{}");
         assert!(
-            serde_json::from_value::<ImportAllConfigsInput>(json!({
-                "settings_json": "{}",
-                "overwrite": false,
-                "legacy_mode": true
-            }))
+            serde_json::from_value::<ImportAllConfigsInput>(
+                json!({"settings_json":"{}","overwrite":false})
+            )
+            .is_ok()
+        );
+        assert!(
+            serde_json::from_value::<ImportAllConfigsInput>(
+                json!({"settings_json":"{}","overwrite":false,"legacy_mode":true})
+            )
             .is_err()
         );
     }
 
     #[test]
-    fn discovery_scope_fields_are_required() {
-        let input: ModelDiscoveryInput = serde_json::from_value(json!({
-            "provider": "openai",
-            "base_url": "https://example.invalid",
-            "api_key": null,
-            "config_id": null,
-            "use_saved_api_key": false
-        }))
-        .unwrap();
-        assert_eq!(input.config_id, None);
-        assert!(!input.use_saved_api_key);
+    fn discovery_requires_a_scoped_binding_and_rejects_inline_secrets() {
+        let input: ModelDiscoveryInput =
+            serde_json::from_value(json!({"binding":binding()})).unwrap();
+        assert_eq!(input.binding.connection_id, Some(7));
         assert!(
-            serde_json::from_value::<ModelDiscoveryInput>(json!({
-                "provider": "openai",
-                "base_url": "https://example.invalid",
-                "api_key": null,
-                "use_saved_api_key": false
-            }))
+            serde_json::from_value::<ModelDiscoveryInput>(
+                json!({"binding":binding(),"api_key":"unintended-key"})
+            )
             .is_err()
         );
         assert!(
-            serde_json::from_value::<ModelDiscoveryInput>(json!({
-                "provider": "openai",
-                "base_url": "https://example.invalid",
-                "api_key": null,
-                "config_id": null
-            }))
+            serde_json::from_value::<ModelDiscoveryInput>(
+                json!({"provider":"openai","base_url":"https://example.test"})
+            )
             .is_err()
         );
+    }
+
+    fn video() -> Value {
+        json!({"binding":binding(),"name":"video","model":"model","max_concurrent":1,"default_width":1280,"default_height":720,"default_duration_secs":5,"min_duration_secs":1,"max_duration_secs":60,"duration_mode":"range","supported_durations_json":null,"default_fps":24})
     }
 
     #[test]
     fn video_duration_mode_wire_contract_is_strict() {
-        let value = json!({
-            "name": "video",
-            "backend": "openai-compatible-video",
-            "base_url": "https://example.invalid/v1",
-            "api_key_encrypted": null,
-            "model": "video-model",
-            "max_concurrent": 1,
-            "default_width": 1280,
-            "default_height": 720,
-            "default_duration_secs": 5,
-            "min_duration_secs": 1,
-            "max_duration_secs": 60,
-            "duration_mode": "range",
-            "supported_durations_json": null,
-            "default_fps": 24
-        });
-        let input: VideoConfigInput =
-            serde_json::from_value(value.clone()).expect("canonical duration mode");
-        assert_eq!(input.duration_mode, VideoDurationMode::Range);
-
-        let mut noncanonical = value;
-        noncanonical["duration_mode"] = json!(" fixed ");
-        assert!(serde_json::from_value::<VideoConfigInput>(noncanonical).is_err());
+        let mut value = video();
+        assert_eq!(
+            serde_json::from_value::<VideoConfigInput>(value.clone())
+                .unwrap()
+                .duration_mode,
+            VideoDurationMode::Range
+        );
+        value["duration_mode"] = json!(" fixed ");
+        assert!(serde_json::from_value::<VideoConfigInput>(value).is_err());
     }
 }

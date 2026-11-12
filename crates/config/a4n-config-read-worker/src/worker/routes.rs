@@ -69,16 +69,48 @@ command_handler!(llm_exists, llm_exists, EmptyInput);
 command_handler!(provider_catalog, provider_catalog, EmptyInput);
 command_handler!(create_model_provider, create_model_provider, ModelProvider);
 command_handler!(update_model_provider, update_model_provider, ModelProvider);
-command_handler!(delete_model_provider, delete_model_provider, DeleteModelProvider);
-command_handler!(provider_connections, provider_connections, ConnectionListInput);
-command_handler!(create_provider_connection, create_provider_connection, CreateProviderConnection);
-command_handler!(update_provider_connection, update_provider_connection, UpdateProviderConnection);
-command_handler!(delete_provider_connection, delete_provider_connection, DeleteProviderConnection);
-command_handler!(select_system_model, select_system_model, SelectSystemModelInput);
-command_handler!(import_legacy_models, import_legacy_models, a4n_api_contract::config::LegacyModelImportInput);
+command_handler!(
+    delete_model_provider,
+    delete_model_provider,
+    DeleteModelProvider
+);
+command_handler!(
+    provider_connections,
+    provider_connections,
+    ConnectionListInput
+);
+command_handler!(
+    create_provider_connection,
+    create_provider_connection,
+    CreateProviderConnection
+);
+command_handler!(
+    update_provider_connection,
+    update_provider_connection,
+    UpdateProviderConnection
+);
+command_handler!(
+    delete_provider_connection,
+    delete_provider_connection,
+    DeleteProviderConnection
+);
+command_handler!(
+    select_system_model,
+    select_system_model,
+    SelectSystemModelInput
+);
+command_handler!(
+    import_legacy_models,
+    import_legacy_models,
+    a4n_api_contract::config::LegacyModelImportInput
+);
 command_handler!(image_exists, image_exists, EmptyInput);
 command_handler!(video_exists, video_exists, EmptyInput);
-command_handler!(discovery_connection, discovery_connection, ModelDiscoveryInput);
+command_handler!(
+    discovery_connection,
+    discovery_connection,
+    ModelDiscoveryInput
+);
 command_handler!(llm_connectivity, llm_connectivity, ConfigIdInput);
 command_handler!(
     embedding_connectivity,

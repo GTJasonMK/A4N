@@ -7,7 +7,7 @@ vi.mock("../utils/portableStorage", () => ({
   writePortableItems: async (items: Record<string, string>) => { for (const [key, value] of Object.entries(items)) storage.values.set(key, value); },
 }));
 import { exportLocalRuntimeSettingsJson, importLocalRuntimeSettingsJson, getLocalWebFetchConfig, getLocalWebSearchConfigSummary, getLocalWebSearchConfig, updateLocalWebSearchConfig, updateLocalWebToolsConfig } from "./localRuntimeSettings";
-import { parseSettings } from "./localRuntimeSettingsValidation";
+import { normalizeLocalEmbeddingConfig, parseSettings } from "./localRuntimeSettingsValidation";
 beforeEach(() => { storage.values.clear(); });
 const search = { protocol: "tavily", provider: "tavily", base_url: "https://api.tavily.com", model: "search", max_results: 6, max_uses: 5, max_tokens: 4096, timeout_secs: 60 };
 it("commits web tools only after both inputs validate", async () => {
@@ -26,7 +26,8 @@ it("keeps device search keys out of summaries and preserves omitted keys", async
 });
 it("exports tools and scoped paths without turning device import into model configuration", async () => {
   const settings = parseSettings(null);
-  settings.embedding[0].local_model_path = "/device/models";
+  settings.embedding = [normalizeLocalEmbeddingConfig({ id: 1, name: "旧本地向量", backend: "local_hash", model: "local-sha256-hash", dimension: 384, batch_size: 100, base_url: null, api_key_encrypted: null, has_api_key: false, local_model_path: "/device/models", is_default: true })];
+  settings.next_id = 2;
   storage.values.set("a4n:local-runtime-settings:v1", JSON.stringify(settings));
   storage.values.set("a4n:embedding-device-bindings:v1", JSON.stringify({ '["local_tauri",null,7]': "/device/models", '["local_tauri",2,9]': "/other-account/models" }));
   const raw = exportLocalRuntimeSettingsJson();

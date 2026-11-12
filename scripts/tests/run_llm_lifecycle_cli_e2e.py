@@ -2,13 +2,15 @@
 """Verify LLM lifecycle failures through CLI, real Host, queue and fixture Provider."""
 
 import json
+import secrets
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from run_cli_contract_e2e import configure_mock_models
 
 from run_agent_cli_e2e import data, thread_snapshot, wait_for_run
-from run_cli_contract_e2e import RunnerError, checked, cli_e2e_parser, command_error, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
+from run_cli_contract_e2e import Cli, RunnerError, checked, cli_e2e_parser, command_error, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
 
 
 def main():
@@ -20,7 +22,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="a4n-llm-lifecycle-", dir=args.report.parent) as directory:
             work = Path(directory)
             cli = logged_in_cli(args, work)
-            bare = logged_in_cli(args, work / "bare")
+            same_account = logged_in_cli(args, work / "same-account")
 
             def call(client, name, value):
                 parts = ["call", name, "--args", json.dumps({"input": value}, ensure_ascii=False)]
@@ -145,14 +147,27 @@ def main():
             assert video_requests[0]["body"].get("prompt") == llm_text, video_requests
             report["checks"].append("Canvas graph runs LLM, generated image and first-frame video in dependency order; all Provider calls, generated records and checkpoints read back")
 
-            resource = canvas(bare, "LLM missing personal configuration")
+            resource = canvas(same_account, "LLM account configuration on another client")
+            before = len(provider_log_entries(args.provider_log))
+            run = call(same_account, "run_canvas_node", resource)
+            result = workflow(same_account, run["workflow_run_id"])
+            assert result["status"] == "completed", result
+            assert len(provider_log_entries(args.provider_log)) == before + 1, "account configuration was not used exactly once"
+            report["checks"].append("A second CLI profile uses the same account model without a local model snapshot")
+
+            username = "llm-empty-" + uuid.uuid4().hex[:12]
+            password = secrets.token_urlsafe(24)
+            call(cli, "create_user", {"username": username, "email": username + "@example.invalid", "password": password, "role": "user"})
+            bare = Cli(args.a4n, args.server, work / "bare.json", work / "bare-context.json", cli.timeout, cli.env)
+            checked(bare, ["auth", "login", "--username", username, "--password-stdin"], "unconfigured account", password + "\n")
+            resource = canvas(bare, "LLM missing account configuration")
             before = len(provider_log_entries(args.provider_log))
             run = call(bare, "run_canvas_node", resource)
             result = workflow(bare, run["workflow_run_id"])
             assert result["status"] == "failed", result
-            assert "个人 API Key" in result["error_message"], result
+            assert "请先设置默认文本模型" in result["error_message"], result
             assert len(provider_log_entries(args.provider_log)) == before, "server credentials reached the Provider"
-            report["checks"].append("Canvas without a personal snapshot rejects before any Provider request")
+            report["checks"].append("An unconfigured account rejects before using another account or system credential")
 
             for kind, expected in [("length", "截断"), ("missing", "finish_reason")]:
                 model(kind)

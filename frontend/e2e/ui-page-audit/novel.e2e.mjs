@@ -582,8 +582,8 @@ before(async function () {
   assert.deepEqual(activeTasks, [], "The completed blueprint fixture must not appear as an active task");
   const models = await seedLocalModels(browser);
   await browser.execute(async (id) => {
-    const local = await import("/src/api/localRuntimeSettings.ts");
-    await local.setDefaultLocalImageConfig(id);
+    const { selectModelConfig } = await import("/src/api/modelConfigs.ts");
+    await selectModelConfig("image", id, "personal");
   }, models.image);
 });
 after(saveReport);
@@ -1018,10 +1018,10 @@ describe("Novel page audit - ordinary populated pages", function () {
     current = { id: "UX-1774-image-config-sync", task: "跨窗口更换默认图片模型后，仍打开的场景工作区按新尺寸生成", visited: [], plannedWidths: [1440] };
     await browser.setWindowSize(1440, height);
     await browser.execute(async () => {
-      const local = await import("/src/api/localRuntimeSettings.ts");
-      const initial = local.listLocalImageConfigs().find((item) => item.name.startsWith("本机横幅"));
+      const { listModelConfigs, selectModelConfig } = await import("/src/api/modelConfigs.ts");
+      const initial = (await listModelConfigs("image", "personal")).find((item) => item.name.startsWith("本机横幅"));
       if (!initial) throw new Error("Missing initial horizontal image fixture");
-      await local.setDefaultLocalImageConfig(initial.id);
+      await selectModelConfig("image", initial.id, "personal");
     });
     const workspace = await project("场景");
     await press(await workspace.$('button[aria-label="旧书店 · 查看场景详情"]'));
@@ -1031,13 +1031,14 @@ describe("Novel page audit - ordinary populated pages", function () {
     const workspaceWindow = await browser.getWindowHandle();
     let settingsWindow;
     try {
-      settingsWindow = (await browser.newWindow(new URL("/settings#image", browser.options.baseUrl).href)).handle;
-      const initial = await $('//button[contains(normalize-space(.),"本机主用 · 角色立绘与场景参考")]');
+      settingsWindow = (await browser.newWindow(new URL("/settings#llm", browser.options.baseUrl).href)).handle;
+      await $('[role="group"][aria-label="模型配置"]').waitForDisplayed();
+      await $('[role="group"][aria-label="模型配置"]').$("button=图片").click();
+      const initial = await $('//span[normalize-space()="本机主用 · 角色立绘与场景参考"]/../../..');
       await $(".a4n-settings-layout").waitForDisplayed({ timeout: 20_000 });
       await initial.waitForDisplayed({ timeout: 20_000 });
-      await press(initial);
-      await clickText("设为默认");
-      await waitText($("body"), "已设为默认");
+      await press(await initial.$("button=设为默认"));
+      await browser.waitUntil(async () => !await initial.$("button=设为默认").isEnabled());
 
       await browser.switchToWindow(workspaceWindow);
       await browser.waitUntil(async () => (await sizeSelect.getText()).includes("1024 x 1024"), {
@@ -5875,8 +5876,8 @@ describe("Novel page audit - Runtime blueprints and bound optimizer", function (
     await installUiFixtures(browser, fixtures);
     const models = await seedLocalModels(browser);
     await browser.execute(async (imageId) => {
-      const local = await import("/src/api/localRuntimeSettings.ts");
-      await local.setDefaultLocalImageConfig(imageId);
+      const { selectModelConfig } = await import("/src/api/modelConfigs.ts");
+      await selectModelConfig("image", imageId, "personal");
     }, models.image);
     await browser.setWindowSize(1440, height);
     const panel = await writingPanel("写作助手");

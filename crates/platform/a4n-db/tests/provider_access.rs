@@ -321,3 +321,77 @@ async fn deleted_video_releases_connection_only_after_remote_cleanup_completes()
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn migration_preserves_old_data_when_video_execution_cannot_be_identified() {
+    use a4n_migration::migrator::Migrator;
+    use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
+    let db = a4n_migration::test_support::connect_unmigrated_test_database().await;
+    Migrator::up(&db, Some(Migrator::migrations().len() as u32 - 1))
+        .await
+        .unwrap();
+    db.execute_unprepared("INSERT INTO video_gen_config (name, backend, base_url, api_key_encrypted, model, max_concurrent, default_width, default_height, default_duration_secs, min_duration_secs, max_duration_secs, duration_mode, supported_durations_json, default_fps, pricing_json, is_default, created_at, updated_at) VALUES ('legacy-video', 'openai-compatible-video', 'https://legacy-video.example.test/v1', 'legacy-video-key', 'video-model', 1, 1280, 720, 5, 1, 60, 'range', NULL, 24, '{}', true, now(), now())").await.unwrap();
+    let owner = user(&db, "legacy-video-owner").await;
+    let project = a4n_db::project::create_project_record(
+        &db,
+        a4n_db::project::CreateProjectRecordInput {
+            user_id: owner,
+            title: "legacy creative work".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let video = a4n_db::video::read_models::create_generated_video_record(
+        &db,
+        a4n_domain::media::CreateGeneratedVideoRecordDraftInput {
+            project_id: project.id,
+            chapter_id: None,
+            video_type: "reference_media_video".into(),
+            workflow_mode: Some("reference_media".into()),
+            prompt: "preserved creative prompt".into(),
+            negative_prompt: None,
+            model: "video-model".into(),
+            width: 1280,
+            height: 720,
+            duration_secs: 5.0,
+            fps: 24,
+            source_video_id: None,
+            source_image_id: None,
+            provider_job_id: Some("legacy-provider-job".into()),
+            metadata_json: None,
+        },
+    )
+    .await
+    .unwrap();
+    let transaction = db.begin().await.unwrap();
+    let error = a4n_migration::migrations::model_provider_access::Migration
+        .up(&SchemaManager::new(&transaction))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("不能使用当前默认配置推断"));
+    transaction.rollback().await.unwrap();
+    let preserved = a4n_db::video::read_models::generated_video_by_id(&db, video.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(preserved.prompt, "preserved creative prompt");
+    assert_eq!(
+        preserved.provider_job_id.as_deref(),
+        Some("legacy-provider-job")
+    );
+    let row = db
+        .query_one(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT api_key_encrypted FROM video_gen_config WHERE name = 'legacy-video'"
+                .to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.try_get::<String>("", "api_key_encrypted").unwrap(),
+        "legacy-video-key"
+    );
+}

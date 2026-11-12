@@ -104,9 +104,6 @@ export interface LocalRuntimeDefaultSource {
 
 export type LocalRuntimeProviderKind = keyof LocalRuntimeDefaultSource;
 
-const DEFAULT_LOCAL_EMBEDDING_NAME = "基础本地哈希向量";
-const DEFAULT_LOCAL_EMBEDDING_MODEL = "local-sha256-hash";
-const DEFAULT_LOCAL_EMBEDDING_DIMENSION = 384;
 export const DEFAULT_LOCAL_WEB_SEARCH_CONFIG: Omit<
   LocalWebSearchConfig,
   "has_api_key"
@@ -224,27 +221,12 @@ function normalizePrice(value: unknown, field: string): string | null {
 function defaultSettings(): LocalRuntimeSettings {
   return {
     schema_version: 1,
-    next_id: 2,
+    next_id: 1,
     llm: [],
     system_llm_api_key_encrypted: null,
     system_image_api_key_encrypted: null,
     system_video_api_key_encrypted: null,
-    embedding: [
-      {
-        id: 1,
-        name: DEFAULT_LOCAL_EMBEDDING_NAME,
-        backend: "local_hash",
-        base_url: null,
-        api_key_encrypted: null,
-        has_api_key: false,
-        model: DEFAULT_LOCAL_EMBEDDING_MODEL,
-        dimension: DEFAULT_LOCAL_EMBEDDING_DIMENSION,
-        batch_size: 100,
-        local_model_path: null,
-        is_default: true,
-        pricing: { ...DEFAULT_PRICING },
-      },
-    ],
+    embedding: [],
     image: [],
     video: [],
     web_search: null,
@@ -427,9 +409,6 @@ function normalizeSettings(
         : normalizeLocalWebFetchConfig(settings.web_fetch),
     default_source: normalizeDefaultSource(settings.default_source, settings),
   };
-  if (normalized.embedding.length === 0) {
-    throw new Error("本机运行时设置 embedding 必须至少包含一个配置");
-  }
   ensureSingleDefault(normalized.llm, "llm", normalized.default_source.llm === "local");
   ensureSingleDefault(normalized.embedding, "embedding", true);
   ensureSingleDefault(normalized.image, "image", normalized.default_source.image === "local");

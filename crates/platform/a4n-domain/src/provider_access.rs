@@ -180,9 +180,9 @@ pub struct CreateProviderConnection {
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CredentialChange {
-    Keep,
+    Keep {},
     Replace { api_key: String },
-    Clear,
+    Clear {},
 }
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

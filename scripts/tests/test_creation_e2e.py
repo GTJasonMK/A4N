@@ -52,6 +52,8 @@ class CreationAcceptanceTest(unittest.TestCase):
     def test_stage_requires_both_business_assertions_and_real_browser_result(self):
         suites = {"authoring": {"success": True, "checks": [{"stage": "inspiration", "name": "flow"}], "stages": {"inspiration": {"status": "passed"}}}}
         browser = {"inspiration": {"status": "passed"}}
+        self.assertEqual(acceptance_result({"inspiration"}, suites, browser)["inspiration"]["status"], "failed")
+        suites["provider_access"] = {"success": True, "checks": ["account model dispatch verified"]}
         self.assertEqual(acceptance_result({"inspiration"}, suites, browser)["inspiration"]["status"], "passed")
         browser["inspiration"]["status"] = "failed"
         self.assertEqual(acceptance_result({"inspiration"}, suites, browser)["inspiration"]["status"], "failed")
@@ -63,6 +65,7 @@ class CreationAcceptanceTest(unittest.TestCase):
 
     def test_later_stage_failure_does_not_erase_a_completed_earlier_stage(self):
         suites = {"authoring": {"success": False, "checks": [{"stage": "inspiration", "name": "flow"}], "stages": {"inspiration": {"status": "passed"}, "blueprint": {"status": "failed"}}}}
+        suites["provider_access"] = {"success": True, "checks": ["account model dispatch verified"]}
         browser = {"inspiration": {"status": "passed"}}
         self.assertEqual(acceptance_result({"inspiration"}, suites, browser)["inspiration"]["status"], "passed")
         self.assertNotIn("director", selected_suites({"inspiration"}))

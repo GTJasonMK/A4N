@@ -140,6 +140,7 @@ class Cli:
     ) -> None:
         self.executable = executable
         self.model_config_ids: dict[str, int] = {}
+        self.model_bindings: dict[str, dict[str, Any]] = {}
         self.server = server
         self.config = config
         self.context = context
@@ -858,6 +859,7 @@ def configure_mock_models(cli: Cli, fixture_path: Path) -> tuple[Any, dict[str, 
                 connection = call("create_provider_connection", {"input": {"provider_id": provider_id, "scope": "personal", "name": "E2E unkeyed template", "base_url": service["default_base_url"], "api_key": "a4n-e2e-provider-key"}})
                 call("select_system_model", {"input": {"modality": kind, "connection_id": connection["id"]}})
                 cli.model_config_ids[kind] = -1
+                cli.model_bindings[kind] = {**template["binding"], "connection_id": connection["id"]}
                 call("update_provider_connection", {"input": {"connection_id": connection["id"], "scope": "personal", "name": connection["name"], "base_url": connection["base_url"], "expected_revision": connection["revision"], "credential": {"action": "clear"}}})
             continue
         backend = raw.get("provider", raw.get("backend"))
@@ -892,6 +894,7 @@ def configure_mock_models(cli: Cli, fixture_path: Path) -> tuple[Any, dict[str, 
             saved = call(create, {"input": config})
         call(select, {"configId": saved["id"], "scope": "personal"})
         cli.model_config_ids[kind] = saved["id"]
+        cli.model_bindings[kind] = saved["binding"]
     context = {key: settings[key] for key in ("web_search", "web_fetch", "client_context") if key in settings}
     context["schema_version"] = 3
     context_path = fixture_path.with_name("runtime-context.json")

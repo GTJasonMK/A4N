@@ -59,7 +59,9 @@ async fn require_admin(database: &DbHandle, user_id: i64) -> Result<(), WorkerFa
 }
 
 async fn active_user_role(database: &DbHandle, user_id: i64) -> Result<UserRole, WorkerFailure> {
-    a4n_config_read_core::provider_access::active_user_role(database.executor(), user_id).await.map_err(app_error)
+    a4n_config_read_core::provider_access::active_user_role(database.executor(), user_id)
+        .await
+        .map_err(app_error)
 }
 
 fn app_error(error: a4n_error::AppError) -> WorkerFailure {

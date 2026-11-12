@@ -134,14 +134,8 @@ def scalar(name: str, command: str) -> Any:
         "push_video_id",
     }:
         return PROBE_ID
-    if key in {"configid", "config_id"}:
-        if "image" in command:
-            return 900002
-        if "video" in command:
-            return 900003
-        if "embedding" in command or "rag" in command:
-            return 900004
-        return 900001
+    if key in {"configid", "config_id", "llm_config_id", "image_config_id", "video_config_id", "embedding_config_id"}:
+        return PROBE_ID
     if key in {"workflow_run_id", "workflowrunid"}:
         return PROBE_WORKFLOW_ID
     if key in {"taskid", "task_id"}:
@@ -633,6 +627,10 @@ def _replace_fixture_ids(value: Any, key: str, state: dict[str, Any], command: s
         "invite_id": "invite_id",
         "configid": "config_id",
         "config_id": "config_id",
+        "llm_config_id": "llm_config_id",
+        "image_config_id": "image_config_id",
+        "video_config_id": "video_config_id",
+        "embedding_config_id": "embedding_config_id",
         "graph_id": "graph_id",
         "text_asset_id": "text_asset_id",
         "segment_plan_prompt_id": "segment_plan_prompt_id",
@@ -699,6 +697,18 @@ def fixture_payload(
     input_value = result.get("input")
     if not isinstance(input_value, dict):
         input_value = None
+
+    model_kind = {
+        "create_llm_config": "llm",
+        "create_embedding_config": "embedding",
+        "add_image_config": "image",
+        "add_video_config": "video",
+    }.get(command)
+    if model_kind and input_value is not None:
+        binding = state.get("model_bindings", {}).get(model_kind)
+        if not isinstance(binding, dict):
+            raise RunnerError(f"fixture 缺少已配置的 {model_kind} 连接绑定")
+        input_value["binding"] = dict(binding)
 
     if command == "update_chapter_video_segment_recipe":
         prompt_id = state.get("segment_plan_prompt_id")
@@ -781,40 +791,29 @@ def fixture_payload(
     elif command == "create_llm_config" and input_value is not None:
         input_value.update(
             name=f"Manifest LLM {run_id}",
-            provider="openai",
-            base_url=provider_url,
             model="a4n-virtual-text",
             max_concurrent=2,
             timeout_secs=60,
             max_context_tokens=128000,
             max_output_tokens=8192,
-            api_key_encrypted="a4n-e2e-provider-key",
         )
     elif command == "create_embedding_config" and input_value is not None:
         input_value.update(
             name=f"Manifest embedding {run_id}",
-            backend="api",
-            base_url=provider_url,
             model="a4n-virtual-embedding",
-            dimension=8,
+            dimension=state["embedding_dimension"],
             batch_size=32,
-            api_key_encrypted="a4n-e2e-provider-key",
         )
     elif command == "add_image_config" and input_value is not None:
         input_value.update(
             name=f"Manifest image {run_id}",
-            backend="openai-compatible-image-edit",
-            base_url=provider_url,
             model="a4n-virtual-image",
             max_concurrent=2,
             supported_sizes=[{"width": 1024, "height": 1024}],
-            api_key_encrypted="a4n-e2e-provider-key",
         )
     elif command == "add_video_config" and input_value is not None:
         input_value.update(
             name=f"Manifest video {run_id}",
-            backend="openai-compatible-video",
-            base_url=provider_url,
             model="a4n-virtual-video",
             max_concurrent=2,
             default_width=1280,
@@ -824,7 +823,6 @@ def fixture_payload(
             max_duration_secs=10,
             duration_mode="range",
             default_fps=24,
-            api_key_encrypted="a4n-e2e-provider-key",
         )
     elif command == "create_derived_project" and input_value is not None:
         input_value.update(
@@ -1468,26 +1466,13 @@ def missing_fixture_provider_paths(path: Path | None, fixture_start: int) -> lis
     return sorted(REQUIRED_FIXTURE_PROVIDER_PATHS - observed)
 
 
-def runtime_snapshot_for_fixture(
-    base_url: str,
-    state: dict[str, Any],
-    embedding_dimension: int,
-) -> dict[str, Any]:
-    snapshot = runtime_snapshot(base_url, embedding_dimension=embedding_dimension)
-    for section, state_key in (
-        ("llm", "llm_config_id"),
-        ("image", "image_config_id"),
-        ("video", "video_config_id"),
-        ("embedding", "embedding_config_id"),
-    ):
-        config_id = state.get(state_key)
-        if not isinstance(config_id, int) or config_id <= 0:
-            continue
-        snapshot[section]["id"] = config_id
-        configs = snapshot.get(f"{section}_configs")
-        if isinstance(configs, list) and configs and isinstance(configs[0], dict):
-            configs[0]["id"] = config_id
-    return snapshot
+def select_fixture_models(cli: Cli, state: dict[str, Any]) -> None:
+    for kind in ("llm", "image", "video", "embedding"):
+        config_id = state.get(f"{kind}_config_id")
+        if isinstance(config_id, bool) or not isinstance(config_id, int) or config_id <= 0:
+            raise RunnerError(f"fixture 缺少已创建的 {kind} 模型 ID")
+        checked(cli, ["call", f"set_default_{kind}_config", "--args", "-"], f"select fixture {kind}", json.dumps({"configId": config_id, "scope": "personal"}))
+        cli.model_config_ids[kind] = config_id
 
 
 def ordered_descriptors(commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2737,6 +2722,8 @@ def main() -> int:
                 ),
             )
             configure_mock_models(cli, runtime_path)
+            fixture_state["model_bindings"] = cli.model_bindings
+            fixture_state["embedding_dimension"] = args.embedding_dimension
             provider_preflight_boundary = len(_provider_entries(provider_log))
 
             fixture_map = load_map(args.fixture_map)
@@ -2753,15 +2740,7 @@ def main() -> int:
                     current_username=args.username,
                     collaborator_username=args.collaborator_username,
                     collaborator_password=collaborator_password,
-                    refresh_runtime=lambda state: (
-                        secure_json(
-                            runtime_path,
-                            runtime_snapshot_for_fixture(
-                                provider.base_url, state, args.embedding_dimension
-                            ),
-                        ),
-                        configure_mock_models(cli, runtime_path),
-                    ),
+                    refresh_runtime=lambda state: select_fixture_models(cli, state),
                 )
                 fixture_paths = fixture_path_coverage(
                     fixture_results,

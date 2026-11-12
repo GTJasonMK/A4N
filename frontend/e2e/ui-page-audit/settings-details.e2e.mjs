@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installUiFixtures } from "../ui-presentation/fixtures.mjs";
 import { visualFixtures } from "../ui-presentation/visual-fixtures.mjs";
+import { accountModelFixtures, providerModelFixtures } from "../ui-presentation/provider-fixtures.mjs";
 
 const seed = JSON.parse(await readFile(new URL("./settings-fixtures.json", import.meta.url), "utf8"));
+Object.assign(seed.invoke, providerModelFixtures(seed.invoke));
 const phase = process.env.A4N_UI_PAGE_PHASE ?? "current";
 const runId = new Date().toISOString().replace(/[:.]/g, "-");
 const output = fileURLToPath(new URL(
@@ -273,6 +275,7 @@ async function install(overrides = {}) {
   const data = JSON.parse(JSON.stringify({
     ...visualFixtures,
     ...seed.invoke,
+    accountModels: accountModelFixtures(seed.localModels),
     list_pending_task_index: pendingTaskIndex,
     pageSessions: seed.rest.pageSessions,
     oauth2_available_providers: ["google"],
@@ -295,15 +298,6 @@ describe("Settings detail pages and complete dialog workflows", function () {
     await $(".a4n-home-content").waitForDisplayed();
     await browser.execute(async (models) => {
       const local = await import("/src/api/localRuntimeSettings.ts");
-      for (const input of models.llm) await local.createLocalLlmConfig(input);
-      for (const input of models.image) await local.createLocalImageConfig(input);
-      for (const input of models.video) await local.createLocalVideoConfig(input);
-      let firstEmbedding;
-      for (const input of models.embedding) {
-        const item = await local.createLocalEmbeddingConfig(input);
-        firstEmbedding ??= item.id;
-      }
-      await local.setDefaultLocalEmbeddingConfig(firstEmbedding);
       await local.updateLocalWebToolsConfig(models.webTools.search, models.webTools.fetch);
     }, seed.localModels);
     await browser.execute((sessionId) => {
@@ -1249,9 +1243,10 @@ describe("Settings detail pages and complete dialog workflows", function () {
     await pending("list_llm_config");
     await respond("list_llm_config", seed.variants.readFailure.body, { status: seed.variants.readFailure.status });
     await undefer("list_llm_config");
-    const card = (await $$(".a4n-settings-content article"))[0];
-    const text = await card.getText();
-    assert(text.includes("加载 API 调用配置失败"));
+    const alert = await $('.a4n-settings-content [role="alert"]');
+    await alert.waitForDisplayed();
+    const text = await alert.getText();
+    assert(text.includes(seed.variants.readFailure.body.message));
     assert.equal(text.includes("未设置默认配置"), false);
     await capture("api-default-llm-read-failed");
   });
@@ -1304,50 +1299,54 @@ describe("Settings detail pages and complete dialog workflows", function () {
     await undefer("health_check");
   });
 
-  workflow("UX-695 keeps the admin section while its server config save is pending", async () => {
+  workflow("UX-695 keeps the server model dialog open while its save is pending", async () => {
     await openAdmin("配置");
-    const types = await $('[aria-label="API 配置类型"]');
-    await click(await types.$("button=LLM 服务"), "打开服务器 LLM 配置");
+    await $('[role="group"][aria-label="模型配置"]').waitForDisplayed();
     const config = seed.invoke.list_llm_config.find((item) => item.is_default);
-    const row = await rowWith(config.name);
-    await click(await row.$("button"), "选择默认服务器 LLM 配置");
+    const row = await $(`//span[normalize-space()=${JSON.stringify(config.name)}]/../../..`);
+    await click(await row.$("button=编辑"), "编辑默认服务器模型");
+    const editor = await dialog("编辑模型");
     const name = await $(`input[value=${JSON.stringify(config.name)}]`);
     await name.setValue(config.name + " · 保存中");
     await defer("update_llm_config");
-    await click(await $(".a4n-config-editor").$("button=保存"), "提交服务器配置变更");
+    await click(await editor.$("button=保存"), "提交服务器配置变更");
     const request = await pending("update_llm_config");
-    assert.equal(request.input.name, config.name + " · 保存中");
+    assert.equal(request.input.config.name, config.name + " · 保存中");
+    assert.equal(request.input.expected_revision, config.revision);
 
     const content = await $(".a4n-settings-content");
-    await click(await content.$("button=用户"), "保存未完成时尝试切换管理员区块");
-    await browser.waitUntil(async () => (await $(".a4n-toast").getText()).includes("操作仍在进行"));
+    await browser.keys("Escape");
+    assert.equal(await editor.isDisplayed(), true);
+    assert.equal(await editor.$("button=取消").isEnabled(), false);
     assert.equal(await content.$("button=配置").getAttribute("aria-pressed"), "true");
     assert.equal(await content.$("button=用户").getAttribute("aria-pressed"), "false");
     assert.equal(await dialog("未保存修改").isExisting(), false);
-    await capture("admin-section-blocked");
+    await capture("server-dialog-save-pending");
 
-    const updated = { ...config, name: request.input.name };
+    const updated = { ...config, name: request.input.config.name, revision: config.revision + 1 };
     await respond("update_llm_config", updated, {
       fixtures: { list_llm_config: seed.invoke.list_llm_config.map((item) => item.id === config.id ? updated : item) },
     });
-    await browser.waitUntil(async () => await $(`input[value=${JSON.stringify(updated.name)}]`).isExisting());
+    await editor.waitForExist({ reverse: true });
+    await $(`//span[normalize-space()=${JSON.stringify(updated.name)}]`).waitForDisplayed();
     assert.equal(await content.$("button=配置").getAttribute("aria-pressed"), "true");
   });
 
   for (const [kind, label, command] of [
-    ["llm", "LLM 服务", "list_llm_config"],
+    ["llm", "文本", "list_llm_config"],
     ["image", "图片", "list_image_configs"],
     ["video", "视频", "list_video_configs"],
-    ["embedding", "嵌入", "list_embedding_config"],
+    ["embedding", "Embedding", "list_embedding_config"],
   ]) {
     workflow(`SD13-server-${kind} opens the server editor and its complete pricing fields`, async () => {
       await openAdmin("配置");
-      await $('[aria-label="API 配置类型"]').waitForDisplayed();
-      await click(await $('[aria-label="API 配置类型"]').$(`button=${label}`), `服务器配置：${kind}`);
+      await $('[role="group"][aria-label="模型配置"]').waitForDisplayed();
+      await click(await $('[role="group"][aria-label="模型配置"]').$(`button=${label}`), `服务器配置：${kind}`);
       const config = seed.invoke[command].find((item) => item.is_default);
       const selectConfig = async () => {
-        const selected = await rowWith(config.name);
-        await click(await selected.$("button"), `选择服务器配置 ${config.id}`);
+        if (await dialog("编辑模型").isExisting()) return;
+        const selected = await $(`//span[normalize-space()=${JSON.stringify(config.name)}]/../../..`);
+        await click(await selected.$("button=编辑"), `编辑服务器配置 ${config.id}`);
         await $(`input[value=${JSON.stringify(config.name)}]`).waitForDisplayed();
       };
       await capture("server-editor", { prepare: selectConfig });

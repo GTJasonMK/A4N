@@ -54,8 +54,9 @@ async function migrate(userId: number): Promise<void> {
   };
   if (state.owner_user_id !== userId || state.endpoint !== server || state.receipt) return;
   if (typeof state.source_id !== "string" || !state.source_id) throw new Error("本机模型迁移状态无效");
-  if (!savedState) await writePortableItems({ [STATE_KEY]: JSON.stringify(state) });
   const input = legacyModelImportInput(raw, state.source_id);
+  if (input.models.length === 0 && input.system_keys.length === 0) return;
+  if (!savedState) await writePortableItems({ [STATE_KEY]: JSON.stringify(state) });
   const receipt = await importLegacyModels(input);
   if (readCurrentSessionId() !== session || readCurrentUserId() !== userId || endpoint() !== server) throw new Error("账号已变化，迁移成果已保存，请返回原账号完成本机清理");
   if (receipt.source_id !== state.source_id || receipt.models.length !== input.models.length || input.models.some((model) => !receipt.models.some((result) => result.modality === model.modality && result.local_id === model.local_id))) {

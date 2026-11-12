@@ -358,11 +358,12 @@ if rg -n 'pub use a4n_video_contract::VideoProviderValidationMode' \
     exit 1
 fi
 
-if ! rg -n 'a4n_video_host_contract::VideoProviderPollTarget|VideoProviderPollTarget' \
+if ! rg -n 'restore_video_execution' \
+    crates/host/a4n-orchestrator/src/video/records/ports/provider.rs \
+    || rg -n 'resolve_video_config_for_preview|provider_poll_config_id' \
     crates/host/a4n-runtime/src/actions/video_generation/poll.rs \
-    crates/host/a4n-orchestrator/src/video/records \
-    crates/video/a4n-video-host-contract/src/lib.rs; then
-    printf 'Video provider polling must consume the narrow video contract\n' >&2
+    crates/host/a4n-orchestrator/src/video/records/ports/provider.rs; then
+    printf 'Video provider polling must restore its persisted execution identity without selecting a current model\n' >&2
     exit 1
 fi
 

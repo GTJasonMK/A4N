@@ -8,8 +8,8 @@ vi.mock("../utils/portableStorage", () => ({
 vi.mock("./providerAccess", () => ({ importLegacyModels: state.importModels }));
 vi.mock("./runtime", () => ({ apiBaseUrl: () => "https://account.example.test/api", shouldUseHttpBackend: () => true }));
 vi.mock("./authStorage", () => ({ readCurrentUserId: () => state.user, readCurrentSessionId: () => state.session }));
-import { parseSettings } from "./localRuntimeSettingsValidation";
-import { LEGACY_MODEL_SETTINGS_KEY } from "./localRuntimeSettings";
+import { normalizeLocalEmbeddingConfig, parseSettings } from "./localRuntimeSettingsValidation";
+import { LEGACY_MODEL_SETTINGS_KEY, updateLocalWebFetchConfig } from "./localRuntimeSettings";
 import { legacyModelImportInput, migrateAccountModelSettings, readEmbeddingDevicePath } from "./modelSettingsMigration";
 import type { LegacyModelImportInput } from "./generated/config";
 
@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.stubGlobal("navigator", {});
   state.storage.clear(); state.user = 10; state.session = "session-10"; state.importModels.mockReset();
   const settings = parseSettings(null);
+  settings.embedding = [normalizeLocalEmbeddingConfig({ id: 1, name: "旧本地向量", backend: "local_hash", model: "local-sha256-hash", dimension: 384, batch_size: 100, base_url: null, api_key_encrypted: null, has_api_key: false, local_model_path: "/this-device/models", is_default: true })];
   settings.llm = [{ id: 2, name: "旧文本模型", provider: "openai", base_url: "https://model.example.test/v1", api_key_encrypted: "legacy-test-key", has_api_key: true, model: "test-model", is_default: true, max_concurrent: 1, timeout_secs: 30, max_context_tokens: 8192, max_output_tokens: 1024, agent_protocol: "native_tool_calling", extra_body_json: null, pricing: settings.embedding[0].pricing }];
   settings.default_source.llm = "local";
   settings.embedding[0].local_model_path = "/this-device/models";
@@ -33,6 +34,15 @@ it("converts all models without uploading device paths or mixing connection fiel
   expect(JSON.stringify(input)).not.toContain("/this-device/models");
   expect(input.models[0].parameters).not.toHaveProperty("api_key_encrypted");
   expect(input.models[0].parameters).not.toHaveProperty("base_url");
+});
+
+it("saving fresh device tools does not create or claim a model configuration", async () => {
+  state.storage.clear();
+  await updateLocalWebFetchConfig({ timeout_secs: 45 });
+  await migrateAccountModelSettings(10);
+  expect(state.importModels).not.toHaveBeenCalled();
+  expect(state.storage.has("a4n:model-settings-import:v1")).toBe(false);
+  expect(parseSettings(state.storage.get(LEGACY_MODEL_SETTINGS_KEY)!).embedding).toEqual([]);
 });
 
 it("keeps source credentials on failure, retries the same source, and scrubs them only after checking the receipt", async () => {

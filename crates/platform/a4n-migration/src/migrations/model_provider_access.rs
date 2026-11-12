@@ -39,7 +39,8 @@ impl MigrationTrait for Migration {
             migrate_configs(db, kind).await?;
             db.execute_unprepared(&format!(
                 "ALTER TABLE {table} ALTER COLUMN provider_id SET NOT NULL, ALTER COLUMN service_id SET NOT NULL;
-                 CREATE INDEX {table}_owner_updated_idx ON {table} (owner_user_id, updated_at DESC)"
+                 CREATE INDEX {table}_owner_updated_idx ON {table} (owner_user_id, updated_at DESC);
+                 CREATE UNIQUE INDEX {table}_owner_name_idx ON {table} (owner_user_id, name) NULLS NOT DISTINCT"
             )).await?;
         }
         db.execute_unprepared("ALTER TABLE embedding_config ADD CONSTRAINT embedding_device_path_owner_check CHECK (owner_user_id IS NULL OR local_model_path IS NULL)").await?;
@@ -57,7 +58,7 @@ impl MigrationTrait for Migration {
 async fn migrate_video_executions(db: &impl ConnectionTrait) -> Result<(), DbErr> {
     use a4n_domain::config::ModelConfigRecord;
     let rows = db.query_all(Statement::from_string(DbBackend::Postgres,
-        "SELECT id, metadata_json, workflow_mode, provider_job_id FROM generated_video WHERE provider_job_id IS NOT NULL".to_string(),
+        "SELECT id, metadata_json, provider_job_id FROM generated_video WHERE provider_job_id IS NOT NULL".to_string(),
     )).await?;
     for row in rows {
         let video_id: i64 = row.try_get("", "id")?;
@@ -70,15 +71,9 @@ async fn migrate_video_executions(db: &impl ConnectionTrait) -> Result<(), DbErr
                 DbErr::Custom(format!("视频 #{video_id} 的原配置 ID 无效，迁移已停止"))
             })?,
             None => {
-                let mode: Option<String> = row.try_get("", "workflow_mode")?;
-                if mode.as_deref() == Some("canvas_video") {
-                    return Err(DbErr::Custom(format!(
-                        "画布视频 #{video_id} 缺少原配置，迁移已停止"
-                    )));
-                }
-                records::system_default_model_id(db, ModelModality::Video)
-                    .await
-                    .map_err(migration_error)?
+                return Err(DbErr::Custom(format!(
+                    "视频 #{video_id} 缺少原配置 ID，不能使用当前默认配置推断其执行身份，迁移已停止"
+                )));
             }
         };
         let stored = records::model_record(db, None, ModelModality::Video, config_id)
@@ -207,6 +202,7 @@ CREATE TABLE provider_connection (
     updated_at TIMESTAMP NOT NULL DEFAULT now()
 );
 CREATE INDEX provider_connection_owner_idx ON provider_connection (owner_user_id, provider_id);
+CREATE UNIQUE INDEX provider_connection_owner_name_idx ON provider_connection (owner_user_id, provider_id, name) NULLS NOT DISTINCT;
 ALTER TABLE provider_connection ADD CONSTRAINT provider_connection_id_owner_unique UNIQUE (id, owner_user_id);
 CREATE TABLE provider_connection_version (
     connection_id BIGINT NOT NULL REFERENCES provider_connection(id) ON DELETE CASCADE,

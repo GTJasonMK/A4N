@@ -4,6 +4,19 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { accountModelFixtures } from "./provider-fixtures.mjs";
+
+test("account model fixtures carry scoped bindings and keep device paths and secrets out of responses", () => {
+  const input = { llm: [{ name: "writing", model: "text", api_key_encrypted: "synthetic-key" }], embedding: [{ name: "local", model: "embedding", local_model_path: "/device/model" }] };
+  const fixtures = accountModelFixtures(input);
+  const model = fixtures.list_llm_config[0];
+  assert.deepEqual(model.binding, { provider_id: "ui-fixture", service_id: "llm", connection_id: 1, scope: "personal" });
+  assert.equal(model.is_default, true);
+  assert.equal(fixtures.list_embedding_config[0].binding.scope, "personal");
+  assert.equal(JSON.stringify(fixtures).includes("synthetic-key"), false);
+  assert.equal(JSON.stringify(fixtures).includes("/device/model"), false);
+  assert.equal(input.llm[0].api_key_encrypted, "synthetic-key");
+});
 
 const root = fileURLToPath(new URL("../../../.dev-runtime/fixture-bootstrap-tests/", import.meta.url));
 await mkdir(root, { recursive: true });

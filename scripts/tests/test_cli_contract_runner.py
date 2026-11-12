@@ -38,10 +38,11 @@ from run_all_workflows_e2e import (
     missing_fixture_provider_paths,
     ordered_descriptors,
     output_parts,
-    runtime_snapshot_for_fixture,
+    select_fixture_models,
     redact,
     safe_probe_payload,
     seed_fixtures,
+    scalar,
     _first_video_segment_target,
     validate_auth_cli_result,
     validate_result_references,
@@ -499,6 +500,17 @@ class CliContractRunnerTest(unittest.TestCase):
         )
         self.assertEqual(payload, {"promptId": 41, "recipe": recipe})
 
+    def test_model_fixture_requires_a_provisioned_account_binding(self) -> None:
+        for command, kind in (("create_llm_config", "llm"), ("add_image_config", "image"), ("add_video_config", "video"), ("create_embedding_config", "embedding")):
+            binding = {"provider_id": "custom", "service_id": kind, "connection_id": 7, "scope": "personal"}
+            payload = fixture_payload(command, {"input": {}}, {"model_bindings": {kind: binding}, "embedding_dimension": 384}, "test", "http://127.0.0.1:1/v1", True)
+            self.assertEqual(payload["input"]["binding"], binding)
+            self.assertFalse({"provider", "backend", "base_url", "api_key_encrypted"} & payload["input"].keys())
+            if kind == "embedding":
+                self.assertEqual(payload["input"]["dimension"], 384)
+            with self.assertRaisesRegex(RunnerError, "连接绑定"):
+                fixture_payload(command, {"input": {}}, {}, "test", "http://127.0.0.1:1/v1", True)
+
     def test_seed_records_keep_each_call_and_task_watch(self) -> None:
         command_names = [
             "create_project",
@@ -712,7 +724,10 @@ class CliContractRunnerTest(unittest.TestCase):
         with patch("run_all_workflows_e2e.invoke", side_effect=fake_invoke), patch(
             "run_all_workflows_e2e._watch_seed_task", side_effect=fake_watch
         ), patch("run_all_workflows_e2e.checked", side_effect=fake_checked):
-            state, records = {}, []
+            state, records = {"embedding_dimension": 384, "model_bindings": {
+                kind: {"provider_id": "custom", "service_id": kind, "connection_id": 1, "scope": "personal"}
+                for kind in ("llm", "image", "video", "embedding")
+            }}, []
             seed_fixtures(
                 object(),
                 descriptors,
@@ -844,22 +859,22 @@ class CliContractRunnerTest(unittest.TestCase):
                 ["/v1/videos/generations"],
             )
 
-    def test_fixture_runtime_snapshot_uses_created_config_ids(self) -> None:
-        snapshot = runtime_snapshot_for_fixture(
-            "http://127.0.0.1:1/v1",
-            {
-                "llm_config_id": 11,
-                "image_config_id": 12,
-                "video_config_id": 13,
-                "embedding_config_id": 14,
-            },
-            384,
-        )
-        self.assertEqual(snapshot["llm"]["id"], 11)
-        self.assertEqual(snapshot["llm_configs"][0]["id"], 11)
-        self.assertEqual(snapshot["image"]["id"], 12)
-        self.assertEqual(snapshot["video_configs"][0]["id"], 13)
-        self.assertEqual(snapshot["embedding"]["id"], 14)
+    def test_fixture_defaults_select_created_account_models_without_rewriting_them(self) -> None:
+        client = Mock(model_config_ids={})
+        state = {f"{kind}_config_id": index + 11 for index, kind in enumerate(("llm", "image", "video", "embedding"))}
+        with patch("run_all_workflows_e2e.checked") as call:
+            select_fixture_models(client, state)
+        self.assertEqual(client.model_config_ids, {"llm": 11, "image": 12, "video": 13, "embedding": 14})
+        self.assertEqual([json.loads(item.args[3]) for item in call.call_args_list], [{"configId": config_id, "scope": "personal"} for config_id in (11, 12, 13, 14)])
+        with self.assertRaisesRegex(RunnerError, "模型 ID"):
+            select_fixture_models(client, {"llm_config_id": -1})
+
+    def test_generated_config_id_placeholders_resolve_to_created_account_models(self) -> None:
+        state = {"llm_config_id": 11, "image_config_id": 12, "video_config_id": 13, "embedding_config_id": 14}
+        for kind, command in (("llm", "test_llm_config"), ("image", "test_image_config"), ("video", "get_video_config"), ("embedding", "test_embedding_config")):
+            for key in ("configId", f"{kind}_config_id"):
+                payload = fixture_payload(command, {key: scalar(key, command)}, state, "test", "http://127.0.0.1:1/v1", True)
+                self.assertEqual(payload[key], state[f"{kind}_config_id"])
 
     def test_fixture_id_replacement_uses_the_command_specific_state(self) -> None:
         state = {

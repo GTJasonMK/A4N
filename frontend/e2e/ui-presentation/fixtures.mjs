@@ -1,6 +1,8 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { providerModelFixtures } from "./provider-fixtures.mjs";
+import { randomUUID } from "node:crypto";
 
 // Shared, explicit API fixtures for the real application. Unknown requests fail with 501.
 const project = {
@@ -138,7 +140,8 @@ export async function installUiFixtures(browser, overrides = {}) {
   fixtureScript = undefined;
   fixtureSessionId = undefined;
   await mkdir(dirname(fixturePath), { recursive: true });
-  await writeFile(fixturePath, JSON.stringify({ ...uiFixtures, ...overrides }));
+  const data = { ...uiFixtures, ...overrides, accountModelsKey: `a4n:ui-models:${randomUUID()}` };
+  await writeFile(fixturePath, JSON.stringify({ ...data, ...providerModelFixtures(data) }));
 
   const installFixtures = () => {
     const nativeFetch = window.fetch.bind(window);
@@ -256,6 +259,30 @@ export async function installUiFixtures(browser, overrides = {}) {
         }
         if (window.__uiAudit.deferred.includes(command)) {
           return new Promise((resolve) => window.__uiAudit.pending.push({ command, body, resolve }));
+        }
+        if (command === "list_provider_connections") {
+          return Response.json(fixtures.list_provider_connections.map((connection) => ({ ...connection, scope: body.input.scope })));
+        }
+        if (body.scope === "personal" && command in (fixtures.accountModels ?? {})) {
+          const models = JSON.parse(localStorage.getItem(fixtures.accountModelsKey) ?? "null") ?? fixtures.accountModels;
+          return Response.json(models[command]);
+        }
+        const modelCommand = {
+          set_default_llm_config: "list_llm_config", set_default_image_config: "list_image_configs", set_default_video_config: "list_video_configs", set_default_embedding_config: "list_embedding_config",
+          update_llm_config: "list_llm_config", update_image_config: "list_image_configs", update_video_config: "list_video_configs", update_embedding_config: "list_embedding_config",
+        }[command];
+        if (modelCommand && (body.scope ?? body.input?.config?.binding.scope) === "personal") {
+          const models = JSON.parse(localStorage.getItem(fixtures.accountModelsKey) ?? "null") ?? fixtures.accountModels;
+          const current = models[modelCommand].find((model) => model.id === body.configId);
+          if (!current) throw new Error(`Missing account model fixture: ${body.configId}`);
+          if (command.startsWith("set_default_")) {
+            for (const model of models[modelCommand]) model.is_default = model.id === body.configId;
+          } else {
+            if (body.input.expected_revision !== current.revision) return Response.json({ message: "fixture revision conflict" }, { status: 409 });
+            Object.assign(current, body.input.config, { revision: current.revision + 1 });
+          }
+          localStorage.setItem(fixtures.accountModelsKey, JSON.stringify(models));
+          return Response.json(command.startsWith("set_default_") ? null : current);
         }
         if (url.pathname.startsWith("/api/ui-sessions") && fixtures.pageSessions) {
           const state = fixtures.pageSessions.createResponse;

@@ -13,15 +13,15 @@ pub use baseline::{
 pub use defaults::{ProviderConfigKind, set_default_provider_config};
 pub(crate) use embedding::insert_embedding_config_record;
 pub use embedding::{
-    EmbeddingConfigRecordInput, create_embedding_config_record,
-    delete_embedding_config_record, embedding_config_by_id,
-    list_embedding_configs, update_embedding_config_record, validate_embedding_config_model,
+    EmbeddingConfigRecordInput, create_embedding_config_record, delete_embedding_config_record,
+    embedding_config_by_id, list_embedding_configs, update_embedding_config_record,
+    validate_embedding_config_model,
 };
 pub(crate) use image::insert_image_config_record;
 pub use image::{
     ImageConfigRecordInput, create_image_config_record, delete_image_config_record,
-    image_config_by_id, list_image_config_records,
-    update_image_config_record, validate_image_config_model,
+    image_config_by_id, list_image_config_records, update_image_config_record,
+    validate_image_config_model,
 };
 pub(crate) use llm::insert_llm_config_record;
 pub use llm::{
@@ -31,6 +31,6 @@ pub use llm::{
 pub(crate) use video::insert_video_config_record;
 pub use video::{
     VideoConfigRecordInput, active_generated_video_ids_for_config, create_video_config_record,
-    delete_video_config_record, list_video_config_records,
-    update_video_config_record, video_config_by_id,
+    delete_video_config_record, list_video_config_records, update_video_config_record,
+    video_config_by_id,
 };
