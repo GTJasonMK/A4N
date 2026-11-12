@@ -9,6 +9,7 @@
 | 从源码运行并完成第一次创作 | [快速开始](public/getting-started.zh.md) |
 | 配置模型、CLI、运行地址或备份数据 | [配置与本地数据](public/configuration.zh.md) |
 | 了解小说及多媒体创作流程 | [实际页面流程导览](public/workflow-tour.md) |
+| 理解每次模型调用的输入、输出和后续用途 | [模型调用链路与输入输出](design/model-call-chain.zh.md) |
 | 修改代码、选择测试或检查模型合同 | [开发与测试](development/README.md) |
 | 查阅导演编辑、漫画参考图及 Agent RAG 提案 | [设计与接口](design/README.md) |
 | 追溯旧版本的审查、修复与测量结果 | [历史归档](archive/README.md) |
