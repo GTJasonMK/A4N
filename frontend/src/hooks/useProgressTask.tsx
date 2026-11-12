@@ -13,7 +13,7 @@ import type {
   ProgressDialogStatus,
   ProgressTimelineItem,
 } from "../components/feedback/ProgressDialog";
-import type { ProgressMeta } from "../api/progress";
+import type { ProgressMeta, ProgressSnapshot } from "../api/progress";
 import { isCancelledOperation } from "../utils/cancellation";
 import { useI18n } from "../i18n";
 
@@ -48,8 +48,10 @@ export interface ProgressTaskOptions {
   formatProgress?: (current: number, total: number, percent: number) => React.ReactNode;
   /** generation 取消返回 void；Host workflow 返回是否仍可取消。 */
   cancelTask?: (taskId: string) => Promise<boolean | void>;
-  /** Host workflow 使用轮询；generation task 使用事件订阅。 */
-  pollTaskProgress?: boolean;
+  /** Workflow progress is automatic for task IDs; event subscriptions and byte downloads supply their own source. */
+  progressSource?: "workflow" | "events" | "none";
+  /** Domain snapshots use the same polling, error and lifecycle handling. */
+  pollProgress?: () => Promise<ProgressSnapshot | null>;
   /** 是否显示固定速率的模型流预览。 */
   streaming?: boolean;
 }
@@ -297,26 +299,29 @@ function useProgressTaskController(): ProgressTaskController {
 
     try {
       const taskPromise = task(control);
+      const reportPollError = (error: unknown | null) => {
+        if (!isCurrentRun()) return;
+        setProgressTask((prev) => ({
+          ...prev,
+          progressReadError: error == null ? null : tRef.current("feedback.progressStatusReadFailed", {
+            error: extractErrorMessage(error, tRef.current("feedback.progressFailed")),
+          }),
+        }));
+      };
       // Host workflow 轮询持久化进度；generation task 由事件订阅供给进度。
       const shouldPollTaskProgress =
-        cancellableTaskId != null && options.pollTaskProgress === true;
-      const result = shouldPollTaskProgress
+        cancellableTaskId != null && (options.progressSource ?? "workflow") === "workflow";
+      const result = options.pollProgress
+        ? await runTaskWithPolling(taskPromise, options.pollProgress, (snapshot) => {
+            if (snapshot) control.setProgress(snapshot.message, snapshot.current, snapshot.total, snapshot.meta);
+          }, reportPollError)
+        : shouldPollTaskProgress
         ? await runTaskWithProgressEvents(
             cancellableTaskId,
             taskPromise,
             control.setProgress,
             control.setStreamText,
-            (error) => {
-              if (!isCurrentRun()) return;
-              setProgressTask((prev) => ({
-                ...prev,
-                progressReadError: error == null
-                  ? null
-                  : tRef.current("feedback.progressStatusReadFailed", {
-                      error: extractErrorMessage(error, tRef.current("feedback.progressFailed")),
-                    }),
-              }));
-            },
+            reportPollError,
           )
         : await taskPromise;
       if (!isCurrentRun()) return result;

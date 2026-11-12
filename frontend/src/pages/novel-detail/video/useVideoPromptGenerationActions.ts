@@ -11,6 +11,7 @@ import {
 import { generationClient } from "../../../api/generationTasks";
 import {
   runGenerationProgressTaskThen,
+  waitForGenerationProgress,
   type GenerationProgressUiOptions,
 } from "../../../hooks/runGenerationProgressTask";
 import type { GenerationTaskHandle } from "../../../api/generated/generationContracts";
@@ -1115,12 +1116,13 @@ export function useVideoPromptGenerationActions({
           errorMessage: currentT()("video.actions.failed", { operation: currentT()("video.actions.sequentialTitle", { number: formatNumber(targetPrompt.shot_number, currentLocale()), label: frameLabel }) }),
           total: missingPrompts.length,
           cancelTaskId: firstHandle.task_id,
+          progressSource: "events",
           cancelTask: async () => {
             if (activeHandle) await generationClient.cancel(activeHandle);
           },
           cancelLabel: t("workflow.stop"),
         },
-        async ({ setProgress }) => {
+        async ({ setProgress, setStreamText }) => {
           for (const [index, item] of missingPrompts.entries()) {
             if (index > 0) {
               const request = buildFrameImageGenerationRequest(
@@ -1136,10 +1138,12 @@ export function useVideoPromptGenerationActions({
             }
             const handle = activeHandle;
             if (!handle) throw new Error(t("video.actions.imageTaskNotStarted"));
-            const task = await generationClient.waitForTerminal(handle, (current) => {
-              if (current?.progress) {
-                setProgress(current.progress.message, index, missingPrompts.length);
-              }
+            const task = await waitForGenerationProgress(handle, {
+              setStreamText,
+              setProgress: (message, _current, _total, meta) => {
+                setProgress(message, index, missingPrompts.length, meta
+                  ? { ...meta, itemIndex: index, itemTotal: missingPrompts.length } : null);
+              },
             });
             const [image] = await verifyImageGenerationResult(task, projectId);
             generatedIds.push(image.id);

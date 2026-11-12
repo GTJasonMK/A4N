@@ -297,6 +297,7 @@ export const feedback = {
     structuredOutput: "整理结构化结果",
     parse: "解析结果",
     validate: "校验结果",
+    correction: "纠正模型输出",
     save: "保存结果",
     assetGeneration: "生成资产",
     transfer: "传输数据",

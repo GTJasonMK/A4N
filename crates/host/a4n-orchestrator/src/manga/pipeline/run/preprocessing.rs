@@ -275,16 +275,6 @@ async fn run_step<T: serde::Serialize + serde::de::DeserializeOwned>(
         )
         .await?;
     let stream_progress = Mutex::new((Instant::now(), 0usize));
-    let correction = || {
-        *stream_progress
-            .lock()
-            .expect("preprocessing stream progress") = (Instant::now(), 0);
-        progress.notify(
-            Some(step),
-            &format!("{}：输出未通过校验，正在进行唯一一次纠正", step.title()),
-            ProgressPhaseKind::Validate,
-        )
-    };
     let stream = |stream_id: &str, delta: &str| {
         if input
             .cancel_token
@@ -305,11 +295,7 @@ async fn run_step<T: serde::Serialize + serde::de::DeserializeOwned>(
                 &format!(
                     "{}：{}，用时 {:.1} 秒，已输出 {} 字符",
                     step.title(),
-                    if stream_id.ends_with(".correction") {
-                        "正在纠正"
-                    } else {
-                        "正在生成"
-                    },
+                    "正在生成",
                     started.elapsed().as_secs_f64(),
                     state.1,
                 ),
@@ -320,7 +306,7 @@ async fn run_step<T: serde::Serialize + serde::de::DeserializeOwned>(
     };
     let result = progress
         .context
-        .render_and_validate_manga_call_observed(
+        .render_and_validate_manga_call(
             MangaRenderTraceInput {
                 prompt_renderer: input.prompt_renderer,
                 prompt_name: step.prompt_name(),
@@ -342,7 +328,6 @@ async fn run_step<T: serde::Serialize + serde::de::DeserializeOwned>(
                 validate(&output).map_err(AppError::InvalidArgument)?;
                 Ok(output)
             },
-            Some(&correction),
         )
         .await;
     let (trace, output) = match result {

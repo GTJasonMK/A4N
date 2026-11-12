@@ -2,9 +2,7 @@ use a4n_chapter_analysis::CHAPTER_ANALYSIS_SERVICE_PROGRESS_TOTAL;
 use a4n_error::AppError;
 use a4n_llm_provider_contract::provider::ChatRequest;
 
-use crate::structured_llm::{
-    ChatJsonStreamInput, StructuredLlmStreamResult, stream_error_or_cancelled,
-};
+use crate::structured_llm::{ChatJsonStreamInput, StructuredLlmStreamResult};
 
 use crate::OrchestratorContext;
 
@@ -44,17 +42,13 @@ pub(super) async fn chat_chapter_analysis_stage(
                     spec.progress_span,
                 )),
                 cancel_token: progress.cancel_token,
-                cancelled_message: "章节结构化分析已停止",
             },
             |current, message| {
-                progress
-                    .report(current, CHAPTER_ANALYSIS_SERVICE_PROGRESS_TOTAL, message)
-                    .map_err(|error| error.to_string())
+                progress.report(current, CHAPTER_ANALYSIS_SERVICE_PROGRESS_TOTAL, message)
             },
             stream_sink
                 .as_mut()
                 .map(|sink| sink as &mut (dyn FnMut(&str) + Send)),
         )
         .await
-        .map_err(|error| stream_error_or_cancelled(error, progress.cancel_token))
 }

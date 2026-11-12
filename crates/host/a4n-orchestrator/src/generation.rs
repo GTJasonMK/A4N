@@ -2,6 +2,7 @@ pub(crate) mod artifacts;
 pub(crate) mod checkpoint;
 pub(crate) mod events;
 pub(crate) mod stream;
+pub(crate) mod structured_stream;
 pub(crate) mod terminal;
 
 use std::sync::Arc;

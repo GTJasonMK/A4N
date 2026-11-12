@@ -188,7 +188,6 @@ export const ExportPanel: React.FC<{
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           title: tRef.current("novel.exportPanel.taskTitle", { format: label }),
           startMessage: tRef.current("novel.exportPanel.taskPreparing", { format: label }),
           successMessage: tRef.current("novel.exportPanel.taskCompleted", { format: label }),

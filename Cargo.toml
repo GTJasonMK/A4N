@@ -72,7 +72,6 @@ a4n-llm-context = { path = "crates/llm/a4n-llm-context" }
 a4n-llm-http = { path = "crates/llm/a4n-llm-http" }
 a4n-llm-provider-contract = { path = "crates/llm/a4n-llm-provider-contract" }
 a4n-llm-sidecar-contract = { path = "crates/llm/a4n-llm-sidecar-contract" }
-a4n-llm-structured-stream = { path = "crates/llm/a4n-llm-structured-stream" }
 a4n-llm-trace = { path = "crates/llm/a4n-llm-trace" }
 
 # prompt

@@ -8,8 +8,18 @@ use crate::source_markers::SourceMarkerMap;
 mod recovery;
 pub(crate) use recovery::{correct_llm_response, structured_chat_response};
 
-pub(crate) use a4n_llm_structured_stream::StructuredLlmProgress;
-pub(crate) use a4n_llm_structured_stream::StructuredLlmStreamResult;
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StructuredLlmProgress {
+    pub(crate) spec: a4n_progress::StructuredJsonProgressSpec,
+    pub(crate) span: a4n_progress::ProgressSpan,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StructuredLlmStreamResult {
+    pub(crate) response_content: String,
+    pub(crate) usage: Option<a4n_llm_provider_contract::provider::UsageInfo>,
+    pub(crate) finish_reason: Option<String>,
+}
 
 pub(crate) struct ChatJsonStreamInput<'a> {
     pub(crate) request: ChatRequest,
@@ -17,18 +27,6 @@ pub(crate) struct ChatJsonStreamInput<'a> {
     pub(crate) truncated_message: &'a str,
     pub(crate) structured_progress: Option<StructuredLlmProgress>,
     pub(crate) cancel_token: Option<&'a CancellationToken>,
-    pub(crate) cancelled_message: &'a str,
-}
-
-pub(crate) fn stream_error_or_cancelled(
-    error: String,
-    cancel_token: Option<&CancellationToken>,
-) -> AppError {
-    if cancel_token.is_some_and(CancellationToken::is_cancelled) {
-        AppError::Cancelled
-    } else {
-        AppError::LlmError(error)
-    }
 }
 
 pub(crate) fn parse_strict_json_response<T>(raw: &str, context: &str) -> Result<T, AppError>
@@ -151,24 +149,4 @@ fn json_response_preview(trimmed: &str) -> String {
         .replace('\r', "\\r")
         .replace('\n', "\\n")
         .replace('\t', "\\t")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stream_error_preserves_cancellation() {
-        let token = CancellationToken::new();
-        token.cancel();
-
-        assert!(matches!(
-            stream_error_or_cancelled("stopped".to_string(), Some(&token)),
-            AppError::Cancelled
-        ));
-        assert!(matches!(
-            stream_error_or_cancelled("transport".to_string(), None),
-            AppError::LlmError(message) if message == "transport"
-        ));
-    }
 }

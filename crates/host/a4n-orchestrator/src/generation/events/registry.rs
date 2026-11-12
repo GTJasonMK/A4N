@@ -276,6 +276,14 @@ impl GenerationSessionRegistry {
         Ok(Some(Arc::clone(session)))
     }
 
+    pub(crate) fn get_for_task(&self, task_id: &str) -> Option<Arc<GenerationTaskSession>> {
+        self.sessions
+            .lock()
+            .expect("generation session registry mutex poisoned")
+            .get(task_id)
+            .cloned()
+    }
+
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.sessions

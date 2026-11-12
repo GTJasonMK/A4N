@@ -76,21 +76,11 @@ impl OrchestratorContext {
                     truncated_message: &truncated_message,
                     structured_progress: Some(structured_progress),
                     cancel_token: Some(cancel_token),
-                    cancelled_message: "拍摄剧本生成已停止",
                 },
-                |current, message| {
-                    progress(current, progress_total, message).map_err(|error| error.to_string())
-                },
+                |current, message| progress(current, progress_total, message),
                 Some(&mut stream_sink),
             )
-            .await
-            .map_err(|error| {
-                if cancel_token.is_cancelled() {
-                    AppError::Cancelled
-                } else {
-                    AppError::LlmError(error)
-                }
-            })?;
+            .await?;
         let usage = result
             .usage
             .as_ref()

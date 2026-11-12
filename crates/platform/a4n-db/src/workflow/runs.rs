@@ -32,7 +32,7 @@ pub use mutations::{
 };
 pub use progress::{
     persist_workflow_progress_snapshot, persist_workflow_progress_snapshot_summary,
-    record_workflow_progress_event, workflow_progress_events,
+    record_workflow_progress_event, record_workflow_progress_phase, workflow_progress_events,
 };
 pub use queries::{
     latest_workflow_run_by_business_key, latest_workflow_run_by_business_key_for_update,

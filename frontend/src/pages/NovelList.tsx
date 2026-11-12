@@ -394,7 +394,6 @@ export const NovelList: React.FC<NovelListProps> = () => {
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           title: tRef.current("novel.projectListActions.syncTitle", { title: project.title }),
           startMessage: tRef.current("novel.projectListActions.syncStart"),
           successMessage: tRef.current("novel.projectListActions.syncSuccess"),

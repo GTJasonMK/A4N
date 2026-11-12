@@ -40,6 +40,7 @@ const MODEL_PHASES = new Set<ProgressDisplayPhase>([
   "structured_output",
   "parse",
   "validate",
+  "asset_generation",
 ]);
 
 const STAGE_LABEL_KEYS: Record<string, MessageKey> = {
@@ -55,6 +56,9 @@ const STAGE_LABEL_KEYS: Record<string, MessageKey> = {
   provider_connect: "feedback.progressStage.modelConnect",
   provider_wait: "feedback.progressStage.modelWait",
   provider_stream: "feedback.progressStage.modelStream",
+  provider_read: "feedback.progressStage.modelStream",
+  model_output_validation: "feedback.progressStage.validate",
+  model_output_correction: "feedback.progressStage.correction",
   shooting_script_projection: "workflow.shootingScriptProjection",
   script_adaptation: "workflow.scriptAdaptation",
   character_staging: "workflow.characterStaging",
@@ -145,7 +149,7 @@ export function progressDisplayModel({
     t,
   );
   const etaMode =
-    status !== "running" || normalizedMeta?.taskKind === "manga_generation"
+    status !== "running"
       ? "hidden"
       : phaseKind && LINEAR_PHASES.has(phaseKind)
         ? "linear"
@@ -201,12 +205,6 @@ function progressCountLabel(
   t: MessageTranslator,
 ): string | null {
   if (meta?.itemIndex != null && meta.itemTotal != null) {
-    if (meta.taskKind === "manga_generation") {
-      return t("comic.prompt.pageProgress", {
-        current: formatNumber(meta.itemIndex + 1, locale),
-        total: formatNumber(meta.itemTotal, locale),
-      });
-    }
     return t("feedback.progressCount", {
       current: formatNumber(meta.itemIndex + 1, locale),
       total: formatNumber(meta.itemTotal, locale),

@@ -2,10 +2,7 @@ use a4n_error::AppError;
 
 use crate::{
     OrchestratorContext,
-    structured_llm::{
-        ChatJsonStreamInput, StructuredLlmProgress, StructuredLlmStreamResult,
-        stream_error_or_cancelled,
-    },
+    structured_llm::{ChatJsonStreamInput, StructuredLlmProgress, StructuredLlmStreamResult},
 };
 use a4n_llm_provider_contract::provider::ChatRequest;
 
@@ -41,16 +38,11 @@ pub(super) async fn chat_scene_profile_stage(
                 truncated_message: &truncated_message,
                 structured_progress: Some(stage_progress),
                 cancel_token,
-                cancelled_message: "场景档案同步已停止",
             },
-            |current, message| {
-                report_scene_profile_sync_progress(progress, current, message)
-                    .map_err(|error| error.to_string())
-            },
+            |current, message| report_scene_profile_sync_progress(progress, current, message),
             stream_sink
                 .as_mut()
                 .map(|sink| sink as &mut (dyn FnMut(&str) + Send)),
         )
         .await
-        .map_err(|error| stream_error_or_cancelled(error, cancel_token))
 }

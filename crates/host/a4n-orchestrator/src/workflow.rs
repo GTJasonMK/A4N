@@ -20,8 +20,9 @@ pub(crate) use a4n_db::workflow::{
     CancelWorkflowRunPersistenceResult, ClaimExclusiveWorkflowRunInput, CompletedLlmCallCheckpoint,
     CompletedLlmCallCheckpointInput, ListWorkflowRunsInput, UpsertWorkflowCheckpointInput,
     UpsertWorkflowRunInput, WorkflowCheckpointContractError, WorkflowProgressEventInput,
-    WorkflowReadError, WorkflowRunRecoveryRecord, WorkflowRunStatusRecord, WorkflowRunSummary,
-    WorkflowWriteError, llm_call_checkpoint_fingerprint_sha256, required_llm_call_workflow_run_id,
+    WorkflowProgressPhaseInput, WorkflowReadError, WorkflowRunRecoveryRecord,
+    WorkflowRunStatusRecord, WorkflowRunSummary, WorkflowWriteError,
+    llm_call_checkpoint_fingerprint_sha256, required_llm_call_workflow_run_id,
     workflow_run_is_running_or_resumable,
 };
 pub(crate) use a4n_domain::workflow::{
