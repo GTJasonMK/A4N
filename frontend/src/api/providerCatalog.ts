@@ -1,24 +1,17 @@
 import { apiInvoke } from ".";
 import type { ModelProviderCatalog } from "./generated/config";
 
-let catalogPromise: Promise<ModelProviderCatalog> | null = null;
-
 export function listModelProviderCatalog(): Promise<ModelProviderCatalog> {
-  catalogPromise ??= apiInvoke<ModelProviderCatalog>("list_model_provider_catalog").catch(
-    (error) => {
-      catalogPromise = null;
-      throw error;
-    },
-  );
-  return catalogPromise;
+  return apiInvoke<ModelProviderCatalog>("list_model_provider_catalog");
 }
 
 export function assertCatalogProvider(
-  capability: keyof ModelProviderCatalog,
   providerId: string,
+  serviceId: string,
   catalog: ModelProviderCatalog,
 ): void {
-  if (!catalog[capability].some((provider) => provider.id === providerId)) {
-    throw new Error(`${capability} provider 未注册：${providerId}`);
+  const provider = catalog.providers.find((provider) => provider.id === providerId);
+  if (!provider?.enabled || !provider.services.some((service) => service.id === serviceId && service.enabled)) {
+    throw new Error(`接入服务不可用：${providerId}/${serviceId}`);
   }
 }

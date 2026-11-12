@@ -120,7 +120,14 @@ fn rejects_duration_outside_seedance_range_without_clamping() {
 
 #[test]
 fn builds_video_urls_from_configured_base_url() {
-    let provider = Seedance2VideoProvider::new("https://api.example.com/v1", "key");
+    let provider = Seedance2VideoProvider::new(
+        "https://api.example.com/v1",
+        "key",
+        a4n_test_support::provider_http::http_client(
+            "seedance2-video",
+            "https://api.example.com/v1",
+        ),
+    );
     assert_eq!(
         provider.generation_url(),
         "https://api.example.com/v1/videos"

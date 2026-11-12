@@ -14,6 +14,20 @@ pub(crate) async fn discover_models(
     {
         return Json(error_response(&request, error));
     }
+    if let Err(error) = request
+        .payload
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Llm)
+        .and_then(|_| request.payload.identity.validate_caller(request.user_id))
+    {
+        return Json(error_response(
+            &request,
+            a4n_service_protocol::ServiceError::non_retryable(
+                a4n_service_protocol::ServiceErrorCode::ConfigurationError,
+                error,
+            ),
+        ));
+    }
     let trace_id = request.trace_context.trace_id;
     let result = discover_models_from_request(request.payload)
         .await

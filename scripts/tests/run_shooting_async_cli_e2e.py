@@ -9,6 +9,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from run_cli_contract_e2e import RunnerError, checked, cli_e2e_parser, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
 
@@ -38,7 +39,7 @@ def main():
                 snapshot = runtime_snapshot(args.provider_url)
                 snapshot["llm"]["model"] = model
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             def meta():
                 return {"start_request_id": str(uuid.uuid4()), "retry_of_task_id": None}

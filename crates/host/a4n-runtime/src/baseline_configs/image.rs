@@ -1,6 +1,6 @@
 use super::env::{any_env_present, env_i32_or, env_string_or, usize_to_i32};
 use a4n_api_contract::config::{
-    ConfigMutationApplicationPort, ConfigReadApplicationPort, ImageConfigInput,
+    BootstrapModelInput, ConfigMutationApplicationPort, ConfigReadApplicationPort, ImageConfigInput,
 };
 use a4n_config::{
     app_config::ImageGenConfig, normalize_optional_config_value, optional_non_empty_env_string,
@@ -33,7 +33,9 @@ pub(super) async fn ensure_public_image_config(
     Ok(())
 }
 
-fn public_image_seed(fallback: &ImageGenConfig) -> Result<Option<ImageConfigInput>, AppError> {
+fn public_image_seed(
+    fallback: &ImageGenConfig,
+) -> Result<Option<BootstrapModelInput<ImageConfigInput>>, AppError> {
     let api_key = match optional_non_empty_env_string("A4N_PUBLIC_IMAGE_API_KEY")?
         .or_else(|| normalize_optional_config_value(fallback.api_key.clone()))
     {
@@ -65,17 +67,22 @@ fn public_image_seed(fallback: &ImageGenConfig) -> Result<Option<ImageConfigInpu
         .ok_or_else(|| {
             AppError::ConfigError("公共图片配置缺少 A4N_PUBLIC_IMAGE_BASE_URL".into())
         })?;
-    Ok(Some(ImageConfigInput {
-        name: env_string_or("A4N_PUBLIC_IMAGE_NAME", "公共基础图片")?,
-        backend,
-        base_url,
-        api_key_encrypted: api_key,
-        model: env_string_or("A4N_PUBLIC_IMAGE_MODEL", &fallback.model)?,
-        max_concurrent: env_i32_or(
-            "A4N_PUBLIC_IMAGE_MAX_CONCURRENT",
-            usize_to_i32(fallback.max_concurrent, "A4N_PUBLIC_IMAGE_MAX_CONCURRENT")?,
-        )?,
-        supported_sizes: fallback.supported_sizes.clone(),
-        pricing: Default::default(),
+    Ok(Some(BootstrapModelInput {
+        base_url: Some(base_url),
+        api_key,
+        config: ImageConfigInput {
+            name: env_string_or("A4N_PUBLIC_IMAGE_NAME", "公共基础图片")?,
+            binding: super::bootstrap_binding(
+                a4n_domain::provider_access::ModelModality::Image,
+                &backend,
+            )?,
+            model: env_string_or("A4N_PUBLIC_IMAGE_MODEL", &fallback.model)?,
+            max_concurrent: env_i32_or(
+                "A4N_PUBLIC_IMAGE_MAX_CONCURRENT",
+                usize_to_i32(fallback.max_concurrent, "A4N_PUBLIC_IMAGE_MAX_CONCURRENT")?,
+            )?,
+            supported_sizes: fallback.supported_sizes.clone(),
+            pricing: Default::default(),
+        },
     }))
 }

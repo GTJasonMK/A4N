@@ -118,21 +118,42 @@ fn rejects_more_than_three_reference_images() {
 #[test]
 fn normalizes_base_url_variants() {
     assert_eq!(
-        GeminiVeoVideoProvider::new("https://generativelanguage.googleapis.com", "key")
-            .api_base_url()
-            .unwrap(),
+        GeminiVeoVideoProvider::new(
+            "https://generativelanguage.googleapis.com",
+            "key",
+            a4n_test_support::provider_http::http_client(
+                "gemini-veo-video",
+                "https://generativelanguage.googleapis.com"
+            )
+        )
+        .api_base_url()
+        .unwrap(),
         "https://generativelanguage.googleapis.com/v1beta"
     );
     assert_eq!(
-        GeminiVeoVideoProvider::new("https://example.com/v1", "key")
-            .api_base_url()
-            .unwrap(),
+        GeminiVeoVideoProvider::new(
+            "https://example.com/v1",
+            "key",
+            a4n_test_support::provider_http::http_client(
+                "gemini-veo-video",
+                "https://example.com/v1"
+            )
+        )
+        .api_base_url()
+        .unwrap(),
         "https://example.com/v1beta"
     );
     assert_eq!(
-        GeminiVeoVideoProvider::new("https://example.com/v1beta", "key")
-            .api_base_url()
-            .unwrap(),
+        GeminiVeoVideoProvider::new(
+            "https://example.com/v1beta",
+            "key",
+            a4n_test_support::provider_http::http_client(
+                "gemini-veo-video",
+                "https://example.com/v1beta"
+            )
+        )
+        .api_base_url()
+        .unwrap(),
         "https://example.com/v1beta"
     );
 }

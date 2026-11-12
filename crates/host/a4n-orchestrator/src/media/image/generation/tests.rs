@@ -385,6 +385,10 @@ fn bind_existing_item(
 
 fn image_provider_config() -> ImageProviderConfig {
     ImageProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            "openai-compatible-image",
+            "http://127.0.0.1:47645",
+        ),
         id: 7,
         name: "测试图片配置".to_string(),
         backend: "test-image-provider".to_string(),

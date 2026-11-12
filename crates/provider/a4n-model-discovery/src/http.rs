@@ -1,6 +1,5 @@
-use std::time::Duration;
-
-use reqwest::{Client, StatusCode};
+use a4n_provider_http::ProviderHttpClient as Client;
+use reqwest::StatusCode;
 use serde_json::Value;
 
 use crate::endpoints::{ModelDiscoveryAuth, ModelDiscoveryEndpoint, model_discovery_endpoint};
@@ -14,8 +13,14 @@ const MODEL_DISCOVERY_ERROR_PREVIEW_CHARS: usize = 500;
 pub async fn discover_models_from_request(
     request: ModelDiscoveryRequest,
 ) -> Result<ModelDiscoveryResult, String> {
+    request
+        .identity
+        .validate_for(request.identity.adapter.modality())?;
+    request
+        .identity
+        .validate_api_key(request.api_key.as_deref())?;
     discover_models(
-        &request.provider,
+        &request.identity,
         &request.base_url,
         request.api_key.as_deref(),
     )
@@ -23,17 +28,21 @@ pub async fn discover_models_from_request(
 }
 
 pub async fn discover_models(
-    provider: &str,
+    identity: &a4n_domain::provider_access::ProviderExecutionIdentity,
     base_url: &str,
     api_key: Option<&str>,
 ) -> Result<ModelDiscoveryResult, String> {
     let base_url = required_model_discovery_base_url(base_url)?;
-    let endpoint = model_discovery_endpoint(provider, &base_url);
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(MODEL_DISCOVERY_CONNECT_TIMEOUT_SECS))
-        .read_timeout(Duration::from_secs(MODEL_DISCOVERY_READ_TIMEOUT_SECS))
-        .build()
-        .map_err(|error| format!("模型探测 HTTP 客户端初始化失败：{error}"))?;
+    identity.validate_api_key(api_key)?;
+    let endpoint = model_discovery_endpoint(identity.adapter.backend_id(), &base_url);
+    let client = Client::new(
+        identity,
+        &base_url,
+        MODEL_DISCOVERY_READ_TIMEOUT_SECS,
+        MODEL_DISCOVERY_CONNECT_TIMEOUT_SECS,
+        false,
+    )
+    .map_err(|error| error.to_string())?;
 
     let models = fetch_discovered_models(&client, &endpoint, api_key).await?;
     if models.is_empty() {
@@ -60,6 +69,7 @@ async fn fetch_discovered_models(
 ) -> Result<Vec<DiscoveredModel>, String> {
     let mut request = client
         .get(&endpoint.url)
+        .map_err(|error| error.to_string())?
         .header("accept", "application/json");
     match endpoint.auth {
         ModelDiscoveryAuth::Bearer => {

@@ -41,7 +41,7 @@ async fn download_media(
     }))
 }
 
-fn run_config(
+async fn run_config(
     client: &mut ApiClient,
     command: ConfigCommand,
     output: &OutputOptions,
@@ -83,10 +83,8 @@ fn run_config(
                 output,
             ),
             RuntimeConfigCommand::Set { input } => {
-                let snapshot: RuntimeConfigSnapshot =
-                    serde_json::from_value(read_json_source(&input)?)
-                        .context("runtime_config_snapshot 无效")?;
-                client.set_runtime_config_snapshot(snapshot)?;
+                client.set_runtime_config_value(read_json_source(&input)?)?;
+                if client.is_authenticated() { client.migrate_legacy_model_settings().await?; }
                 print_json(
                     &json!({
                         "configured": true,

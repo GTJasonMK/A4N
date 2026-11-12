@@ -6,6 +6,7 @@ import json
 import tempfile
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from run_cli_contract_e2e import (
     checked,
@@ -34,7 +35,7 @@ def main():
                 checked(cli, ["capabilities", "describe", name], name + " contract")
 
             secure_json(work / "runtime.json", runtime_snapshot(args.provider_url, embedding_dimension=384))
-            checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+            configure_mock_models(cli, work / "runtime.json")
 
             def call(name, value):
                 return checked(

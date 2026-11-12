@@ -31,8 +31,13 @@ pub(super) fn image_generation_event_stream(
             return;
         }
         let provider_task = async move {
+            request
+                .payload
+                .identity
+                .validate_api_key(Some(&request.payload.api_key))
+                .map_err(a4n_domain::ProviderError::Configuration)?;
             let provider = pick_image_provider(
-                &request.payload.backend,
+                &request.payload.identity,
                 &request.payload.base_url,
                 &request.payload.api_key,
             )?;

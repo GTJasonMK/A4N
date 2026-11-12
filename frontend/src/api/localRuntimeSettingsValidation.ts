@@ -1,8 +1,8 @@
 import type { LocalEmbeddingConfig } from "./config";
 import type { LlmConfigSummary } from "./generated/config";
-import type { ImageGenConfig } from "./image";
+import type { ImageConfigSummary, VideoConfigSummary } from "./generated/config";
 import { normalizeImageSizes } from "./image/types";
-import type { VideoDurationMode, VideoGenConfig } from "./video";
+import type { VideoDurationMode } from "./video";
 import {
   AGENT_PROTOCOL_JSON_COMPAT,
   AGENT_PROTOCOL_NATIVE_TOOL_CALLING,
@@ -27,7 +27,9 @@ const LOCAL_RUNTIME_SETTINGS_KEYS = [
 ] as const;
 const RETIRED_LOCAL_RUNTIME_SETTINGS_KEYS = ["llm_max_tokens"] as const;
 const LOCAL_RUNTIME_DEFAULT_SOURCE_KEYS = ["llm", "image", "video"] as const;
-export interface LocalLlmConfig extends LlmConfigSummary {
+type ImageGenConfig = Omit<ImageConfigSummary, "binding" | "revision" | "available" | "effective_limits"> & { api_key_encrypted: string | null };
+type VideoGenConfig = Omit<VideoConfigSummary, "binding" | "revision" | "available" | "effective_limits"> & { api_key_encrypted: string | null };
+export interface LocalLlmConfig extends Omit<LlmConfigSummary, "binding" | "revision" | "available" | "effective_limits"> {
   api_key_encrypted?: string | null;
 }
 

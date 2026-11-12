@@ -21,6 +21,10 @@ use tokio_util::sync::CancellationToken;
 
 fn embedding_model(backend: &str) -> EmbeddingProviderConfig {
     EmbeddingProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            backend.trim().to_lowercase().as_str(),
+            "https://provider.example/v1",
+        ),
         id: 1,
         name: format!("{backend}-model"),
         backend: backend.to_string(),
@@ -40,7 +44,9 @@ fn embedding_sidecar_accepts_supported_backends_case_insensitively() {
     assert_eq!(
         embedding_connectivity_test_payload(&model)
             .expect("fastembed must be supported")
-            .backend,
+            .identity
+            .adapter
+            .backend_id(),
         "fastembed"
     );
 
@@ -48,7 +54,9 @@ fn embedding_sidecar_accepts_supported_backends_case_insensitively() {
     assert_eq!(
         embedding_connectivity_test_payload(&model)
             .expect("local_hash must be supported")
-            .backend,
+            .identity
+            .adapter
+            .backend_id(),
         "local_hash"
     );
 }
@@ -60,10 +68,13 @@ fn embedding_sidecar_accepts_api_backend() {
     assert_eq!(
         embedding_connectivity_test_payload(&model)
             .expect("API embedding must run in the trusted sidecar")
-            .backend,
+            .identity
+            .adapter
+            .backend_id(),
         "api"
     );
-    assert!(embedding_connectivity_test_payload(&embedding_model("unknown")).is_err());
+    model.identity.adapter = a4n_domain::provider_access::ModelAdapter::LlmChatCompletions;
+    assert!(embedding_connectivity_test_payload(&model).is_err());
 }
 
 #[test]
@@ -116,7 +127,7 @@ fn embedding_connectivity_payload_omits_host_cache_path_and_keeps_explicit_model
     let payload = embedding_connectivity_test_payload(&model).expect("connectivity payload");
 
     assert_eq!(payload.model, "test-model");
-    assert_eq!(payload.backend, "fastembed");
+    assert_eq!(payload.identity.adapter.backend_id(), "fastembed");
     assert_eq!(payload.dimension, 384);
     assert_eq!(payload.batch_size, 16);
     assert_eq!(payload.texts, vec!["test"]);

@@ -5,6 +5,7 @@ import json
 import tempfile
 import time
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from run_agent_cli_e2e import data, wait_for_run
 from run_cli_contract_e2e import RunnerError, checked, cli_e2e_parser, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
@@ -29,14 +30,19 @@ def main():
             for package in ["ai-workflow", "video", "canvas"]:
                 operation = call("start_package_lifecycle", {"package_id": package, "action": "enable", "operation_id": f"cache-e2e-{package}-{time.time_ns()}"}, True)
                 assert operation["state"] == "completed", operation
-            invalid = runtime_snapshot(args.provider_url, "gemini")["llm"]
-            invalid = {key: value for key, value in invalid.items() if key not in {"id", "is_default"}}
+            setup = runtime_snapshot(args.provider_url, "gemini")
+            secure_json(work / "runtime.json", setup)
+            configure_mock_models(cli, work / "runtime.json")
+            current = checked(cli, ["call", "list_llm_config", "--args", '{"scope":"personal"}'], "model list")[0]["data"]
+            binding = next(model for model in current if model["id"] == cli.model_config_ids["llm"])["binding"]
+            invalid = {key: value for key, value in setup["llm"].items() if key not in {"id", "is_default", "provider", "base_url", "api_key_encrypted"}}
+            invalid["binding"] = binding
             invalid["name"] = "incompatible cache options"
             invalid["extra_body_json"] = {"prompt_cache_options": {"mode": "explicit"}}
             try:
                 call("create_llm_config", invalid)
             except RunnerError as error:
-                assert "prompt_cache_options" in str(error) and "仅适用于 OpenAI" in str(error), str(error)
+                assert "prompt_cache_options" in str(error) and "未启用" in str(error), str(error)
             else:
                 raise AssertionError("Gemini configuration accepted OpenAI cache options")
             report["checks"].append({"check": "foreign_cache_options_rejected_before_save"})
@@ -47,7 +53,7 @@ def main():
                     snapshot["llm"]["model"] = "gpt-5.6-luna"
                     snapshot["llm"]["extra_body_json"]["prompt_cache_options"] = {}
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
                 before = len(provider_log_entries(args.provider_log))
                 prior = call("get_generation_call_analytics", {"days": 1, "recent_limit": 200})
                 previous_id = max((row["id"] for row in prior["recent_llm_calls"]), default=0)

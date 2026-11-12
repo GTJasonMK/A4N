@@ -182,6 +182,7 @@ fn provider(preset: &LlmProviderCapabilities, server: &TlsProvider) -> Box<dyn L
                 2,
                 None,
                 caps,
+                server.client.clone(),
             )
             .unwrap()
             .with_test_client(server.client.clone()),
@@ -195,6 +196,7 @@ fn provider(preset: &LlmProviderCapabilities, server: &TlsProvider) -> Box<dyn L
                 2,
                 None,
                 caps,
+                server.client.clone(),
             )
             .unwrap()
             .with_protocol(preset.protocol)

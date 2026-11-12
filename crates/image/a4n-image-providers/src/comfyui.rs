@@ -12,16 +12,19 @@ use std::time::Duration;
 /// ComfyUI provider：使用基础 CheckpointLoaderSimple 文生图 workflow。
 pub(super) struct ComfyUiImageProvider {
     base_url: String,
-    client: reqwest::Client,
+    client: a4n_provider_http::ProviderHttpClient,
 }
 
 impl ComfyUiImageProvider {
-    pub(super) fn new(base_url: &str) -> Result<Self, AppError> {
+    pub(super) fn new(
+        base_url: &str,
+        client: a4n_provider_http::ProviderHttpClient,
+    ) -> Result<Self, AppError> {
         Ok(Self {
             base_url: required_non_empty(base_url, "base_url")?
                 .trim_end_matches('/')
                 .to_string(),
-            client: reqwest::Client::new(),
+            client,
         })
     }
 
@@ -131,7 +134,7 @@ impl ImageProvider for ComfyUiImageProvider {
 
         let resp = self
             .client
-            .post(&submit_url)
+            .post(&submit_url)?
             .json(&submit_body)
             .send()
             .await
@@ -157,7 +160,7 @@ impl ImageProvider for ComfyUiImageProvider {
         for _ in 0..120 {
             let resp = self
                 .client
-                .get(&history_url)
+                .get(&history_url)?
                 .send()
                 .await
                 .map_err(|e| internal_error(format!("ComfyUI 查询 history 失败：{e}")))?;
@@ -211,7 +214,7 @@ impl ImageProvider for ComfyUiImageProvider {
         );
         let bytes = self
             .client
-            .get(&view_url)
+            .get(&view_url)?
             .send()
             .await
             .map_err(|e| internal_error(format!("ComfyUI 下载图片失败：{e}")))?;

@@ -50,17 +50,42 @@ impl TaskLease for TestTask {
 
 #[async_trait]
 impl ProviderRuntimePort for TestProviderPort {
-    async fn resolve_llm_config(&self, _id: Option<i64>) -> Result<LlmProviderConfig, AppError> {
+    async fn resolve_llm_config(
+        &self,
+        caller_user_id: i64,
+        id: Option<i64>,
+    ) -> Result<LlmProviderConfig, AppError> {
         self.resolutions.fetch_add(1, Ordering::SeqCst);
-        Ok(super::test_llm_model())
+        let mut config = super::test_llm_model();
+        config.id = id.unwrap_or(1);
+        config.identity.owner_user_id = Some(caller_user_id);
+        Ok(config)
     }
     async fn default_embedding_config_optional(
         &self,
+        _caller_user_id: i64,
     ) -> Result<Option<EmbeddingProviderConfig>, AppError> {
         unreachable!("LLM test must not access embeddings")
     }
-    async fn default_embedding_config(&self) -> Result<EmbeddingProviderConfig, AppError> {
+    async fn default_embedding_config(
+        &self,
+        _caller_user_id: i64,
+    ) -> Result<EmbeddingProviderConfig, AppError> {
         unreachable!("LLM test must not access embeddings")
+    }
+    async fn resolve_image_config(
+        &self,
+        _: i64,
+        _: Option<i64>,
+    ) -> Result<a4n_provider_contract::ImageProviderConfig, AppError> {
+        unreachable!("LLM test must not access images")
+    }
+    async fn resolve_video_config(
+        &self,
+        _: i64,
+        _: Option<i64>,
+    ) -> Result<a4n_provider_contract::VideoProviderConfig, AppError> {
+        unreachable!("LLM test must not access videos")
     }
     async fn project_root_id(&self, project_id: i64) -> Result<Option<i64>, AppError> {
         Ok(Some(project_id))

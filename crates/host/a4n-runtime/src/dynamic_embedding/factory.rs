@@ -23,6 +23,7 @@ pub(crate) fn make_provider_from_model(
     let fastembed_cache_dir =
         resolve_fastembed_cache_dir(model.local_model_path.as_deref(), embedding_models_dir)?;
     make_provider(ResolvedEmbeddingConfig {
+        identity: model.identity.clone(),
         name: model.name.clone(),
         backend: model.backend.clone(),
         base_url: model.base_url.clone(),
@@ -55,12 +56,13 @@ fn make_provider(config: ResolvedEmbeddingConfig) -> Result<Arc<dyn EmbeddingPro
         EmbeddingBackendKind::Api => {
             let base_url = required_text(config.base_url.as_deref(), "API Base URL", &config.name)?;
             Ok(Arc::new(HttpEmbeddingProvider::new_with_batch(
+                &config.identity,
                 base_url,
                 model,
                 config.dimension,
                 config.api_key,
                 config.batch_size,
-            )))
+            )?))
         }
         EmbeddingBackendKind::LocalHash => {
             Ok(Arc::new(LocalEmbeddingProvider::new(config.dimension)))

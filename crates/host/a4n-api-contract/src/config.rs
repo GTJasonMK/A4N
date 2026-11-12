@@ -9,7 +9,22 @@ pub use a4n_domain::agent::{
 pub use a4n_domain::cost::PricingPlan;
 use a4n_provider_contract::{EmbeddingProviderConfig, LlmProviderConfig};
 
-use crate::serde_update::{deserialize_nullable_update_field, deserialize_required_nullable_field};
+use crate::provider_catalog::ModelConfigBinding;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateModelInput<T> {
+    pub expected_revision: i64,
+    pub config: T,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapModelInput<T> {
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+    pub config: T,
+}
 
 pub use a4n_domain::{ImageSize, VideoDurationMode};
 pub use a4n_model_discovery_contract::{DiscoveredModel, ModelDiscoveryResult};
@@ -71,44 +86,73 @@ pub trait SettingsImportApplicationPort: Send + Sync {
 /// port and never handle configuration ORM models.
 #[async_trait::async_trait]
 pub trait ConfigReadApplicationPort: Send + Sync {
+    async fn provider_catalog(
+        &self,
+        caller_user_id: i64,
+    ) -> Result<crate::provider_catalog::ModelProviderCatalog, a4n_error::AppError>;
+
+    async fn provider_connections(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<crate::provider_catalog::ProviderConnectionSummary>, a4n_error::AppError>;
+
     async fn llm_configs_exist(&self) -> Result<bool, a4n_error::AppError>;
 
     async fn image_configs_exist(&self) -> Result<bool, a4n_error::AppError>;
 
     async fn video_configs_exist(&self) -> Result<bool, a4n_error::AppError>;
 
-    async fn saved_api_key(
+    async fn discovery_connection(
         &self,
         caller_user_id: i64,
-        kind: ConfigProviderKind,
-        config_id: i64,
-    ) -> Result<Option<String>, a4n_error::AppError>;
+        input: ModelDiscoveryInput,
+    ) -> Result<a4n_provider_contract::ProviderConnectionConfig, a4n_error::AppError>;
 
     async fn llm_config_for_connectivity_test(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<LlmProviderConfig, a4n_error::AppError>;
 
     async fn embedding_config_for_connectivity_test(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<EmbeddingProviderConfig, a4n_error::AppError>;
 
     async fn image_config_for_connectivity_test(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<ImageConfigForConnectivityTest, a4n_error::AppError>;
 
-    async fn list_llm(&self) -> Result<Vec<LlmConfigSummary>, a4n_error::AppError>;
+    async fn list_llm(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<LlmConfigSummary>, a4n_error::AppError>;
 
-    async fn list_image(&self) -> Result<Vec<ImageConfigSummary>, a4n_error::AppError>;
+    async fn list_image(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<ImageConfigSummary>, a4n_error::AppError>;
 
-    async fn list_video(&self) -> Result<Vec<VideoConfigSummary>, a4n_error::AppError>;
+    async fn list_video(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<VideoConfigSummary>, a4n_error::AppError>;
 
-    async fn list_embedding(&self) -> Result<Vec<EmbeddingConfigSummary>, a4n_error::AppError>;
+    async fn list_embedding(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<EmbeddingConfigSummary>, a4n_error::AppError>;
 }
 
 /// AI provider configuration mutation boundary.
@@ -118,21 +162,62 @@ pub trait ConfigReadApplicationPort: Send + Sync {
 /// port and never handle configuration ORM models.
 #[async_trait::async_trait]
 pub trait ConfigMutationApplicationPort: Send + Sync {
+    async fn import_legacy_models(
+        &self,
+        caller_user_id: i64,
+        input: LegacyModelImportInput,
+    ) -> Result<LegacyModelImportReceipt, a4n_error::AppError>;
+    async fn select_system_model(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::SelectSystemModelInput,
+    ) -> Result<(), a4n_error::AppError>;
+    async fn create_model_provider(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::ModelProvider,
+    ) -> Result<crate::provider_catalog::ModelProvider, a4n_error::AppError>;
+    async fn update_model_provider(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::ModelProvider,
+    ) -> Result<crate::provider_catalog::ModelProvider, a4n_error::AppError>;
+    async fn delete_model_provider(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::DeleteModelProvider,
+    ) -> Result<(), a4n_error::AppError>;
+    async fn create_provider_connection(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::CreateProviderConnection,
+    ) -> Result<crate::provider_catalog::ProviderConnectionSummary, a4n_error::AppError>;
+    async fn update_provider_connection(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::UpdateProviderConnection,
+    ) -> Result<crate::provider_catalog::ProviderConnectionSummary, a4n_error::AppError>;
+    async fn delete_provider_connection(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::DeleteProviderConnection,
+    ) -> Result<(), a4n_error::AppError>;
+
     async fn insert_baseline_embedding_if_empty(&self) -> Result<bool, a4n_error::AppError>;
 
     async fn insert_baseline_llm_if_empty(
         &self,
-        input: CreateLlmInput,
+        input: BootstrapModelInput<CreateLlmInput>,
     ) -> Result<bool, a4n_error::AppError>;
 
     async fn insert_baseline_image_if_empty(
         &self,
-        input: ImageConfigInput,
+        input: BootstrapModelInput<ImageConfigInput>,
     ) -> Result<bool, a4n_error::AppError>;
 
     async fn insert_baseline_video_if_empty(
         &self,
-        input: VideoConfigInput,
+        input: BootstrapModelInput<VideoConfigInput>,
     ) -> Result<bool, a4n_error::AppError>;
 
     async fn create_llm(
@@ -152,12 +237,14 @@ pub trait ConfigMutationApplicationPort: Send + Sync {
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn delete_llm(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn create_image(
@@ -177,12 +264,14 @@ pub trait ConfigMutationApplicationPort: Send + Sync {
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn delete_image(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn create_video(
@@ -202,12 +291,14 @@ pub trait ConfigMutationApplicationPort: Send + Sync {
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn delete_video(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn create_embedding(
@@ -227,55 +318,35 @@ pub trait ConfigMutationApplicationPort: Send + Sync {
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn delete_embedding(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigProviderKind {
-    Llm,
-    Image,
-    Video,
 }
 
 /// Image configuration needed by the connectivity-test provider path.
 ///
-/// This is intentionally not serializable: the API port may return the
-/// provider secret to Runtime, but it must not become a wire/API DTO.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ImageConfigForConnectivityTest {
-    pub id: i64,
-    pub name: String,
-    pub backend: String,
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-    pub model: String,
-    pub max_concurrent: i32,
-    pub supported_sizes_json: Value,
-    pub pricing: PricingPlan,
-}
+/// This carries credentials inside the trusted worker boundary and must never
+/// be returned by a public configuration API.
+pub type ImageConfigForConnectivityTest = a4n_provider_contract::ImageProviderConfig;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend(
-    "required" = ["provider", "base_url", "config_id", "use_saved_api_key"]
-))]
 pub struct ModelDiscoveryInput {
-    pub provider: String,
-    pub base_url: String,
-    pub api_key: Option<String>,
-    #[serde(deserialize_with = "deserialize_required_nullable_field")]
-    pub config_id: Option<i64>,
-    pub use_saved_api_key: bool,
+    pub binding: ModelConfigBinding,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct EmbeddingConfigSummary {
+    pub available: bool,
+    pub effective_limits: crate::provider_catalog::ServiceLimits,
+    pub binding: ModelConfigBinding,
+    pub revision: i64,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -284,7 +355,6 @@ pub struct EmbeddingConfigSummary {
     pub model: String,
     pub dimension: i32,
     pub batch_size: i32,
-    pub local_model_path: Option<String>,
     pub is_default: bool,
     pub pricing: PricingPlan,
 }
@@ -293,52 +363,22 @@ pub struct EmbeddingConfigSummary {
 #[serde(deny_unknown_fields)]
 pub struct CreateEmbeddingInput {
     pub name: String,
-    pub backend: String,
-    pub base_url: Option<String>,
-    pub api_key_encrypted: Option<String>,
+    pub binding: ModelConfigBinding,
     pub model: String,
     pub dimension: i32,
     pub batch_size: i32,
-    pub local_model_path: Option<String>,
     #[serde(default)]
     pub pricing: PricingPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[schemars(extend(
-    "required" = [
-        "name",
-        "backend",
-        "base_url",
-        "model",
-        "dimension",
-        "batch_size",
-        "local_model_path"
-    ]
-))]
-pub struct UpdateEmbeddingInput {
-    pub name: String,
-    pub backend: String,
-    #[serde(deserialize_with = "deserialize_required_nullable_field")]
-    pub base_url: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nullable_update_field"
-    )]
-    pub api_key_encrypted: Option<Option<String>>,
-    pub model: String,
-    pub dimension: i32,
-    pub batch_size: i32,
-    #[serde(deserialize_with = "deserialize_required_nullable_field")]
-    pub local_model_path: Option<String>,
-    #[serde(default)]
-    pub pricing: PricingPlan,
-}
+pub type UpdateEmbeddingInput = UpdateModelInput<CreateEmbeddingInput>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ImageConfigSummary {
+    pub available: bool,
+    pub effective_limits: crate::provider_catalog::ServiceLimits,
+    pub binding: ModelConfigBinding,
+    pub revision: i64,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -355,9 +395,7 @@ pub struct ImageConfigSummary {
 #[serde(deny_unknown_fields)]
 pub struct ImageConfigInput {
     pub name: String,
-    pub backend: String,
-    pub base_url: String,
-    pub api_key_encrypted: Option<String>,
+    pub binding: ModelConfigBinding,
     pub model: String,
     pub max_concurrent: i32,
     pub supported_sizes: Vec<ImageSize>,
@@ -365,27 +403,14 @@ pub struct ImageConfigInput {
     pub pricing: PricingPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateImageConfigInput {
-    pub name: String,
-    pub backend: String,
-    pub base_url: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nullable_update_field"
-    )]
-    pub api_key_encrypted: Option<Option<String>>,
-    pub model: String,
-    pub max_concurrent: i32,
-    pub supported_sizes: Vec<ImageSize>,
-    #[serde(default)]
-    pub pricing: PricingPlan,
-}
+pub type UpdateImageConfigInput = UpdateModelInput<ImageConfigInput>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct LlmConfigSummary {
+    pub available: bool,
+    pub effective_limits: crate::provider_catalog::ServiceLimits,
+    pub binding: ModelConfigBinding,
+    pub revision: i64,
     pub id: i64,
     pub name: String,
     pub provider: String,
@@ -407,9 +432,7 @@ pub struct LlmConfigSummary {
 #[serde(deny_unknown_fields)]
 pub struct CreateLlmInput {
     pub name: String,
-    pub provider: String,
-    pub base_url: String,
-    pub api_key_encrypted: Option<String>,
+    pub binding: ModelConfigBinding,
     pub model: String,
     pub max_concurrent: i32,
     pub timeout_secs: i32,
@@ -422,43 +445,7 @@ pub struct CreateLlmInput {
     pub pricing: PricingPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[schemars(extend(
-    "required" = [
-        "name",
-        "provider",
-        "base_url",
-        "model",
-        "max_concurrent",
-        "timeout_secs",
-        "max_context_tokens",
-        "max_output_tokens",
-        "extra_body_json"
-    ]
-))]
-pub struct UpdateLlmInput {
-    pub name: String,
-    pub provider: String,
-    pub base_url: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nullable_update_field"
-    )]
-    pub api_key_encrypted: Option<Option<String>>,
-    pub model: String,
-    pub max_concurrent: i32,
-    pub timeout_secs: i32,
-    pub max_context_tokens: i32,
-    pub max_output_tokens: i32,
-    #[serde(default = "default_agent_protocol")]
-    pub agent_protocol: String,
-    #[serde(deserialize_with = "deserialize_required_nullable_field")]
-    pub extra_body_json: Option<Value>,
-    #[serde(default)]
-    pub pricing: PricingPlan,
-}
+pub type UpdateLlmInput = UpdateModelInput<CreateLlmInput>;
 
 fn default_agent_protocol() -> String {
     AGENT_PROTOCOL_NATIVE_TOOL_CALLING.to_string()
@@ -466,6 +453,10 @@ fn default_agent_protocol() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct VideoConfigSummary {
+    pub available: bool,
+    pub effective_limits: crate::provider_catalog::ServiceLimits,
+    pub binding: ModelConfigBinding,
+    pub revision: i64,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -489,9 +480,7 @@ pub struct VideoConfigSummary {
 #[serde(deny_unknown_fields)]
 pub struct VideoConfigInput {
     pub name: String,
-    pub backend: String,
-    pub base_url: String,
-    pub api_key_encrypted: Option<String>,
+    pub binding: ModelConfigBinding,
     pub model: String,
     pub max_concurrent: i32,
     pub default_width: i32,
@@ -506,30 +495,10 @@ pub struct VideoConfigInput {
     pub pricing: PricingPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateVideoConfigInput {
-    pub name: String,
-    pub backend: String,
-    pub base_url: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nullable_update_field"
-    )]
-    pub api_key_encrypted: Option<Option<String>>,
-    pub model: String,
-    pub max_concurrent: i32,
-    pub default_width: i32,
-    pub default_height: i32,
-    pub default_duration_secs: i32,
-    pub min_duration_secs: i32,
-    pub max_duration_secs: i32,
-    pub duration_mode: VideoDurationMode,
-    pub supported_durations_json: Option<Value>,
-    pub default_fps: i32,
-    #[serde(default)]
-    pub pricing: PricingPlan,
+pub type UpdateVideoConfigInput = UpdateModelInput<VideoConfigInput>;
+
+pub fn optional_model_config_id_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": ["integer", "null"], "anyOf": [{"const": null}, {"const": -1}, {"minimum": 1}]})
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -538,6 +507,9 @@ pub struct ImportAllConfigsInput {
     pub settings_json: String,
     pub overwrite: bool,
 }
+
+mod legacy_import;
+pub use legacy_import::*;
 
 #[cfg(test)]
 mod tests {

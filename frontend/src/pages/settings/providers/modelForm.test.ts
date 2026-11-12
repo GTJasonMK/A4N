@@ -1,0 +1,18 @@
+import { expect, it } from "vitest";
+import { modelForm, modelInput, parseImageSizes } from "./modelForm";
+const binding = { provider_id: "vendor", service_id: "image", connection_id: 4, scope: "personal" as const };
+it("parses supported image sizes without accepting empty or malformed dimensions", () => {
+  expect(parseImageSizes("1024x1024, 1536 × 1024")).toEqual([{ width: 1024, height: 1024 }, { width: 1536, height: 1024 }]);
+  for (const value of ["", "0x1024", "1024", "1024x1024,", "1x9007199254740992"]) expect(() => parseImageSizes(value)).toThrow();
+});
+it("keeps connection bindings separate from text parameters and rejects non-object options", () => {
+  const form = modelForm(undefined, "chat", "4");
+  form.name = "text"; form.model = "test"; form.options = '{"reasoning_effort":"low"}';
+  const input = modelInput("llm", form, binding);
+  expect(input.binding).toEqual(binding);
+  expect(input.extra_body_json).toEqual({ reasoning_effort: "low" });
+  expect(input).not.toHaveProperty("api_key");
+  expect(input).not.toHaveProperty("base_url");
+  form.options = "[]";
+  expect(() => modelInput("llm", form, binding)).toThrow("invalid_options");
+});

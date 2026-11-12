@@ -79,7 +79,7 @@ impl ResolvedLlmModel {
 
     fn provider_config(self) -> LlmGatewayProviderConfig {
         LlmGatewayProviderConfig {
-            provider: self.model.provider,
+            identity: self.model.identity,
             base_url: self.model.base_url,
             model: self.model.model,
             api_key: self.model.api_key,

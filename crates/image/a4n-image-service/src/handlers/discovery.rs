@@ -18,7 +18,10 @@ pub(crate) async fn request_preview(
     }
     Json(result_response(
         &request,
-        image_provider_request_body_preview(&request.payload.backend, &request.payload.request),
+        image_provider_request_body_preview(
+            request.payload.identity.adapter.backend_id(),
+            &request.payload.request,
+        ),
     ))
 }
 
@@ -29,6 +32,19 @@ pub(crate) async fn discover_models(
         .validate_known_provider_request(IMAGE_SERVICE_NAME, request.payload.api_key.as_deref())
     {
         return Json(request.error_response(error));
+    }
+    if let Err(error) = request
+        .payload
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Image)
+        .and_then(|_| request.payload.identity.validate_caller(request.user_id))
+    {
+        return Json(
+            request.error_response(a4n_service_protocol::ServiceError::non_retryable(
+                a4n_service_protocol::ServiceErrorCode::ConfigurationError,
+                error,
+            )),
+        );
     }
     let trace_id = request.trace_context.trace_id;
     let result = discover_models_from_request(request.payload)

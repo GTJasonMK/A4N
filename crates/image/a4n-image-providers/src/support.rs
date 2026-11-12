@@ -13,9 +13,7 @@ pub(super) use format::{
     decode_base64_image, detect_format_from_bytes, image_format_hint, normalize_image_format,
     percent_encode_query,
 };
-pub(super) use http::{
-    build_image_http_client, download_image_url, response_bytes, response_text, send_image_request,
-};
+pub(super) use http::{download_image_url, response_bytes, response_text, send_image_request};
 pub(super) use openai_payload::image_result_from_openai_payload;
 pub(super) use reference::{
     decode_data_uri_image, prepare_reference_image_for_upload, prompt_with_reference_labels,

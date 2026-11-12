@@ -1,7 +1,7 @@
 use a4n_error::AppError;
 use a4n_llm_provider_contract::{ChatRequest, ChatResponse, LlmProvider, collect_chat_stream};
 use a4n_llm_sidecar_contract::{LlmChatRequest, LlmProbeOutput, LlmProbePayload};
-use a4n_service_protocol::{LLM_SERVICE_NAME, ServiceRequest, ServiceResponse};
+use a4n_service_protocol::{ServiceRequest, ServiceResponse};
 use axum::Json;
 
 use super::{provider_from_config, stream_usage};
@@ -10,10 +10,7 @@ use crate::protocol::{error_response, service_error};
 pub(crate) async fn probe(
     Json(request): Json<ServiceRequest<LlmProbePayload<LlmChatRequest>>>,
 ) -> Json<ServiceResponse<LlmProbeOutput>> {
-    if let Err(error) = request.validate_known_provider_request(
-        LLM_SERVICE_NAME,
-        request.payload.provider.api_key.as_deref(),
-    ) {
+    if let Err(error) = crate::protocol::validate_llm_request(&request) {
         return Json(error_response(&request, error));
     }
     let trace_id = request.trace_context.trace_id;

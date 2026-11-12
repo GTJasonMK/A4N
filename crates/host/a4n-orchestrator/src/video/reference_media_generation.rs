@@ -188,11 +188,7 @@ impl OrchestratorContext {
             })
             .await?;
         if let Err(error) = self
-            .ensure_created_video_capacity(
-                prepared.config.id,
-                prepared.config.max_concurrent,
-                video.id,
-            )
+            .ensure_created_video_capacity(&prepared.config, video.id)
             .await
         {
             return self
@@ -401,8 +397,7 @@ impl OrchestratorContext {
         .map_err(AppError::InvalidArgument)?;
         let mut staging_artifacts = Vec::new();
         if mode == VideoProviderValidationMode::Generate {
-            self.ensure_video_capacity(config.id, config.max_concurrent)
-                .await?;
+            self.ensure_video_capacity(&config).await?;
         }
         if mode == VideoProviderValidationMode::Generate && redacted_local_uploads > 0 {
             let mut uploaded_image_urls = Vec::with_capacity(image_uploads.len());

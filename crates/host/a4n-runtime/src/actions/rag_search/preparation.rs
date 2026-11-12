@@ -47,8 +47,5 @@ pub(super) async fn prepare_enhanced_rag_search(
 pub(crate) async fn current_embedding_identity(
     state: &crate::AppState,
 ) -> Result<EmbeddingModelIdentity, AppError> {
-    if let Some(model) = crate::runtime_config::current_embedding_provider_config() {
-        return crate::dynamic_embedding::model_identity_from_config(&model);
-    }
     state.rag_search().embedding_model_identity().await
 }

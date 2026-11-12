@@ -6,6 +6,7 @@ import io
 import json
 import tempfile
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 import zipfile
 
 from mock_openai.fixtures.reverse import message_text
@@ -37,7 +38,7 @@ def main():
                 snapshot = runtime_snapshot(args.provider_url, embedding_dimension=args.embedding_dimension)
                 snapshot["llm"]["model"] = name
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             def consolidation_calls():
                 return [entry for entry in provider_log_entries(args.provider_log)

@@ -1,5 +1,6 @@
 import type { Messages } from "../zh-CN";
 import { common } from "./common";
+import { modelAccess } from "./model-access";
 import { nav } from "./navigation";
 import {
   settings,
@@ -84,6 +85,7 @@ const messages = {
   units,
   settingsForm,
   settingsEmbedding,
+  modelAccess,
   settingsQueue,
   settingsAdmin,
   settingsPrompt,

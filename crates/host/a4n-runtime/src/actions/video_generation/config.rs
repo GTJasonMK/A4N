@@ -11,13 +11,9 @@ pub(super) async fn resolve_provider_config(
     state: &AppState,
     config_id: Option<i64>,
 ) -> Result<VideoProviderConfig, AppError> {
-    crate::actions::video_generation::resolve_video_config(
-        state.video_provider_config(),
-        config_id,
-        state.provider_runtime().allows_host_provider_config(),
-    )
-    .await
-    .map_err(host_error)
+    crate::actions::video_generation::resolve_video_config(state, config_id)
+        .await
+        .map_err(host_error)
 }
 
 pub(super) fn resolve_image_transport(

@@ -11,7 +11,7 @@ pub struct GenerateSceneImageInput {
     pub project_id: i64,
     #[schemars(length(min = 1, max = 100_000))]
     pub prompt: String,
-    #[schemars(range(min = 1))]
+    #[schemars(schema_with = "crate::config::optional_model_config_id_schema")]
     pub config_id: Option<i64>,
     #[schemars(range(min = 1))]
     pub chapter_id: Option<i64>,

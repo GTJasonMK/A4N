@@ -1,17 +1,17 @@
 //! 视频并发容量与中断回收 facade。
 
 use super::*;
+use a4n_provider_contract::VideoProviderConfig;
 
 impl OrchestratorContext {
     pub(crate) async fn ensure_video_capacity(
         &self,
-        config_id: i64,
-        max_concurrent: i32,
+        config: &VideoProviderConfig,
     ) -> Result<(), AppError> {
-        validate_video_max_concurrent(max_concurrent).map_err(AppError::InvalidArgument)?;
-        let limit = max_concurrent as usize;
+        validate_video_max_concurrent(config.max_concurrent).map_err(AppError::InvalidArgument)?;
+        let limit = config.max_concurrent as usize;
         let used = self
-            .active_video_ids_for_config_reconciled(config_id)
+            .active_video_ids_for_config_reconciled(config)
             .await?
             .len();
         if used >= limit {
@@ -24,31 +24,18 @@ impl OrchestratorContext {
 
     pub(crate) async fn ensure_created_video_capacity(
         &self,
-        config_id: i64,
-        max_concurrent: i32,
+        config: &VideoProviderConfig,
         video_id: i64,
     ) -> Result<(), AppError> {
-        validate_video_max_concurrent(max_concurrent).map_err(AppError::InvalidArgument)?;
-        let limit = max_concurrent as usize;
-        let active = self
-            .active_video_ids_for_config_reconciled(config_id)
-            .await?;
-        if active.len() <= limit || active.iter().take(limit).any(|id| *id == video_id) {
-            return Ok(());
-        }
-        let existing_active_count = active.iter().filter(|id| **id != video_id).count();
-        Err(AppError::InvalidArgument(format!(
-            "当前视频配置已有 {existing_active_count} 个进行中的任务，已达到并发上限 {limit}"
-        )))
+        self.active_video_ids_for_config_reconciled(config).await?;
+        self.save_video_execution(video_id, config).await
     }
 
     async fn active_video_ids_for_config_reconciled(
         &self,
-        config_id: i64,
+        config: &VideoProviderConfig,
     ) -> Result<Vec<i64>, AppError> {
-        let active_ids = self
-            .active_generated_video_ids_for_config(config_id)
-            .await?;
+        let active_ids = self.active_generated_video_ids_for_config(config).await?;
         let active_videos = self.video.generated_videos_by_ids(&active_ids).await?;
         let videos_by_id = active_videos
             .into_iter()

@@ -26,7 +26,7 @@ fn configured_image_provider(
         let params = validated_image_provider_config(config).map_err(AppError::InvalidArgument)?;
         let api_key = image_backend_api_key(&params.backend, params.api_key_encrypted.as_deref())?;
         Ok(pick_image_provider(
-            &params.backend,
+            &config.identity,
             &params.base_url,
             api_key,
         )?)
@@ -67,6 +67,10 @@ mod tests {
 
     fn image_config(backend: &str, api_key: Option<&str>) -> ImageProviderConfig {
         ImageProviderConfig {
+            identity: a4n_test_support::provider_http::provider_identity(
+                backend,
+                "http://localhost:3000",
+            ),
             id: 1,
             name: "primary".to_string(),
             backend: backend.to_string(),

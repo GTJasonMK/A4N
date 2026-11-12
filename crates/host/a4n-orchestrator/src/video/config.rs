@@ -6,41 +6,12 @@ pub use a4n_video::{
 #[cfg(test)]
 mod tests;
 
-// 数据库视频配置到纯视频合同的唯一适配。
-
-use a4n_domain::config::VideoConfigReadRecord;
 use a4n_provider_contract::VideoProviderConfig;
 use a4n_video::VideoConfigParams;
 use a4n_video::{
     VideoDurationCapability, duration_capability_for_params,
     validate_video_duration_for_params_secs,
 };
-
-pub fn video_provider_config_from_record(
-    cfg: &VideoConfigReadRecord,
-) -> Result<VideoProviderConfig, String> {
-    let pricing = serde_json::from_value(cfg.pricing_json.clone())
-        .map_err(|error| format!("视频配置 #{} pricing_json 无效：{error}", cfg.id))?;
-    Ok(VideoProviderConfig {
-        id: cfg.id,
-        name: cfg.name.clone(),
-        backend: cfg.backend.clone(),
-        base_url: cfg.base_url.clone(),
-        api_key: cfg.api_key_encrypted.clone(),
-        model: cfg.model.clone(),
-        max_concurrent: cfg.max_concurrent,
-        default_width: cfg.default_width,
-        default_height: cfg.default_height,
-        default_duration_secs: cfg.default_duration_secs,
-        min_duration_secs: cfg.min_duration_secs,
-        max_duration_secs: cfg.max_duration_secs,
-        duration_mode: cfg.duration_mode.clone(),
-        supported_durations_json: cfg.supported_durations_json.clone(),
-        default_fps: cfg.default_fps,
-        is_default: cfg.is_default,
-        pricing,
-    })
-}
 
 pub fn duration_capability_for_provider_config(
     cfg: &VideoProviderConfig,

@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 pub use a4n_embedding_value_contract::EmbeddingModelIdentity;
 
 pub const EMBEDDING_SERVICE_NAME: &str = "embedding";
-pub const EMBEDDING_CAPABILITY_VERSION: &str = "embedding-v5";
+pub const EMBEDDING_CAPABILITY_VERSION: &str = "embedding-v6";
 pub const EMBEDDING_SERVICE_ADDR_ENV: &str = "A4N_EMBEDDING_SERVICE_ADDR";
 pub const EMBEDDING_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47643";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct EmbedTextsPayload {
-    pub backend: String,
+    pub identity: a4n_provider_access_contract::ProviderExecutionIdentity,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

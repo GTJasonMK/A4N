@@ -36,7 +36,7 @@ pub async fn create_llm_config_record<C>(
 where
     C: ConnectionTrait,
 {
-    ensure_llm_config_name_available(db, &input.name, None).await?;
+    ensure_llm_config_name_available(db, input.access.owner_user_id, &input.name, None).await?;
     insert_llm_config_record(db, input, false).await
 }
 
@@ -50,6 +50,11 @@ where
 {
     let now = Utc::now().naive_utc();
     llm_config::ActiveModel {
+        owner_user_id: Set(input.access.owner_user_id),
+        provider_id: Set(Some(input.access.provider_id)),
+        service_id: Set(Some(input.access.service_id)),
+        connection_id: Set(input.access.connection_id),
+        config_revision: Set(input.access.revision),
         name: Set(input.name),
         provider: Set(input.provider),
         base_url: Set(input.base_url),
@@ -80,9 +85,20 @@ pub async fn update_llm_config_record<C>(
 where
     C: ConnectionTrait,
 {
-    ensure_llm_config_name_available(db, &input.name, Some(existing.id)).await?;
+    ensure_llm_config_name_available(
+        db,
+        input.access.owner_user_id,
+        &input.name,
+        Some(existing.id),
+    )
+    .await?;
 
     let mut active: llm_config::ActiveModel = existing.into();
+    active.owner_user_id = Set(input.access.owner_user_id);
+    active.provider_id = Set(Some(input.access.provider_id));
+    active.service_id = Set(Some(input.access.service_id));
+    active.connection_id = Set(input.access.connection_id);
+    active.config_revision = Set(input.access.revision);
     active.name = Set(input.name);
     active.provider = Set(input.provider);
     active.base_url = Set(input.base_url);
@@ -112,6 +128,7 @@ where
 
 async fn ensure_llm_config_name_available<C>(
     db: &C,
+    owner: Option<i64>,
     name: &str,
     except_id: Option<i64>,
 ) -> Result<(), AppError>
@@ -119,6 +136,10 @@ where
     C: ConnectionTrait,
 {
     let mut query = llm_config::Entity::find().filter(llm_config::Column::Name.eq(name));
+    query = query.filter(match owner {
+        Some(owner) => llm_config::Column::OwnerUserId.eq(owner),
+        None => llm_config::Column::OwnerUserId.is_null(),
+    });
     if let Some(config_id) = except_id {
         query = query.filter(llm_config::Column::Id.ne(config_id));
     }

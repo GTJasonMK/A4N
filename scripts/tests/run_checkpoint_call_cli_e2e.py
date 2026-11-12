@@ -6,6 +6,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from mock_openai.fixtures.story import chapter_body_response
 from mock_openai.protocol import PNG_1X1_BASE64
@@ -46,7 +47,7 @@ def main():
                 snapshot = runtime_snapshot(args.provider_url, embedding_dimension=args.embedding_dimension)
                 snapshot["llm"]["model"] = "a4n-checkpoint-fail-" + fault if fault else "a4n-checkpoint-valid"
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             def calls():
                 return [entry for entry in provider_log_entries(args.provider_log) if isinstance(entry.get("body", {}).get("messages"), list)]
@@ -537,7 +538,7 @@ def main():
             before_images = len(provider_log_entries(args.provider_log))
             image_result = task(call("start_image_generation", {"project_id": root_project_id,
                 "meta": {"start_request_id": str(uuid.uuid4())}, "operation": {
-                    "kind": "scene", "prompt": "安静的室内场景，清晰的门口与通道", "config_id": 900002,
+                    "kind": "scene", "prompt": "安静的室内场景，清晰的门口与通道", "config_id": cli.model_config_ids["image"],
                     "chapter_id": chapter_id, "width": 1024, "height": 1024}}))
             image_calls = [entry for entry in provider_log_entries(args.provider_log)[before_images:]
                            if entry["path"].endswith(("/images/generations", "/images/edits"))]

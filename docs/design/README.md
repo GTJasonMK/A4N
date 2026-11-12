@@ -4,6 +4,7 @@
 
 | 文档 | 内容与状态 |
 | --- | --- |
+| [模型厂家与账号连接](../development/model-provider-access.zh.md) | 厂家与协议分离、账号配置、异步执行身份及迁移边界。 |
 | [模型调用链路与输入输出](model-call-chain.zh.md) | 基于 `26e62d756` 的源码核对，逐项说明 71 个文本业务 ID、图片/视频、Agent、Embedding、搜索和连接测试的输入、输出、采用、调用次数与恢复边界。 |
 | [导演 Agent 原生时间线编辑](director-native-editing.md) | 已实现行为及接口约束，涵盖审批、原子批次、校验确认、并发、撤销与会话恢复。 |
 | [漫画参考图生成与绑定](manga-reference-generation.zh.md) | 已实现行为及接口约束，涵盖需求生图、素材绑定、版本冲突、容量与阶段删除。 |

@@ -189,8 +189,7 @@ impl OrchestratorContext {
                 .upsert_canvas_video_generation_spec(&input, &video_input)
                 .await?;
             lifecycle.generation_spec_id = Some(spec);
-            self.ensure_video_capacity(config.id, config.max_concurrent)
-                .await?;
+            self.ensure_video_capacity(&config).await?;
             let provider_request_snapshot = json!({
                 "config_id": config.id,
                 "provider_backend": config.backend,
@@ -236,10 +235,7 @@ impl OrchestratorContext {
                     },
                 )
                 .await?;
-            if let Err(error) = self
-                .ensure_created_video_capacity(config.id, config.max_concurrent, video.id)
-                .await
-            {
+            if let Err(error) = self.ensure_created_video_capacity(&config, video.id).await {
                 let failed = self
                     .mark_generated_video_failed_validated(video.id, None, &error.to_string())
                     .await?;

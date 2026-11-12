@@ -10,6 +10,7 @@ import tempfile
 from datetime import datetime,timezone
 from urllib.parse import urlparse
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from run_cli_contract_e2e import checked, cli_e2e_parser, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
 
@@ -27,18 +28,18 @@ def main():
 
             def configure(protocol):
                 secure_json(work / "runtime.json", runtime_snapshot(args.provider_url, protocol, embedding_dimension=384))
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             for protocol, endpoint in [("openai", "/chat/completions"), ("openai-responses", "/responses"), ("anthropic", "/messages"), ("gemini", ":streamGenerateContent")]:
                 configure(protocol)
                 before = len(provider_log_entries(args.provider_log))
-                checked(cli, ["call", "test_llm_config", "--args", json.dumps({"configId": 900001})], "probe " + protocol)
+                checked(cli, ["call", "test_llm_config", "--args", json.dumps({"configId": cli.model_config_ids["llm"]})], "probe " + protocol)
                 requests = provider_log_entries(args.provider_log)[before:]
                 assert len(requests) == 1 and endpoint in requests[0]["path"], requests
                 report["checks"].append("actual config probe: " + protocol)
 
             configure("openai")
-            for command, config_id, endpoint in [("test_image_config", 900002, "/images/generations"), ("test_embedding_config", 900004, "/embeddings")]:
+            for command, config_id, endpoint in [("test_image_config", cli.model_config_ids["image"], "/images/generations"), ("test_embedding_config", cli.model_config_ids["embedding"], "/embeddings")]:
                 before = len(provider_log_entries(args.provider_log))
                 checked(cli, ["call", command, "--args", json.dumps({"configId": config_id})], command)
                 requests = provider_log_entries(args.provider_log)[before:]

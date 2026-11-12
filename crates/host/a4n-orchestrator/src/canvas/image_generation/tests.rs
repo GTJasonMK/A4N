@@ -174,6 +174,10 @@ impl ImageGenerationHostPort for TestImageHost {
 
 fn image_config() -> ImageProviderConfig {
     ImageProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            "openai-compatible-image",
+            "http://127.0.0.1:47645",
+        ),
         id: 7,
         name: "Canvas 图片测试配置".to_string(),
         backend: "test-image-provider".to_string(),

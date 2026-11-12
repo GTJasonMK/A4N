@@ -7,12 +7,14 @@ use serde_json::json;
 
 fn provider(base_url: &str) -> HttpEmbeddingProvider {
     HttpEmbeddingProvider::new_with_batch(
+        &a4n_test_support::provider_http::provider_identity("api", base_url),
         base_url,
         "matrix-embedding",
         2,
         Some("matrix-key".into()),
         2,
     )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -147,10 +149,17 @@ async fn model_contract_matrix_embedding_invalid_input_does_not_send() {
         ("dimension", 0, 2, "model"),
         ("model", 2, 2, " "),
     ] {
-        let result =
-            HttpEmbeddingProvider::new_with_batch(&server.base_url, model, dimension, None, batch)
-                .embed(vec!["text".into()])
-                .await;
+        let result = HttpEmbeddingProvider::new_with_batch(
+            &a4n_test_support::provider_http::provider_identity("api", &server.base_url),
+            &server.base_url,
+            model,
+            dimension,
+            None,
+            batch,
+        )
+        .unwrap()
+        .embed(vec!["text".into()])
+        .await;
         assert_case(
             "embedding.embed",
             "api",

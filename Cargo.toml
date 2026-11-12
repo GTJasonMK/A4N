@@ -61,6 +61,8 @@ a4n-config-read-worker-contract = { path = "crates/config/a4n-config-read-worker
 a4n-model-discovery = { path = "crates/provider/a4n-model-discovery" }
 a4n-model-discovery-contract = { path = "crates/provider/a4n-model-discovery-contract" }
 a4n-provider-contract = { path = "crates/provider/a4n-provider-contract" }
+a4n-provider-access-contract = { path = "crates/provider/a4n-provider-access-contract" }
+a4n-provider-http = { path = "crates/provider/a4n-provider-http" }
 a4n-provider-runtime-contract = { path = "crates/provider/a4n-provider-runtime-contract" }
 
 # llm
@@ -277,6 +279,7 @@ serde_json = "1"
 serde_json_canonicalizer = "0.3.2"
 serde_yaml = "0.9"
 base64 = "0.22"
+ring = "0.17.14"
 schemars = "1"
 jsonschema = { version = "0.60.2", default-features = false }
 

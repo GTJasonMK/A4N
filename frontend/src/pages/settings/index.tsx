@@ -19,17 +19,8 @@ import { useToast } from "../../components/feedback/Toast";
 import { useDirtyRegistry, useDirtyRegistryVersion } from "../../components/navigation/dirtyRegistry";
 import { useBlockerProceed } from "../../components/navigation/useBlockerProceed";
 
-const EmbeddingTab = lazy(() =>
-  import("./EmbeddingTab").then((module) => ({ default: module.EmbeddingTab })),
-);
 const AgentTab = lazy(() =>
   import("./AgentTab").then((module) => ({ default: module.AgentTab })),
-);
-const ImageTab = lazy(() =>
-  import("./ImageTab").then((module) => ({ default: module.ImageTab })),
-);
-const VideoTab = lazy(() =>
-  import("./VideoTab").then((module) => ({ default: module.VideoTab })),
 );
 const WebSearchTab = lazy(() =>
   import("./WebSearchConfigPanel").then((module) => ({
@@ -284,9 +275,6 @@ export const SettingsPage: React.FC = () => {
             >
               {tab === "llm" && <LlmTab />}
               {tab === "agent" && <AgentTab />}
-              {tab === "embedding" && <EmbeddingTab />}
-              {tab === "image" && <ImageTab />}
-              {tab === "video" && <VideoTab />}
               {tab === "web-search" && <WebSearchTab />}
               {tab === "prompt" && <PromptTab />}
               {tab === "prompt-assembly" && <PromptAssemblyTab />}

@@ -22,7 +22,7 @@ pub struct ModelDiscoveryResult {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelDiscoveryRequest {
-    pub provider: String,
+    pub identity: a4n_provider_access_contract::ProviderExecutionIdentity,
     pub base_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,

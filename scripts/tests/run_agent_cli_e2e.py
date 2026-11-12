@@ -16,6 +16,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 from typing import Any
 
 from run_cli_contract_e2e import (
@@ -222,15 +223,11 @@ def main() -> int:
             )
             checked(
                 cli,
-                ["config", "runtime", "set", "--input", f"@{runtime_path}"],
-                "config runtime set",
-            )
-            checked(
-                cli,
                 ["auth", "login", "--username", args.username, "--password-stdin"],
                 "auth login",
                 f"{password}\n",
             )
+            configure_mock_models(cli, runtime_path)
 
             project, _ = checked(
                 cli,

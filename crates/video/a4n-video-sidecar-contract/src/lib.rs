@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const VIDEO_SERVICE_NAME: &str = "video";
-pub const VIDEO_PROVIDER_CAPABILITY_VERSION: &str = "video-provider-v8";
+pub const VIDEO_PROVIDER_CAPABILITY_VERSION: &str = "video-provider-v9";
 pub const VIDEO_SERVICE_ADDR_ENV: &str = "A4N_VIDEO_SERVICE_ADDR";
 pub const VIDEO_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47646";
 pub const MAX_VIDEO_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -245,7 +245,7 @@ impl<Source> VideoGenerationRequest<Source> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct VideoProviderPayload {
-    pub backend: String,
+    pub identity: a4n_provider_access_contract::ProviderExecutionIdentity,
     pub base_url: String,
     #[serde(default)]
     pub api_key: String,
@@ -259,7 +259,7 @@ pub struct VideoProviderPayload {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct VideoPollPayload {
-    pub backend: String,
+    pub identity: a4n_provider_access_contract::ProviderExecutionIdentity,
     pub base_url: String,
     #[serde(default)]
     pub api_key: String,

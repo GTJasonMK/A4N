@@ -33,7 +33,7 @@ pub(crate) fn apply_api_key(
 }
 
 pub(crate) async fn post_json(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     api_key: &str,
     auth: ApiKeyAuth,
     url: &str,
@@ -51,7 +51,7 @@ pub(crate) async fn post_json(
     );
     let request = apply_api_key(
         client
-            .post(url)
+            .post(url)?
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body),
         api_key,
@@ -76,24 +76,24 @@ fn append_request_body_size(error: AppError, request_body_bytes: usize) -> AppEr
 }
 
 pub(crate) async fn get_json(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     api_key: &str,
     auth: ApiKeyAuth,
     url: &str,
     label: &str,
 ) -> Result<Value, AppError> {
-    let response = send(apply_api_key(client.get(url), api_key, auth), label).await?;
+    let response = send(apply_api_key(client.get(url)?, api_key, auth), label).await?;
     parse_json_response(response, label).await
 }
 
 pub(crate) async fn get_status_json(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     api_key: &str,
     auth: ApiKeyAuth,
     url: &str,
     label: &str,
 ) -> Result<Option<Value>, AppError> {
-    let response = send(apply_api_key(client.get(url), api_key, auth), label).await?;
+    let response = send(apply_api_key(client.get(url)?, api_key, auth), label).await?;
     parse_json_response_allow_not_found(response, label).await
 }
 

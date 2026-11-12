@@ -24,7 +24,10 @@ type LlmGatewayPayload = WireGatewayPayload<LlmChatRequest>;
 
 fn test_provider_config() -> LlmGatewayProviderConfig {
     LlmGatewayProviderConfig {
-        provider: "openai".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            "custom-chat-completions",
+            "http://127.0.0.1:1",
+        ),
         base_url: "http://127.0.0.1:1".to_string(),
         model: "test-model".to_string(),
         api_key: None,
@@ -35,7 +38,6 @@ fn test_provider_config() -> LlmGatewayProviderConfig {
 
 fn test_provider_config_with_api_key() -> LlmGatewayProviderConfig {
     LlmGatewayProviderConfig {
-        provider: "openai".to_string(),
         api_key: Some("secret-key".to_string()),
         ..test_provider_config()
     }
@@ -91,13 +93,16 @@ async fn probe_rejects_empty_stream_response() {
         .await
         .expect_err("empty probe response must fail");
 
-    assert!(error.to_string().contains("未收到有效响应"));
+    assert!(matches!(error, AppError::LlmError(_)), "{error:?}");
 }
 
 #[tokio::test]
 async fn models_reject_api_key_when_user_secret_forwarding_is_denied() {
     let mut request = service_request(ModelDiscoveryRequest {
-        provider: "openai".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            &("openai".to_string()),
+            &("http://127.0.0.1:1/v1".to_string()),
+        ),
         base_url: "http://127.0.0.1:1/v1".to_string(),
         api_key: Some("secret-key".to_string()),
     });
@@ -152,6 +157,10 @@ async fn stream_response_headers_do_not_wait_for_provider_connection() {
     });
     let mut config = test_provider_config();
     config.base_url = format!("http://{addr}");
+    config.identity = a4n_test_support::provider_http::provider_identity(
+        "custom-chat-completions",
+        &config.base_url,
+    );
     let request = service_request(LlmGatewayPayload {
         provider: config,
         request: ChatRequest::system_user("system", "ping", None, None).into(),

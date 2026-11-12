@@ -17,6 +17,7 @@ use crate::client::{
 use crate::config::{StoredConfig, lock_config, normalize_api_base, resolve_api_base};
 use crate::routing;
 
+mod model_import;
 mod oauth;
 
 pub(crate) struct ApiClient {
@@ -222,7 +223,10 @@ impl ApiClient {
     }
 
     pub(crate) fn runtime_config_snapshot(&self) -> Option<&RuntimeConfigSnapshot> {
-        self.stored.runtime_config_snapshot.as_ref()
+        match self.stored.runtime_config_snapshot.as_ref() {
+            Some(crate::config::StoredRuntimeConfig::Current(snapshot)) => Some(snapshot),
+            _ => None,
+        }
     }
 
     pub(crate) fn set_runtime_config_snapshot(
@@ -232,7 +236,38 @@ impl ApiClient {
         let _lock = lock_config(&self.config_path)?;
         let mut stored = StoredConfig::load_unlocked(&self.config_path)?;
         self.ensure_stored_server_matches(&stored)?;
-        stored.runtime_config_snapshot = Some(snapshot);
+        if matches!(
+            stored.runtime_config_snapshot,
+            Some(crate::config::StoredRuntimeConfig::Legacy(_))
+        ) {
+            bail!("旧模型配置尚未迁移，请先登录原账号完成迁移");
+        }
+        stored.runtime_config_snapshot =
+            Some(crate::config::StoredRuntimeConfig::Current(snapshot));
+        stored.save_unlocked(&self.config_path)?;
+        self.stored = stored;
+        Ok(())
+    }
+
+    pub(crate) fn set_runtime_config_value(&mut self, value: Value) -> Result<()> {
+        let config: crate::config::StoredRuntimeConfig =
+            serde_json::from_value(value).context("运行时配置无效")?;
+        if let crate::config::StoredRuntimeConfig::Current(snapshot) = config {
+            return self.set_runtime_config_snapshot(snapshot);
+        }
+        let _lock = lock_config(&self.config_path)?;
+        let mut stored = StoredConfig::load_unlocked(&self.config_path)?;
+        self.ensure_stored_server_matches(&stored)?;
+        if let Some(crate::config::StoredRuntimeConfig::Legacy(previous)) =
+            &stored.runtime_config_snapshot
+        {
+            if serde_json::to_value(&config)? != *previous {
+                bail!("原有旧模型配置尚未迁移，拒绝覆盖");
+            }
+        } else {
+            stored.model_import = None;
+        }
+        stored.runtime_config_snapshot = Some(config);
         stored.save_unlocked(&self.config_path)?;
         self.stored = stored;
         Ok(())
@@ -297,6 +332,7 @@ impl ApiClient {
             .map_err(|error| redact_error_values(error, &secrets))?;
         let auth: AuthResult = serde_json::from_value(value).context("登录响应合同无效")?;
         self.store_tokens(&auth.tokens)?;
+        self.migrate_legacy_model_settings().await?;
         Ok(auth)
     }
 
@@ -323,6 +359,7 @@ impl ApiClient {
             .map_err(|error| redact_error_values(error, &secrets))?;
         let auth: AuthResult = serde_json::from_value(value).context("注册响应合同无效")?;
         self.store_tokens(&auth.tokens)?;
+        self.migrate_legacy_model_settings().await?;
         Ok(auth)
     }
 
@@ -819,6 +856,7 @@ impl ApiClient {
             ui_session_id: self.stored.ui_session_id.clone(),
             ui_session_token: self.stored.ui_session_token.clone(),
             runtime_config_snapshot: self.stored.runtime_config_snapshot.clone(),
+            model_import: self.stored.model_import.clone(),
             pending_oauth: None,
         }
     }

@@ -4,6 +4,7 @@
 import json
 import tempfile
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from mock_openai.fixtures.story import chapter_body_response
 from mock_openai.prompt_parsing import json_task_payload
@@ -34,7 +35,7 @@ def main():
                 snapshot = runtime_snapshot(args.provider_url, embedding_dimension=args.embedding_dimension, llm_provider=args.llm_provider)
                 snapshot["llm"]["model"] = "a4n-scene-sync-" + kind
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             def scene_calls(offset):
                 names = []

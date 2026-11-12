@@ -25,6 +25,7 @@ pub struct ImageProviderCapabilities {
     pub display_name: &'static str,
     pub requires_api_key: bool,
     pub supports_reference_images: bool,
+    pub max_reference_images: Option<usize>,
 }
 
 pub const IMAGE_PROVIDER_CAPABILITIES: &[ImageProviderCapabilities] = &[
@@ -33,36 +34,42 @@ pub const IMAGE_PROVIDER_CAPABILITIES: &[ImageProviderCapabilities] = &[
         display_name: "OpenAI 兼容图像",
         requires_api_key: true,
         supports_reference_images: false,
+        max_reference_images: Some(0),
     },
     ImageProviderCapabilities {
         backend: OPENAI_COMPATIBLE_IMAGE_EDIT_BACKEND,
         display_name: "OpenAI 兼容图像编辑",
         requires_api_key: true,
         supports_reference_images: true,
+        max_reference_images: None,
     },
     ImageProviderCapabilities {
         backend: OPENAI_CHAT_IMAGE_BACKEND,
         display_name: "Chat Completions 图像",
         requires_api_key: true,
         supports_reference_images: true,
+        max_reference_images: None,
     },
     ImageProviderCapabilities {
         backend: CLIPROXY_IMAGE_BACKEND,
         display_name: "CLIProxy / Grok 图片",
         requires_api_key: true,
         supports_reference_images: true,
+        max_reference_images: Some(super::CLIPROXY_MAX_REFERENCE_IMAGES),
     },
     ImageProviderCapabilities {
         backend: STABLE_DIFFUSION_IMAGE_BACKEND,
         display_name: "Stable Diffusion WebUI",
         requires_api_key: false,
         supports_reference_images: false,
+        max_reference_images: Some(0),
     },
     ImageProviderCapabilities {
         backend: COMFYUI_IMAGE_BACKEND,
         display_name: "ComfyUI",
         requires_api_key: false,
         supports_reference_images: false,
+        max_reference_images: Some(0),
     },
 ];
 

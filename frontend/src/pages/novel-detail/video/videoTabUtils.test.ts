@@ -62,7 +62,10 @@ it("formats shared video durations with localized units", () => {
 });
 
 const videoConfigBase = {
-  api_key_encrypted: null,
+  available: true,
+  effective_limits: { max_reference_images: null, max_duration_secs: null, tools: null, vision: null, last_frame: null },
+  binding: { provider_id: "custom", service_id: "video", connection_id: 1, scope: "personal" as const },
+  revision: 1,
   backend: "openai-compatible-video",
   base_url: "https://video.example/v1",
   created_at: null,

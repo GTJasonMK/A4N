@@ -5,11 +5,12 @@
 
 use std::sync::Arc;
 
-use a4n_config_read_core::{embedding_provider_config, llm_provider_config};
 use a4n_domain::cost::{ModelUsageRecordCompletion, ModelUsageRecordStart};
 use a4n_domain::llm::ContextPackReference;
 use a4n_error::AppError;
-use a4n_provider_contract::{EmbeddingProviderConfig, LlmProviderConfig};
+use a4n_provider_contract::{
+    EmbeddingProviderConfig, ImageProviderConfig, LlmProviderConfig, VideoProviderConfig,
+};
 use a4n_provider_runtime_contract::{
     ModelUsageRecordHandle, ProviderRuntimePort, ProviderTaskPriority, TaskLease,
 };
@@ -55,28 +56,48 @@ impl ProviderRuntimeAdapter {
 impl ProviderRuntimePort for ProviderRuntimeAdapter {
     async fn resolve_llm_config(
         &self,
+        caller_user_id: i64,
         config_id: Option<i64>,
     ) -> Result<LlmProviderConfig, AppError> {
         self.settings
-            .resolve_llm_config(config_id)
+            .resolve_llm_config(caller_user_id, config_id)
             .await
-            .and_then(llm_provider_config)
     }
 
     async fn default_embedding_config_optional(
         &self,
+        caller_user_id: i64,
     ) -> Result<Option<EmbeddingProviderConfig>, AppError> {
         self.settings
-            .default_embedding_config_optional()
+            .default_embedding_config_optional(caller_user_id)
             .await
-            .and_then(|model| model.map(embedding_provider_config).transpose())
     }
 
-    async fn default_embedding_config(&self) -> Result<EmbeddingProviderConfig, AppError> {
+    async fn default_embedding_config(
+        &self,
+        caller_user_id: i64,
+    ) -> Result<EmbeddingProviderConfig, AppError> {
+        self.settings.default_embedding_config(caller_user_id).await
+    }
+
+    async fn resolve_image_config(
+        &self,
+        caller_user_id: i64,
+        config_id: Option<i64>,
+    ) -> Result<ImageProviderConfig, AppError> {
         self.settings
-            .default_embedding_config()
+            .resolve_image_provider(caller_user_id, config_id)
             .await
-            .and_then(embedding_provider_config)
+    }
+
+    async fn resolve_video_config(
+        &self,
+        caller_user_id: i64,
+        config_id: Option<i64>,
+    ) -> Result<VideoProviderConfig, AppError> {
+        self.settings
+            .resolve_video_provider(caller_user_id, config_id)
+            .await
     }
 
     async fn project_root_id(&self, project_id: i64) -> Result<Option<i64>, AppError> {

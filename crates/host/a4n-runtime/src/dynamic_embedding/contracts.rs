@@ -62,6 +62,7 @@ pub(crate) fn required_text(
 }
 
 pub(super) struct ResolvedEmbeddingConfig {
+    pub(super) identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     pub(super) name: String,
     pub(super) backend: String,
     pub(super) base_url: Option<String>,

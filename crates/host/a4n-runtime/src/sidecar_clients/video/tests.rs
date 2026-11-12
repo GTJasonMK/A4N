@@ -9,6 +9,10 @@ use std::sync::Arc;
 
 fn video_config() -> VideoProviderConfig {
     VideoProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            "openai-compatible-video",
+            "https://example.test/v1",
+        ),
         id: 1,
         name: "test-video".to_string(),
         backend: "openai-compatible-video".to_string(),
@@ -119,9 +123,12 @@ async fn video_provider_preview_uses_typed_capability_request() {
         .expect("recorded preview request");
     assert_eq!(request.project_id, Some(42));
     assert_eq!(request.root_project_id, Some(3));
-    assert!(request.secret_policy.is_local_user_secret_only());
-    assert_eq!(request.payload.backend, "openai-compatible-video");
-    assert_eq!(request.payload.api_key, "test-key");
+    assert!(request.secret_policy.is_deny_all());
+    assert_eq!(
+        request.payload.identity.adapter.backend_id(),
+        "openai-compatible-video"
+    );
+    assert!(request.payload.api_key.is_empty());
     assert_eq!(request.payload.request.prompt, "test video");
 }
 
@@ -167,11 +174,7 @@ async fn video_generation_still_requires_secret_with_redacted_config() {
     .await
     .expect_err("video generation must require an API key");
 
-    assert!(
-        error
-            .to_string()
-            .contains("视频生成配置缺少 api_key_encrypted")
-    );
+    assert!(error.to_string().contains("缺少 API Key"));
     assert_eq!(client.generate_call_count(), 0);
 }
 

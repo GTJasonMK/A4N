@@ -110,6 +110,7 @@ pub mod media_provenance_snapshot_context;
 pub mod media_provider_options;
 pub mod media_workflow_reset_retirement;
 pub mod model_cost_pricing;
+pub mod model_provider_access;
 pub mod model_usage_ledger;
 pub mod model_usage_request_snapshot;
 pub mod model_usage_root_started_index;

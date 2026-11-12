@@ -104,7 +104,10 @@ fn trusted_remote_user_secret_policy() -> a4n_service_protocol::SecretForwarding
 
 fn image_payload(api_key: &str) -> ImageProviderPayload {
     ImageProviderPayload {
-        backend: "openai-compatible-image".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            &("openai-compatible-image".to_string()),
+            &("https://provider.example/v1".to_string()),
+        ),
         base_url: "https://provider.example/v1".to_string(),
         api_key: api_key.to_string(),
         request: ImageGenerationRequest {

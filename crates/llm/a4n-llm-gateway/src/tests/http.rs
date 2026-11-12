@@ -89,7 +89,10 @@ impl TestHttpServer {
 fn invalid_provider_payload() -> LlmGatewayPayload {
     LlmGatewayPayload {
         provider: LlmGatewayProviderConfig {
-            provider: "openai".to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &("openai".to_string()),
+                &("not a provider URL".to_string()),
+            ),
             base_url: "not a provider URL".to_string(),
             api_key: Some("payload-provider-secret".to_string()),
             ..test_provider_config()
@@ -339,7 +342,10 @@ async fn typed_stream_client_roundtrips_fake_provider_chunks() {
 
     let request = service_request(LlmGatewayPayload {
         provider: LlmGatewayProviderConfig {
-            provider: "openai".to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &("openai".to_string()),
+                &(provider_base_url.clone()),
+            ),
             base_url: provider_base_url.clone(),
             model: "fake-stream-model".to_string(),
             api_key: Some("fake-provider-secret".to_string()),
@@ -414,7 +420,10 @@ async fn closed_receiver_cancels_before_and_during_provider_streams() {
     let client = gateway.client();
     let request = service_request(LlmGatewayPayload {
         provider: LlmGatewayProviderConfig {
-            provider: "openai".to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &("openai".to_string()),
+                &(provider.base_url()),
+            ),
             base_url: provider.base_url(),
             model: "fake-cancel-model".to_string(),
             api_key: Some("fake-cancel-secret".to_string()),
@@ -523,6 +532,10 @@ async fn typed_stream_preserves_large_output_with_a_bounded_event_queue() {
                 &gateway.client(),
                 service_request(LlmGatewayPayload {
                     provider: LlmGatewayProviderConfig {
+                        identity: a4n_test_support::provider_http::provider_identity(
+                            "custom-chat-completions",
+                            &provider.base_url(),
+                        ),
                         base_url: provider.base_url(),
                         timeout_secs: 30,
                         ..test_provider_config()

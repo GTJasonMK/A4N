@@ -27,6 +27,7 @@ from run_cli_contract_e2e import (
     RunnerError,
     check_provider_contract,
     checked,
+    configure_mock_models,
     command_error,
     runtime_snapshot,
     secure_json,
@@ -2735,7 +2736,7 @@ def main() -> int:
                     embedding_dimension=args.embedding_dimension,
                 ),
             )
-            checked(cli, ["config", "runtime", "set", "--input", f"@{runtime_path}"], "config runtime set")
+            configure_mock_models(cli, runtime_path)
             provider_preflight_boundary = len(_provider_entries(provider_log))
 
             fixture_map = load_map(args.fixture_map)
@@ -2759,11 +2760,7 @@ def main() -> int:
                                 provider.base_url, state, args.embedding_dimension
                             ),
                         ),
-                        checked(
-                            cli,
-                            ["config", "runtime", "set", "--input", f"@{runtime_path}"],
-                            "config runtime refresh",
-                        ),
+                        configure_mock_models(cli, runtime_path),
                     ),
                 )
                 fixture_paths = fixture_path_coverage(

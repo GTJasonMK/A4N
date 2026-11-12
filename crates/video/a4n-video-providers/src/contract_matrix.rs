@@ -109,9 +109,15 @@ async fn model_contract_matrix_video_actual_parameters_and_artifacts() {
             "video-audio",
         ] {
             let server = fixture(capability.backend, "valid").await;
-            let provider =
-                super::pick_video_provider(capability.backend, &server.base_url, "matrix-key")
-                    .unwrap();
+            let provider = super::pick_video_provider(
+                &a4n_test_support::provider_http::provider_identity(
+                    capability.backend,
+                    &server.base_url,
+                ),
+                &server.base_url,
+                "matrix-key",
+            )
+            .unwrap();
             let req = request(mode);
             let supported = (mode != "first-last" || capability.last_frame)
                 && (!matches!(mode, "references" | "first-and-references")
@@ -253,9 +259,15 @@ async fn model_contract_matrix_request_boundary() {
     let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(document["call_id"], "video.request");
     let server = fixture("openai-compatible-video", "valid").await;
-    let provider =
-        super::pick_video_provider("openai-compatible-video", &server.base_url, "matrix-key")
-            .unwrap();
+    let provider = super::pick_video_provider(
+        &a4n_test_support::provider_http::provider_identity(
+            "openai-compatible-video",
+            &server.base_url,
+        ),
+        &server.base_url,
+        "matrix-key",
+    )
+    .unwrap();
     for case in document["cases"].as_array().unwrap() {
         let before = server.requests().len();
         let result = match serde_json::from_value::<VideoGenerationRequest>(case["value"].clone()) {
@@ -281,8 +293,15 @@ async fn model_contract_matrix_request_boundary() {
 async fn model_contract_matrix_video_status_delete_and_empty_job_are_explicit() {
     for capability in VIDEO_PROVIDER_CAPABILITIES {
         let server = fixture(capability.backend, "valid").await;
-        let provider =
-            super::pick_video_provider(capability.backend, &server.base_url, "matrix-key").unwrap();
+        let provider = super::pick_video_provider(
+            &a4n_test_support::provider_http::provider_identity(
+                capability.backend,
+                &server.base_url,
+            ),
+            &server.base_url,
+            "matrix-key",
+        )
+        .unwrap();
         let deleted = provider.delete("matrix-job").await;
         assert_case(
             "video.generate",
@@ -344,7 +363,12 @@ async fn model_contract_matrix_submit_status_controls_media_adoption() {
                 }
                 ProviderResponse::json(200, value)
             }).await;
-            let provider = super::pick_video_provider(backend, &server.base_url, "key").unwrap();
+            let provider = super::pick_video_provider(
+                &a4n_test_support::provider_http::provider_identity(backend, &server.base_url),
+                &server.base_url,
+                "key",
+            )
+            .unwrap();
             let result = provider.generate(request("text"), None).await;
             match status {
                 "pending" | "processing" => {
@@ -366,7 +390,12 @@ async fn model_contract_matrix_submit_status_controls_media_adoption() {
                 ProviderResponse::json(200, json!({"id":"job","status":status}))
             })
             .await;
-            let provider = super::pick_video_provider(backend, &server.base_url, "key").unwrap();
+            let provider = super::pick_video_provider(
+                &a4n_test_support::provider_http::provider_identity(backend, &server.base_url),
+                &server.base_url,
+                "key",
+            )
+            .unwrap();
             assert!(provider.generate(request("text"), None).await.is_err());
             assert_eq!(server.requests().len(), 1);
         }
@@ -380,7 +409,12 @@ async fn model_contract_matrix_poll_and_status_share_state_rules() {
             let server = LocalProvider::start(move |_| ProviderResponse::json(200, json!({
                 "status":status, "error_message":"provider failed", "error":{"message":"provider failed"}
             }))).await;
-            let provider = super::pick_video_provider(backend, &server.base_url, "key").unwrap();
+            let provider = super::pick_video_provider(
+                &a4n_test_support::provider_http::provider_identity(backend, &server.base_url),
+                &server.base_url,
+                "key",
+            )
+            .unwrap();
             let polled = provider.poll("job").await;
             let metadata = provider.status("job").await;
             match status {
@@ -416,7 +450,12 @@ async fn model_contract_matrix_rejects_duplicate_video_envelope_fields() {
             )
         })
         .await;
-        let provider = super::pick_video_provider(backend, &server.base_url, "key").unwrap();
+        let provider = super::pick_video_provider(
+            &a4n_test_support::provider_http::provider_identity(backend, &server.base_url),
+            &server.base_url,
+            "key",
+        )
+        .unwrap();
         assert!(provider.generate(request("text"), None).await.is_err());
         assert_eq!(server.requests().len(), 1);
     }
@@ -447,9 +486,15 @@ async fn model_contract_matrix_video_provider_failure_and_job_states() {
                 continue;
             }
             let server = fixture(capability.backend, scenario).await;
-            let provider =
-                super::pick_video_provider(capability.backend, &server.base_url, "matrix-key")
-                    .unwrap();
+            let provider = super::pick_video_provider(
+                &a4n_test_support::provider_http::provider_identity(
+                    capability.backend,
+                    &server.base_url,
+                ),
+                &server.base_url,
+                "matrix-key",
+            )
+            .unwrap();
             let result = provider
                 .generate(request("text"), Some(&"b".repeat(64)))
                 .await;
@@ -493,9 +538,15 @@ async fn model_contract_matrix_video_provider_failure_and_job_states() {
         }
         for scenario in ["prompt", "model", "width", "fps", "duration"] {
             let server = fixture(capability.backend, "valid").await;
-            let provider =
-                super::pick_video_provider(capability.backend, &server.base_url, "matrix-key")
-                    .unwrap();
+            let provider = super::pick_video_provider(
+                &a4n_test_support::provider_http::provider_identity(
+                    capability.backend,
+                    &server.base_url,
+                ),
+                &server.base_url,
+                "matrix-key",
+            )
+            .unwrap();
             let mut req = request("text");
             match scenario {
                 "prompt" => req.prompt = " \n ".into(),

@@ -18,6 +18,13 @@ pub async fn insert_baseline_embedding_config_if_empty(
     insert_embedding_config_record(
         db,
         EmbeddingConfigRecordInput {
+            access: a4n_domain::provider_access::ModelRecordAccess {
+                owner_user_id: None,
+                provider_id: "local-hash".into(),
+                service_id: "embedding".into(),
+                connection_id: None,
+                revision: 1,
+            },
             name: "基础本地哈希向量".to_string(),
             backend: "local_hash".to_string(),
             base_url: None,

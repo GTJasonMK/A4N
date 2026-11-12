@@ -18,35 +18,45 @@ use serde_json::Value;
 
 /// 选择 provider。
 pub fn pick_image_provider(
-    backend: &str,
+    identity: &a4n_domain::provider_access::ProviderExecutionIdentity,
     base_url: &str,
     api_key: &str,
 ) -> Result<Box<dyn ImageProvider>, AppError> {
+    identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Image)
+        .map_err(AppError::Configuration)?;
+    identity
+        .validate_api_key(Some(api_key))
+        .map_err(AppError::Configuration)?;
+    let backend = identity.adapter.backend_id();
+    let client = a4n_provider_http::ProviderHttpClient::new(identity, base_url, 300, 20, true)?;
     let inner: Result<Box<dyn ImageProvider>, AppError> = match backend {
         OPENAI_COMPATIBLE_IMAGE_BACKEND => Ok(Box::new(OpenAiCompatibleImageProvider::new(
-            base_url, api_key,
+            base_url, api_key, client,
         )?)),
         OPENAI_COMPATIBLE_IMAGE_EDIT_BACKEND => Ok(Box::new(
-            OpenAiCompatibleImageEditProvider::new(base_url, api_key)?,
+            OpenAiCompatibleImageEditProvider::new(base_url, api_key, client)?,
         )),
         OPENAI_CHAT_IMAGE_BACKEND => Ok(Box::new(ChatCompletionsImageProvider::new(
-            base_url, api_key,
+            base_url, api_key, client,
         )?)),
-        CLIPROXY_IMAGE_BACKEND => Ok(Box::new(CliProxyImageProvider::new(base_url, api_key)?)),
-        STABLE_DIFFUSION_IMAGE_BACKEND => {
-            Ok(Box::new(StableDiffusionWebUiImageProvider::new(base_url)?))
-        }
-        COMFYUI_IMAGE_BACKEND => Ok(Box::new(ComfyUiImageProvider::new(base_url)?)),
+        CLIPROXY_IMAGE_BACKEND => Ok(Box::new(CliProxyImageProvider::new(
+            base_url, api_key, client,
+        )?)),
+        STABLE_DIFFUSION_IMAGE_BACKEND => Ok(Box::new(StableDiffusionWebUiImageProvider::new(
+            base_url, client,
+        )?)),
+        COMFYUI_IMAGE_BACKEND => Ok(Box::new(ComfyUiImageProvider::new(base_url, client)?)),
         _ => Err(internal_error(format!("未知 backend={backend}"))),
     };
     Ok(Box::new(ValidatedImageProvider {
-        backend: backend.to_string(),
+        identity: identity.clone(),
         inner: inner?,
     }))
 }
 
 struct ValidatedImageProvider {
-    backend: String,
+    identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     inner: Box<dyn ImageProvider>,
 }
 
@@ -56,7 +66,10 @@ impl ImageProvider for ValidatedImageProvider {
         &self,
         request: ImageGenerationRequest,
     ) -> Result<ImageGenerationResult, AppError> {
-        validate_request(&self.backend, &request)?;
+        self.identity
+            .validate_images(request.reference_images.len())
+            .map_err(AppError::InvalidArgument)?;
+        validate_request(self.identity.adapter.backend_id(), &request)?;
         self.inner.generate(request).await
     }
 }
@@ -121,7 +134,15 @@ mod tests {
         for capabilities in IMAGE_PROVIDER_CAPABILITIES {
             let backend = capabilities.backend;
             assert!(
-                pick_image_provider(backend, "http://localhost:3000", "test-key").is_ok(),
+                pick_image_provider(
+                    &a4n_test_support::provider_http::provider_identity(
+                        backend,
+                        "http://localhost:3000"
+                    ),
+                    "http://localhost:3000",
+                    "test-key"
+                )
+                .is_ok(),
                 "backend should be accepted: {backend}"
             );
             assert!(
@@ -132,10 +153,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_image_backend() {
+    fn rejects_non_image_adapter() {
         assert!(
             pick_image_provider(
-                "unsupported-image-backend",
+                &a4n_test_support::provider_http::provider_identity(
+                    "openai",
+                    "http://localhost:3000"
+                ),
                 "http://localhost:3000",
                 "test-key",
             )
@@ -148,7 +172,12 @@ mod tests {
         for capabilities in IMAGE_PROVIDER_CAPABILITIES {
             let backend = capabilities.backend;
             assert!(
-                pick_image_provider(backend, "", "test-key").is_err(),
+                pick_image_provider(
+                    &a4n_test_support::provider_http::provider_identity(backend, ""),
+                    "",
+                    "test-key"
+                )
+                .is_err(),
                 "backend should require explicit base_url: {backend}"
             );
         }
@@ -162,7 +191,15 @@ mod tests {
         {
             let backend = capabilities.backend;
             assert!(
-                pick_image_provider(backend, "http://localhost:3000", "").is_err(),
+                pick_image_provider(
+                    &a4n_test_support::provider_http::provider_identity(
+                        backend,
+                        "http://localhost:3000"
+                    ),
+                    "http://localhost:3000",
+                    ""
+                )
+                .is_err(),
                 "backend should require api_key: {backend}"
             );
         }
@@ -170,7 +207,17 @@ mod tests {
             .iter()
             .filter(|capabilities| !capabilities.requires_api_key)
         {
-            assert!(pick_image_provider(capabilities.backend, "http://localhost:3000", "").is_ok());
+            assert!(
+                pick_image_provider(
+                    &a4n_test_support::provider_http::provider_identity(
+                        capabilities.backend,
+                        "http://localhost:3000"
+                    ),
+                    "http://localhost:3000",
+                    ""
+                )
+                .is_ok()
+            );
         }
     }
 }

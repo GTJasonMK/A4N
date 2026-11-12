@@ -29,11 +29,8 @@ fn pick_provider_for_config(
     #[cfg(feature = "embedded-media-providers")]
     {
         let params = video_config_params(config)?;
-        let api_key = params
-            .api_key_encrypted
-            .as_deref()
-            .ok_or_else(|| "视频生成配置缺少 api_key_encrypted".to_string())?;
-        pick_video_provider(&params.backend, &params.base_url, api_key)
+        let api_key = params.api_key_encrypted.as_deref().unwrap_or_default();
+        pick_video_provider(&config.identity, &params.base_url, api_key)
             .map_err(|error| error.to_string())
     }
     #[cfg(not(feature = "embedded-media-providers"))]
@@ -147,6 +144,10 @@ mod tests {
 
     fn video_config(api_key: Option<&str>) -> VideoProviderConfig {
         VideoProviderConfig {
+            identity: a4n_test_support::provider_http::provider_identity(
+                "openai-compatible-video",
+                "http://localhost:3000",
+            ),
             id: 1,
             name: "primary".to_string(),
             backend: "openai-compatible-video".to_string(),

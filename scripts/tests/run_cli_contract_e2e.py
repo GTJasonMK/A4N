@@ -139,6 +139,7 @@ class Cli:
         env: dict[str, str],
     ) -> None:
         self.executable = executable
+        self.model_config_ids: dict[str, int] = {}
         self.server = server
         self.config = config
         self.context = context
@@ -824,6 +825,80 @@ def runtime_snapshot(
     }
 
 
+def configure_mock_models(cli: Cli, fixture_path: Path) -> tuple[Any, dict[str, Any]]:
+    """Provision account models through public CLI commands; only tool context is a snapshot."""
+    settings = json.loads(fixture_path.read_text())
+    def call(command, args):
+        return checked(cli, ["call", command, "--args", "-"], command, json.dumps(args, ensure_ascii=False))[0]["data"]
+    catalog = call("list_model_provider_catalog", {})
+    providers = {provider["id"]: provider for provider in catalog["providers"]}
+    text = {"openai": ("openai", "chat"), "openai-responses": ("openai", "responses"),
+            "anthropic": ("anthropic", "text"), "gemini": ("gemini", "text"),
+            "custom-chat-completions": ("custom", "chat"), "custom-responses": ("custom", "responses"),
+            "custom-anthropic": ("custom", "anthropic"), "custom-gemini": ("custom", "gemini")}
+    other = {"openai-compatible-image": ("custom", "image"), "openai-compatible-image-edit": ("custom", "image-edit"),
+             "openai-chat-image": ("custom", "image-chat"), "cliproxy-image": ("cliproxy", "image"),
+             "openai-compatible-video": ("custom", "video"), "openai-chat-video": ("custom", "video-chat"),
+             "newapi-video": ("newapi", "video"), "gemini-veo-video": ("gemini", "video"),
+             "seedance2-video": ("seedance", "video"), "cliproxy-openai-video": ("cliproxy", "video"),
+             "api": ("custom", "embedding"), "fastembed": ("fastembed", "embedding"), "local_hash": ("local-hash", "embedding")}
+    commands = {
+        "llm": ("list_llm_config", "create_llm_config", "update_llm_config", "set_default_llm_config"),
+        "image": ("list_image_configs", "add_image_config", "update_image_config", "set_default_image_config"),
+        "video": ("list_video_configs", "add_video_config", "update_video_config", "set_default_video_config"),
+        "embedding": ("list_embedding_config", "create_embedding_config", "update_embedding_config", "set_default_embedding_config"),
+    }
+    for kind, (list_command, create, update, select) in commands.items():
+        raw = settings.get(kind)
+        if raw is None:
+            if settings.get(f"{kind}_default_source") == "system":
+                template = next(model for model in call(list_command, {"scope": "personal"}) if model["id"] == -1)
+                provider_id = template["binding"]["provider_id"]
+                service = next(service for service in providers[provider_id]["services"] if service["id"] == template["binding"]["service_id"])
+                connection = call("create_provider_connection", {"input": {"provider_id": provider_id, "scope": "personal", "name": "E2E unkeyed template", "base_url": service["default_base_url"], "api_key": "a4n-e2e-provider-key"}})
+                call("select_system_model", {"input": {"modality": kind, "connection_id": connection["id"]}})
+                cli.model_config_ids[kind] = -1
+                call("update_provider_connection", {"input": {"connection_id": connection["id"], "scope": "personal", "name": connection["name"], "base_url": connection["base_url"], "expected_revision": connection["revision"], "credential": {"action": "clear"}}})
+            continue
+        backend = raw.get("provider", raw.get("backend"))
+        provider_id, service_id = (text.get(backend, (backend, "text")) if kind == "llm" else other[backend])
+        provider = providers[provider_id]
+        service = next(service for service in provider["services"] if service["id"] == service_id)
+        descriptor = next(adapter for adapter in catalog["adapters"] if adapter["id"] == service["adapter"])
+        connection_id = None
+        if descriptor["requires_connection"]:
+            address = raw["base_url"]
+            if urlsplit(address).hostname in {"127.0.0.1", "localhost", "::1"} and (service["default_base_url"] != address or not service["trusted_internal_origin"]):
+                service.update(default_base_url=address, trusted_internal_origin=True)
+                provider = call("admin_update_model_provider", {"input": provider})
+                providers[provider_id] = provider
+            name = "E2E " + provider_id
+            connections = call("list_provider_connections", {"input": {"scope": "personal"}})
+            connection = next((row for row in connections if row["provider_id"] == provider_id and row["name"] == name), None)
+            key = raw.get("api_key_encrypted")
+            if connection:
+                connection = call("update_provider_connection", {"input": {"connection_id": connection["id"], "scope": "personal", "expected_revision": connection["revision"], "name": name, "base_url": address, "credential": {"action": "replace", "api_key": key} if key else {"action": "clear"}}})
+            else:
+                connection = call("create_provider_connection", {"input": {"provider_id": provider_id, "scope": "personal", "name": name, "base_url": address, "api_key": key}})
+            connection_id = connection["id"]
+        omitted = {"id", "is_default", "provider", "backend", "base_url", "api_key_encrypted", "has_api_key", "local_model_path", "available", "effective_limits", "revision", "binding"}
+        config = {key: value for key, value in raw.items() if key not in omitted}
+        config["binding"] = {"provider_id": provider_id, "service_id": service_id, "connection_id": connection_id, "scope": "personal"}
+        models = call(list_command, {"scope": "personal"})
+        current = next((model for model in models if model["id"] == raw["id"] or model["id"] > 0 and model["name"] == raw["name"]), None)
+        if current:
+            saved = call(update, {"configId": current["id"], "input": {"expected_revision": current["revision"], "config": config}})
+        else:
+            saved = call(create, {"input": config})
+        call(select, {"configId": saved["id"], "scope": "personal"})
+        cli.model_config_ids[kind] = saved["id"]
+    context = {key: settings[key] for key in ("web_search", "web_fetch", "client_context") if key in settings}
+    context["schema_version"] = 3
+    context_path = fixture_path.with_name("runtime-context.json")
+    secure_json(context_path, context)
+    return checked(cli, ["config", "runtime", "set", "--input", "@" + str(context_path)], "device tool context")
+
+
 def secure_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
@@ -1245,11 +1320,8 @@ def main() -> int:
                 runtime_path = work_dir / "runtime-config.json"
                 snapshot = runtime_snapshot(provider.base_url, args.llm_provider)
                 secure_json(runtime_path, snapshot)
-                _, runtime_result = checked(
-                    cli,
-                    ["config", "runtime", "set", "--input", f"@{runtime_path}"],
-                    "config runtime set",
-                )
+                preflight_results += preflight(cli, args, ledger, coverage["descriptors"])
+                _, runtime_result = configure_mock_models(cli, runtime_path)
                 preflight_results.append(
                     {
                         "name": "config runtime set",
@@ -1257,7 +1329,6 @@ def main() -> int:
                         "duration_ms": runtime_result["duration_ms"],
                     }
                 )
-                preflight_results += preflight(cli, args, ledger, coverage["descriptors"])
                 provider_scenario_start_index = len(provider_log_entries(provider_log))
                 scenario_results = execute_scenarios(
                     cli,

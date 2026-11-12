@@ -42,11 +42,12 @@ pub(super) async fn poll_video_via_sidecar(
     scope: SidecarWorkflowScope,
 ) -> Result<VideoJobState, String> {
     let params = video_config_params(config)?;
-    let api_key = params
-        .api_key_encrypted
-        .ok_or_else(|| "视频生成配置缺少 api_key_encrypted".to_string())?;
+    config
+        .identity
+        .validate_api_key(config.api_key.as_deref())?;
+    let api_key = params.api_key_encrypted.unwrap_or_default();
     let payload = VideoPollPayload {
-        backend: params.backend,
+        identity: config.identity.clone(),
         base_url: params.base_url,
         api_key,
         project_id: scope.project_id,
@@ -54,7 +55,8 @@ pub(super) async fn poll_video_via_sidecar(
     };
     let response = client
         .poll(typed_service_request_with_context_provider_secret_policy(
-            sidecar_context_for_workflow_operation_with_root(scope, "video.poll")?,
+            sidecar_context_for_workflow_operation_with_root(scope, "video.poll")?
+                .with_user_id(config.identity.owner_user_id),
             a4n_service_protocol::VIDEO_PROVIDER_CAPABILITY_VERSION,
             payload,
         )?)
@@ -78,11 +80,12 @@ pub(super) async fn video_status_via_sidecar(
     root_project_id: Option<i64>,
 ) -> Result<VideoJobStatus, String> {
     let params = video_config_params(config)?;
-    let api_key = params
-        .api_key_encrypted
-        .ok_or_else(|| "视频生成配置缺少 api_key_encrypted".to_string())?;
+    config
+        .identity
+        .validate_api_key(config.api_key.as_deref())?;
+    let api_key = params.api_key_encrypted.unwrap_or_default();
     let payload = VideoPollPayload {
-        backend: params.backend,
+        identity: config.identity.clone(),
         base_url: params.base_url,
         api_key,
         project_id,
@@ -90,7 +93,9 @@ pub(super) async fn video_status_via_sidecar(
     };
     let response = client
         .status(typed_service_request_with_context_provider_secret_policy(
-            SidecarRequestContext::current_global().with_project_scope(project_id, root_project_id),
+            SidecarRequestContext::current_global()
+                .with_project_scope(project_id, root_project_id)
+                .with_user_id(config.identity.owner_user_id),
             a4n_service_protocol::VIDEO_PROVIDER_CAPABILITY_VERSION,
             payload,
         )?)
@@ -114,11 +119,12 @@ pub(super) async fn delete_video_via_sidecar(
     root_project_id: Option<i64>,
 ) -> Result<VideoJobDeleteOutcome, String> {
     let params = video_config_params(config)?;
-    let api_key = params
-        .api_key_encrypted
-        .ok_or_else(|| "视频生成配置缺少 api_key_encrypted".to_string())?;
+    config
+        .identity
+        .validate_api_key(config.api_key.as_deref())?;
+    let api_key = params.api_key_encrypted.unwrap_or_default();
     let payload = VideoPollPayload {
-        backend: params.backend,
+        identity: config.identity.clone(),
         base_url: params.base_url,
         api_key,
         project_id,
@@ -126,7 +132,9 @@ pub(super) async fn delete_video_via_sidecar(
     };
     let response = client
         .delete(typed_service_request_with_context_provider_secret_policy(
-            SidecarRequestContext::current_global().with_project_scope(project_id, root_project_id),
+            SidecarRequestContext::current_global()
+                .with_project_scope(project_id, root_project_id)
+                .with_user_id(config.identity.owner_user_id),
             a4n_service_protocol::VIDEO_PROVIDER_CAPABILITY_VERSION,
             payload,
         )?)

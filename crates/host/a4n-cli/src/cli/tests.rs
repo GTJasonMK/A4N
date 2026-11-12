@@ -288,18 +288,17 @@ mod tests {
     #[test]
     fn call_runtime_config_respects_manifest_policy_and_explicit_override() {
         let snapshot: RuntimeConfigSnapshot = serde_json::from_value(json!({
-            "schema_version": 2,
-            "llm": {
-                "id": 1,
-                "name": "local",
-                "provider": "openai",
+            "schema_version": 3,
+            "web_search": {
+                "protocol": "openai-chat",
+                "provider": "custom",
                 "base_url": "https://example.test/v1",
                 "api_key_encrypted": "secret",
                 "model": "model",
-                "max_concurrent": 1,
                 "timeout_secs": 30,
-                "max_context_tokens": 4096,
-                "max_output_tokens": 1024
+                "max_results": 5,
+                "max_uses": 1,
+                "max_tokens": 1024
             }
         }))
         .unwrap();
@@ -312,7 +311,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            full["runtime_config_snapshot"]["llm"]["api_key_encrypted"],
+            full["runtime_config_snapshot"]["web_search"]["api_key_encrypted"],
             "secret"
         );
 
@@ -324,9 +323,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            preview["runtime_config_snapshot"]["llm"]
-                .get("api_key_encrypted")
-                .is_none()
+            preview["runtime_config_snapshot"]["web_search"]["api_key_encrypted"].is_null()
         );
 
         let mut no_runtime = json!({});
@@ -338,7 +335,7 @@ mod tests {
         .unwrap();
         assert_eq!(no_runtime, json!({}));
 
-        let mut explicit = json!({ "runtime_config_snapshot": { "schema_version": 2 } });
+        let mut explicit = json!({ "runtime_config_snapshot": { "schema_version": 3 } });
         apply_runtime_config(
             &mut explicit,
             &catalog::command_descriptor("check_character_conflict").unwrap(),
@@ -347,7 +344,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             explicit["runtime_config_snapshot"],
-            json!({ "schema_version": 2 })
+            json!({ "schema_version": 3 })
         );
 
         let mut disabled = json!({ "runtime_config_snapshot": null });

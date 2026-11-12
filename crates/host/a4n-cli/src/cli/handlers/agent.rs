@@ -11,7 +11,7 @@ async fn run_agent(
             let content = read_text_source(&content)?.trim().to_string();
             validate_non_empty(&content, "content")?;
             // Fail before ensuring the default thread: without a snapshot the new Run cannot execute.
-            let runtime_config_snapshot = required_agent_runtime_snapshot(&runtime.client)?;
+            let runtime_config_snapshot = runtime.client.runtime_config_snapshot().cloned();
             let thread = runtime
                 .client
                 .send_json(JsonRequest {
@@ -33,7 +33,7 @@ async fn run_agent(
                 thread_id,
                 client_message_id: uuid::Uuid::new_v4().to_string(),
                 content,
-                runtime_config_snapshot: Some(runtime_config_snapshot),
+                runtime_config_snapshot,
                 ..SendAgentMessageInput::default()
             };
             let value = post_agent_message(&mut runtime.client, input).await?;
@@ -52,8 +52,7 @@ async fn run_agent(
             validate_non_empty(&thread_id, "thread_id")?;
             let content = read_text_source(&content)?.trim().to_string();
             validate_non_empty(&content, "content")?;
-            // Followups share the same entrypoint as new Runs; require the execution contract locally.
-            let runtime_config_snapshot = required_agent_runtime_snapshot(&runtime.client)?;
+            let runtime_config_snapshot = runtime.client.runtime_config_snapshot().cloned();
             let budget = budget
                 .as_deref()
                 .map(read_json_source)
@@ -78,7 +77,7 @@ async fn run_agent(
                     .map(serde_json::from_value)
                     .transpose()
                     .context("editor_source 合同无效")?,
-                runtime_config_snapshot: Some(runtime_config_snapshot),
+                runtime_config_snapshot,
             };
             let value = post_agent_message(&mut runtime.client, input).await?;
             print_json(&value, output)
@@ -313,14 +312,6 @@ async fn run_agent(
             )
         }
     }
-}
-
-fn required_agent_runtime_snapshot(client: &ApiClient) -> Result<RuntimeConfigSnapshot> {
-    client.runtime_config_snapshot().cloned().ok_or_else(|| {
-        anyhow!(
-            "Agent ask/chat/child send 缺少本地 runtime_config_snapshot；请先执行 `a4n config runtime set --input <JSON|@FILE|->`"
-        )
-    })
 }
 
 async fn run_agent_thread(
@@ -646,7 +637,7 @@ async fn run_agent_child(
             validate_non_empty(&capability, "capability")?;
             let task = read_text_source(&task)?.trim().to_string();
             validate_non_empty(&task, "task")?;
-            let runtime_config_snapshot = required_agent_runtime_snapshot(client)?;
+            let runtime_config_snapshot = client.runtime_config_snapshot().cloned();
             let budget = budget
                 .as_deref()
                 .map(read_json_source)
@@ -668,7 +659,7 @@ async fn run_agent_child(
                 },
                 success_criteria: Vec::new(),
                 budget,
-                runtime_config_snapshot: Some(runtime_config_snapshot),
+                runtime_config_snapshot,
             };
             let value = client
                 .send_json(JsonRequest {
@@ -688,12 +679,12 @@ async fn run_agent_child(
             validate_non_empty(&delegation_id, "delegation_id")?;
             let content = read_text_source(&content)?.trim().to_string();
             validate_non_empty(&content, "content")?;
-            let runtime_config_snapshot = required_agent_runtime_snapshot(client)?;
+            let runtime_config_snapshot = client.runtime_config_snapshot().cloned();
             let input = SendAgentMessageToChildInput {
                 delegation_id: delegation_id.clone(),
                 content,
                 delivery_mode: delivery_mode.into(),
-                runtime_config_snapshot: Some(runtime_config_snapshot),
+                runtime_config_snapshot,
             };
             let value = client
                 .send_json(JsonRequest {

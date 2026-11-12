@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 
 repo = Path(__file__).resolve().parents[2]
-from run_cli_contract_e2e import Cli, checked, runtime_snapshot, secure_json, start_provider
+from run_cli_contract_e2e import Cli, checked, configure_mock_models, runtime_snapshot, secure_json, start_provider
 from run_agent_cli_e2e import thread_snapshot, run_view
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -55,7 +55,7 @@ def command(parts):
 def use_config(value):
     path = evidence / "runtime.json"
     secure_json(path, value)
-    command(["config", "runtime", "set", "--input", "@" + str(path)])
+    configure_mock_models(cli, path)
 
 def new_thread():
     return command(["agent", "thread", "create", "--kind", "main", "--capability", "main"])["id"]

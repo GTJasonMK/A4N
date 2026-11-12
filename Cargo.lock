@@ -695,6 +695,8 @@ version = "0.1.0"
 dependencies = [
  "a4n-domain",
  "a4n-error",
+ "base64 0.22.1",
+ "ring",
  "serde",
  "serde_json",
  "url",
@@ -723,22 +725,27 @@ dependencies = [
  "a4n-api-contract",
  "a4n-config",
  "a4n-config-read-core",
+ "a4n-config-read-worker-client",
  "a4n-config-read-worker-contract",
  "a4n-db",
  "a4n-domain",
  "a4n-error",
  "a4n-llm-config",
+ "a4n-migration",
  "a4n-provider-contract",
  "a4n-video",
  "a4n-worker-contract",
  "a4n-worker-db-adapter",
  "a4n-worker-runtime",
  "anyhow",
+ "async-trait",
  "axum",
  "chrono",
+ "sea-orm",
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -824,6 +831,7 @@ dependencies = [
  "chrono",
  "futures",
  "sea-orm",
+ "sea-orm-migration",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
@@ -885,6 +893,7 @@ name = "a4n-domain"
 version = "0.1.0"
 dependencies = [
  "a4n-progress",
+ "a4n-provider-access-contract",
  "chrono",
  "jsonschema",
  "schemars 1.2.1",
@@ -927,6 +936,7 @@ name = "a4n-embedding-contract"
 version = "0.1.0"
 dependencies = [
  "a4n-embedding-value-contract",
+ "a4n-provider-access-contract",
  "schemars 1.2.1",
  "serde",
  "serde_json",
@@ -966,6 +976,7 @@ version = "0.1.0"
 dependencies = [
  "a4n-domain",
  "a4n-embedding-provider-contract",
+ "a4n-provider-http",
  "a4n-test-support",
  "async-trait",
  "reqwest 0.12.28",
@@ -1234,6 +1245,7 @@ dependencies = [
 name = "a4n-image-contract"
 version = "0.1.0"
 dependencies = [
+ "a4n-provider-access-contract",
  "schemars 1.2.1",
  "serde",
  "serde_json",
@@ -1272,6 +1284,7 @@ dependencies = [
  "a4n-image-contract",
  "a4n-image-provider-contract",
  "a4n-media",
+ "a4n-provider-http",
  "a4n-test-support",
  "async-trait",
  "base64 0.22.1",
@@ -1542,6 +1555,7 @@ dependencies = [
  "a4n-domain",
  "a4n-error",
  "a4n-llm-provider-contract",
+ "a4n-provider-http",
  "a4n-test-support",
  "anyhow",
  "async-trait",
@@ -1574,6 +1588,7 @@ dependencies = [
 name = "a4n-llm-sidecar-contract"
 version = "0.1.0"
 dependencies = [
+ "a4n-provider-access-contract",
  "a4n-service-protocol",
  "serde",
  "serde_json",
@@ -1730,6 +1745,7 @@ name = "a4n-migration"
 version = "0.1.0"
 dependencies = [
  "a4n-config",
+ "a4n-config-read-core",
  "a4n-db",
  "a4n-db-models",
  "a4n-domain",
@@ -1752,6 +1768,7 @@ version = "0.1.0"
 dependencies = [
  "a4n-domain",
  "a4n-model-discovery-contract",
+ "a4n-provider-http",
  "reqwest 0.12.28",
  "serde_json",
 ]
@@ -1760,6 +1777,7 @@ dependencies = [
 name = "a4n-model-discovery-contract"
 version = "0.1.0"
 dependencies = [
+ "a4n-provider-access-contract",
  "schemars 1.2.1",
  "serde",
  "serde_json",
@@ -2449,12 +2467,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "a4n-provider-access-contract"
+version = "0.1.0"
+dependencies = [
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "a4n-provider-contract"
 version = "0.1.0"
 dependencies = [
  "a4n-domain",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "a4n-provider-http"
+version = "0.1.0"
+dependencies = [
+ "a4n-domain",
+ "reqwest 0.12.28",
+ "tokio",
 ]
 
 [[package]]
@@ -3007,6 +3043,7 @@ dependencies = [
  "a4n-media-contract",
  "a4n-model-discovery-contract",
  "a4n-prompt-client",
+ "a4n-provider-http",
  "a4n-rag-client",
  "a4n-rag-core",
  "a4n-rag-sidecar-contract",
@@ -3150,6 +3187,7 @@ dependencies = [
  "a4n-generation-artifact-contract",
  "a4n-media",
  "a4n-media-processing-core",
+ "a4n-provider-http",
  "a4n-storage",
  "a4n-test-support",
  "a4n-video-provider-contract",
@@ -3244,6 +3282,7 @@ name = "a4n-video-sidecar-contract"
 version = "0.1.0"
 dependencies = [
  "a4n-generation-artifact-contract",
+ "a4n-provider-access-contract",
  "schemars 1.2.1",
  "serde",
  "serde_json",

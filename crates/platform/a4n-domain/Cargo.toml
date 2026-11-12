@@ -5,6 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+a4n-provider-access-contract = { workspace = true }
 a4n-progress = { workspace = true }
 schemars = { workspace = true }
 jsonschema = { workspace = true }

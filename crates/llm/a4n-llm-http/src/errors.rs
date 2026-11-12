@@ -1,13 +1,19 @@
 use a4n_error::AppError;
-use reqwest::{Client, header::CONTENT_ENCODING};
+#[cfg(test)]
+use reqwest::Client;
+use reqwest::header::CONTENT_ENCODING;
+#[cfg(test)]
 use std::collections::VecDeque;
 use std::error::Error;
+#[cfg(test)]
 use std::sync::Mutex;
 use std::time::Duration;
 
 pub(super) const MIN_CONNECT_TIMEOUT_SECS: u64 = 10;
 pub(super) const MAX_CONNECT_TIMEOUT_SECS: u64 = 60;
+#[cfg(test)]
 const HTTP_CLIENT_PROFILE_LIMIT: usize = 16;
+#[cfg(test)]
 static HTTP_CLIENTS: Mutex<VecDeque<((u64, u64), Client)>> = Mutex::new(VecDeque::new());
 
 pub(super) fn internal_error(message: impl Into<String>) -> AppError {
@@ -92,6 +98,7 @@ pub(super) fn elapsed_seconds_text(duration: Duration) -> String {
     }
 }
 
+#[cfg(test)]
 pub(super) fn build_http_client(timeout_secs: u64, connect_timeout_secs: u64) -> Client {
     // Providers carry per-request credentials; only their transport is shared.
     // reqwest owns idle-read/connect timeouts on Client, so both identify a pool.

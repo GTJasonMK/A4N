@@ -363,7 +363,6 @@ async fn initialize_runtime_with_ports(
         image_publication_recovery_application: orchestrator.clone(),
         image_publication_recovery_read_application: orchestrator.clone(),
         image_media_reference_application,
-        image_provider_config: orchestrator.clone(),
         galgame_image_generation_application: orchestrator.clone(),
         image_canvas_request_preview_application: orchestrator.clone(),
         image_batch_request_preview_application: orchestrator.clone(),

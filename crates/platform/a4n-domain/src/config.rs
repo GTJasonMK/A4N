@@ -4,7 +4,56 @@ use serde_json::Value;
 use url::{Host, Url};
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum ModelConfigRecord {
+    Llm(LlmConfigReadRecord),
+    Image(ImageConfigReadRecord),
+    Video(VideoConfigReadRecord),
+    Embedding(EmbeddingConfigReadRecord),
+}
+
+impl ModelConfigRecord {
+    pub fn access(&self) -> &crate::provider_access::ModelRecordAccess {
+        match self {
+            Self::Llm(record) => &record.access,
+            Self::Image(record) => &record.access,
+            Self::Video(record) => &record.access,
+            Self::Embedding(record) => &record.access,
+        }
+    }
+
+    pub fn id(&self) -> i64 {
+        match self {
+            Self::Llm(record) => record.id,
+            Self::Image(record) => record.id,
+            Self::Video(record) => record.id,
+            Self::Embedding(record) => record.id,
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        match self {
+            Self::Llm(record) => record.is_default,
+            Self::Image(record) => record.is_default,
+            Self::Video(record) => record.is_default,
+            Self::Embedding(record) => record.is_default,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StoredProviderModel {
+    pub record: ModelConfigRecord,
+    pub service: crate::provider_access::ProviderService,
+    pub provider_enabled: bool,
+    pub provider_revision: i64,
+    pub connection_version: Option<i64>,
+    pub base_url: Option<String>,
+    pub has_api_key: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LlmConfigReadRecord {
+    pub access: crate::provider_access::ModelRecordAccess,
     pub id: i64,
     pub name: String,
     pub provider: String,
@@ -23,6 +72,7 @@ pub struct LlmConfigReadRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbeddingConfigReadRecord {
+    pub access: crate::provider_access::ModelRecordAccess,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -38,6 +88,7 @@ pub struct EmbeddingConfigReadRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageConfigReadRecord {
+    pub access: crate::provider_access::ModelRecordAccess,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -52,6 +103,7 @@ pub struct ImageConfigReadRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoConfigReadRecord {
+    pub access: crate::provider_access::ModelRecordAccess,
     pub id: i64,
     pub name: String,
     pub backend: String,

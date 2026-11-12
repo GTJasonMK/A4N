@@ -6,7 +6,14 @@ use super::HttpVideoProvider;
 use super::response::{decode_result, extract_job_id, required_string, required_video_format};
 
 fn provider() -> HttpVideoProvider {
-    HttpVideoProvider::new("http://127.0.0.1:9", "test-key")
+    HttpVideoProvider::new(
+        "http://127.0.0.1:9",
+        "test-key",
+        a4n_test_support::provider_http::http_client(
+            "openai-compatible-video",
+            "http://127.0.0.1:9",
+        ),
+    )
 }
 
 fn request() -> VideoGenerationRequest {

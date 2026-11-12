@@ -1,3 +1,9 @@
+pub use a4n_domain::provider_access::{
+    ConfigScope, CreateProviderConnection, CredentialChange, DeleteModelProvider,
+    DeleteProviderConnection, ModelAdapter, ModelAdapterDescriptor, ModelConfigBinding,
+    ModelModality, ModelProvider, ProviderConnectionSummary, ProviderExecutionIdentity,
+    ProviderService, ServiceLimits, TextAdapterOptions, UpdateProviderConnection,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -37,8 +43,19 @@ pub struct EmbeddingProviderDescriptor {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ModelProviderCatalog {
-    pub llm: Vec<LlmProviderDescriptor>,
-    pub image: Vec<ImageProviderDescriptor>,
-    pub video: Vec<VideoProviderDescriptor>,
-    pub embedding: Vec<EmbeddingProviderDescriptor>,
+    pub providers: Vec<ModelProvider>,
+    pub adapters: Vec<ModelAdapterDescriptor>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ListProviderConnectionsInput {
+    pub scope: ConfigScope,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SelectSystemModelInput {
+    pub modality: ModelModality,
+    pub connection_id: i64,
 }

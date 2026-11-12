@@ -8,6 +8,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 from urllib.parse import urlsplit
 
 from budgeted_llm_proxy import BudgetedLlmProxy
@@ -70,7 +71,7 @@ def main():
                                        max_output_tokens=args.max_output_tokens, max_concurrent=1, is_default=True)
                 snapshot["llm_configs"] = [snapshot["llm"]]
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "evaluation runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
                 def call(name, value):
                     return checked(cli, ["call", name, "--args", json.dumps({"input": value}, ensure_ascii=False)], name)[0]["data"]

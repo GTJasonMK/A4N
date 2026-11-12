@@ -35,11 +35,15 @@ use a4n_video_sidecar_contract::VideoGenerationRequest;
 pub(super) struct ChatCompletionsVideoProvider {
     base_url: String,
     api_key: String,
-    client: reqwest::Client,
+    client: a4n_provider_http::ProviderHttpClient,
 }
 
 impl ChatCompletionsVideoProvider {
-    pub(super) fn new(base_url: &str, api_key: &str) -> Result<Self, AppError> {
+    pub(super) fn new(
+        base_url: &str,
+        api_key: &str,
+        client: a4n_provider_http::ProviderHttpClient,
+    ) -> Result<Self, AppError> {
         let base = base_url.trim();
         if base.is_empty() {
             return Err(AppError::Configuration("视频配置缺少 base_url".into()));
@@ -51,7 +55,7 @@ impl ChatCompletionsVideoProvider {
         Ok(Self {
             base_url: base.trim_end_matches('/').to_string(),
             api_key: key.to_string(),
-            client: reqwest::Client::new(),
+            client,
         })
     }
 

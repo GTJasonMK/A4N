@@ -1,72 +1,112 @@
-use a4n_api_contract::provider_catalog::{
-    EmbeddingProviderDescriptor, ImageProviderDescriptor, LlmProviderDescriptor,
-    ModelProviderCatalog, VideoProviderDescriptor,
-};
-use a4n_domain::{embedding::EMBEDDING_PROVIDER_CAPABILITIES, image::IMAGE_PROVIDER_CAPABILITIES};
-use a4n_llm_provider_contract::provider::LLM_PROVIDER_CAPABILITIES;
-use a4n_video::VIDEO_PROVIDER_CAPABILITIES;
+use crate::AppState;
+use a4n_api_contract::provider_catalog::*;
+use a4n_error::AppError;
 
-pub fn model_provider_catalog() -> ModelProviderCatalog {
-    ModelProviderCatalog {
-        llm: LLM_PROVIDER_CAPABILITIES
-            .iter()
-            .map(|capabilities| LlmProviderDescriptor {
-                id: capabilities.id.into(),
-                display_name: capabilities.display_name.into(),
-                default_base_url: capabilities.default_base_url.into(),
-                protocol: capabilities.protocol.display_name().into(),
-            })
-            .collect(),
-        image: IMAGE_PROVIDER_CAPABILITIES
-            .iter()
-            .map(|capabilities| ImageProviderDescriptor {
-                id: capabilities.backend.into(),
-                display_name: capabilities.display_name.into(),
-                requires_api_key: capabilities.requires_api_key,
-            })
-            .collect(),
-        video: VIDEO_PROVIDER_CAPABILITIES
-            .iter()
-            .map(|capabilities| VideoProviderDescriptor {
-                id: capabilities.backend.into(),
-                display_name: capabilities.display_name.into(),
-                min_duration_secs: capabilities.min_duration_secs as u32,
-                max_duration_secs: capabilities.max_duration_secs as u32,
-            })
-            .collect(),
-        embedding: EMBEDDING_PROVIDER_CAPABILITIES
-            .iter()
-            .map(|capabilities| EmbeddingProviderDescriptor {
-                id: capabilities.backend.into(),
-                display_name: capabilities.display_name.into(),
-            })
-            .collect(),
-    }
+pub async fn import_legacy_models(
+    state: &AppState,
+    caller_user_id: i64,
+    input: a4n_api_contract::config::LegacyModelImportInput,
+) -> Result<a4n_api_contract::config::LegacyModelImportReceipt, AppError> {
+    state
+        .config_mutation_application()
+        .import_legacy_models(caller_user_id, input)
+        .await
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashSet;
+pub async fn select_system_model(
+    state: &AppState,
+    caller_user_id: i64,
+    input: SelectSystemModelInput,
+) -> Result<(), AppError> {
+    state
+        .config_mutation_application()
+        .select_system_model(caller_user_id, input)
+        .await
+}
 
-    #[test]
-    fn provider_ids_are_unique_within_each_capability() {
-        let catalog = model_provider_catalog();
-        for ids in [
-            catalog
-                .llm
-                .iter()
-                .map(|item| item.id.as_str())
-                .collect::<Vec<_>>(),
-            catalog.image.iter().map(|item| item.id.as_str()).collect(),
-            catalog.video.iter().map(|item| item.id.as_str()).collect(),
-            catalog
-                .embedding
-                .iter()
-                .map(|item| item.id.as_str())
-                .collect(),
-        ] {
-            assert_eq!(ids.len(), ids.iter().copied().collect::<HashSet<_>>().len());
-        }
-    }
+pub async fn model_provider_catalog(
+    state: &AppState,
+    caller_user_id: i64,
+) -> Result<ModelProviderCatalog, AppError> {
+    state
+        .config_read_application()
+        .provider_catalog(caller_user_id)
+        .await
+}
+
+pub async fn list_provider_connections(
+    state: &AppState,
+    caller_user_id: i64,
+    input: ListProviderConnectionsInput,
+) -> Result<Vec<ProviderConnectionSummary>, AppError> {
+    state
+        .config_read_application()
+        .provider_connections(caller_user_id, input.scope)
+        .await
+}
+
+pub async fn create_model_provider(
+    state: &AppState,
+    caller_user_id: i64,
+    input: ModelProvider,
+) -> Result<ModelProvider, AppError> {
+    state
+        .config_mutation_application()
+        .create_model_provider(caller_user_id, input)
+        .await
+}
+
+pub async fn update_model_provider(
+    state: &AppState,
+    caller_user_id: i64,
+    input: ModelProvider,
+) -> Result<ModelProvider, AppError> {
+    state
+        .config_mutation_application()
+        .update_model_provider(caller_user_id, input)
+        .await
+}
+
+pub async fn delete_model_provider(
+    state: &AppState,
+    caller_user_id: i64,
+    input: DeleteModelProvider,
+) -> Result<(), AppError> {
+    state
+        .config_mutation_application()
+        .delete_model_provider(caller_user_id, input)
+        .await
+}
+
+pub async fn create_provider_connection(
+    state: &AppState,
+    caller_user_id: i64,
+    input: CreateProviderConnection,
+) -> Result<ProviderConnectionSummary, AppError> {
+    state
+        .config_mutation_application()
+        .create_provider_connection(caller_user_id, input)
+        .await
+}
+
+pub async fn update_provider_connection(
+    state: &AppState,
+    caller_user_id: i64,
+    input: UpdateProviderConnection,
+) -> Result<ProviderConnectionSummary, AppError> {
+    state
+        .config_mutation_application()
+        .update_provider_connection(caller_user_id, input)
+        .await
+}
+
+pub async fn delete_provider_connection(
+    state: &AppState,
+    caller_user_id: i64,
+    input: DeleteProviderConnection,
+) -> Result<(), AppError> {
+    state
+        .config_mutation_application()
+        .delete_provider_connection(caller_user_id, input)
+        .await
 }

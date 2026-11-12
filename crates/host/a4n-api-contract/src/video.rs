@@ -333,7 +333,7 @@ pub struct ReferenceMediaVideoInput {
     #[serde(default)]
     pub audio_uploads: Vec<ReferenceMediaUploadInput>,
     #[serde(default)]
-    #[schemars(range(min = 1))]
+    #[schemars(schema_with = "crate::config::optional_model_config_id_schema")]
     pub config_id: Option<i64>,
 }
 

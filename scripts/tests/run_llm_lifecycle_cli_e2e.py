@@ -5,6 +5,7 @@ import json
 import tempfile
 import time
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from run_agent_cli_e2e import data, thread_snapshot, wait_for_run
 from run_cli_contract_e2e import RunnerError, checked, cli_e2e_parser, command_error, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
@@ -32,7 +33,7 @@ def main():
                 snapshot["llm"]["model"] = "a4n-llm-lifecycle-" + kind
                 snapshot["llm"]["max_concurrent"] = 1
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             def canvas(client, label):
                 project = call(client, "create_canvas_project", {"title": label, "description": "isolated LLM lifecycle fixture"})
@@ -55,8 +56,8 @@ def main():
                 nodes = [
                     ("source", "TextInputNode", {"content": "雨夜里，角色推开仓库门。"}),
                     ("llm", "LlmTextNode", {"instruction": "改写为可执行的画面提示词", "output_kind": "canvas_prompt", "max_tokens": 4096}),
-                    ("image", "GenerateImageNode", {"image_config_id": 900002, "width": 1024, "height": 1024}),
-                    ("video", "GenerateVideoNode", {"video_config_id": 900003, "input_mode": "first_frame", "width": 1280, "height": 720, "duration_secs": 1, "fps": 24}),
+                    ("image", "GenerateImageNode", {"image_config_id": cli.model_config_ids["image"], "width": 1024, "height": 1024}),
+                    ("video", "GenerateVideoNode", {"video_config_id": cli.model_config_ids["video"], "input_mode": "first_frame", "width": 1280, "height": 720, "duration_secs": 1, "fps": 24}),
                 ]
                 edges = [
                     ("source", "llm", "text", "input", "context"),

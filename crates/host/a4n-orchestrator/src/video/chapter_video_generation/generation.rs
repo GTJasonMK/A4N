@@ -53,7 +53,7 @@ impl OrchestratorContext {
             )
             .await?;
         let context = &prepared.context;
-        self.ensure_video_capacity(context.config.id, context.config.max_concurrent)
+        self.ensure_video_capacity(&context.config)
             .await?;
 
         progress.progress(2, VIDEO_GENERATION_PROGRESS_TOTAL, "正在创建视频生成记录")?;
@@ -63,8 +63,7 @@ impl OrchestratorContext {
             .await?;
         if let Err(error) = self
             .ensure_created_video_capacity(
-                context.config.id,
-                context.config.max_concurrent,
+                &context.config,
                 video.id,
             )
             .await
@@ -215,12 +214,6 @@ impl OrchestratorContext {
             }
         }
 
-        let config_id = if mode == VideoProviderValidationMode::Preview {
-            self.chapter_video_preview_config_id(&prompt, config_id)
-                .await?
-        } else {
-            config_id
-        };
         let config = host_port
             .resolve_video_config_for_preview(config_id)
             .await?;
@@ -460,35 +453,6 @@ impl OrchestratorContext {
             prompt_id: Some(context.prompt.id),
         })
         .await
-    }
-
-    async fn chapter_video_preview_config_id(
-        &self,
-        prompt: &ChapterVideoPromptRecord,
-        requested_config_id: Option<i64>,
-    ) -> Result<Option<i64>, AppError> {
-        if requested_config_id.is_some() {
-            return Ok(requested_config_id);
-        }
-        let Some(video_id) = prompt.generated_video_id else {
-            return Ok(None);
-        };
-        let video = self.generated_video_by_id(video_id).await?.ok_or_else(|| {
-            AppError::NotFound(format!(
-                "视频提示词 #{} 关联的视频 #{video_id} 不存在",
-                prompt.id
-            ))
-        })?;
-        linked_video_preview_config_id(
-            prompt.id,
-            prompt.project_id,
-            prompt.chapter_id,
-            video.id,
-            video.project_id,
-            video.chapter_id,
-            video.metadata_json.as_ref(),
-        )
-        .map_err(AppError::InvalidArgument)
     }
 
     pub(crate) async fn validate_chapter_video_batch_prompts(

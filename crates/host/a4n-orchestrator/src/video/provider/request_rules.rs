@@ -235,37 +235,6 @@ pub fn required_video_execution_identity(
     Ok(Value::Object(identity.clone()))
 }
 
-/// 关联视频预览 config_id：校验同章节后读取 metadata。
-pub fn linked_video_preview_config_id(
-    prompt_id: i64,
-    prompt_project_id: i64,
-    prompt_chapter_id: i64,
-    video_id: i64,
-    video_project_id: i64,
-    video_chapter_id: Option<i64>,
-    video_metadata_json: Option<&Value>,
-) -> Result<Option<i64>, String> {
-    if video_project_id != prompt_project_id || video_chapter_id != Some(prompt_chapter_id) {
-        return Err(format!(
-            "视频提示词 #{prompt_id} 关联的视频 #{video_id} 不属于同一章节"
-        ));
-    }
-    let Some(config_id) = video_metadata_json.and_then(|metadata| metadata.get("config_id")) else {
-        return Ok(None);
-    };
-    let config_id = config_id.as_i64().ok_or_else(|| {
-        format!(
-            "视频提示词 #{prompt_id} 关联的视频 #{video_id} metadata_json.config_id 必须是正整数"
-        )
-    })?;
-    if config_id <= 0 {
-        return Err(format!(
-            "视频提示词 #{prompt_id} 关联的视频 #{video_id} metadata_json.config_id 必须是正整数"
-        ));
-    }
-    Ok(Some(config_id))
-}
-
 /// 合并分镜图与提示词参考图 ID（去重、忽略 ≤0）。
 pub fn reference_ids_with_storyboard_image(
     storyboard_image_id: Option<i64>,
@@ -497,16 +466,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(resolved, identity);
-
-        assert_eq!(
-            linked_video_preview_config_id(1, 1, 2, 9, 1, Some(2), Some(&json!({"config_id": 9})))
-                .unwrap(),
-            Some(9)
-        );
-        assert!(
-            linked_video_preview_config_id(1, 1, 2, 9, 1, Some(2), Some(&json!({"config_id": 0})))
-                .is_err()
-        );
     }
 
     #[test]

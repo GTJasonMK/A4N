@@ -1,9 +1,6 @@
 import { apiInvoke } from "../index";
 import type { ModelRequestPreview } from "../requestPreview";
 import { idNum, type ApiId as Id } from "../shared";
-import { getLocalVideoConfig } from "../localRuntimeSettings";
-import { buildRuntimeConfigSnapshot } from "../runtimeConfigSnapshot";
-import { usesLocalRuntimeSettings } from "../../utils/runtimeMode";
 import { normalizeVideoConfigId } from "./configs";
 import type {
   ApplyAssemblyPostprocessEditInput,
@@ -210,13 +207,6 @@ export async function previewChapterVideoRequest(
     promptId: idNum(promptId, "视频提示词 ID"),
     configId: normalizedConfigId,
     ...(promptOverride === undefined ? {} : { promptOverride }),
-    ...(usesLocalRuntimeSettings() && normalizedConfigId != null
-      ? {
-          runtime_config_snapshot: buildRuntimeConfigSnapshot({
-            video: getLocalVideoConfig(normalizedConfigId),
-          }),
-        }
-      : {}),
   });
 }
 
@@ -242,12 +232,5 @@ export async function previewReferenceMediaVideoRequest(
     projectId: idNum(projectId),
     chapterId: idNum(chapterId),
     input: { ...input, config_id: normalizedConfigId },
-    ...(usesLocalRuntimeSettings() && normalizedConfigId != null
-      ? {
-          runtime_config_snapshot: buildRuntimeConfigSnapshot({
-            video: getLocalVideoConfig(normalizedConfigId),
-          }),
-        }
-      : {}),
   });
 }

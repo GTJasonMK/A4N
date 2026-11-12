@@ -127,7 +127,7 @@ fn openai_compatible_request_encodes_vision_images_as_image_url_parts() {
 fn provider_factory_rejects_foreign_cache_options_before_http_dispatch() {
     for provider in ["gemini", "anthropic", "deepseek"] {
         let error = super::pick_llm_provider(
-            provider,
+            &a4n_test_support::provider_http::provider_identity(provider, "https://example.test"),
             "https://example.test".into(),
             "alias".into(),
             None,
@@ -140,7 +140,7 @@ fn provider_factory_rejects_foreign_cache_options_before_http_dispatch() {
         )
         .err()
         .expect("foreign cache options must be rejected");
-        assert!(error.to_string().contains("仅适用于 OpenAI"));
+        assert!(error.to_string().contains("未启用 prompt_cache_options"));
     }
 }
 
@@ -557,6 +557,11 @@ fn request_uses_configured_large_model_output_cap() {
             max_context_tokens: 1_048_576,
             max_output_tokens: 393_216,
         },
+        a4n_test_support::provider_http::http_client(
+            "custom-chat-completions",
+            "https://example.test",
+        )
+        .into_inner(),
     )
     .expect("provider should accept model capabilities");
     let request = ChatRequest::system_user("system", "user", None, None);

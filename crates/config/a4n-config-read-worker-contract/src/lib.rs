@@ -1,9 +1,9 @@
 //! Typed provider configuration read commands.
 
 pub use a4n_api_contract::config::{
-    ConfigProviderKind, CreateEmbeddingInput, CreateLlmInput, EmbeddingConfigSummary,
-    ImageConfigForConnectivityTest, ImageConfigInput, ImageConfigSummary, ImportAllConfigsInput,
-    LlmConfigSummary, PromptRow, UpdateEmbeddingInput, UpdateImageConfigInput, UpdateLlmInput,
+    CreateEmbeddingInput, CreateLlmInput, EmbeddingConfigSummary, ImageConfigForConnectivityTest,
+    ImageConfigInput, ImageConfigSummary, ImportAllConfigsInput, LlmConfigSummary,
+    ModelDiscoveryInput, PromptRow, UpdateEmbeddingInput, UpdateImageConfigInput, UpdateLlmInput,
     UpdateVideoConfigInput, VideoConfigInput, VideoConfigSummary,
 };
 pub use a4n_provider_contract::{EmbeddingProviderConfig, LlmProviderConfig};
@@ -12,12 +12,24 @@ pub use a4n_worker_contract::{WorkerEnvelope, WorkerResponse};
 use serde::{Deserialize, Serialize};
 
 pub const CONFIG_READ_WORKER_ID: &str = "config-read-worker";
-pub const CONFIG_READ_WORKER_CONTRACT_VERSION: &str = "config-read-v2";
+pub const CONFIG_READ_WORKER_CONTRACT_VERSION: &str = "config-read-v3";
+pub const CONFIG_PROVIDER_CATALOG_OPERATION: &str = "config.providers.catalog";
+pub const CONFIG_PROVIDER_CREATE_OPERATION: &str = "config.providers.create";
+pub const CONFIG_PROVIDER_UPDATE_OPERATION: &str = "config.providers.update";
+pub const CONFIG_PROVIDER_DELETE_OPERATION: &str = "config.providers.delete";
+pub const CONFIG_CONNECTION_LIST_OPERATION: &str = "config.connections.list";
+pub const CONFIG_CONNECTION_CREATE_OPERATION: &str = "config.connections.create";
+pub const CONFIG_CONNECTION_UPDATE_OPERATION: &str = "config.connections.update";
+pub const CONFIG_CONNECTION_DELETE_OPERATION: &str = "config.connections.delete";
+pub const CONFIG_SELECT_SYSTEM_MODEL_OPERATION: &str = "config.models.select_system";
+pub const CONFIG_IMPORT_LEGACY_MODELS_OPERATION: &str = "config.models.import_legacy";
+
+pub use a4n_api_contract::provider_catalog::ListProviderConnectionsInput as ConnectionListInput;
 pub const CONFIG_READ_CAPABILITY: &str = "config.read";
 pub const CONFIG_READ_LLM_EXISTS_OPERATION: &str = "config.read.llm_exists";
 pub const CONFIG_READ_IMAGE_EXISTS_OPERATION: &str = "config.read.image_exists";
 pub const CONFIG_READ_VIDEO_EXISTS_OPERATION: &str = "config.read.video_exists";
-pub const CONFIG_READ_SAVED_API_KEY_OPERATION: &str = "config.read.saved_api_key";
+pub const CONFIG_READ_DISCOVERY_CONNECTION_OPERATION: &str = "config.read.discovery_connection";
 pub const CONFIG_READ_LLM_CONNECTIVITY_OPERATION: &str = "config.read.llm_connectivity";
 pub const CONFIG_READ_EMBEDDING_CONNECTIVITY_OPERATION: &str = "config.read.embedding_connectivity";
 pub const CONFIG_READ_IMAGE_CONNECTIVITY_OPERATION: &str = "config.read.image_connectivity";
@@ -81,14 +93,20 @@ pub struct SettingsImportCommand {
 #[serde(deny_unknown_fields)]
 pub struct ConfigIdInput {
     pub config_id: i64,
+    pub scope: a4n_api_contract::provider_catalog::ConfigScope,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub use a4n_api_contract::config::BootstrapModelInput;
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SavedApiKeyInput {
-    pub kind: ConfigProviderKindWire,
-    pub config_id: i64,
-}
+pub struct BootstrapLlmCommand(pub BootstrapModelInput<CreateLlmInput>);
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapImageCommand(pub BootstrapModelInput<ImageConfigInput>);
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapVideoCommand(pub BootstrapModelInput<VideoConfigInput>);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -132,14 +150,6 @@ pub struct CreateEmbeddingCommand(pub CreateEmbeddingInput);
 pub struct UpdateEmbeddingCommand {
     pub config_id: i64,
     pub input: UpdateEmbeddingInput,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ConfigProviderKindWire {
-    Llm,
-    Image,
-    Video,
 }
 
 #[cfg(test)]

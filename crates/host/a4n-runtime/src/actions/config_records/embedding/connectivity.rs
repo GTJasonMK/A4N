@@ -1,8 +1,8 @@
-use super::super::shared::validate_runtime_snapshot_config_id;
 use crate::actions::request_preview::{
     ModelRequestPreview, model_request_preview, provider_request_step,
 };
 use crate::{AppState, actions::app_error_message};
+use a4n_api_contract::provider_catalog::ConfigScope;
 use a4n_domain::cost::{
     ModelCapability, ModelUsageMeter, ModelUsageRecordCompletion, ModelUsageRecordStart,
 };
@@ -23,8 +23,10 @@ pub async fn test_embedding_config(
     state: &AppState,
     user_id: i64,
     config_id: i64,
+    scope: ConfigScope,
 ) -> Result<(), String> {
-    let config = resolve_embedding_config_for_connectivity_test(state, user_id, config_id).await?;
+    let config =
+        resolve_embedding_config_for_connectivity_test(state, user_id, config_id, scope).await?;
     let uses_sidecars = state.runtime_profile().uses_sidecars();
     let sidecar_prepared = if uses_sidecars {
         Some(
@@ -134,8 +136,10 @@ pub async fn preview_test_embedding_config_request(
     state: &AppState,
     user_id: i64,
     config_id: i64,
+    scope: ConfigScope,
 ) -> Result<ModelRequestPreview, String> {
-    let config = resolve_embedding_config_for_connectivity_test(state, user_id, config_id).await?;
+    let config =
+        resolve_embedding_config_for_connectivity_test(state, user_id, config_id, scope).await?;
     let request = build_embedding_connectivity_test_request(&config);
     Ok(model_request_preview(
         "embedding_config_connectivity_test",
@@ -156,14 +160,11 @@ async fn resolve_embedding_config_for_connectivity_test(
     state: &AppState,
     user_id: i64,
     config_id: i64,
+    scope: ConfigScope,
 ) -> Result<EmbeddingProviderConfig, String> {
-    if let Some(config) = crate::runtime_config::current_embedding_provider_config() {
-        validate_runtime_snapshot_config_id("embedding", config.id, config_id)?;
-        return Ok(config);
-    }
     state
         .config_read_application()
-        .embedding_config_for_connectivity_test(user_id, config_id)
+        .embedding_config_for_connectivity_test(user_id, config_id, scope)
         .await
         .map_err(app_error_message)
 }

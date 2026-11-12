@@ -19,8 +19,9 @@ export type {
 export type CreateEmbeddingInput = ApiCreateEmbeddingInput;
 export type CreateLlmInput = ApiCreateLlmInput;
 export type EmbeddingConfig = EmbeddingConfigSummary;
-export type LocalEmbeddingConfig = EmbeddingConfig & {
+export type LocalEmbeddingConfig = Omit<EmbeddingConfig, "binding" | "revision" | "available" | "effective_limits"> & {
   api_key_encrypted: string | null;
+  local_model_path: string | null;
 };
 export type LocalEmbeddingConfigInput = ApiLocalEmbeddingConfigInput;
 

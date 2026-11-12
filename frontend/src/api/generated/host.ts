@@ -7,6 +7,15 @@ import type { GenerationStartRequestMeta } from "./generationContracts";
 
 import type { GenerationTaskHandle } from "./generationContracts";
 export const HOST_API_COMMANDS = [
+  "admin_create_model_provider",
+  "admin_update_model_provider",
+  "admin_delete_model_provider",
+  "list_provider_connections",
+  "create_provider_connection",
+  "update_provider_connection",
+  "delete_provider_connection",
+  "select_system_model",
+  "import_legacy_models",
   "accept_import_review",
   "accept_project_invite",
   "activate_theme",
@@ -509,7 +518,6 @@ export const GENERATION_START_PATHS: ReadonlyMap<string, string> = new Map<strin
 export type RuntimeConfigPolicy = "full" | "without_secrets";
 
 export const RUNTIME_CONFIG_POLICIES: Readonly<Record<string, RuntimeConfigPolicy>> = {
-  "accept_import_review": "full",
   "apply_optimization_patches": "full",
   "apply_source_sync_decisions": "full",
   "batch_accept_reviews": "full",
@@ -582,9 +590,6 @@ export const RUNTIME_CONFIG_POLICIES: Readonly<Record<string, RuntimeConfigPolic
   "preview_start_manga_pipeline_request": "without_secrets",
   "preview_sync_all_character_profiles_request": "without_secrets",
   "preview_sync_character_from_chapters_request": "without_secrets",
-  "preview_test_embedding_config_request": "without_secrets",
-  "preview_test_image_config_request": "without_secrets",
-  "preview_test_llm_config_request": "without_secrets",
   "rag_enhanced_search": "full",
   "rag_enhanced_search_with_vectors": "full",
   "rag_ingest_all": "full",
@@ -625,9 +630,6 @@ export const RUNTIME_CONFIG_POLICIES: Readonly<Record<string, RuntimeConfigPolic
   "sync_character_from_chapters": "full",
   "sync_outline_materials": "full",
   "sync_scene_profiles": "full",
-  "test_embedding_config": "full",
-  "test_image_config": "full",
-  "test_llm_config": "full",
   "update_chapter_content": "full",
   "update_chapter_outline": "full",
   "update_character_profile": "full",
@@ -1145,70 +1147,6 @@ export interface ArchiveAgentThreadInput {
   thread_id: string;
 }
 
-export interface RuntimeLlmConfig {
-  agent_protocol: string;
-  api_key_encrypted: string | null;
-  base_url: string;
-  extra_body_json: unknown;
-  id: number;
-  is_default: boolean;
-  max_concurrent: number;
-  max_context_tokens: number;
-  max_output_tokens: number;
-  model: string;
-  name: string;
-  pricing: PricingPlan;
-  provider: string;
-  timeout_secs: number;
-}
-
-export interface RuntimeImageConfig {
-  api_key_encrypted: string | null;
-  backend: string;
-  base_url: string | null;
-  id: number;
-  is_default: boolean;
-  max_concurrent: number;
-  model: string;
-  name: string;
-  pricing: PricingPlan;
-  supported_sizes: ImageSize[];
-}
-
-export interface RuntimeVideoConfig {
-  api_key_encrypted: string | null;
-  backend: string;
-  base_url: string | null;
-  default_duration_secs: number;
-  default_fps: number;
-  default_height: number;
-  default_width: number;
-  duration_mode: string;
-  id: number;
-  is_default: boolean;
-  max_concurrent: number;
-  max_duration_secs: number;
-  min_duration_secs: number;
-  model: string;
-  name: string;
-  pricing: PricingPlan;
-  supported_durations_json: unknown;
-}
-
-export interface RuntimeEmbeddingConfig {
-  api_key_encrypted: string | null;
-  backend: string;
-  base_url: string | null;
-  batch_size: number;
-  dimension: number;
-  id: number;
-  is_default: boolean;
-  local_model_path: string | null;
-  model: string;
-  name: string;
-  pricing: PricingPlan;
-}
-
 export interface RuntimeWebFetchConfig {
   enabled: boolean;
   max_body_chars: number;
@@ -1243,20 +1181,7 @@ export interface PricingPlan {
 
 export interface RuntimeConfigSnapshot {
   client_context: unknown;
-  embedding: RuntimeEmbeddingConfig | null;
-  image: RuntimeImageConfig | null;
-  image_configs: RuntimeImageConfig[];
-  image_default_source: string | null;
-  llm: RuntimeLlmConfig | null;
-  llm_configs: RuntimeLlmConfig[];
-  llm_default_source: string | null;
-  schema_version: number;
-  system_image_api_key_encrypted: string | null;
-  system_llm_api_key_encrypted: string | null;
-  system_video_api_key_encrypted: string | null;
-  video: RuntimeVideoConfig | null;
-  video_configs: RuntimeVideoConfig[];
-  video_default_source: string | null;
+  schema_version: 3;
   web_fetch: RuntimeWebFetchConfig | null;
   web_search: RuntimeWebSearchConfig | null;
 }
@@ -2458,7 +2383,7 @@ export interface UploadImageInput {
 
 export interface GenerateSceneImageInput {
   chapter_id?: number | null;
-  config_id?: number | null;
+  config_id: number | null;
   height: number;
   project_id: number;
   prompt: string;

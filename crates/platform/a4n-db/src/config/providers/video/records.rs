@@ -40,7 +40,7 @@ pub async fn create_video_config_record<C>(
 where
     C: ConnectionTrait,
 {
-    ensure_video_config_name_available(db, &input.name, None).await?;
+    ensure_video_config_name_available(db, input.access.owner_user_id, &input.name, None).await?;
     insert_video_config_record(db, input, false).await
 }
 
@@ -54,6 +54,11 @@ where
 {
     let now = Utc::now().naive_utc();
     video_gen_config::ActiveModel {
+        owner_user_id: Set(input.access.owner_user_id),
+        provider_id: Set(Some(input.access.provider_id)),
+        service_id: Set(Some(input.access.service_id)),
+        connection_id: Set(input.access.connection_id),
+        config_revision: Set(input.access.revision),
         name: Set(input.name),
         backend: Set(input.backend),
         base_url: Set(Some(input.base_url)),
@@ -87,9 +92,20 @@ pub async fn update_video_config_record<C>(
 where
     C: ConnectionTrait,
 {
-    ensure_video_config_name_available(db, &input.name, Some(existing.id)).await?;
+    ensure_video_config_name_available(
+        db,
+        input.access.owner_user_id,
+        &input.name,
+        Some(existing.id),
+    )
+    .await?;
 
     let mut active: video_gen_config::ActiveModel = existing.into();
+    active.owner_user_id = Set(input.access.owner_user_id);
+    active.provider_id = Set(Some(input.access.provider_id));
+    active.service_id = Set(Some(input.access.service_id));
+    active.connection_id = Set(input.access.connection_id);
+    active.config_revision = Set(input.access.revision);
     active.name = Set(input.name);
     active.backend = Set(input.backend);
     active.base_url = Set(Some(input.base_url));
@@ -122,6 +138,7 @@ where
 
 async fn ensure_video_config_name_available<C>(
     db: &C,
+    owner: Option<i64>,
     name: &str,
     except_id: Option<i64>,
 ) -> Result<(), AppError>
@@ -130,6 +147,10 @@ where
 {
     let mut query =
         video_gen_config::Entity::find().filter(video_gen_config::Column::Name.eq(name));
+    query = query.filter(match owner {
+        Some(owner) => video_gen_config::Column::OwnerUserId.eq(owner),
+        None => video_gen_config::Column::OwnerUserId.is_null(),
+    });
     if let Some(config_id) = except_id {
         query = query.filter(video_gen_config::Column::Id.ne(config_id));
     }

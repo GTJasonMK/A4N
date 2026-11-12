@@ -391,6 +391,10 @@ mod tests {
             _ => (1, 60),
         };
         VideoProviderConfig {
+            identity: a4n_test_support::provider_http::provider_identity(
+                backend,
+                "https://example.test",
+            ),
             id: 9,
             name: "reference media".to_string(),
             backend: backend.to_string(),

@@ -273,12 +273,6 @@ impl AppState {
         self.image_media_reference_application.as_ref()
     }
 
-    pub(crate) fn image_provider_config(
-        &self,
-    ) -> &dyn a4n_api_contract::image::ImageProviderConfigPort {
-        self.image_provider_config.as_ref()
-    }
-
     pub(crate) fn galgame_image_generation_application(
         &self,
     ) -> &dyn a4n_image_host_contract::GalgameImageGenerationApplicationPort {

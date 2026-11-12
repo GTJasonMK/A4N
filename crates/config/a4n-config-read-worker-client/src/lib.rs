@@ -1,12 +1,12 @@
 //! Typed Host adapter for provider configuration reads.
 
 use a4n_api_contract::config::{
-    ConfigMutationApplicationPort, ConfigProviderKind, ConfigReadApplicationPort,
-    CreateEmbeddingInput, CreateLlmInput, EmbeddingConfigSummary, ImageConfigForConnectivityTest,
-    ImageConfigInput, ImageConfigSummary, ImportAllConfigsInput, LlmConfigSummary,
-    SettingsAllHostPort, SettingsExportApplicationPort, SettingsImportApplicationPort,
-    UpdateEmbeddingInput, UpdateImageConfigInput, UpdateLlmInput, UpdateVideoConfigInput,
-    VideoConfigInput, VideoConfigSummary,
+    ConfigMutationApplicationPort, ConfigReadApplicationPort, CreateEmbeddingInput, CreateLlmInput,
+    EmbeddingConfigSummary, ImageConfigForConnectivityTest, ImageConfigInput, ImageConfigSummary,
+    ImportAllConfigsInput, LlmConfigSummary, ModelDiscoveryInput, SettingsAllHostPort,
+    SettingsExportApplicationPort, SettingsImportApplicationPort, UpdateEmbeddingInput,
+    UpdateImageConfigInput, UpdateLlmInput, UpdateVideoConfigInput, VideoConfigInput,
+    VideoConfigSummary,
 };
 use a4n_config_read_worker_contract::{
     CONFIG_MUTATION_BASELINE_EMBEDDING_OPERATION, CONFIG_MUTATION_BASELINE_IMAGE_OPERATION,
@@ -19,17 +19,16 @@ use a4n_config_read_worker_contract::{
     CONFIG_MUTATION_SET_DEFAULT_LLM_OPERATION, CONFIG_MUTATION_SET_DEFAULT_VIDEO_OPERATION,
     CONFIG_MUTATION_UPDATE_EMBEDDING_OPERATION, CONFIG_MUTATION_UPDATE_IMAGE_OPERATION,
     CONFIG_MUTATION_UPDATE_LLM_OPERATION, CONFIG_MUTATION_UPDATE_VIDEO_OPERATION,
-    CONFIG_READ_EMBEDDING_CONNECTIVITY_OPERATION, CONFIG_READ_EMBEDDING_LIST_OPERATION,
-    CONFIG_READ_IMAGE_CONNECTIVITY_OPERATION, CONFIG_READ_IMAGE_EXISTS_OPERATION,
-    CONFIG_READ_IMAGE_LIST_OPERATION, CONFIG_READ_LLM_CONNECTIVITY_OPERATION,
-    CONFIG_READ_LLM_EXISTS_OPERATION, CONFIG_READ_LLM_LIST_OPERATION,
-    CONFIG_READ_SAVED_API_KEY_OPERATION, CONFIG_READ_VIDEO_EXISTS_OPERATION,
+    CONFIG_READ_DISCOVERY_CONNECTION_OPERATION, CONFIG_READ_EMBEDDING_CONNECTIVITY_OPERATION,
+    CONFIG_READ_EMBEDDING_LIST_OPERATION, CONFIG_READ_IMAGE_CONNECTIVITY_OPERATION,
+    CONFIG_READ_IMAGE_EXISTS_OPERATION, CONFIG_READ_IMAGE_LIST_OPERATION,
+    CONFIG_READ_LLM_CONNECTIVITY_OPERATION, CONFIG_READ_LLM_EXISTS_OPERATION,
+    CONFIG_READ_LLM_LIST_OPERATION, CONFIG_READ_VIDEO_EXISTS_OPERATION,
     CONFIG_READ_VIDEO_LIST_OPERATION, CONFIG_READ_WORKER_ID, CONFIG_SETTINGS_EXPORT_OPERATION,
     CONFIG_SETTINGS_IMPORT_OPERATION, CONFIG_SETTINGS_PREPARE_IMPORT_OPERATION, ConfigIdInput,
-    ConfigProviderKindWire, CreateEmbeddingCommand, CreateImageCommand, CreateLlmCommand,
-    CreateVideoCommand, EmptyInput, SavedApiKeyInput, SettingsExportInput, SettingsImportCommand,
-    SettingsPrepareImportResult, UpdateEmbeddingCommand, UpdateImageCommand, UpdateLlmCommand,
-    UpdateVideoCommand,
+    CreateEmbeddingCommand, CreateImageCommand, CreateLlmCommand, CreateVideoCommand, EmptyInput,
+    SettingsExportInput, SettingsImportCommand, SettingsPrepareImportResult,
+    UpdateEmbeddingCommand, UpdateImageCommand, UpdateLlmCommand, UpdateVideoCommand,
 };
 use a4n_error::AppError;
 use a4n_provider_contract::{EmbeddingProviderConfig, LlmProviderConfig};
@@ -117,17 +116,10 @@ impl ConfigReadWorkerClient {
             subject: "runtime".into(),
         }
     }
-
-    fn kind(kind: ConfigProviderKind) -> ConfigProviderKindWire {
-        match kind {
-            ConfigProviderKind::Llm => ConfigProviderKindWire::Llm,
-            ConfigProviderKind::Image => ConfigProviderKindWire::Image,
-            ConfigProviderKind::Video => ConfigProviderKindWire::Video,
-        }
-    }
 }
 
 include!("reads.rs");
+include!("provider_access.rs");
 include!("mutations.rs");
 include!("settings.rs");
 

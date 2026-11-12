@@ -127,8 +127,7 @@ impl RuntimeBootstrap {
         ),
         a4n_error::AppError,
     > {
-        let provider_facade =
-            crate::provider_runtime::DynamicProviderFacade::new(provider_port, self.runtime_role);
+        let provider_facade = crate::provider_runtime::DynamicProviderFacade::new(provider_port);
         let embedding = crate::sidecar_clients::create_embedding_provider(
             provider_facade.clone(),
             &self.config,

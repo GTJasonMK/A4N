@@ -4,8 +4,15 @@ use a4n_db::config::{
 };
 use uuid::Uuid;
 
-fn llm_input(name: String) -> LlmConfigRecordInput {
+fn llm_input(name: String, connection_id: i64) -> LlmConfigRecordInput {
     LlmConfigRecordInput {
+        access: a4n_domain::provider_access::ModelRecordAccess {
+            owner_user_id: None,
+            provider_id: "openai".into(),
+            service_id: "chat".into(),
+            connection_id: Some(connection_id),
+            revision: 1,
+        },
         name,
         provider: "openai".to_string(),
         base_url: "https://llm.example.test/v1".to_string(),
@@ -25,12 +32,35 @@ fn llm_input(name: String) -> LlmConfigRecordInput {
 async fn default_switch_is_atomic_and_keeps_one_default() {
     let db = a4n_migration::test_support::connect_test_database().await;
     let suffix = Uuid::new_v4();
-    let first = create_llm_config_record(&db, llm_input(format!("default-a-{suffix}")))
-        .await
-        .unwrap();
-    let second = create_llm_config_record(&db, llm_input(format!("default-b-{suffix}")))
-        .await
-        .unwrap();
+    use a4n_db::config::provider_access::{
+        ConnectionWrite, allocate_connection_id, insert_connection,
+    };
+    use sea_orm::TransactionTrait;
+    let transaction = db.begin().await.unwrap();
+    let connection_id = allocate_connection_id(&transaction).await.unwrap();
+    insert_connection(
+        &transaction,
+        ConnectionWrite {
+            id: connection_id,
+            owner_user_id: None,
+            provider_id: "openai",
+            name: "default test",
+            base_url: "https://llm.example.test/v1",
+            credential_ciphertext: None,
+            version: 1,
+        },
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    let first =
+        create_llm_config_record(&db, llm_input(format!("default-a-{suffix}"), connection_id))
+            .await
+            .unwrap();
+    let second =
+        create_llm_config_record(&db, llm_input(format!("default-b-{suffix}"), connection_id))
+            .await
+            .unwrap();
 
     set_default_provider_config(&db, ProviderConfigKind::Llm, first.id)
         .await

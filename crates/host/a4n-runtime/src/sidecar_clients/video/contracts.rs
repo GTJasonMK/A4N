@@ -14,11 +14,12 @@ pub(in crate::sidecar_clients::video) fn video_provider_payload(
     project_id: Option<i64>,
 ) -> Result<VideoProviderPayload, String> {
     let params = video_config_params(config)?;
-    let api_key = params
-        .api_key_encrypted
-        .clone()
-        .ok_or_else(|| "视频生成配置缺少 api_key_encrypted".to_string())?;
+    config
+        .identity
+        .validate_api_key(config.api_key.as_deref())?;
+    let api_key = params.api_key_encrypted.clone().unwrap_or_default();
     Ok(video_provider_payload_from_params(
+        config.identity.clone(),
         params,
         request,
         provider_idempotency_key_sha256,
@@ -33,13 +34,18 @@ pub(in crate::sidecar_clients::video) fn video_provider_preview_payload(
     project_id: Option<i64>,
 ) -> Result<VideoProviderPayload, String> {
     let params = video_config_params(config)?;
-    let api_key = params.api_key_encrypted.clone().unwrap_or_default();
     Ok(video_provider_payload_from_params(
-        params, request, None, project_id, api_key,
+        config.identity.clone(),
+        params,
+        request,
+        None,
+        project_id,
+        String::new(),
     ))
 }
 
 fn video_provider_payload_from_params(
+    identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     params: a4n_video::VideoConfigParams,
     request: VideoGenerationRequest,
     provider_idempotency_key_sha256: Option<String>,
@@ -47,7 +53,7 @@ fn video_provider_payload_from_params(
     api_key: String,
 ) -> VideoProviderPayload {
     VideoProviderPayload {
-        backend: params.backend,
+        identity,
         base_url: params.base_url,
         api_key,
         provider_idempotency_key_sha256,
@@ -59,6 +65,12 @@ fn video_provider_payload_from_params(
 pub(in crate::sidecar_clients::video) fn video_config_params(
     config: &VideoProviderConfig,
 ) -> Result<VideoConfigParams, String> {
+    config
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Video)?;
+    if config.backend != config.identity.adapter.backend_id() {
+        return Err("视频配置与适配器不一致".into());
+    }
     a4n_video::validate_video_config_params(VideoConfigParams {
         name: config.name.clone(),
         backend: config.backend.clone(),

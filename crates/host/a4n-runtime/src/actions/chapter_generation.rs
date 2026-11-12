@@ -25,7 +25,7 @@ pub async fn start_chapter_generation_typed(
         || input.client_rag_query_fingerprint.is_some()
         || input.client_rag_query_vectors.is_some();
     let runtime_embedding_identity = if input.chapter_number > 1 && !has_client_rag_payload {
-        runtime_embedding_identity().map_err(|error| {
+        runtime_embedding_identity(state).await.map_err(|error| {
             GenerationTaskStartError::new("generation_request_invalid", error, false)
         })?
     } else {
@@ -70,7 +70,7 @@ pub async fn preview_chapter_prompt(
     input: PreviewChapterPromptInput,
 ) -> Result<ModelRequestPreview, String> {
     let runtime_embedding_identity = if input.chapter_number > 1 {
-        runtime_embedding_identity()?
+        runtime_embedding_identity(state).await?
     } else {
         None
     };
@@ -114,12 +114,18 @@ pub async fn prepare_chapter_generation_rag_embedding(
 ) -> Result<PreparedGenerationRagEmbeddingRequest, String> {
     state
         .chapter_generation_rag_preparation_application()
-        .prepare_rag_embedding(user_id, input, runtime_embedding_identity()?)
+        .prepare_rag_embedding(user_id, input, runtime_embedding_identity(state).await?)
         .await
 }
 
-fn runtime_embedding_identity() -> Result<Option<EmbeddingModelIdentity>, String> {
-    crate::runtime_config::current_embedding_provider_config()
+async fn runtime_embedding_identity(
+    state: &AppState,
+) -> Result<Option<EmbeddingModelIdentity>, String> {
+    state
+        .provider_runtime()
+        .default_embedding_config_optional()
+        .await
+        .map_err(|error| error.to_string())?
         .as_ref()
         .map(crate::dynamic_embedding::model_identity_from_config)
         .transpose()

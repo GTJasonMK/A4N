@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 pub struct LlmConfigRecordInput {
+    pub access: a4n_domain::provider_access::ModelRecordAccess,
     pub name: String,
     pub provider: String,
     pub base_url: String,

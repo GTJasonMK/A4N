@@ -284,7 +284,7 @@ export function videoDurationLimitsFromConfig(
     durationMode: config.duration_mode,
     defaultDurationSecs: config.default_duration_secs,
     minDurationSecs: config.min_duration_secs,
-    maxDurationSecs: config.max_duration_secs,
+    maxDurationSecs: Math.min(config.max_duration_secs, config.effective_limits.max_duration_secs ?? config.max_duration_secs),
     supportedDurations:
       config.duration_mode === "fixed"
         ? config.supported_durations_json

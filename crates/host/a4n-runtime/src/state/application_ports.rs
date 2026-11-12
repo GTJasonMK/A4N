@@ -540,7 +540,6 @@ pub struct ApplicationPorts {
     pub image_media_reference_application:
         Arc<dyn a4n_api_contract::image::ImageMediaReferencePort>,
     /// Image provider config lookup stays in the settings owner.
-    pub image_provider_config: Arc<dyn a4n_api_contract::image::ImageProviderConfigPort>,
     /// Galgame image generation owner. Runtime supplies only provider and
     /// file adapters when a worker is started.
     pub galgame_image_generation_application:

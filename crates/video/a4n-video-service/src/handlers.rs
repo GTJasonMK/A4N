@@ -39,8 +39,13 @@ where
         return Json(request.error_response(error));
     }
     let result = async {
+        request
+            .payload
+            .identity
+            .validate_api_key(Some(&request.payload.api_key))
+            .map_err(AppError::Configuration)?;
         let provider = pick_video_provider(
-            &request.payload.backend,
+            &request.payload.identity,
             &request.payload.base_url,
             &request.payload.api_key,
         )?;
@@ -84,7 +89,7 @@ pub(crate) async fn request_preview(
         return Json(request.error_response(error));
     }
     let result = video_provider_request_body_preview(
-        &request.payload.backend,
+        request.payload.identity.adapter.backend_id(),
         &request.payload.base_url,
         &request.payload.request,
     );
@@ -98,6 +103,19 @@ pub(crate) async fn discover_models(
         .validate_known_provider_request(VIDEO_SERVICE_NAME, request.payload.api_key.as_deref())
     {
         return Json(request.error_response(error));
+    }
+    if let Err(error) = request
+        .payload
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Video)
+        .and_then(|_| request.payload.identity.validate_caller(request.user_id))
+    {
+        return Json(
+            request.error_response(a4n_service_protocol::ServiceError::non_retryable(
+                a4n_service_protocol::ServiceErrorCode::ConfigurationError,
+                error,
+            )),
+        );
     }
     let trace_id = request.trace_context.trace_id;
     let result = discover_models_from_request(request.payload)

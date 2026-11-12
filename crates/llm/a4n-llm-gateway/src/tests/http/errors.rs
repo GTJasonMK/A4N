@@ -161,7 +161,10 @@ async fn malformed_provider_sse_emits_one_redacted_failed_terminal_event() {
     let client = gateway.client();
     let request = service_request(LlmGatewayPayload {
         provider: LlmGatewayProviderConfig {
-            provider: "openai".to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &("openai".to_string()),
+                &(provider_base_url.clone()),
+            ),
             base_url: provider_base_url.clone(),
             model: "fake-malformed-model".to_string(),
             api_key: Some("fake-malformed-provider-secret".to_string()),
@@ -267,7 +270,10 @@ async fn provider_http_status_errors_map_to_redacted_failed_terminal_events() {
     for case in cases {
         let request = service_request(LlmGatewayPayload {
             provider: LlmGatewayProviderConfig {
-                provider: "openai".to_string(),
+                identity: a4n_test_support::provider_http::provider_identity(
+                    &("openai".to_string()),
+                    &(provider_base_url.clone()),
+                ),
                 base_url: provider_base_url.clone(),
                 model: case.model.to_string(),
                 api_key: Some("fake-status-provider-secret".to_string()),
@@ -323,10 +329,13 @@ async fn provider_body_error_after_done_keeps_completed_result() {
     let client = gateway.client();
     let request = service_request(LlmGatewayPayload {
         provider: LlmGatewayProviderConfig {
-            provider: "openai".to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &("openai".to_string()),
+                &(provider.base_url()),
+            ),
             base_url: provider.base_url(),
             model: "body-error-after-done".to_string(),
-            api_key: None,
+            api_key: Some("fixture-key".into()),
             timeout_secs: 5,
             extra_body_json: None,
         },
@@ -361,10 +370,13 @@ async fn provider_body_error_after_finish_preserves_truncation_contract() {
     let client = gateway.client();
     let request = service_request(LlmGatewayPayload {
         provider: LlmGatewayProviderConfig {
-            provider: "openai".to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &("openai".to_string()),
+                &(provider.base_url()),
+            ),
             base_url: provider.base_url(),
             model: "body-error-after-length-finish".to_string(),
-            api_key: None,
+            api_key: Some("fixture-key".into()),
             timeout_secs: 5,
             extra_body_json: None,
         },
@@ -400,10 +412,13 @@ async fn provider_body_error_before_terminal_marker_remains_failed() {
         let client = gateway.client();
         let request = service_request(LlmGatewayPayload {
             provider: LlmGatewayProviderConfig {
-                provider: "openai".to_string(),
+                identity: a4n_test_support::provider_http::provider_identity(
+                    &("openai".to_string()),
+                    &(provider.base_url()),
+                ),
                 base_url: provider.base_url(),
                 model: model.to_string(),
-                api_key: None,
+                api_key: Some("fixture-key".into()),
                 timeout_secs: 5,
                 extra_body_json: None,
             },
@@ -456,6 +471,10 @@ async fn incomplete_or_interleaved_provider_output_cannot_complete_gateway_strea
         let gateway = TestHttpServer::start(build_router()).await;
         let request = service_request(LlmGatewayPayload {
             provider: LlmGatewayProviderConfig {
+                identity: a4n_test_support::provider_http::provider_identity(
+                    "custom-chat-completions",
+                    &provider.base_url(),
+                ),
                 base_url: provider.base_url(),
                 api_key: None,
                 ..super::test_provider_config()

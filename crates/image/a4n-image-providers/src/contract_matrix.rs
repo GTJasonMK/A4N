@@ -66,11 +66,17 @@ async fn model_contract_matrix_image_real_requests_and_decodable_results() {
             let server = fixture(png(), 200, false).await;
             let request = request(references);
             let variant = format!("refs-{references}");
-            let result =
-                super::pick_image_provider(capability.backend, &server.base_url, "matrix-key")
-                    .unwrap()
-                    .generate(request.clone())
-                    .await;
+            let result = super::pick_image_provider(
+                &a4n_test_support::provider_http::provider_identity(
+                    capability.backend,
+                    &server.base_url,
+                ),
+                &server.base_url,
+                "matrix-key",
+            )
+            .unwrap()
+            .generate(request.clone())
+            .await;
             if references > 0 && !capability.supports_reference_images {
                 assert_case(
                     "image.generate",
@@ -181,7 +187,10 @@ async fn model_contract_matrix_request_boundary() {
     assert_eq!(document["call_id"], "image.request");
     let server = fixture(png(), 200, false).await;
     let provider = super::pick_image_provider(
-        "openai-compatible-image-edit",
+        &a4n_test_support::provider_http::provider_identity(
+            "openai-compatible-image-edit",
+            &server.base_url,
+        ),
         &server.base_url,
         "matrix-key",
     )
@@ -225,11 +234,17 @@ async fn model_contract_matrix_image_faults_never_become_results() {
             ("truncated-image", 200, png()[..24].to_vec(), false),
         ] {
             let server = fixture(output, status, malformed).await;
-            let result =
-                super::pick_image_provider(capability.backend, &server.base_url, "matrix-key")
-                    .unwrap()
-                    .generate(request(0))
-                    .await;
+            let result = super::pick_image_provider(
+                &a4n_test_support::provider_http::provider_identity(
+                    capability.backend,
+                    &server.base_url,
+                ),
+                &server.base_url,
+                "matrix-key",
+            )
+            .unwrap()
+            .generate(request(0))
+            .await;
             assert_case(
                 "image.generate",
                 capability.backend,
@@ -268,11 +283,17 @@ async fn model_contract_matrix_image_faults_never_become_results() {
                 _ => request.model = String::new(),
             }
             let server = fixture(png(), 200, false).await;
-            let result =
-                super::pick_image_provider(capability.backend, &server.base_url, "matrix-key")
-                    .unwrap()
-                    .generate(request)
-                    .await;
+            let result = super::pick_image_provider(
+                &a4n_test_support::provider_http::provider_identity(
+                    capability.backend,
+                    &server.base_url,
+                ),
+                &server.base_url,
+                "matrix-key",
+            )
+            .unwrap()
+            .generate(request)
+            .await;
             assert_case(
                 "image.generate",
                 capability.backend,

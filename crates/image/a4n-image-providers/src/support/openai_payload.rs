@@ -4,7 +4,7 @@ use super::http::download_image_url;
 use a4n_domain::ProviderError as AppError;
 use a4n_image_provider_contract::ImageGenerationResult;
 pub(crate) async fn image_result_from_openai_payload(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     text: &str,
     model: String,
     label: &str,

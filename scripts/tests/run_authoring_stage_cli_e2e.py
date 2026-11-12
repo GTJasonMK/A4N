@@ -8,6 +8,7 @@ import time
 import traceback
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from mock_openai.fixtures.reverse import embedded_json_objects, message_text
 from run_cli_contract_e2e import checked, cli_e2e_parser, command_error, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
@@ -27,7 +28,7 @@ def main():
                 snapshot = runtime_snapshot(args.provider_url)
                 snapshot["llm"]["model"] = model
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
             configure()
             described = set()
 
@@ -147,11 +148,11 @@ def main():
             no_key["llm_configs"] = []
             no_key["llm_default_source"] = "system"
             secure_json(work / "runtime.json", no_key)
-            checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "missing personal key")
+            configure_mock_models(cli, work / "runtime.json")
             before = len(calls())
             unavailable = call("start_inspiration_generation", {"project_id": project_id, "meta": meta(), "message": "没有密钥时也必须结束并显示失败"})
             failed_state = complete(unavailable, "failed")
-            assert "个人 API Key" in json.dumps(failed_state, ensure_ascii=False)
+            assert "API Key" in json.dumps(failed_state, ensure_ascii=False)
             assert len(calls()) == before
             stream_file = work / "failed-events.txt"
             replay = cli.run(["request", "get", f"/generation-tasks/{unavailable['task_id']}/events?attempt={unavailable['attempt']}", "--output", str(stream_file)])

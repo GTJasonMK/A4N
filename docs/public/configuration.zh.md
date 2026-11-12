@@ -2,21 +2,21 @@
 
 [README](../../README.md) · [首次运行](getting-started.zh.md) · [English](configuration.en.md)
 
-配置项的完整模板见 [`.env.example`](../../.env.example)。真实密钥只保存在被忽略的环境文件、运行配置或应用提供的设置中。浏览器与桌面的模型配置路径可能不同，按对应设置页提示保存。
+配置项的完整模板见 [`.env.example`](../../.env.example)。模型连接和密钥按登录账号保存在服务器，密钥加密存储；设备模型文件和路径保留本机。
 
 ## 模型与检索
 
 | 能力 | 配置入口与注意事项 |
 | --- | --- |
-| 文本、分析、Agent | 设置中的 LLM 服务；模型、接口地址、密钥、上下文容量与超时必须符合 Provider 能力 |
-| Embedding | 本机设置中的嵌入模型；管理员可另设服务器默认。创建后选中并设为默认，远程模型的维度必须匹配 |
-| 图片 | 生图模型设置；不同后端的图像输入与输出能力不同 |
-| 视频 | 视频生成设置；按实际服务配置分辨率、时长范围与输入模式 |
+| 文本、分析、Agent | “模型服务”中选择厂家，添加连接和文本模型，再设为默认 |
+| Embedding | 同一页面的 Embedding 分类；创建后设为默认，远程向量维度须与项目索引一致 |
+| 图片 | 同一页面的图片分类；按接入服务支持的图像输入和尺寸配置 |
+| 视频 | 同一页面的视频分类；按实际服务配置分辨率、时长与输入模式 |
 | RAG | Qdrant 地址、collection，以及与项目索引匹配的 Embedding 身份 |
 
 桌面端自带本机 fastembed 能力，无需追加 `--full`。桌面连接本地或远程 Server 时，“本机”嵌入模型由桌面管理和执行；浏览器、移动端及管理员的服务器配置使用 Server 端能力。桌面源码构建和运行都需要项目固定版本的 ONNX Runtime，准备方式见[首次运行](getting-started.zh.md#2-安装运行依赖并启动)。
 
-`A4N_PUBLIC_LLM_*`、`A4N_PUBLIC_IMAGE_*`、`A4N_PUBLIC_VIDEO_*` 可为服务器提供公共模型配置，具体字段见模板。个人密钥和本机覆盖值按设置页的作用域保存；不要将服务端密钥放进 `VITE_*` 变量或公开示例。
+管理员维护厂家及接入服务目录。`A4N_PUBLIC_LLM_*`、`A4N_PUBLIC_IMAGE_*`、`A4N_PUBLIC_VIDEO_*` 可初始化系统默认模板；个人使用模板时须绑定自己的同厂家连接。登录后自动迁移旧本机模型配置，失败时保留原数据，并可在模型服务页重试。不要将服务端密钥放进 `VITE_*` 变量或公开示例。
 
 文本、Embedding、图片、视频请求分别由对应 Provider 处理。采用外部服务时，相应正文、检索输入或媒体会离开本机。服务费用、内容处理和模型许可按该服务条款执行；“本地优先”不是对所有 Provider 的离线或隐私保证。
 
@@ -26,6 +26,7 @@
 | --- | --- |
 | `A4N_DATABASE_URL` | PostgreSQL 连接串，桌面与 Web 都需要 |
 | `A4N_JWT_SECRET` | 运行时 JWT secret |
+| `A4N_PROVIDER_CREDENTIAL_KEY` | 独立的 32 字节 Base64 凭证主密钥，须与数据库一同备份并分开保管 |
 | `A4N_BOOTSTRAP_ADMIN_USERNAME/EMAIL/PASSWORD` | 空数据库首次创建管理员，三项必须同时提供 |
 | `A4N_WEB_ADDR` | Server 监听地址；桌面本地 Server 必须使用 loopback |
 | `VITE_PORT` | 开发前端端口，默认 `5173` |
@@ -75,7 +76,7 @@ a4n --output agent-json capabilities export
 a4n config runtime set --input @runtime-config.json
 ```
 
-`config runtime show/set/clear` 管理与 GUI 本机 Provider 设置对应的运行配置。浏览器的本机设置不会自动同步到 CLI；在 CLI 中另行保存配置，并保持文本模型、Embedding 模型与维度一致。通用 `call` 按 manifest 的 `full`、`without_secrets` 或 `none` 策略注入配置；预览请求不携带 Provider 密钥。上述命令不代表当前仓库已有正式安装包。
+`config runtime show/set/clear` 管理 schema 3 的搜索、抓取和设备上下文。CLI 与 GUI 使用当前账号保存在服务器的模型配置，不通过运行快照传入模型密钥。旧 schema 2 在登录后自动迁移。厂家目录、迁移和密钥轮换详见[模型厂家与账号连接](../development/model-provider-access.zh.md)。上述命令不代表当前仓库已有正式安装包。
 
 ## Linux 桌面视频
 

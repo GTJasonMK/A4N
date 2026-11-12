@@ -147,6 +147,7 @@ impl ApiClient {
             .map_err(|error| redact_error_values(error, &secrets))?;
         let auth: AuthResult = serde_json::from_value(value).context("OAuth2 登录响应合同无效")?;
         self.store_tokens(&auth.tokens)?;
+        self.migrate_legacy_model_settings().await?;
         Ok(auth)
     }
 }
