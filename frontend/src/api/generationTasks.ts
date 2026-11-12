@@ -176,8 +176,16 @@ export const generationClient = {
           else resolve(task);
         };
         const inspect = () => {
+          if (settled) return;
           const task = getGenerationTaskViewState(handle.task_id, handle.attempt);
-          onUpdate?.(task);
+          try {
+            onUpdate?.(task);
+          } catch (error) {
+            settled = true;
+            unsubscribe();
+            reject(error);
+            return;
+          }
           if (!task) return;
           if (task.terminalReceived) {
             if (task.taskStatus === "completed") {

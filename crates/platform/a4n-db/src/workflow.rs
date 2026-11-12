@@ -31,6 +31,7 @@ mod inputs;
 pub use inputs::{
     ClaimExclusiveWorkflowRunInput, GetWorkflowRunInput, ListWorkflowRunsInput,
     UpsertWorkflowCheckpointInput, UpsertWorkflowRunInput, WorkflowProgressEventInput,
+    WorkflowProgressPhaseInput,
 };
 
 mod summaries;
@@ -66,11 +67,12 @@ pub use runs::{
     mark_workflow_status_in_transaction, mark_workflow_status_summary,
     mutate_completed_workflow_checkpoint_artifacts_unless_step_exists,
     persist_workflow_progress_snapshot, persist_workflow_progress_snapshot_summary,
-    record_workflow_progress_event, restart_interrupted_workflow_run,
-    restart_interrupted_workflow_run_summary, resume_or_upsert_workflow_run,
-    resume_or_upsert_workflow_run_summary, resume_workflow_run, resume_workflow_run_summary,
-    resume_workflow_run_with_active_task, resume_workflow_run_with_active_task_summary,
-    upsert_workflow_checkpoint, upsert_workflow_checkpoint_in_transaction, upsert_workflow_run,
+    record_workflow_progress_event, record_workflow_progress_phase,
+    restart_interrupted_workflow_run, restart_interrupted_workflow_run_summary,
+    resume_or_upsert_workflow_run, resume_or_upsert_workflow_run_summary, resume_workflow_run,
+    resume_workflow_run_summary, resume_workflow_run_with_active_task,
+    resume_workflow_run_with_active_task_summary, upsert_workflow_checkpoint,
+    upsert_workflow_checkpoint_in_transaction, upsert_workflow_run,
     upsert_workflow_run_in_transaction, upsert_workflow_run_summary,
     upsert_workflow_run_summary_in_transaction, workflow_checkpoint_statuses_for_runs,
     workflow_checkpoint_step_statuses, workflow_checkpoint_summaries,

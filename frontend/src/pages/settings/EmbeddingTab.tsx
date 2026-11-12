@@ -243,6 +243,7 @@ export const EmbeddingTab: React.FC<EmbeddingTabProps> = ({
       await runProgressTask(
         {
           cancelTaskId: taskId,
+          progressSource: "none",
           title: tRef.current("settingsEmbedding.downloadTitle", { host: modelHostLabel }),
           startMessage: cachedInfo
             ? formatDownloadStartMessage(cachedInfo, locale, t)

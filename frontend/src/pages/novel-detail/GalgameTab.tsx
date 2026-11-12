@@ -529,7 +529,6 @@ export const GalgameTab: React.FC<GalgameTabProps> = ({
           cancelLabel: t("galgame.cancelPipeline"),
           runningHint: t("galgame.pipelineRunningHint"),
           cancelTaskId: taskId,
-          pollTaskProgress: true,
           cancelTask: async () => {
           const nextStatus = await cancelGalgamePipeline(requestProjectId);
             if (isCurrentProject(requestProjectId)) {

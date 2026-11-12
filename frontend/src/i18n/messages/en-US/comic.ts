@@ -18,7 +18,6 @@ export const comic = {
   operationFailed: "Operation failed",
   pipelineTitle: "Comic pipeline",
   pipelineRunning: "Comic pipeline is running",
-  pipelineProgressHistory: "Generation steps ({count} recent)",
   pipelineFailed: "Comic pipeline failed",
   pipelineCompleted: "Comic pipeline completed",
   pipelineStartTitle: "Start comic pipeline",

@@ -194,7 +194,6 @@ export function useChapterAnalysisActions({
         {
           cancelTaskId: taskId,
           cancelTask: taskId ? cancelWorkflowTask : undefined,
-          pollTaskProgress: taskId != null,
           streaming: taskId != null,
           title: t("writing.resumeAnalysisTitle"),
           startMessage: t("writing.resumeAnalysisPreparing"),
@@ -235,7 +234,6 @@ export function useChapterAnalysisActions({
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           streaming: true,
           title: t("writing.analysisTaskTitle"),
           startMessage: t("writing.analysisPreparing"),

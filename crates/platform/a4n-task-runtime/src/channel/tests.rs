@@ -103,6 +103,21 @@ fn task_progress_updates_snapshot_and_history() {
 }
 
 #[test]
+fn phase_updates_keep_business_counters_and_live_text() {
+    let handle = test_handle();
+    handle.update_progress(6, 10, "已保存条目");
+    handle.append_stream_text("当前模型输出");
+    handle.update_progress_phase("等待模型输出", None);
+    let progress = handle.progress.read();
+    assert_eq!((progress.current, progress.total), (6, 10));
+    assert_eq!(progress.stream_text.as_deref(), Some("当前模型输出"));
+    assert_eq!(progress.message, "等待模型输出");
+    let events = handle.progress_events.read();
+    let event = events.back().unwrap();
+    assert_eq!((event.current, event.total), (6, 10));
+}
+
+#[test]
 fn progress_event_cursor_reads_new_events_and_resets_when_expired() {
     let handle = test_handle();
     let events = (0..200)

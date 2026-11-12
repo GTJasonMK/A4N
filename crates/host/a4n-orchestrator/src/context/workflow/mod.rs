@@ -17,9 +17,9 @@ use super::OrchestratorContext;
 use crate::workflow::{
     CancelWorkflowRunPersistenceResult, ClaimExclusiveWorkflowRunInput, CompletedLlmCallCheckpoint,
     CompletedLlmCallCheckpointInput, ListWorkflowRunsInput, UpsertWorkflowCheckpointInput,
-    UpsertWorkflowRunInput, WorkflowProgressEventInput, WorkflowRunRecoveryRecord,
-    WorkflowRunStatusRecord, is_video_status_final_for_cancel_interrupt, workflow_read_app_error,
-    workflow_write_app_error,
+    UpsertWorkflowRunInput, WorkflowProgressEventInput, WorkflowProgressPhaseInput,
+    WorkflowRunRecoveryRecord, WorkflowRunStatusRecord, is_video_status_final_for_cancel_interrupt,
+    workflow_read_app_error, workflow_write_app_error,
 };
 
 /// Workflow 领域 application owner。

@@ -88,13 +88,27 @@ impl TaskHandle {
         message: &str,
         meta: Option<ProgressMeta>,
     ) {
+        self.record_progress(Some((current, total)), message, meta);
+    }
+
+    pub fn update_progress_phase(&self, message: &str, meta: Option<ProgressMeta>) {
+        self.record_progress(None, message, meta);
+    }
+
+    fn record_progress(
+        &self,
+        counts: Option<(u32, u32)>,
+        message: &str,
+        meta: Option<ProgressMeta>,
+    ) {
         let updated_at = chrono::Utc::now().to_rfc3339();
         let mut p = self.progress.write();
         let mut events = self.progress_events.write();
         if self.is_cancelled() {
             return;
         }
-        let progress = TaskProgress {
+        let (current, total) = counts.unwrap_or((p.current, p.total));
+        *p = TaskProgress {
             current,
             total,
             message: message.to_string(),
@@ -103,8 +117,6 @@ impl TaskHandle {
             stream_text: p.stream_text.clone(),
             updated_at: Some(updated_at.clone()),
         };
-        *p = progress.clone();
-
         let event = TaskProgressEvent {
             id: format!("{}-{}", self.task_id, updated_at),
             current,

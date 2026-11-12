@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   formalReverseNotice,
-  importAnalysisDialogFromProgress,
+  importAnalysisProgressSnapshot,
 } from "./importTabUtils";
 
 describe("import tab presentation", () => {
-  it("maps strict import analysis progress to the completed dialog state", () => {
+  it("maps import analysis counters to the shared progress snapshot", () => {
     expect(
-      importAnalysisDialogFromProgress({
+      importAnalysisProgressSnapshot({
         cancelled_at: null,
         completed_at: "now",
         current_stage: "generating_analysis_data",
@@ -27,12 +27,9 @@ describe("import tab presentation", () => {
         status: "completed",
       }),
     ).toEqual({
-      open: true,
-      status: "success",
       current: 3,
       total: 3,
       message: "导入项目分析已完成",
-      error: null,
     });
   });
 

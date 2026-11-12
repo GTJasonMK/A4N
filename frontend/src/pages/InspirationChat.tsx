@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { ListChecks, RefreshCw } from "lucide-react";
 import { LoadingSpinner } from "../components/ui/LoadingSpinner";
 import { BookButton } from "../components/ui/BookButton";
-import { ProgressDialog } from "../components/feedback/ProgressDialog";
 import { RequestPreviewModal } from "../components/feedback/RequestPreviewModal";
 import { Modal } from "../components/ui/Modal";
 import { BlueprintConfirmationPane } from "./inspiration/BlueprintConfirmationPane";
@@ -113,36 +112,6 @@ export const InspirationChat: React.FC = () => {
         </div>
       </div>
 
-      <ProgressDialog
-        open={chat.blueprintProgressOpen}
-        title={
-          chat.blueprintOperation === "refinement"
-            ? t("inspiration.adjustBlueprint")
-            : t("inspiration.blueprintTitle")
-        }
-        status={chat.blueprintProgress.status}
-        current={chat.blueprintProgress.current}
-        total={chat.blueprintProgress.total}
-        message={chat.blueprintProgress.message}
-        error={chat.blueprintProgress.error}
-        errorHint={chat.blueprintOperation === "refinement" && chat.blueprintProgress.status === "error"
-          ? t("inspiration.refineFailureRecovery")
-          : undefined}
-        streamText={chat.blueprintStreamText}
-        streaming={
-          chat.blueprintProgressOpen
-          && (chat.blueprintOperation != null || chat.blueprintStreamText.length > 0)
-        }
-        onClose={chat.closeBlueprintProgress}
-        closeLabel={chat.blueprintProgress.status === "success" ? t("inspiration.viewBlueprint") : t("inspiration.close")}
-        onCancel={
-          chat.canCancelBlueprintOperation
-            ? () => void chat.handleCancelBlueprint()
-            : undefined
-        }
-        cancelling={chat.blueprintCancelling}
-        cancelLabel={t("inspiration.stopGeneration")}
-      />
       <Modal
         isOpen={progressOpen && chat.stage === "conversation"}
         onClose={() => setProgressOpen(false)}

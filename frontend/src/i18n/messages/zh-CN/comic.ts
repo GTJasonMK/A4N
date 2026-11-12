@@ -18,7 +18,6 @@ export const comic = {
   operationFailed: "操作失败",
   pipelineTitle: "漫画流水线",
   pipelineRunning: "漫画流水线运行中",
-  pipelineProgressHistory: "生成步骤（最近 {count} 条）",
   pipelineFailed: "漫画流水线失败",
   pipelineCompleted: "漫画流水线已完成",
   pipelineStartTitle: "启动漫画流水线",

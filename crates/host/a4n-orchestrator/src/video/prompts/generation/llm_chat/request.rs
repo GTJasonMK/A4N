@@ -1,13 +1,10 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
 
 use a4n_error::AppError;
 use a4n_llm_context::{LlmContextManifest, context_aware_system_user_request};
-use a4n_llm_provider_contract::provider::{
-    ChatRequest, ChatResponse, LlmProvider, LlmTraceContext, UsageInfo, is_truncated_finish_reason,
-};
+use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext, UsageInfo};
 use a4n_prompt::rendering::PromptRenderer;
 
 use super::super::VIDEO_PROMPT_ASSEMBLY_CALL_KEY;
@@ -104,33 +101,11 @@ fn apply_video_prompt_llm_call_trace(
     Ok(())
 }
 
-pub(super) fn ensure_video_prompt_not_cancelled(
-    cancel_token: Option<&CancellationToken>,
-) -> Result<(), AppError> {
-    if cancel_token.is_some_and(CancellationToken::is_cancelled) {
-        return Err(AppError::Cancelled);
-    }
-    Ok(())
-}
-
-pub(super) fn ensure_video_output_not_truncated(
-    prompt_name: &str,
-    finish_reason: Option<&str>,
-) -> Result<(), AppError> {
-    if is_truncated_finish_reason(finish_reason) {
-        return Err(AppError::InvalidArgument(format!(
-            "{prompt_name} 输出被 max_tokens 截断，未形成完整 JSON。请检查模型的 max_output_tokens 配置，或减少本次输入/输出规模后重试。"
-        )));
-    }
-    a4n_llm_provider_contract::provider::validate_finish_reason(finish_reason)
-}
-
-pub(super) fn log_video_prompt_usage(prompt_name: &str, usage: Option<&UsageInfo>, streamed: bool) {
+pub(super) fn log_video_prompt_usage(prompt_name: &str, usage: Option<&UsageInfo>) {
     let Some(usage) = usage else {
         tracing::debug!(
             target: "a4n::video_prompt",
             prompt_name,
-            streamed,
             "视频提示词 LLM 未返回 token usage"
         );
         return;
@@ -146,7 +121,6 @@ pub(super) fn log_video_prompt_usage(prompt_name: &str, usage: Option<&UsageInfo
     tracing::info!(
         target: "a4n::video_prompt",
         prompt_name,
-        streamed,
         prompt_tokens = usage.prompt_tokens,
         completion_tokens = usage.completion_tokens,
         total_tokens = usage.total_tokens,
@@ -157,19 +131,8 @@ pub(super) fn log_video_prompt_usage(prompt_name: &str, usage: Option<&UsageInfo
     );
 }
 
-pub(super) async fn chat_with_video_cancel(
-    llm: &dyn LlmProvider,
-    request: ChatRequest,
-    cancel_token: Option<&CancellationToken>,
-) -> Result<ChatResponse, AppError> {
-    ensure_video_prompt_not_cancelled(cancel_token)?;
-    let cancellation = cancel_token.cloned().unwrap_or_else(CancellationToken::new);
-    crate::generation::stream::execute_llm_chat_response(llm, request, cancellation).await
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{AppError, ensure_video_output_not_truncated};
 
     #[tokio::test]
     async fn stage_rules_stay_cached_across_sources_and_are_never_duplicated() {
@@ -271,16 +234,5 @@ mod tests {
         assert_ne!(manifest(0)["config_hash"], manifest(3)["config_hash"]);
         assert_eq!(manifest(0)["variants"], manifest(3)["variants"]);
         assert!(!requests[0].messages[1].content.contains("rules:stage_b"));
-    }
-
-    #[test]
-    fn detects_video_output_truncated_by_max_tokens() {
-        let err = ensure_video_output_not_truncated("chapter_video_prompt", Some("max_tokens"))
-            .expect_err("max_tokens finish reason should be rejected");
-        assert!(matches!(
-            err,
-            AppError::InvalidArgument(message)
-                if message.contains("chapter_video_prompt 输出被 max_tokens 截断")
-        ));
     }
 }

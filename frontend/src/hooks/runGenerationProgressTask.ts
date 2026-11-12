@@ -13,17 +13,15 @@ import type { ProgressTaskControl, ProgressTaskOptions, RunProgressTask } from "
 
 export type GenerationProgressUiOptions = Omit<
   ProgressTaskOptions,
-  "total" | "cancelTaskId" | "cancelTask" | "pollTaskProgress"
+  "total" | "cancelTaskId" | "cancelTask" | "progressSource" | "pollProgress"
 >;
 
-/** 章节正文固定显示 main；多路结构化生成显示最近更新的文本流。 */
+/** 显示最新更新的文本流，同序号优先正式正文。 */
 const STREAM_PRIORITY = ["main", "raw_json"];
 
 export function pickDisplayStreamText(
   streams: GenerationTaskViewState["streams"],
 ): string | null {
-  const main = streams.main?.text;
-  if (main) return main;
   const latestStream = Object.values(streams)
     .filter((stream) => stream?.text)
     .reduce<GenerationTaskViewState["streams"][string] | null>(
@@ -56,21 +54,30 @@ export async function runGenerationProgressTaskThen<T>(
     {
       ...options,
       streaming: true,
+      progressSource: "events",
       cancelTaskId: handle.task_id,
       cancelTask: async () => {
         await generationClient.cancel(handle);
       },
     },
     async (control) => {
-      let previousProgress: GenerationTaskViewState["progress"] = null;
-      const task = await generationClient.waitForTerminal(handle, (current) => {
-        applyGenerationProgress(current, control, previousProgress);
-        previousProgress = current?.progress ?? null;
-        onUpdate?.(current);
-      });
+      const task = await waitForGenerationProgress(handle, control, onUpdate);
       return afterTerminal(task, control);
     },
   );
+}
+
+export function waitForGenerationProgress(
+  handle: GenerationTaskHandle,
+  control: ProgressTaskControl,
+  onUpdate?: (task: GenerationTaskViewState | null) => void,
+): Promise<GenerationTaskViewState> {
+  let previousProgress: GenerationTaskViewState["progress"] = null;
+  return generationClient.waitForTerminal(handle, (current) => {
+    applyGenerationProgress(current, control, previousProgress);
+    previousProgress = current?.progress ?? null;
+    onUpdate?.(current);
+  });
 }
 
 function applyGenerationProgress(

@@ -1,5 +1,5 @@
 import type { ProjectImportAnalysisProgress, ReverseEngineeringTarget } from "../../../api/import";
-import type { ProgressDialogStatus } from "../../../components/feedback/ProgressDialog";
+import type { ProgressSnapshot } from "../../../api/progress";
 
 export const formalReverseNotice = (
   successMessage: string,
@@ -16,39 +16,13 @@ export const REVERSE_CONTEXT_LIMITS: Record<ReverseEngineeringTarget, number> = 
   part_outline: 200,
 };
 
-export interface ImportAnalysisDialogState {
-  open: boolean;
-  status: ProgressDialogStatus;
-  current: number;
-  total: number;
-  message: string;
-  error: string | null;
-}
-
-const IMPORT_ANALYSIS_DIALOG_STATUS: Record<
-  ProjectImportAnalysisProgress["status"],
-  ProgressDialogStatus
-> = {
-  analyzing: "running",
-  completed: "success",
-  failed: "error",
-  cancelled: "cancelled",
-};
-
-export const importAnalysisDialogFromProgress = (
+export const importAnalysisProgressSnapshot = (
   progress: ProjectImportAnalysisProgress,
-): ImportAnalysisDialogState => {
+): ProgressSnapshot => {
   const stage = progress.stages.generating_analysis_data;
-  const status = IMPORT_ANALYSIS_DIALOG_STATUS[progress.status];
   return {
-    open: true,
-    status,
-    current: status === "success" ? stage.total : stage.completed,
+    current: progress.status === "completed" ? stage.total : stage.completed,
     total: stage.total,
     message: progress.message,
-    error: progress.error,
   };
 };
-
-export const delay = (ms: number): Promise<void> =>
-  new Promise((resolve) => window.setTimeout(resolve, ms));

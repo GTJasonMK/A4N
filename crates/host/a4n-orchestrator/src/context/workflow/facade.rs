@@ -538,6 +538,13 @@ impl OrchestratorContext {
         self.workflow.record_workflow_progress_event(input).await
     }
 
+    pub(crate) async fn record_workflow_progress_phase(
+        &self,
+        input: WorkflowProgressPhaseInput<'_>,
+    ) -> Result<(), AppError> {
+        self.workflow.record_workflow_progress_phase(input).await
+    }
+
     pub(crate) async fn persist_workflow_progress_snapshot(
         &self,
         workflow_run_id: i64,

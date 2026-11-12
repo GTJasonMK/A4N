@@ -297,6 +297,7 @@ export const feedback = {
     structuredOutput: "Structuring result",
     parse: "Parsing result",
     validate: "Validating result",
+    correction: "Correcting model output",
     save: "Saving result",
     assetGeneration: "Generating assets",
     transfer: "Transferring data",

@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { useToast } from "../../components/feedback/Toast";
-import { ProgressDialog } from "../../components/feedback/ProgressDialog";
 import { RequestPreviewModal } from "../../components/feedback/RequestPreviewModal";
 import { confirmDialog } from "../../components/feedback/ConfirmDialog";
 import { extractErrorMessage } from "../../api";
@@ -49,10 +48,8 @@ import {
 import { ImportToolsPanel } from "./imports/ImportToolsPanel";
 import {
   REVERSE_CONTEXT_LIMITS,
-  delay,
   formalReverseNotice,
-  importAnalysisDialogFromProgress,
-  type ImportAnalysisDialogState,
+  importAnalysisProgressSnapshot,
 } from "./imports/importTabUtils";
 import { openFilePicker, readFileAsBase64 } from "../../utils/fileUpload";
 import { formatNumber, useI18n } from "../../i18n";
@@ -118,7 +115,6 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
   const reverseCandidateRestoreSeqRef = useRef(0);
   const requestPreviewSeqRef = useRef(0);
   const detailPanelRef = useRef<HTMLDivElement | null>(null);
-  const importAnalysisDialogDismissedRef = useRef(false);
   const importBusyRef = useRef(false);
   const analyzeBusyRef = useRef(false);
   const cancelBusyRef = useRef(false);
@@ -148,8 +144,6 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
     useState<ModelRequestPreview | null>(null);
   const [requestPreviewTitle, setRequestPreviewTitle] =
     useState(() => t("novel.importReview.requestPreview"));
-  const [importAnalysisDialog, setImportAnalysisDialog] =
-    useState<ImportAnalysisDialogState | null>(null);
   const writeBusy =
     importBusy ||
     analyzeBusy ||
@@ -250,16 +244,6 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
       setActiveReviewJsonState("", false);
       setActiveReviewJsonError(null);
     }
-  };
-
-  const setProgressDialogFromProgress = (
-    progress: ProjectImportAnalysisProgress,
-  ) => {
-    const dialog = importAnalysisDialogFromProgress(progress);
-    setImportAnalysisDialog({
-      ...dialog,
-      open: !importAnalysisDialogDismissedRef.current,
-    });
   };
 
   const nextSequence = (ref: React.MutableRefObject<number>) => {
@@ -513,8 +497,6 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
     setRequestPreviewLoading(false);
     setRequestPreviewData(null);
     setRequestPreviewTitle(t("novel.importReview.requestPreview"));
-    importAnalysisDialogDismissedRef.current = false;
-    setImportAnalysisDialog(null);
     setSelected(new Set());
     setActiveReviewState(null);
     setActiveReviewUnavailableReason(null);
@@ -624,66 +606,40 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
     const requestProjectId = projectId;
     const requestSeq = nextSequence(analysisSeqRef);
     setAnalyzeBusy(true);
-    let polling = true;
-    importAnalysisDialogDismissedRef.current = false;
-    setImportAnalysisDialog(null);
-
-    const pollProgress = async () => {
-      while (
-        polling &&
-        isCurrentAction(requestProjectId, analysisSeqRef, requestSeq)
-      ) {
-        try {
-          const progress =
-            await getProjectImportAnalysisProgress(requestProjectId);
-          if (!isCurrentAction(requestProjectId, analysisSeqRef, requestSeq))
-            return;
-          if (progress?.status === "analyzing") {
-            setProjectProgress(progress);
-            setProgressDialogFromProgress(progress);
-          }
-        } catch {
-          // 主命令会返回明确错误；轮询失败不覆盖弹窗主状态。
-        }
-        await delay(1000);
-      }
-    };
-
-    void pollProgress();
     try {
-      const result = await runImportProjectAnalysis(requestProjectId);
+      const result = await runReverseProgressTask({
+        title: t("novel.importReview.analysisTitle"),
+        startMessage: t("novel.importReview.analysisRunningHint"),
+        successMessage: t("feedback.progressCompleted"),
+        errorMessage: t("novel.importReview.analysisFailed"),
+        cancelTaskId: createWorkflowTaskId("import-analysis", requestProjectId),
+        cancelTask: async () => { await cancelAnalysisRequest(requestProjectId); },
+        pollProgress: async () => {
+          const progress = await getProjectImportAnalysisProgress(requestProjectId);
+          if (!progress || !isCurrentAction(requestProjectId, analysisSeqRef, requestSeq)) return null;
+          setProjectProgress(progress);
+          return importAnalysisProgressSnapshot(progress);
+        },
+      }, async ({ setProgress }) => {
+        const result = await runImportProjectAnalysis(requestProjectId);
+        if (result.progress.status === "cancelled") throw new Error("Generation task cancelled");
+        if (result.progress.status === "failed") throw new Error(result.progress.error ?? t("novel.importReview.analysisFailed"));
+        const snapshot = importAnalysisProgressSnapshot(result.progress);
+        setProgress(snapshot.message, snapshot.current, snapshot.total, snapshot.meta);
+        return result;
+      });
       if (!isCurrentAction(requestProjectId, analysisSeqRef, requestSeq))
         return;
       setProjectProgress(result.progress);
-      setProgressDialogFromProgress(result.progress);
-      if (result.progress.status === "cancelled") {
-        addToast(tRef.current("novel.importReview.analysisStopped"), "success");
-      } else {
-        addToast(
-          tRef.current("novel.importReview.analysisCompleted", { count: result.analyzed_chapters }),
-          "success",
-        );
-      }
+      addToast(tRef.current("novel.importReview.analysisCompleted", { count: result.analyzed_chapters }), "success");
       void load(requestProjectId, { silent: true });
     } catch (err) {
       if (!isCurrentAction(requestProjectId, analysisSeqRef, requestSeq))
         return;
       const message = extractErrorMessage(err, tRef.current("novel.importReview.startFailed"));
-      setImportAnalysisDialog((prev) =>
-        prev
-          ? {
-              ...prev,
-              open: !importAnalysisDialogDismissedRef.current,
-              status: "error",
-              message: tRef.current("novel.importReview.analysisFailed"),
-              error: message,
-            }
-          : null,
-      );
-      addToast(message, "error");
+      if (!isCancelledOperation(message)) addToast(message, "error");
       void load(requestProjectId, { silent: true });
     } finally {
-      polling = false;
       if (isCurrentAction(requestProjectId, analysisSeqRef, requestSeq)) {
         setAnalyzeBusy(false);
       }
@@ -723,6 +679,12 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
     }
   };
 
+  const cancelAnalysisRequest = async (requestProjectId: number) => {
+    const progress = await cancelImportAnalysis(requestProjectId);
+    if (isCurrentProject(requestProjectId)) setProjectProgress(progress);
+    return progress;
+  };
+
   const handleCancelAnalysis = async () => {
     if (cancelBusyRef.current) return;
     if (!canCancelAnalysis) {
@@ -734,15 +696,13 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
     const requestSeq = nextSequence(cancelAnalysisSeqRef);
     setCancelBusy(true);
     try {
-      const progress = await cancelImportAnalysis(requestProjectId);
+      const progress = await cancelAnalysisRequest(requestProjectId);
       if (!isCurrentAction(requestProjectId, cancelAnalysisSeqRef, requestSeq))
         return;
       setProjectProgress(progress);
-      setProgressDialogFromProgress(progress);
       analysisSeqRef.current += 1;
       setAnalyzeBusy(false);
       analyzeBusyRef.current = false;
-      importAnalysisDialogDismissedRef.current = false;
       addToast(tRef.current("novel.importReview.analysisCancelled"), "success");
       void load(requestProjectId, { silent: true });
     } catch (err) {
@@ -1231,7 +1191,6 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
         {
           cancelTaskId: taskId,
           cancelTask: cancelWorkflowTask,
-          pollTaskProgress: true,
           title: writesFormalBlueprint
             ? t("novel.importReview.tools.generateBlueprint")
             : t("novel.importReview.tools.generateCandidate", { label: reverseLabel }),
@@ -1369,18 +1328,6 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
     setRequestPreviewLoading(false);
   };
 
-  const handleImportAnalysisDialogClose = () => {
-    importAnalysisDialogDismissedRef.current = true;
-    setImportAnalysisDialog((prev) =>
-      prev
-        ? {
-            ...prev,
-            open: false,
-          }
-        : null,
-    );
-  };
-
   return (
     <>
       <div className="content-wide space-y-4">
@@ -1488,26 +1435,6 @@ export const ImportsTab: React.FC<ImportsTabProps> = ({
           </article>
         </Modal>
       )}
-      {importAnalysisDialog ? (
-        <ProgressDialog
-          open={importAnalysisDialog.open}
-          title={t("novel.importReview.analysisTitle")}
-          status={importAnalysisDialog.status}
-          current={importAnalysisDialog.current}
-          total={importAnalysisDialog.total}
-          message={importAnalysisDialog.message}
-          error={importAnalysisDialog.error}
-          onClose={handleImportAnalysisDialogClose}
-          onCancel={
-            importAnalysisDialog.status === "running"
-              ? handleCancelAnalysis
-              : undefined
-          }
-          cancelLabel={t("novel.importReview.stopAnalysis")}
-          cancelling={cancelBusy}
-          runningHint={t("novel.importReview.analysisRunningHint")}
-        />
-      ) : null}
       <RequestPreviewModal
         open={requestPreviewOpen}
         loading={requestPreviewLoading}

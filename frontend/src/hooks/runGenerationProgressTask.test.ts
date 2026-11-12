@@ -164,6 +164,13 @@ describe("runGenerationProgressTaskThen", () => {
     expect(pickDisplayStreamText({})).toBeNull();
   });
 
+  it("shows newer correction text even when an earlier main stream exists", () => {
+    expect(pickDisplayStreamText({
+      main: { text: "首次输出", nextOffset: 12, version: 1, lastSequence: 10 },
+      correction_stage: { text: "纠正中的输出", nextOffset: 18, version: 1, lastSequence: 15 },
+    })).toBe("纠正中的输出");
+  });
+
   it("uses the authoritative transport phase without a stage-code mapping", async () => {
     const setProgress = vi.fn();
     const runProgressTask: RunProgressTask = async (_options, task) =>

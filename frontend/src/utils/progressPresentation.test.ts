@@ -24,6 +24,17 @@ const meta: ProgressMeta = {
 };
 
 describe("progress presentation", () => {
+  it("uses the same correction stage for every modality", () => {
+    for (const taskKind of ["llm_call", "manga_generation", "video_generation", "image_generation"]) {
+      const display = progressDisplayModel({
+        current: 81, total: 100, message: "等待纠正结果", locale: "zh-CN", t: translator("zh-CN"),
+        meta: { ...meta, taskKind, stageCode: "model_output_correction", phaseKind: "validate" },
+      });
+      expect(display.stage).toBe("纠正模型输出");
+      expect(display.etaMode).toBe("hidden");
+      expect(display.percent).toBe(81);
+    }
+  });
   it("compacts cumulative model output to the latest single-line tail", () => {
     expect(streamLineFromBuffer(`  start\n${"尾".repeat(200)}  `)).toBe(
       `…${"尾".repeat(180)}`,
@@ -105,7 +116,7 @@ describe("progress presentation", () => {
 
     expect(display).toMatchObject({
       stage: "单页分镜",
-      countLabel: "第 1/5 页",
+      countLabel: "第 1/5 项",
     });
 
     const english = progressDisplayModel({
@@ -123,7 +134,7 @@ describe("progress presentation", () => {
     });
     expect(english).toMatchObject({
       stage: "Full-page image",
-      countLabel: "Page 1/5",
+      countLabel: "1/5",
       etaMode: "hidden",
     });
   });
