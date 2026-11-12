@@ -45,6 +45,10 @@ export function configPositiveNumber(config: Record<string, unknown>, key: strin
   return isPositiveSafeInteger(value) ? value : null;
 }
 
+export function modelConfigId(value: unknown): number | null {
+  return value === -1 || isPositiveSafeInteger(value) ? value : null;
+}
+
 export function numberOrNull(value: string, min: number): number | null {
   if (!value.trim()) return null;
   const parsed = Number(value);

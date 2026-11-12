@@ -38,6 +38,15 @@ impl ModelConfigRecord {
             Self::Embedding(record) => record.is_default,
         }
     }
+
+    pub fn model(&self) -> &str {
+        match self {
+            Self::Llm(record) => &record.model,
+            Self::Image(record) => &record.model,
+            Self::Video(record) => &record.model,
+            Self::Embedding(record) => &record.model,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

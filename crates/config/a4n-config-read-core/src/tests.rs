@@ -1,5 +1,5 @@
 use super::{
-    embedding_provider_config, image_connectivity_config, llm_provider_config, pricing_from_json,
+    embedding_provider_config, image_provider_config, llm_provider_config, pricing_from_json,
 };
 use a4n_domain::config::{EmbeddingConfigReadRecord, ImageConfigReadRecord, LlmConfigReadRecord};
 use serde_json::json;
@@ -103,7 +103,7 @@ fn connectivity_config_mapping_preserves_provider_fields() {
     assert_eq!(embedding.local_model_path.as_deref(), Some("/tmp/model"));
 
     let (access, identity) = execution(ModelModality::Image, "openai-compatible-image");
-    let image = image_connectivity_config(
+    let image = image_provider_config(
         ImageConfigReadRecord {
             access,
             id: 11,

@@ -3,20 +3,8 @@ use a4n_db_models::models::ai::image_gen_config;
 use a4n_error::AppError;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
 };
-
-pub async fn list_image_config_records<C>(db: &C) -> Result<Vec<image_gen_config::Model>, AppError>
-where
-    C: ConnectionTrait,
-{
-    image_gen_config::Entity::find()
-        .order_by_asc(image_gen_config::Column::Name)
-        .all(db)
-        .await
-        .map_err(AppError::from)
-}
 
 pub async fn image_config_by_id<C>(
     db: &C,
@@ -40,17 +28,6 @@ where
     C: ConnectionTrait,
 {
     ensure_image_config_name_available(db, input.access.owner_user_id, &input.name, None).await?;
-    insert_image_config_record(db, input, false).await
-}
-
-pub(crate) async fn insert_image_config_record<C>(
-    db: &C,
-    input: ImageConfigRecordInput,
-    is_default: bool,
-) -> Result<image_gen_config::Model, AppError>
-where
-    C: ConnectionTrait,
-{
     let now = Utc::now().naive_utc();
     image_gen_config::ActiveModel {
         owner_user_id: Set(input.access.owner_user_id),
@@ -66,7 +43,7 @@ where
         max_concurrent: Set(input.max_concurrent),
         supported_sizes_json: Set(input.supported_sizes_json),
         pricing_json: Set(input.pricing_json),
-        is_default: Set(is_default),
+        is_default: Set(false),
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()

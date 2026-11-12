@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Exercise account model migration, isolation and four modalities through the real CLI/Host."""
+import base64
+import io
 import json
 import secrets
 import tempfile
 import time
 import uuid
+import zipfile
 from pathlib import Path
 
 from run_cli_contract_e2e import Cli, RunnerError, checked, cli_e2e_parser, configure_mock_models, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
@@ -63,6 +66,64 @@ def main():
             denied = second.run(["call", "admin_update_model_provider", "--args", json.dumps({"input": call(admin, "list_model_provider_catalog", {})["providers"][0]})])
             assert denied["exit_code"] != 0
             report["checks"].append("account_ids_and_provider_admin_permissions_are_enforced_before_http")
+
+            transfer_project = call(first, "create_canvas_project", {"input": {"title": "account model transfer", "description": "provider slot ownership"}})
+            transfer_graph = call(first, "save_canvas_graph", {"input": {"project_id": transfer_project["id"], "expected_version": None, "graph": {"id": None, "name": "account model transfer", "graph_kind": "video_studio", "viewport_json": None,
+                "nodes": [{"client_id": "text", "node_kind": "LlmTextNode", "ref_type": None, "ref_id": None, "config_json": {"llm_config_id": models["llm"]["id"], "instruction": "inspect configuration ownership", "output_kind": "canvas_prompt", "max_tokens": 1024}, "position_json": {"x": 0, "y": 0}, "state": "idle"}], "edges": []}}})
+            exported = call(first, "export_project_bundle_data", {"input": {"project_id": transfer_project["id"], "include_derived_projects": False}})
+            upload = {"input": {"file_name": exported["file_name"], "data_base64": exported["data_base64"]}}
+            inspection = call(second, "inspect_project_bundle_upload", upload)
+            assert inspection["missing_provider_slots"], "another account's configuration was accepted as an import candidate"
+            assert not call(first, "inspect_project_bundle_upload", upload)["missing_provider_slots"]
+            report["checks"].append("project_bundle_model_resolution_is_scoped_to_the_importing_account")
+
+            parameters = {key: value for key, value in fixture["llm"].items() if key not in {"id", "provider", "base_url", "api_key_encrypted", "is_default"}}
+            second_connection = call(second, "create_provider_connection", {"input": {"provider_id": models["llm"]["binding"]["provider_id"], "name": "import connection", "scope": "personal", "base_url": args.provider_url, "api_key": "a4n-e2e-provider-key"}})
+            second_input = {**parameters, "name": "import candidate", "binding": {**models["llm"]["binding"], "connection_id": second_connection["id"], "scope": "personal"}}
+            second_model = call(second, "create_llm_config", {"input": second_input})
+            assert not call(second, "inspect_project_bundle_upload", upload)["missing_provider_slots"]
+            call(second, "create_llm_config", {"input": {**second_input, "name": "ambiguous import candidate"}})
+            assert call(second, "inspect_project_bundle_upload", upload)["missing_provider_slots"], "ambiguous model candidates were resolved by order"
+            imported = call(second, "import_project_bundle_upload", upload)
+            imported_project = next(project for project in imported["project_summaries"] if project["project_kind"] == "canvas")
+            imported_graph = call(second, "get_canvas_graph", {"input": {"project_id": imported_project["id"], "graph_id": None}})
+            imported_node = imported_graph["nodes"][0]
+            assert imported_node["config_json"]["a4n_provider_slot_unresolved"] is True
+            rebound = call(second, "save_canvas_graph", {"input": {"project_id": imported_project["id"], "expected_version": imported_graph["graph"]["version"], "graph": {
+                "id": imported_graph["graph"]["id"], "name": imported_graph["graph"]["name"], "graph_kind": imported_graph["graph"]["graph_kind"], "viewport_json": None, "edges": [],
+                "nodes": [{**{key: imported_node[key] for key in ("node_kind", "ref_type", "ref_id", "position_json", "state")}, "client_id": str(imported_node["id"]), "config_json": {**imported_node["config_json"], "llm_config_id": second_model["id"]}}],
+            }}})
+            assert "a4n_provider_slot_unresolved" not in rebound["nodes"][0]["config_json"]
+            report["checks"].append("project_bundle_requires_a_unique_account_model_candidate")
+
+            system_connection = call(admin, "create_provider_connection", {"input": {"provider_id": models["llm"]["binding"]["provider_id"], "name": "transfer system connection", "scope": "system", "base_url": args.provider_url, "api_key": "a4n-e2e-provider-key"}})
+            template = call(admin, "create_llm_config", {"input": {**parameters, "name": "transfer system template", "binding": {**models["llm"]["binding"], "connection_id": system_connection["id"], "scope": "system"}}})
+            call(admin, "set_default_llm_config", {"configId": template["id"], "scope": "system"})
+            call(first, "select_system_model", {"input": {"modality": "llm", "connection_id": models["llm"]["binding"]["connection_id"]}})
+            source_node = transfer_graph["nodes"][0]
+            graph_input = {"id": transfer_graph["graph"]["id"], "name": transfer_graph["graph"]["name"], "graph_kind": transfer_graph["graph"]["graph_kind"], "viewport_json": None,
+                "nodes": [{**{key: source_node[key] for key in ("node_kind", "ref_type", "ref_id", "position_json", "state")}, "client_id": str(source_node["id"]), "config_json": {**source_node["config_json"], "llm_config_id": -1}}], "edges": []}
+            transfer_graph = call(first, "save_canvas_graph", {"input": {"project_id": transfer_project["id"], "expected_version": transfer_graph["graph"]["version"], "graph": graph_input}})
+            template_export = call(first, "export_project_bundle_data", {"input": {"project_id": transfer_project["id"], "include_derived_projects": False}})
+            template_upload = {"input": {key: template_export[key] for key in ("file_name", "data_base64")}}
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(template_export["data_base64"]))) as archive:
+                manifest = json.loads(archive.read("a4n-project-bundle.json"))
+            slot = next(slot for slot in manifest["provider_slots"] if slot["source_config_id"] == -1)
+            assert slot["provider"] == models["llm"]["binding"]["provider_id"] and slot["service_id"] == models["llm"]["binding"]["service_id"]
+            assert call(second, "inspect_project_bundle_upload", template_upload)["missing_provider_slots"], "unbound system template used system credentials"
+            call(second, "select_system_model", {"input": {"modality": "llm", "connection_id": second_connection["id"]}})
+            assert not call(second, "inspect_project_bundle_upload", template_upload)["missing_provider_slots"]
+            call(first, "set_default_llm_config", {"configId": models["llm"]["id"], "scope": "personal"})
+            report["checks"].append("project_bundle_exports_system_templates_and_requires_the_importers_own_connection")
+            graph_input["nodes"][0]["config_json"].pop("llm_config_id")
+            transfer_graph = call(first, "save_canvas_graph", {"input": {"project_id": transfer_project["id"], "expected_version": transfer_graph["graph"]["version"], "graph": graph_input}})
+            implicit_export = call(first, "export_project_bundle_data", {"input": {"project_id": transfer_project["id"], "include_derived_projects": False}})
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(implicit_export["data_base64"]))) as archive:
+                implicit = json.loads(archive.read("a4n-project-bundle.json"))
+            assert implicit["canvas_projects"][0]["canvas_nodes"][0]["config_json"]["llm_config_id"] == models["llm"]["id"]
+            unchanged = call(first, "get_canvas_graph", {"input": {"project_id": transfer_project["id"], "graph_id": transfer_graph["graph"]["id"]}})
+            assert unchanged["nodes"][0]["config_json"].get("llm_config_id") is None
+            report["checks"].append("project_bundle_captures_the_source_default_without_changing_the_authored_canvas")
 
             for command, kind in [("test_llm_config", "llm"), ("test_image_config", "image"), ("test_embedding_config", "embedding")]:
                 call(first, command, {"configId": models[kind]["id"], "scope": "personal"})

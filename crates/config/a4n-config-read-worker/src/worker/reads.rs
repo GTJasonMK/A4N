@@ -52,88 +52,14 @@ impl WorkerState {
     ) -> Result<Vec<StoredProviderModel>, WorkerFailure> {
         validate_user_request(request, operation)?;
         let user_id = request.principal.parse_user_id()?;
-        let role = active_user_role(&self.database, user_id).await?;
-        let owner = match request.payload.scope {
-            ConfigScope::Personal => Some(user_id),
-            ConfigScope::System => None,
-        };
-        let mut records =
-            access_records::model_records(self.database.executor(), owner, kind, None)
-                .await
-                .map_err(app_error)?;
-        if request.payload.scope == ConfigScope::System && role != UserRole::Admin {
-            records.retain(|record| record.record.is_default());
-        }
-        if owner.is_some() && kind != ModelModality::Embedding {
-            if let Some(mut template) =
-                access_records::model_records(self.database.executor(), None, kind, None)
-                    .await
-                    .map_err(app_error)?
-                    .into_iter()
-                    .find(|record| record.record.is_default())
-            {
-                let connection_id = access_records::account_template_connection_id(
-                    self.database.executor(),
-                    user_id,
-                    kind,
-                )
-                .await
-                .map_err(app_error)?;
-                let connection = match connection_id {
-                    Some(id) => Some(
-                        access_records::connection_version(
-                            self.database.executor(),
-                            Some(user_id),
-                            id,
-                            None,
-                        )
-                        .await
-                        .map_err(app_error)?
-                        .summary,
-                    ),
-                    None => None,
-                };
-                let is_default = access_records::account_default_selection(
-                    self.database.executor(),
-                    user_id,
-                    kind,
-                )
-                .await
-                .map_err(app_error)?
-                .is_some_and(|(_, system)| system);
-                template.has_api_key = connection
-                    .as_ref()
-                    .is_some_and(|connection| connection.has_api_key);
-                template.base_url = connection
-                    .as_ref()
-                    .map(|connection| connection.base_url.clone());
-                macro_rules! template_record {
-                    ($record:expr, $url:expr) => {{
-                        $record.id = -1;
-                        $record.is_default = is_default;
-                        $record.access.owner_user_id = Some(user_id);
-                        $record.access.connection_id = connection_id;
-                        $record.base_url = $url;
-                    }};
-                }
-                match &mut template.record {
-                    ModelConfigRecord::Llm(record) => {
-                        template_record!(record, template.base_url.clone().unwrap_or_default())
-                    }
-                    ModelConfigRecord::Image(record) => template_record!(
-                        record,
-                        Some(template.base_url.clone().unwrap_or_default())
-                    ),
-                    ModelConfigRecord::Video(record) => template_record!(
-                        record,
-                        Some(template.base_url.clone().unwrap_or_default())
-                    ),
-                    ModelConfigRecord::Embedding(_) => unreachable!("embedding templates excluded"),
-                }
-                records.insert(0, template);
-            }
-        }
-        Ok(records)
+        a4n_config_read_core::provider_access::visible_models(
+            self.database.executor(),
+            user_id,
+            request.payload.scope,
+            kind,
+        )
+        .await
+        .map_err(app_error)
     }
 
     async fn configuration_caller(

@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "./runtimeMode";
+import { LEGACY_MODEL_SETTINGS_KEY, LOCAL_WEB_TOOLS_SETTINGS_KEY } from "./portableStorageKeys";
 
 const A4N_KEY_RE = /^a4n[:-]/;
-const LOCAL_RUNTIME_SETTINGS_KEY = "a4n:local-runtime-settings:v1";
 const entries = new Map<string, string>();
 
 let initialized = false;
@@ -80,17 +80,20 @@ export const initializePortableStorage = async (): Promise<void> => {
   applyDesktopEntries(backendEntries);
 
   backendAvailable = true;
-  initialized = true;
+  const imported: Record<string, string> = {};
+  for (const key of [LEGACY_MODEL_SETTINGS_KEY, LOCAL_WEB_TOOLS_SETTINGS_KEY]) {
+    const value = readBrowserItem(key);
+    if (!entries.has(key) && value !== null) imported[key] = value;
+  }
+  if (Object.keys(imported).length) {
+    await writePortableItems(imported);
+    for (const key of Object.keys(imported)) removeBrowserItem(key);
+  }
   await tauriListen<{ keys?: unknown }>(
     FRONTEND_STATE_CHANGED_EVENT,
-    () => {
-      void reloadDesktopStorage();
-    },
+    () => { void reloadDesktopStorage(); },
   );
-  const browserSettings = readBrowserItem(LOCAL_RUNTIME_SETTINGS_KEY);
-  if (!entries.has(LOCAL_RUNTIME_SETTINGS_KEY) && browserSettings !== null) {
-    await writePortableItem(LOCAL_RUNTIME_SETTINGS_KEY, browserSettings);
-  }
+  initialized = true;
 };
 
 function applyDesktopEntries(values: Record<string, string>): void {
@@ -161,7 +164,25 @@ export const writePortableItems = async (values: Record<string, string>): Promis
       for (const [key, value] of Object.entries(values)) entries.set(key, value);
     });
   }
-  for (const [key, value] of Object.entries(values)) writeBrowserItem(key, value);
+  if (!isBrowser()) return;
+  const previous = Object.keys(values).map((key) => [key, window.localStorage.getItem(key)] as const);
+  let written = 0;
+  try {
+    for (const [key, value] of Object.entries(values)) {
+      writeBrowserItem(key, value);
+      written += 1;
+    }
+  } catch (error) {
+    const failures = [error];
+    for (const [key, value] of previous.slice(0, written).reverse()) {
+      try {
+        if (value === null) window.localStorage.removeItem(key);
+        else writeBrowserItem(key, value);
+      } catch (rollbackError) { failures.push(rollbackError); }
+    }
+    if (failures.length > 1) throw Object.assign(new Error("本机设置保存失败，且部分写入无法回滚"), { errors: failures });
+    throw error;
+  }
 };
 
 export const removePortableItem = async (key: string): Promise<void> => {

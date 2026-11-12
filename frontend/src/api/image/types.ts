@@ -46,12 +46,8 @@ export type VideoFramePromptImageGenerationSource =
 export type { GeneratedImage, ImageRecordDeleteResult } from "../generated/host";
 
 export type ImageGenConfig = ImageConfigSummary;
-export type ImageConfigInput = ApiImageConfigInput;
-export type UpdateImageConfigInput = ApiUpdateImageConfigInput;
 import type {
-  ImageConfigInput as ApiImageConfigInput,
   ImageConfigSummary,
-  UpdateImageConfigInput as ApiUpdateImageConfigInput,
   ImageSize,
 } from "../generated/config";
 

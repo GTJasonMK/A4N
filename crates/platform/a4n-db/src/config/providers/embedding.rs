@@ -35,16 +35,6 @@ pub fn validate_embedding_config_model(
     .map_err(AppError::InvalidArgument)
 }
 
-pub async fn list_embedding_configs<C>(db: &C) -> Result<Vec<embedding_config::Model>, AppError>
-where
-    C: ConnectionTrait,
-{
-    embedding_config::Entity::find()
-        .all(db)
-        .await
-        .map_err(AppError::from)
-}
-
 pub async fn embedding_config_by_id<C>(
     db: &C,
     config_id: i64,
@@ -68,17 +58,6 @@ where
 {
     ensure_embedding_config_name_available(db, input.access.owner_user_id, &input.name, None)
         .await?;
-    insert_embedding_config_record(db, input, false).await
-}
-
-pub(crate) async fn insert_embedding_config_record<C>(
-    db: &C,
-    input: EmbeddingConfigRecordInput,
-    is_default: bool,
-) -> Result<embedding_config::Model, AppError>
-where
-    C: ConnectionTrait,
-{
     let now = Utc::now().naive_utc();
     embedding_config::ActiveModel {
         owner_user_id: Set(input.access.owner_user_id),
@@ -95,7 +74,7 @@ where
         api_key_encrypted: Set(input.api_key_encrypted),
         local_model_path: Set(input.local_model_path),
         pricing_json: Set(input.pricing_json),
-        is_default: Set(is_default),
+        is_default: Set(false),
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()

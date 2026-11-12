@@ -115,20 +115,7 @@ export type ApplyAssemblyPostprocessEditInput = Omit<
   source_video_id?: number | string | null;
 };
 
-export type CreateVideoConfigInput = Omit<VideoConfigInput, "supported_durations_json"> & {
-  supported_durations_json?: number[] | null;
-};
-
-export type UpdateVideoConfigInput = Omit<
-  ApiUpdateVideoConfigInput,
-  "supported_durations_json"
-> & {
-  supported_durations_json?: number[] | null;
-};
-
 import type {
-  UpdateVideoConfigInput as ApiUpdateVideoConfigInput,
-  VideoConfigInput,
   VideoConfigSummary,
   VideoDurationMode,
 } from "../generated/config";

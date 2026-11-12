@@ -1,11 +1,12 @@
 import { readPortableItem, writePortableItems } from "../utils/portableStorage";
-import { parseSettings } from "./localRuntimeSettingsValidation";
-import { LEGACY_MODEL_SETTINGS_KEY } from "./localRuntimeSettings";
+import { parseLegacyModelSettings } from "./legacyRuntimeSettings";
+import { LEGACY_MODEL_SETTINGS_KEY } from "../utils/portableStorageKeys";
+import { isPositiveSafeInteger } from "../utils/numberRange";
+import { sha256Json } from "../utils/contentHash";
 import { importLegacyModels } from "./providerAccess";
 import { readCurrentSessionId, readCurrentUserId } from "./authStorage";
 import type { LegacyModelImportInput, LegacyModelImportReceipt, ModelModality } from "./generated/config";
 import { EMBEDDING_DEVICE_BINDINGS_KEY as DEVICE_BINDINGS_KEY, modelSettingsEndpoint as endpoint, readEmbeddingDeviceBindings } from "./embeddingDeviceSettings";
-export { readEmbeddingDevicePath, saveEmbeddingDevicePath } from "./embeddingDeviceSettings";
 
 const STATE_KEY = "a4n:model-settings-import:v1";
 interface ImportState {
@@ -16,7 +17,7 @@ interface ImportState {
 }
 
 export function legacyModelImportInput(raw: string, sourceId: string): LegacyModelImportInput {
-  const settings = parseSettings(raw);
+  const settings = parseLegacyModelSettings(raw);
   const input: LegacyModelImportInput = { source_id: sourceId, models: [], defaults: [], system_keys: [] };
   const skipped = new Set(["id", "is_default", "provider", "backend", "base_url", "has_api_key", "api_key_encrypted", "local_model_path"]);
   for (const kind of ["llm", "image", "video", "embedding"] as const) {
@@ -24,7 +25,7 @@ export function legacyModelImportInput(raw: string, sourceId: string): LegacyMod
       const parameters = Object.fromEntries(Object.entries(model).filter(([key]) => !skipped.has(key)));
       input.models.push({
         local_id: model.id, modality: kind,
-        backend: "provider" in model ? model.provider : model.backend,
+        backend: model.backend,
         base_url: model.base_url || null, api_key: model.api_key_encrypted || null,
         parameters,
       });
@@ -57,13 +58,25 @@ async function migrate(userId: number): Promise<void> {
   const input = legacyModelImportInput(raw, state.source_id);
   if (input.models.length === 0 && input.system_keys.length === 0) return;
   if (!savedState) await writePortableItems({ [STATE_KEY]: JSON.stringify(state) });
+  const fingerprint = await sha256Json(input);
+  if (!fingerprint) throw new Error("无法计算迁移指纹，原数据已保留");
   const receipt = await importLegacyModels(input);
   if (readCurrentSessionId() !== session || readCurrentUserId() !== userId || endpoint() !== server) throw new Error("账号已变化，迁移成果已保存，请返回原账号完成本机清理");
-  if (receipt.source_id !== state.source_id || receipt.models.length !== input.models.length || input.models.some((model) => !receipt.models.some((result) => result.modality === model.modality && result.local_id === model.local_id))) {
+  const sources = new Set(input.models.map((model) => `${model.modality}:${model.local_id}`));
+  const targets = new Set<string>();
+  if (!receipt || receipt.source_id !== state.source_id || receipt.fingerprint !== fingerprint || !Array.isArray(receipt.models)
+    || receipt.models.length !== input.models.length || receipt.models.some((model) => {
+      if (!model) return true;
+      const key = `${model.modality}:${model.config_id}`;
+      if (!isPositiveSafeInteger(model.config_id) || model.connection_id !== null && !isPositiveSafeInteger(model.connection_id)
+        || targets.has(key) || !sources.delete(`${model.modality}:${model.local_id}`)) return true;
+      targets.add(key);
+      return false;
+    })) {
     throw new Error("迁移回执与本机配置不一致，原数据已保留");
   }
   if (readPortableItem(LEGACY_MODEL_SETTINGS_KEY) !== raw) throw new Error("迁移期间本机设置已变化，原数据已保留");
-  const settings = parseSettings(raw);
+  const settings = parseLegacyModelSettings(raw);
   const bindings = readEmbeddingDeviceBindings();
   for (const result of receipt.models) {
     if (result.modality === "embedding") {

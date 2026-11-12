@@ -13,9 +13,17 @@ import { ProgressTaskProvider } from "../../src/hooks/useProgressTask";
 import { VideoStudioCanvas } from "../../src/pages/VideoStudioCanvas";
 import { initializePortableStorage } from "../../src/utils/portableStorage";
 import { installTauriEventMock } from "../tauriEventMock.js";
+import { providerModelFixtures } from "../ui-presentation/provider-fixtures.mjs";
 import "../../src/index.css";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
+const providerFixtures = providerModelFixtures({
+  list_llm_config: [{ id: -1, name: "系统文本模板", provider: "openai", model: "text-template", is_default: false }],
+  list_image_configs: [{ id: -1, name: "系统图片模板", backend: "openai-compatible-image", model: "image-template", supported_sizes: [{ width: 1024, height: 1024 }], is_default: false }],
+  list_video_configs: [{ id: -1, name: "系统视频模板", backend: "openai-compatible-video", model: "video-template", is_default: false,
+    duration_mode: "range", min_duration_secs: 1, max_duration_secs: 10, default_duration_secs: 5, supported_durations_json: null,
+    default_width: 1280, default_height: 720, default_fps: 24, max_concurrent: 1 }],
+}, "personal");
 const calls = [];
 let nextNodeId = 1;
 let nextEdgeId = 1;
@@ -166,14 +174,16 @@ async function invoke(command, args = {}) {
       if (expectedVersion !== graph.graph.version) throw new Error("graph version conflict");
       const nodeIds = {};
       const nodes = inputGraph.nodes.map((node) => {
-        const id = nextNodeId++;
+        const id = graph.nodes.find((saved) => String(saved.id) === node.client_id)?.id ?? nextNodeId++;
         nodeIds[node.client_id] = id;
         return {
           id,
           node_kind: node.node_kind,
           ref_type: node.ref_type ?? null,
           ref_id: node.ref_id ?? null,
-          config_json: node.config_json,
+          config_json: new URLSearchParams(window.location.search).has("unbound") && graph.nodes.length === 0
+            && ["LlmTextNode", "GenerateVideoNode"].includes(node.node_kind)
+            ? { ...node.config_json, a4n_provider_slot_unresolved: true } : node.config_json,
           position_json: node.position_json,
           state: node.state,
         };
@@ -204,6 +214,8 @@ async function invoke(command, args = {}) {
     case "list_image_configs":
     case "list_video_configs":
     case "list_model_provider_catalog":
+    case "list_provider_connections":
+      return clone(providerFixtures[command]);
     case "list_active_generation_tasks":
     case "list_workflow_runs":
       return [];

@@ -51,6 +51,20 @@ where
         let mut config = node.config_json.clone().unwrap_or_else(|| json!({}));
         let kind = required_canvas_record_text(&node.node_kind, "node.node_kind")?;
         clear_media_input_metadata(&kind, &mut config)?;
+        let model_key = match kind.as_str() {
+            "LlmTextNode" => Some("llm_config_id"),
+            "GenerateImageNode" => Some("image_config_id"),
+            "GenerateVideoNode" => Some("video_config_id"),
+            _ => None,
+        };
+        if model_key
+            .and_then(|key| config.get(key))
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|id| id == -1 || id > 0)
+            && let Some(config) = config.as_object_mut()
+        {
+            config.remove("a4n_provider_slot_unresolved");
+        }
         let state = node
             .state
             .as_deref()

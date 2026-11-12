@@ -1,7 +1,6 @@
-use a4n_db::config::{
-    LlmConfigRecordInput, ProviderConfigKind, create_llm_config_record, delete_llm_config_record,
-    list_llm_config_records, set_default_provider_config,
-};
+use a4n_db::config::provider_access::{model_records, set_system_default};
+use a4n_db::config::{LlmConfigRecordInput, create_llm_config_record, delete_llm_config_record};
+use a4n_domain::provider_access::ModelModality;
 use uuid::Uuid;
 
 fn llm_input(name: String, connection_id: i64) -> LlmConfigRecordInput {
@@ -62,31 +61,41 @@ async fn default_switch_is_atomic_and_keeps_one_default() {
             .await
             .unwrap();
 
-    set_default_provider_config(&db, ProviderConfigKind::Llm, first.id)
+    let transaction = db.begin().await.unwrap();
+    set_system_default(&transaction, ModelModality::Llm, first.id)
         .await
         .unwrap();
+    transaction.commit().await.unwrap();
+    let transaction = db.begin().await.unwrap();
     assert!(
-        set_default_provider_config(&db, ProviderConfigKind::Llm, i64::MAX)
+        set_system_default(&transaction, ModelModality::Llm, i64::MAX)
             .await
             .is_err()
     );
-    let rows = list_llm_config_records(&db).await.unwrap();
+    transaction.rollback().await.unwrap();
+    let rows = model_records(&db, None, ModelModality::Llm, None)
+        .await
+        .unwrap();
     assert_eq!(
         rows.iter()
-            .filter(|row| row.is_default)
-            .map(|row| row.id)
+            .filter(|row| row.record.is_default())
+            .map(|row| row.record.id())
             .collect::<Vec<_>>(),
         [first.id]
     );
 
-    set_default_provider_config(&db, ProviderConfigKind::Llm, second.id)
+    let transaction = db.begin().await.unwrap();
+    set_system_default(&transaction, ModelModality::Llm, second.id)
         .await
         .unwrap();
-    let rows = list_llm_config_records(&db).await.unwrap();
+    transaction.commit().await.unwrap();
+    let rows = model_records(&db, None, ModelModality::Llm, None)
+        .await
+        .unwrap();
     assert_eq!(
         rows.iter()
-            .filter(|row| row.is_default)
-            .map(|row| row.id)
+            .filter(|row| row.record.is_default())
+            .map(|row| row.record.id())
             .collect::<Vec<_>>(),
         [second.id]
     );

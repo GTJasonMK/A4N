@@ -148,6 +148,7 @@ async fn worker_enforces_account_ownership_revisions_defaults_and_provider_disab
         .await
         .unwrap();
     assert_ne!(first_model.id, second_model.id);
+    assert!(client.list_llm(first, ConfigScope::System).await.is_err());
     assert!(first_model.is_default && second_model.is_default);
     assert!(first_model.has_api_key);
     let serialized = serde_json::to_string(&first_model).unwrap();
@@ -255,6 +256,7 @@ async fn worker_enforces_account_ownership_revisions_defaults_and_provider_disab
     );
 
     assert_template_and_import(
+        &db,
         &client,
         admin,
         first,
@@ -360,10 +362,21 @@ async fn bootstrap_modalities_share_a_provider_without_colliding_connections() {
     let image = client.list_image(admin, ConfigScope::System).await.unwrap();
     assert_ne!(llm[0].binding.connection_id, image[0].binding.connection_id);
     assert!(llm[0].is_default && image[0].is_default);
+    let unbound = client
+        .list_image(admin, ConfigScope::Personal)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|model| model.id == -1)
+        .unwrap();
+    assert!(!unbound.available && !unbound.has_api_key);
+    assert!(unbound.base_url.is_empty());
+    assert_eq!(unbound.binding.connection_id, None);
     server.abort();
 }
 
 async fn assert_template_and_import(
+    db: &a4n_db::DatabaseConnection,
     client: &ConfigReadWorkerClient,
     admin: i64,
     first: i64,
@@ -392,6 +405,18 @@ async fn assert_template_and_import(
         .unwrap();
     assert!(!unbound.has_api_key);
     assert!(unbound.base_url.is_empty());
+    let unbound_record = a4n_config_read_core::provider_access::visible_models(
+        db,
+        first,
+        ConfigScope::Personal,
+        ModelModality::Llm,
+    )
+    .await
+    .unwrap()
+    .into_iter()
+    .find(|model| model.record.id() == -1)
+    .unwrap();
+    assert_eq!(unbound_record.connection_version, None);
     assert!(
         client
             .llm_config_for_connectivity_test(first, -1, ConfigScope::Personal)
@@ -426,6 +451,25 @@ async fn assert_template_and_import(
         .unwrap();
     assert_eq!(bound.api_key.as_deref(), Some("updated-synthetic-key"));
     assert_eq!(bound.identity.owner_user_id, Some(first));
+    let projected = a4n_config_read_core::provider_access::visible_models(
+        db,
+        first,
+        ConfigScope::Personal,
+        ModelModality::Llm,
+    )
+    .await
+    .unwrap()
+    .into_iter()
+    .find(|model| model.record.id() == -1)
+    .unwrap();
+    assert_eq!(
+        projected.connection_version,
+        bound.identity.connection_version
+    );
+    assert_eq!(
+        projected.record.access().connection_id,
+        Some(personal_connection)
+    );
     client
         .set_default_llm(first, current_default, ConfigScope::Personal)
         .await
@@ -850,6 +894,16 @@ async fn assert_video_admission_is_atomic_and_account_scoped(
         .set_default_video(admin, system_model.id, ConfigScope::System)
         .await
         .unwrap();
+    let unbound = client
+        .list_video(second, ConfigScope::Personal)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|model| model.id == -1)
+        .unwrap();
+    assert!(!unbound.available && !unbound.has_api_key);
+    assert!(unbound.base_url.is_empty());
+    assert_eq!(unbound.binding.connection_id, None);
     let second_connection = client
         .create_provider_connection(
             second,

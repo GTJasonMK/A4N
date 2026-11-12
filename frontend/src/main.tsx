@@ -5,6 +5,7 @@ import App from "./App";
 import { I18nProvider, resolveInitialLocale } from "./i18n";
 import { installGlobalErrorHandlers, logger } from "./utils/logger";
 import { initializePortableStorage } from "./utils/portableStorage";
+import { initializeLocalWebToolsSettings } from "./api/localRuntimeSettings";
 import "./index.css";
 import { routerBasename } from "./utils/routerBase";
 
@@ -14,6 +15,8 @@ async function bootstrap() {
   logger.info("前端界面启动");
 
   await initializePortableStorage();
+  try { await initializeLocalWebToolsSettings(); }
+  catch (error) { logger.error("本机联网工具设置迁移失败", { error }); }
   document.documentElement.lang = resolveInitialLocale();
   const router = createBrowserRouter(
     [{ path: "*", element: <App /> }],

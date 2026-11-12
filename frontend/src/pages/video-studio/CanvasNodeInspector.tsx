@@ -27,6 +27,7 @@ import {
   configObject,
   configOptionLabel,
   configPositiveNumber,
+  modelConfigId,
   configText,
   firstLine,
   numberOrNull,
@@ -514,7 +515,8 @@ const NodeConfigEditor: React.FC<NodeConfigEditorProps> = ({
       <div className="space-y-3">
         <ConfigSelect
           label={t("video.canvas.inspector.llmConfig")}
-          value={configPositiveNumber(config, "llm_config_id")}
+          value={modelConfigId(config.llm_config_id)}
+          unresolved={config.a4n_provider_slot_unresolved === true}
           options={configOptions.llm}
           loadStatus={configOptionsStatus.llm}
           disabled={disabled}
@@ -554,7 +556,8 @@ const NodeConfigEditor: React.FC<NodeConfigEditorProps> = ({
       <div className="space-y-2">
         <ConfigSelect
           label={t("video.canvas.inspector.videoConfig")}
-          value={configPositiveNumber(config, "video_config_id")}
+          value={modelConfigId(config.video_config_id)}
+          unresolved={config.a4n_provider_slot_unresolved === true}
           options={configOptions.video}
           loadStatus={configOptionsStatus.video}
           disabled={disabled}
@@ -595,7 +598,7 @@ const NodeConfigEditor: React.FC<NodeConfigEditorProps> = ({
     );
   }
   if (node.data.nodeKind === "GenerateImageNode") {
-    const imageConfigId = configPositiveNumber(config, "image_config_id");
+    const imageConfigId = modelConfigId(config.image_config_id);
     const imageConfig =
       imageConfigId == null
         ? configOptions.image.find((option) => option.isDefault) ?? null
@@ -610,6 +613,7 @@ const NodeConfigEditor: React.FC<NodeConfigEditorProps> = ({
         <ConfigSelect
           label={t("video.canvas.inspector.imageConfig")}
           value={imageConfigId}
+          unresolved={config.a4n_provider_slot_unresolved === true}
           options={configOptions.image}
           loadStatus={configOptionsStatus.image}
           disabled={disabled}
@@ -916,16 +920,18 @@ const NumberField: React.FC<NumberFieldProps> = ({ label, value, disabled, min =
 interface ConfigSelectProps {
   label: string;
   value: number | null;
+  unresolved: boolean;
   options: StudioConfigOption[];
   loadStatus: StudioConfigLoadStatus;
   disabled: boolean;
   onChange: (value: number | null) => void;
 }
 
-const ConfigSelect: React.FC<ConfigSelectProps> = ({ label, value, options, loadStatus, disabled, onChange }) => {
+const ConfigSelect: React.FC<ConfigSelectProps> = ({ label, value, unresolved, options, loadStatus, disabled, onChange }) => {
   const { t } = useI18n();
   const selectedOption = value == null ? null : options.find((option) => option.id === value) ?? null;
   const selectedMissing = loadStatus === "ready" && value != null && selectedOption == null;
+  const unbound = unresolved && value == null;
   const loadMessage =
     loadStatus === "loading"
       ? t("video.canvas.inspector.loadingConfigs")
@@ -934,12 +940,13 @@ const ConfigSelect: React.FC<ConfigSelectProps> = ({ label, value, options, load
     <label className="block text-caption text-book-text-muted">
       {label}
       <ThemedSelect
-        value={value ?? ""}
+        value={value ?? (unbound ? "unbound" : "")}
         disabled={disabled || loadStatus !== "ready" || (options.length === 0 && !selectedMissing)}
-        onChange={(selectedValue) => onChange(numberOrNull(selectedValue, 1))}
+        onChange={(selectedValue) => onChange(modelConfigId(Number(selectedValue)))}
         className={INSPECTOR_CONTROL_CLASS}
       >
-        <option value="">
+        {unbound ? <option value="unbound" disabled>{t("video.canvas.inspector.unavailableConfig")}</option> : null}
+        <option value="" disabled={unbound}>
           {loadStatus === "ready"
             ? options.length === 0
               ? t("video.canvas.inspector.noConfigAvailable")

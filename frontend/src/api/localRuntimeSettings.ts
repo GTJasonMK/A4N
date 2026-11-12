@@ -1,19 +1,34 @@
 import { readPortableItem, writePortableItem, writePortableItems } from "../utils/portableStorage";
 import { EMBEDDING_DEVICE_BINDINGS_KEY, embeddingDeviceBackup, importedEmbeddingDeviceBindings } from "./embeddingDeviceSettings";
-import { DEFAULT_LOCAL_WEB_SEARCH_CONFIG, normalizeLocalWebFetchConfig, normalizeLocalWebSearchConfig, parseSettings, type LocalRuntimeSettings, type LocalWebFetchConfig, type LocalWebSearchConfig, type LocalWebSearchConfigInput, type LocalWebSearchConfigSummary } from "./localRuntimeSettingsValidation";
+import { DEFAULT_LOCAL_WEB_SEARCH_CONFIG, normalizeLocalWebFetchConfig, normalizeLocalWebSearchConfig, parseWebToolsSettings, type LocalWebToolsSettings, type LocalWebFetchConfig, type LocalWebSearchConfig, type LocalWebSearchConfigInput, type LocalWebSearchConfigSummary } from "./localRuntimeSettingsValidation";
+import { legacyWebToolsSettings } from "./legacyRuntimeSettings";
+import { LEGACY_MODEL_SETTINGS_KEY, LOCAL_WEB_TOOLS_SETTINGS_KEY } from "../utils/portableStorageKeys";
 export type { LocalWebFetchConfig, LocalWebSearchConfig, LocalWebSearchConfigInput, LocalWebSearchConfigSummary } from "./localRuntimeSettingsValidation";
 
-export const LEGACY_MODEL_SETTINGS_KEY = "a4n:local-runtime-settings:v1";
-const STORE_KEY = LEGACY_MODEL_SETTINGS_KEY;
-function readLocalRuntimeSettings(): LocalRuntimeSettings {
-  return parseSettings(readPortableItem(STORE_KEY));
+function readLocalRuntimeSettings(): LocalWebToolsSettings {
+  const raw = readPortableItem(LOCAL_WEB_TOOLS_SETTINGS_KEY);
+  if (raw === null && readPortableItem(LEGACY_MODEL_SETTINGS_KEY) !== null) throw new Error("旧联网工具设置尚未迁移完成，请重新迁移或导入工具备份");
+  return parseWebToolsSettings(raw);
 }
 
-async function writeLocalRuntimeSettings(
-  settings: LocalRuntimeSettings,
-): Promise<LocalRuntimeSettings> {
-  await writePortableItem(STORE_KEY, JSON.stringify(settings));
-  return settings;
+function settingsForMigration(): LocalWebToolsSettings {
+  const current = readPortableItem(LOCAL_WEB_TOOLS_SETTINGS_KEY);
+  if (current !== null) return parseWebToolsSettings(current);
+  const legacy = readPortableItem(LEGACY_MODEL_SETTINGS_KEY);
+  return legacy === null ? parseWebToolsSettings(null) : legacyWebToolsSettings(legacy);
+}
+
+export async function initializeLocalWebToolsSettings(): Promise<void> {
+  if (readPortableItem(LOCAL_WEB_TOOLS_SETTINGS_KEY) !== null) {
+    readLocalRuntimeSettings();
+    return;
+  }
+  if (readPortableItem(LEGACY_MODEL_SETTINGS_KEY) !== null) {
+    await serializeSettingsWrite(async () => {
+      const settings = settingsForMigration();
+      await writePortableItem(LOCAL_WEB_TOOLS_SETTINGS_KEY, JSON.stringify(settings));
+    });
+  }
 }
 
 let settingsWrite: Promise<unknown> = Promise.resolve();
@@ -24,11 +39,11 @@ function serializeSettingsWrite<T>(commit: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function mutateSettings<T>(mutator: (settings: LocalRuntimeSettings) => T): Promise<T> {
+function mutateSettings<T>(mutator: (settings: LocalWebToolsSettings) => T): Promise<T> {
   return serializeSettingsWrite(async () => {
-    const settings = readLocalRuntimeSettings();
+    const settings = settingsForMigration();
     const result = mutator(settings);
-    await writeLocalRuntimeSettings(settings);
+    await writePortableItem(LOCAL_WEB_TOOLS_SETTINGS_KEY, JSON.stringify(settings));
     return result;
   });
 }
@@ -47,9 +62,8 @@ export async function importLocalRuntimeSettingsJson(settingsJson: string): Prom
   const fetch = normalizeLocalWebFetchConfig(input.web_fetch);
   const bindings = importedEmbeddingDeviceBindings(input.embedding_device_bindings);
   return serializeSettingsWrite(async () => {
-    const settings = readLocalRuntimeSettings();
-    settings.web_search = search; settings.web_fetch = fetch;
-    await writePortableItems({ [STORE_KEY]: JSON.stringify(settings), [EMBEDDING_DEVICE_BINDINGS_KEY]: JSON.stringify(bindings) });
+    const settings: LocalWebToolsSettings = { schema_version: 2, web_search: search, web_fetch: fetch };
+    await writePortableItems({ [LOCAL_WEB_TOOLS_SETTINGS_KEY]: JSON.stringify(settings), [EMBEDDING_DEVICE_BINDINGS_KEY]: JSON.stringify(bindings) });
   });
 }
 

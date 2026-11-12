@@ -1,18 +1,14 @@
 import { apiInvoke } from "../index";
 import { runtimeInvoke } from "../runtime";
 import { idNum, type ApiId } from "../shared";
-import type { CreateEmbeddingInput, UpdateEmbeddingInput, EmbeddingConfig, LocalEmbeddingModel, LocalEmbedTextsOutput, EmbeddingModelDownloadInfo, LocalEmbeddingConfigInput } from "./types";
+import type { EmbeddingConfig, LocalEmbeddingModel, LocalEmbedTextsOutput, EmbeddingModelDownloadInfo, LocalEmbeddingConfigInput } from "./types";
 import type { ConfigScope } from "../generated/config";
 import type { ModelConfigScope } from "../modelDiscovery";
 import { canUseLocalDesktopEmbedding } from "../../utils/runtimeMode";
-import { readEmbeddingDevicePath } from "../modelSettingsMigration";
-import { listModelConfigs, createModelConfig, updateModelConfig, deleteModelConfig, selectModelConfig, testModelConfig, previewModelTest } from "../modelConfigs";
+import { readEmbeddingDevicePath } from "../embeddingDeviceSettings";
+import { listModelConfigs, testModelConfig } from "../modelConfigs";
 
 export const listEmbeddingConfig = (scope: ConfigScope = "personal") => listModelConfigs("embedding", scope);
-export const createEmbeddingConfig = (input: CreateEmbeddingInput) => createModelConfig("embedding", input);
-export const updateEmbeddingConfig = (id: ApiId, input: UpdateEmbeddingInput) => updateModelConfig("embedding", idNum(id), input.expected_revision, input.config);
-export const deleteEmbeddingConfig = (id: ApiId, scope: ConfigScope = "personal") => deleteModelConfig("embedding", idNum(id), scope);
-export const setDefaultEmbeddingConfig = (id: ApiId, scope: ConfigScope = "personal") => selectModelConfig("embedding", idNum(id), scope);
 export async function testEmbeddingConfig(id: ApiId, scope: ConfigScope = "personal"): Promise<void> {
   const configId = idNum(id);
   if (scope === "personal" && canUseLocalDesktopEmbedding()) {
@@ -24,7 +20,6 @@ export async function testEmbeddingConfig(id: ApiId, scope: ConfigScope = "perso
   }
   return testModelConfig("embedding", configId, scope);
 }
-export const previewTestEmbeddingConfigRequest = (id: ApiId, scope: ConfigScope = "personal") => previewModelTest("embedding", idNum(id), scope);
 export async function activeAccountEmbeddingConfig(): Promise<EmbeddingConfig> {
   const config = (await listEmbeddingConfig()).find((config) => config.is_default);
   if (!config) throw new Error("请先设置默认 Embedding 模型");

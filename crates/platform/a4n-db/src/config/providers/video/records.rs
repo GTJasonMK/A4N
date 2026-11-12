@@ -2,22 +2,10 @@ use a4n_db_models::models::ai::video_gen_config;
 use a4n_error::AppError;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
 };
 
 use super::contracts::VideoConfigRecordInput;
-
-pub async fn list_video_config_records<C>(db: &C) -> Result<Vec<video_gen_config::Model>, AppError>
-where
-    C: ConnectionTrait,
-{
-    video_gen_config::Entity::find()
-        .order_by_asc(video_gen_config::Column::Name)
-        .all(db)
-        .await
-        .map_err(AppError::from)
-}
 
 pub async fn video_config_by_id<C>(
     db: &C,
@@ -41,17 +29,6 @@ where
     C: ConnectionTrait,
 {
     ensure_video_config_name_available(db, input.access.owner_user_id, &input.name, None).await?;
-    insert_video_config_record(db, input, false).await
-}
-
-pub(crate) async fn insert_video_config_record<C>(
-    db: &C,
-    input: VideoConfigRecordInput,
-    is_default: bool,
-) -> Result<video_gen_config::Model, AppError>
-where
-    C: ConnectionTrait,
-{
     let now = Utc::now().naive_utc();
     video_gen_config::ActiveModel {
         owner_user_id: Set(input.access.owner_user_id),
@@ -74,7 +51,7 @@ where
         supported_durations_json: Set(input.supported_durations_json),
         default_fps: Set(input.default_fps),
         pricing_json: Set(input.pricing_json),
-        is_default: Set(is_default),
+        is_default: Set(false),
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()

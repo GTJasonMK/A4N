@@ -94,8 +94,6 @@ pub fn image_provider_config(
     })
 }
 
-pub use image_provider_config as image_connectivity_config;
-
 pub fn video_provider_config(
     model: VideoConfigReadRecord,
     identity: ProviderExecutionIdentity,

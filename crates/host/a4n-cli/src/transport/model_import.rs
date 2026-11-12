@@ -52,16 +52,10 @@ impl ApiClient {
             .map_err(|error| redact_error_values(error, &secrets))?;
         let receipt: LegacyModelImportReceipt =
             serde_json::from_value(result).context("模型迁移回执无效")?;
-        if receipt.source_id != import.source_id
-            || receipt.models.len() != input.models.len()
-            || input.models.iter().any(|model| {
-                !receipt.models.iter().any(|saved| {
-                    saved.modality == model.modality && saved.local_id == model.local_id
-                })
-            })
-        {
-            bail!("模型迁移回执与原配置不一致，原配置已保留");
-        }
+        receipt
+            .verify_input(&input)
+            .map_err(anyhow::Error::msg)
+            .context("无法确认模型迁移回执，原配置已保留")?;
         let mut current = serde_json::Map::new();
         current.insert("schema_version".into(), json!(3));
         for key in ["web_search", "web_fetch", "client_context"] {

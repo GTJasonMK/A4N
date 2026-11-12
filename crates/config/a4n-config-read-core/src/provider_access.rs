@@ -142,6 +142,74 @@ pub async fn authorize_scope(
     }
 }
 
+pub async fn visible_models(
+    db: &impl DbExecutor,
+    user_id: i64,
+    scope: ConfigScope,
+    kind: ModelModality,
+) -> Result<Vec<StoredProviderModel>, AppError> {
+    let owner = authorize_scope(db, user_id, scope).await?;
+    let mut models = records::model_records(db, owner, kind, None).await?;
+    if owner.is_none() || kind == ModelModality::Embedding {
+        return Ok(models);
+    }
+    let Some(mut template) = records::model_records(db, None, kind, None)
+        .await?
+        .into_iter()
+        .find(|model| model.record.is_default())
+    else {
+        return Ok(models);
+    };
+    let connection_id = records::account_template_connection_id(db, user_id, kind).await?;
+    let connection = match connection_id {
+        Some(id) => Some(
+            records::connection_version(db, owner, id, None)
+                .await?
+                .summary,
+        ),
+        None => None,
+    };
+    if connection
+        .as_ref()
+        .is_some_and(|connection| connection.provider_id != template.record.access().provider_id)
+    {
+        return Err(AppError::ConfigError(
+            "系统模板与个人连接厂家不一致，请重新绑定".into(),
+        ));
+    }
+    let is_default = records::account_default_selection(db, user_id, kind)
+        .await?
+        .is_some_and(|(_, system)| system);
+    template.has_api_key = connection
+        .as_ref()
+        .is_some_and(|connection| connection.has_api_key);
+    template.base_url = connection
+        .as_ref()
+        .map(|connection| connection.base_url.clone());
+    template.connection_version = connection.as_ref().map(|connection| connection.revision);
+    macro_rules! template_record {
+        ($record:expr, $url:expr) => {{
+            $record.id = -1;
+            $record.is_default = is_default;
+            $record.access.owner_user_id = owner;
+            $record.access.connection_id = connection_id;
+            $record.base_url = $url;
+        }};
+    }
+    // 未绑定模板的摘要地址为空字符串，可用性仍由连接元数据判断。
+    let display_url = template.base_url.clone().unwrap_or_default();
+    match &mut template.record {
+        ModelConfigRecord::Llm(record) => {
+            template_record!(record, display_url);
+        }
+        ModelConfigRecord::Image(record) => template_record!(record, Some(display_url)),
+        ModelConfigRecord::Video(record) => template_record!(record, Some(display_url)),
+        ModelConfigRecord::Embedding(_) => unreachable!("embedding templates excluded"),
+    }
+    models.insert(0, template);
+    Ok(models)
+}
+
 pub struct ResolvedModelBinding {
     pub access: ModelRecordAccess,
     pub identity: ProviderExecutionIdentity,

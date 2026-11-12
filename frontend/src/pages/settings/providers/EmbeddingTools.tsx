@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ConfigScope, EmbeddingConfigSummary } from "../../../api/generated/config";
 import { listLocalEmbeddingModels, getEmbeddingModelDownloadInfo, downloadEmbeddingModel, cancelEmbeddingModelDownload, deleteLocalEmbeddingModel, type LocalEmbeddingModel, type EmbeddingModelDownloadInfo } from "../../../api/config";
-import { readEmbeddingDevicePath, saveEmbeddingDevicePath } from "../../../api/modelSettingsMigration";
+import { readEmbeddingDevicePath, saveEmbeddingDevicePath } from "../../../api/embeddingDeviceSettings";
 import { canUseLocalDesktopEmbedding } from "../../../utils/runtimeMode";
 import { FastembedModelPanel } from "../embedding/FastembedModelPanel";
 import { BookInput } from "../../../components/ui/BookInput";

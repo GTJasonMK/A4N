@@ -105,7 +105,7 @@ pub fn ensure_canvas_provider_slot_ready(config: &Value, capability: &str) -> Re
         == Some(true)
     {
         return Err(format!(
-            "画布节点缺少可用的 {capability} Provider 配置；请先绑定本机配置，系统不会静默回退默认模型"
+            "画布节点缺少可用的 {capability} 模型配置；请先绑定当前账号的模型"
         ));
     }
     Ok(())

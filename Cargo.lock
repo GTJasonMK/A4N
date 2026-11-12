@@ -2777,6 +2777,7 @@ dependencies = [
  "a4n-chapter-scene-worker",
  "a4n-character-mutation-worker",
  "a4n-config",
+ "a4n-config-read-core",
  "a4n-config-read-worker",
  "a4n-control",
  "a4n-db",
