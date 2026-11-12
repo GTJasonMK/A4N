@@ -7,12 +7,13 @@
 
 <p align="center">
   <a href="docs/public/getting-started.zh.md">快速开始</a> ·
+  <a href="docs/README.md">文档目录</a> ·
   <a href="docs/public/assets/demo.mp4">观看 / 下载演示</a> ·
   <a href="#实际页面流程">页面截图</a> ·
   <a href="#一眼了解-a4n">功能总览</a> ·
   <a href="#核心创作链路">创作链路</a> ·
   <a href="#核心设计">核心设计</a> ·
-  <a href="docs/MODEL_TESTING.md">模型调用测试</a> ·
+  <a href="docs/development/model-testing.md">模型调用测试</a> ·
   <a href="https://github.com/GTJasonMK/A4N/issues">反馈问题</a>
 </p>
 
@@ -218,7 +219,7 @@ flowchart TB
   style production fill:transparent,stroke:#888
 ```
 
-导演方案支持手工及 Agent 编辑，正式确认由作者完成。帧图与视频共用片段计划；首帧串联模式要求前一段尾帧。上游修改后检查对应片段的依赖关系，避免把旧素材直接用于新计划。详见[导演编辑设计](docs/public/director-native-editing.md)。
+导演方案支持手工及 Agent 编辑，正式确认由作者完成。帧图与视频共用片段计划；首帧串联模式要求前一段尾帧。上游修改后检查对应片段的依赖关系，避免把旧素材直接用于新计划。详见[导演编辑设计](docs/design/director-native-editing.md)。
 
 [![章节视频导演工作台：已确认的六秒镜头、三个图片点、时间线和已绑定预置示意图](docs/public/assets/workflow/08-director.webp)](docs/public/assets/workflow/08-director.webp)
 
@@ -422,7 +423,7 @@ flowchart LR
 | 正式来源版本变化 | 拒绝旧结果写入，提示刷新或重新生成 |
 | 请求恢复任务 | 按当前来源与输入重新检查检查点，不保证任何状态都可恢复 |
 
-各图对应的代码入口与行为边界见[设计依据](docs/public/design-evidence.md)。公开演示的实际验证范围见[验证说明](docs/public/demo.md)。技术栈为 Rust、Tauri 2、React/TypeScript、PostgreSQL/SeaORM 和 Qdrant。
+各图对应的代码入口与行为边界见[设计依据](docs/design/design-evidence.md)。公开演示的实际验证范围见[验证说明](docs/public/demo.md)。技术栈为 Rust、Tauri 2、React/TypeScript、PostgreSQL/SeaORM 和 Qdrant。
 
 ## 快速开始
 

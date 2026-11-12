@@ -1,16 +1,18 @@
 # Repository Guidelines
 
+[文档首页](../README.md) · [开发与测试](README.md)
+
 A4N combines Rust/Tauri desktop and axum Web hosts with React/TypeScript. This quick reference complements the detailed [contribution policy](../../CONTRIBUTING.md).
 
 ## Project Structure & Module Organization
 
 - `crates/<domain>/<a4n-package>/`: Rust implementations in `src/`, integration tests in `tests/`. `a4n-orchestrator` owns workflows, `a4n-db` persistence, `a4n-runtime` adapters, and `a4n-api-contract` Host contracts.
 - `frontend/src/`: pages, shared components, typed `api/` wrappers, and `assets/`; browser tests live in `frontend/e2e/`.
-- `prompts/`: runtime templates. `scripts/`: development, contract generation, checks, and E2E tooling. `docs/public/`: maintained guides.
+- `prompts/`: runtime templates. `scripts/`: development, contract generation, checks, and E2E tooling. [`docs/`](../README.md): user guides, development, design references, and historical records.
 
 ## Build, Test, and Development Commands
 
-Complete the [setup guide](getting-started.en.md): Rust, Node.js 22, npm, PostgreSQL 16+, and platform/ONNX/Qdrant dependencies. Run from the appropriate worktree root; keep builds and services out of the `master` coordination directory.
+Complete the [setup guide](../public/getting-started.en.md): Rust, Node.js 22, npm, PostgreSQL 16+, and platform/ONNX/Qdrant dependencies. Run from the appropriate worktree root; keep builds and services out of the `master` coordination directory.
 
 | Command | Purpose |
 | --- | --- |
@@ -41,4 +43,4 @@ Follow the [PR template](../../.github/PULL_REQUEST_TEMPLATE.md): explain the pr
 
 ## Security & Configuration
 
-Use ignored `.env` files or environment variables; isolate databases, ports, and runtime data per worktree. Never commit credentials, databases, logs, or generated media. See [configuration](configuration.en.md).
+Use ignored `.env` files or environment variables; isolate databases, ports, and runtime data per worktree. Never commit credentials, databases, logs, or generated media. See [configuration](../public/configuration.en.md).

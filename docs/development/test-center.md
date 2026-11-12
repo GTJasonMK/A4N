@@ -1,5 +1,7 @@
 # 管理员功能测试中心
 
+[文档首页](../README.md) · [开发与测试](README.md)
+
 管理员可以从设置页打开独立的 `/admin/test-center`。测试中心包含项目操作场景，以及当前工作树 `scripts/tests/test_matrix.json` 明确登记的功能测试分组。分组由现有 `run_test_matrix.py` 执行，管理员只能选择已登记的分组 ID；页面不接收命令或参数化 shell 输入。
 
 ## 运行方式

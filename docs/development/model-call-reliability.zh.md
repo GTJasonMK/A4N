@@ -1,5 +1,7 @@
 # 模型调用的合同、纠正与验收
 
+[文档首页](../README.md) · [开发与测试](README.md)
+
 这套保障把模型输出视为外部输入：先完整校验，再采用结果、写入业务记录和完成断点。Mock 流程通过、Provider 连通、Schema 已发送、真实模型稳定和内容质量，是不同的验收结论。
 
 ## 生成与解析合同
@@ -20,7 +22,7 @@
 
 这是一项确定的协议适配，不会在 API 报错后自动换协议或去掉约束。未声明原生严格能力的预设收到 `strict=true` 时明确拒绝；上游不支持其协议预设所要求的 Schema 时返回实际错误。新适配应先完成协议与真实模型验收，不以静默降级掩盖不支持的能力。
 
-LLM capability 已升级为 **`llm-chat-v9`**，Host 和 LLM gateway 必须同步更新并重启。版本来自共享协议常量；进程目录发布对应版本。旧 gateway 不能被视为具有新 Schema 能力，旧持久快照中没有 Schema 的请求仍可解析。
+LLM capability 版本以[共享协议常量](../../crates/process/a4n-service-protocol/src/registry.rs)和[服务目录](../../crates/process/a4n-process-catalog/service-catalog.json)为准，Host 和 LLM gateway 必须同步更新并重启。旧 gateway 不能被视为具有新 Schema 能力，旧持久快照中没有 Schema 的请求仍可解析。
 
 ## 有上限的输出纠正
 
@@ -70,7 +72,7 @@ HTTP 连接阶段的临时故障与模型输出纠正分开处理。Chat Complet
 | `run_checkpoint_call_cli_e2e.py` 等既有业务套件 | 蓝图、剧本、漫画、Galgame、优化等错误与阶段恢复；完整创作入口继续运行这些套件 |
 | `check_model_call_coverage.py` | 新增/删除已知聊天 driver 调用、调用次数变化、未登记恢复策略和失效测试入口使门禁失败 |
 
-`model_call_coverage.json` 是调用登记表，包含业务入口及共享执行器，不是运行覆盖率，也不与输入/输出清单中的业务调用数相加。静态检查不替代执行测试，不把“文件存在”写成“业务已通过”。运行断言以每次 CLI/E2E 报告为准。
+[model_calls.json](../../scripts/tests/model_calls.json) 维护业务合同与场景，[model_call_sites.json](../../scripts/tests/model_call_sites.json) 保存 Cargo 工作区 AST 调用基线。两者均为静态登记，不表示运行覆盖率，也不与历史字段清单中的业务调用数相加。静态检查不替代执行测试，不把“文件存在”写成“业务已通过”。运行断言以每次 CLI/E2E 报告为准。
 
 登记门禁已接入 `check_test_catalog.py`，随 fast/nightly profile 执行；`model-contracts.yml` 在相关 debug/master/main push 和 PR 上运行基础合同与有限纠正测试。完整业务 Mock 验收继续由既有 creation E2E job 执行。CI 不会默认调用付费模型。
 

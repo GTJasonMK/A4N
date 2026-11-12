@@ -1,5 +1,7 @@
 # 模型调用工程验收
 
+[文档首页](../README.md) · [开发与测试](README.md)
+
 模型调用测试覆盖文本、Agent 工具、图片、视频、Embedding 和配置探测，也包含画布素材与节点、图片视觉评估、Agent 历史压缩和 JSON 决策、联网搜索。全部使用确定性本地服务，不消耗真实模型额度。
 
 通过验收表示：已登记的结构、协议、异常、纠正、任务恢复和媒体校验按用例正确执行，无效结果不能被测试冒充为成功。外部服务的可用性、真实模型遵守指令的能力和生成内容质量仍需要独立评估。
@@ -64,7 +66,7 @@ LLM sidecar 协议为 `llm-chat-v10`；Host 与 sidecar 必须同步更新。旧
 
 ## 执行证据
 
-业务清单在 [model_calls.json](../scripts/tests/model_calls.json)，AST 基线在 [model_call_sites.json](../scripts/tests/model_call_sites.json)。AST 扫描从 Cargo workspace 获取全部成员，并沿可唯一识别的包装函数继续寻找调用；它不替代 Rust 类型检查，也不把候选调用点数量当作业务调用覆盖率。
+业务清单在 [model_calls.json](../../scripts/tests/model_calls.json)，AST 基线在 [model_call_sites.json](../../scripts/tests/model_call_sites.json)。AST 扫描从 Cargo workspace 获取全部成员，并沿可唯一识别的包装函数继续寻找调用；它不替代 Rust 类型检查，也不把候选调用点数量当作业务调用覆盖率。
 
 新增业务入口、分支、合同或适配器时，需要补齐清单和执行证据。AST 基线是生成产物，更新前审查新增调用；不得把调用随意挂到一个现有 suite 下就宣称覆盖。
 

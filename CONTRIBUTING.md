@@ -1,8 +1,8 @@
 # 贡献指南
 
-本页统一维护 A4N 的开发、目录与协作规范。安装运行见[源码运行指南](docs/public/getting-started.zh.md)，运行配置见[配置与本地数据](docs/public/configuration.zh.md)；模块边界以各 crate 的 manifest、源码和 Host 合同为准。
+本页统一维护 A4N 的开发、目录与协作规范。安装运行见[源码运行指南](docs/public/getting-started.zh.md)，运行配置见[配置与本地数据](docs/public/configuration.zh.md)，按用途查阅资料见[文档目录](docs/README.md)；模块边界以各 crate 的 manifest、源码和 Host 合同为准。
 
-首次贡献可先读[简明贡献指南](docs/public/repository-guidelines.md)（英文），快速查阅目录、常用命令和提交要求；详细规范仍以本页为准。
+首次贡献可先读[简明贡献指南](docs/development/repository-guidelines.md)（英文），快速查阅目录、常用命令和提交要求；详细规范仍以本页为准。
 
 ## 核心原则
 
@@ -19,7 +19,7 @@
 | `frontend/src/` | `pages/` 组合页面，`components/` 放共享组件，`api/` 集中有类型的后端访问，`assets/` 放静态资源；测试使用 `*.test.ts` / `*.test.tsx`。生成文件修改源合同或生成器后再生成。 |
 | `prompts/` | 运行时提示词资产；模板与注册表同步，不按普通说明文档去重。 |
 | `scripts/` | 按 `dev/`、`checks/`、`tests/`、`contracts/`、`deploy/` 归类；复用根入口和 `lib/` helper，避免复制启动、环境解析和清理逻辑。 |
-| `docs/public/` | 纳入版本控制的中英文用户指南、可编辑 SVG 和精选 README 演示素材；真实运行数据不放在这里。 |
+| `docs/` | 纳入版本控制的维护文档，按 `public/` 用户指南、`development/` 开发与测试、`design/` 设计与接口、`archive/` 历史记录归类；入口为[文档目录](docs/README.md)。演示素材保留在 `public/assets/`，真实运行数据不放在这里。 |
 | `work/docs/` | 本机文档、草稿、架构图和历史记录；该目录被忽略，不作为仓库输入。 |
 | `data/` | 运行数据、用户媒体和日志等受保护内容，不提交到 Git，不当作构建缓存清理。 |
 | `target/` | 可再生构建产物与短期验证输出；临时目录有明确清理责任，长期证据移出可清理缓存范围。 |

@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="docs/public/getting-started.en.md">Get started</a> ·
+  <a href="docs/README.md">Documentation</a> ·
   <a href="docs/public/assets/demo.mp4">Watch / download demo</a> ·
   <a href="#the-workflow-in-screenshots">Screenshots</a> ·
   <a href="#a4n-at-a-glance">Features</a> ·
@@ -220,7 +221,7 @@ flowchart TB
   style production fill:transparent,stroke:#888
 ```
 
-Edit director plans manually or with an Agent; formal confirmation remains an author action. Frames and clips share a segment plan, and first-frame chaining requires the preceding clip's tail frame. Upstream edits trigger dependency checks for affected segments. See [Director editing design](docs/public/director-native-editing.md) (Chinese).
+Edit director plans manually or with an Agent; formal confirmation remains an author action. Frames and clips share a segment plan, and first-frame chaining requires the preceding clip's tail frame. Upstream edits trigger dependency checks for affected segments. See [Director editing design](docs/design/director-native-editing.md) (Chinese).
 
 [![Chapter video director workspace: a confirmed six-second shot, three image points, timeline and bound prepared illustration](docs/public/assets/workflow/08-director.webp)](docs/public/assets/workflow/08-director.webp)
 
@@ -424,7 +425,7 @@ Recovery depends on the workflow and its state. If all stages already have valid
 | Formal source version changes | Reject outdated writes and request a refresh or regeneration |
 | Task recovery requested | Recheck checkpoints against current sources and inputs; not every state supports recovery |
 
-See [Design evidence](docs/public/design-evidence.md) for code entry points and limits, and the [validation notes](docs/public/demo.md) for the public demo's narrower scope. The stack is Rust, Tauri 2, React/TypeScript, PostgreSQL/SeaORM and Qdrant.
+See [Design evidence](docs/design/design-evidence.md) for code entry points and limits, and the [validation notes](docs/public/demo.md) for the public demo's narrower scope. The stack is Rust, Tauri 2, React/TypeScript, PostgreSQL/SeaORM and Qdrant.
 
 ## Get started
 
