@@ -15,6 +15,9 @@ use crate::format::detect_video_format_from_bytes;
 use crate::gemini_veo::GeminiVeoVideoProvider;
 use crate::transport::{self, ApiKeyAuth};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum NativeVideoProtocol {
     Ark,
@@ -62,6 +65,7 @@ impl NativeVideoProvider {
                 self.base_url
             ),
             NativeVideoProtocol::Vertex => {
+                validate_path_segment(model)?;
                 format!("{}:predictLongRunning", self.vertex_model_url(model))
             }
         })
@@ -71,30 +75,32 @@ impl NativeVideoProvider {
         let job_id = non_empty(job_id, "job_id")?;
         Ok(match self.protocol {
             NativeVideoProtocol::Ark => {
+                validate_path_segment(job_id)?;
                 format!("{}/contents/generations/tasks/{job_id}", self.base_url)
             }
-            NativeVideoProtocol::Dashscope => format!("{}/tasks/{job_id}", self.base_url),
+            NativeVideoProtocol::Dashscope => {
+                validate_path_segment(job_id)?;
+                format!("{}/tasks/{job_id}", self.base_url)
+            }
             NativeVideoProtocol::Vertex => {
                 let model = job_id
-                    .split("/models/")
-                    .nth(1)
-                    .and_then(|value| value.split('/').next())
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or("{model}");
-                format!("{}:fetchPredictOperation", self.vertex_model_url(model))
+                    .split_once("/models/")
+                    .and_then(|(_, value)| value.split_once("/operations/"))
+                    .ok_or_else(|| {
+                        AppError::InvalidArgument("Vertex operation name 格式无效".into())
+                    })?;
+                validate_path_segment(model.0)?;
+                validate_path_segment(model.1)?;
+                format!("{}:fetchPredictOperation", self.vertex_model_url(model.0))
             }
         })
     }
 
     fn vertex_model_url(&self, model: &str) -> String {
-        if self.base_url.contains("{model}") {
-            self.base_url.replace("{model}", model)
-        } else if self.base_url.ends_with("/models") {
+        if self.base_url.ends_with("/models") {
             format!("{}/{}", self.base_url, model)
-        } else if self.base_url.contains("/models/") {
-            self.base_url.clone()
         } else {
-            format!("{}/{}", self.base_url, model)
+            format!("{}/models/{}", self.base_url, model)
         }
     }
 
@@ -208,11 +214,17 @@ impl NativeVideoProvider {
                 decode_vertex_video(&self.client, &self.api_key, value).await?
             }
         };
+        let mut metadata = value.clone();
+        for pointer in ["/response/videos/0", "/response/generatedVideos/0/video"] {
+            if let Some(video) = metadata.pointer_mut(pointer).and_then(Value::as_object_mut) {
+                video.remove("bytesBase64Encoded");
+            }
+        }
         Ok(VideoGenerationResult {
             bytes,
             format,
             provider_job_id: job_id,
-            metadata: value.clone(),
+            metadata,
         })
     }
 }
@@ -266,6 +278,8 @@ impl VideoProvider for NativeVideoProvider {
                 }
                 JobStatus::Pending | JobStatus::Running => {}
             }
+        } else {
+            return Err(AppError::Internal("原生视频生成响应缺少可识别状态".into()));
         }
         let job_id = self
             .protocol
@@ -351,10 +365,11 @@ impl NativeVideoProtocol {
             if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
                 return Some(JobStatus::Failed(error_message(error)));
             }
-            return match value.get("done").and_then(Value::as_bool) {
-                Some(false) => Some(JobStatus::Running),
-                Some(true) => Some(JobStatus::Completed),
-                None => None,
+            return match value.get("done") {
+                Some(Value::Bool(false)) => Some(JobStatus::Running),
+                Some(Value::Bool(true)) => Some(JobStatus::Completed),
+                None if text_at(value, &["name"]).is_some() => Some(JobStatus::Running),
+                _ => None,
             };
         }
         let raw = match self {
@@ -425,7 +440,7 @@ fn ark_request_body(req: &VideoGenerationRequest) -> Result<Value, AppError> {
         "model": req.model,
         "content": content,
         "resolution": ark_resolution(req.width, req.height),
-        "ratio": ratio(req.width, req.height),
+        "ratio": if req.media.first_frame().is_some() { "adaptive" } else { ratio(req.width, req.height) },
         "duration": req.duration_secs,
         "generate_audio": true,
         "watermark": false,
@@ -451,19 +466,25 @@ fn dashscope_request_body(req: &VideoGenerationRequest) -> Result<Value, AppErro
     {
         input["negative_prompt"] = json!(negative);
     }
+    let mut parameters = json!({
+        "resolution": dashscope_resolution(req.width, req.height),
+        "duration": req.duration_secs,
+        "prompt_extend": true,
+        "watermark": false,
+    });
     if let Some(first) = req.media.first_frame() {
-        input["img_url"] = json!(first);
+        let mut media = vec![json!({"type":"first_frame","url":first})];
+        if let Some(last) = req.media.last_frame() {
+            media.push(json!({"type":"last_frame","url":last}));
+        }
+        input["media"] = json!(media);
+    } else {
+        parameters["ratio"] = json!(ratio(req.width, req.height));
     }
     Ok(json!({
         "model": req.model,
         "input": input,
-        "parameters": {
-            "resolution": dashscope_resolution(req.width, req.height),
-            "ratio": ratio(req.width, req.height),
-            "duration": req.duration_secs,
-            "prompt_extend": true,
-            "watermark": false,
-        }
+        "parameters": parameters,
     }))
 }
 
@@ -593,12 +614,30 @@ fn text_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a str> {
 }
 
 fn error_message(value: &Value) -> String {
+    let value = value
+        .get("error")
+        .or_else(|| value.get("output"))
+        .unwrap_or(value);
     value
         .get("message")
         .and_then(Value::as_str)
         .or_else(|| value.get("code").and_then(Value::as_str))
         .unwrap_or("原生视频任务失败")
         .to_string()
+}
+
+fn validate_path_segment(value: &str) -> Result<(), AppError> {
+    if value.is_empty()
+        || matches!(value, "." | "..")
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        return Err(AppError::InvalidArgument(
+            "视频模型或任务路径标识无效".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn non_empty<'a>(value: &'a str, field: &str) -> Result<&'a str, AppError> {

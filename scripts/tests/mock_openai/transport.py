@@ -86,6 +86,14 @@ class ProviderHandler(BaseHTTPRequestHandler):
         if normalized_path == "/fixtures/video.mp4":
             self._bytes(200, "video/mp4", base64.b64decode(self.server.video_base64))
             return
+        if normalized_path == "/fixtures/image.png":
+            self._bytes(200, "image/png", base64.b64decode(self.server.image_base64))
+            return
+        native_job = re.fullmatch(r"/v1/(contents/generations/tasks|tasks)/([^/]+)", normalized_path)
+        if native_job:
+            self.server.record(normalized_path, {})
+            self._native_video_result("ark" if native_job.group(1).startswith("contents/") else "wan", native_job.group(2))
+            return
         video_content_match = re.fullmatch(r"/(?:v1/)?videos/([^/]+)/content", normalized_path)
         if video_content_match:
             self._bytes(200, "video/mp4", base64.b64decode(self.server.video_base64))
@@ -241,6 +249,8 @@ class ProviderHandler(BaseHTTPRequestHandler):
             return
 
         self.server.record(self.path, body)
+        if self._native_media(normalized_path, body):
+            return
         if self._native_llm(normalized_path, body):
             return
         if normalized_path in {"/embeddings", "/v1/embeddings"}:
@@ -516,6 +526,70 @@ class ProviderHandler(BaseHTTPRequestHandler):
             },
         )
 
+
+    def _native_video_result(self, protocol: str, job_id: str) -> None:
+        result = self.server.poll_video_job(job_id)
+        if result is None:
+            self._json(404, {"error": {"message": "video generation not found"}})
+            return
+        status = result["status"]
+        url = f"http://{self.headers['Host']}/fixtures/video.mp4"
+        if protocol == "ark":
+            value = {"id": job_id, "status": {"pending": "queued", "running": "running", "completed": "succeeded"}[status]}
+            if status == "completed":
+                value["content"] = {"video_url": url}
+        elif protocol == "wan":
+            value = {"output": {"task_id": job_id, "task_status": {"pending": "PENDING", "running": "RUNNING", "completed": "SUCCEEDED"}[status]}}
+            if status == "completed":
+                value["output"]["video_url"] = url
+        else:
+            value = {"name": job_id}
+            if status == "completed":
+                value.update(done=True, response={"videos": [{"bytesBase64Encoded": self.server.video_base64, "mimeType": "video/mp4"}]})
+        self._json(200, value)
+
+    def _native_media(self, path: str, body: dict[str, Any]) -> bool:
+        vertex = re.fullmatch(r"/v1/(?:projects/[^/]+/locations/[^/]+/publishers/google/)?models/([^/:]+):(predictLongRunning|fetchPredictOperation)", path)
+        endpoints = {"/v1/contents/generations/tasks", "/v1/services/aigc/video-generation/video-synthesis", "/v1/services/aigc/multimodal-generation/generation"}
+        if path not in endpoints and not vertex:
+            return False
+        try:
+            if not self._has_bearer_token():
+                raise ValueError("native media requires Bearer authentication")
+            if path.endswith("/multimodal-generation/generation"):
+                content = body["input"]["messages"][0]["content"]
+                if not body.get("model") or not any(item.get("text") for item in content) or body["parameters"]["n"] != 1 or "*" not in body["parameters"]["size"]:
+                    raise ValueError("invalid Qwen Image request")
+                self._json(200, {"output": {"choices": [{"message": {"content": [{"image": f"http://{self.headers['Host']}/fixtures/image.png"}]}}]}})
+                return True
+            if vertex and vertex.group(2) == "fetchPredictOperation":
+                name = body["operationName"]
+                if not name.startswith("projects/mock/locations/us-central1/publishers/google/models/"):
+                    raise ValueError("invalid Vertex operation name")
+                self._native_video_result("vertex", name.rsplit("/", 1)[1])
+                return True
+            if vertex:
+                if len(body["instances"]) != 1 or not body["instances"][0]["prompt"] or body["parameters"]["durationSeconds"] not in (4, 6, 8):
+                    raise ValueError("invalid Vertex video request")
+            elif path.endswith("/contents/generations/tasks"):
+                if not body.get("model") or body["content"][0]["type"] != "text" or not body["content"][0]["text"]:
+                    raise ValueError("invalid Ark video request")
+            else:
+                if self.headers.get("X-DashScope-Async") != "enable":
+                    raise ValueError("Wan requires X-DashScope-Async: enable")
+                if not body.get("model") or not body["input"]["prompt"] or "size" in body["parameters"] or "img_url" in body["input"] or body["parameters"]["resolution"] not in ("720P", "1080P"):
+                    raise ValueError("invalid Wan 2.7 request")
+            submitted = self.server.create_video_job(body, self.headers.get("Idempotency-Key"))
+            job_id = submitted["id"]
+            if vertex:
+                self._json(200, {"name": f"projects/mock/locations/us-central1/publishers/google/models/{vertex.group(1)}/operations/{job_id}"})
+            elif path.endswith("/contents/generations/tasks"):
+                self._json(200, {"id": job_id, "status": "queued"})
+            else:
+                self._json(200, {"output": {"task_id": job_id, "task_status": "PENDING"}})
+        except (KeyError, TypeError, ValueError) as error:
+            self._json(400, {"error": {"message": str(error)}})
+        return True
 
     def _native_llm(self, path: str, body: dict[str, Any]) -> bool:
         """Wire fixtures for native text protocols; reuse the prompt fixture owner."""

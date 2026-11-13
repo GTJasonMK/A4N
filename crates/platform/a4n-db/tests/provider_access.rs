@@ -26,6 +26,19 @@ fn new_provider() -> ModelProvider {
     provider
 }
 
+async fn legacy_database() -> sea_orm::DatabaseConnection {
+    use a4n_migration::migrator::Migrator;
+    use sea_orm_migration::MigratorTrait;
+
+    let db = a4n_migration::test_support::connect_unmigrated_test_database().await;
+    let steps = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name() == "model_provider_access")
+        .expect("provider access migration must be registered");
+    Migrator::up(&db, Some(steps as u32)).await.unwrap();
+    db
+}
+
 #[tokio::test]
 async fn providers_can_be_added_and_updated_without_changing_protocol_code() {
     let db = a4n_migration::test_support::connect_test_database().await;
@@ -169,13 +182,9 @@ async fn connection_revisions_are_private_and_keep_previous_task_credentials() {
 
 #[tokio::test]
 async fn migrating_a_saved_secret_encrypts_it_and_preserves_config_identity() {
-    use a4n_migration::migrator::Migrator;
-    use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
 
-    let db = a4n_migration::test_support::connect_unmigrated_test_database().await;
-    Migrator::up(&db, Some(Migrator::migrations().len() as u32 - 1))
-        .await
-        .unwrap();
+    let db = legacy_database().await;
     let row = db.query_one(Statement::from_sql_and_values(DbBackend::Postgres,
         "INSERT INTO llm_config (name, provider, base_url, api_key_encrypted, model, max_concurrent,
          timeout_secs, max_context_tokens, max_output_tokens, agent_protocol, pricing_json, is_default, created_at, updated_at)
@@ -324,12 +333,8 @@ async fn deleted_video_releases_connection_only_after_remote_cleanup_completes()
 
 #[tokio::test]
 async fn migration_preserves_old_data_when_video_execution_cannot_be_identified() {
-    use a4n_migration::migrator::Migrator;
-    use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
-    let db = a4n_migration::test_support::connect_unmigrated_test_database().await;
-    Migrator::up(&db, Some(Migrator::migrations().len() as u32 - 1))
-        .await
-        .unwrap();
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+    let db = legacy_database().await;
     db.execute_unprepared("INSERT INTO video_gen_config (name, backend, base_url, api_key_encrypted, model, max_concurrent, default_width, default_height, default_duration_secs, min_duration_secs, max_duration_secs, duration_mode, supported_durations_json, default_fps, pricing_json, is_default, created_at, updated_at) VALUES ('legacy-video', 'openai-compatible-video', 'https://legacy-video.example.test/v1', 'legacy-video-key', 'video-model', 1, 1280, 720, 5, 1, 60, 'range', NULL, 24, '{}', true, now(), now())").await.unwrap();
     let owner = user(&db, "legacy-video-owner").await;
     let project = a4n_db::project::create_project_record(

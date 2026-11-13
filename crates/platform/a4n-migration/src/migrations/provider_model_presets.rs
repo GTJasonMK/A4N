@@ -23,7 +23,6 @@ impl MigrationTrait for Migration {
             for service in provider.services {
                 let definition = serde_json::to_value(&service)
                     .map_err(|error| DbErr::Custom(error.to_string()))?;
-                let adapter = service.adapter.backend_id();
                 changed |= db
                     .execute(Statement::from_sql_and_values(
                     DbBackend::Postgres,
@@ -39,20 +38,13 @@ impl MigrationTrait for Migration {
                         "UPDATE model_provider_service
                      SET definition = definition || jsonb_build_object('model_presets', $4::jsonb)
                      WHERE provider_id = $1 AND id = $2
-                       AND definition->>'adapter' = $3
-                       AND (definition->'model_presets' IS NULL
-                            OR jsonb_typeof(definition->'model_presets') <> 'array'
-                            OR (jsonb_typeof(definition->'model_presets') = 'array'
-                                AND jsonb_array_length(definition->'model_presets') = 0))",
+                       AND definition->'adapter' = $3::jsonb
+                       AND NOT (definition ? 'model_presets')",
                         [
                             provider.id.clone().into(),
                             service.id.clone().into(),
-                            adapter.into(),
-                            definition
-                                .get("model_presets")
-                                .cloned()
-                                .unwrap_or_else(|| serde_json::json!([]))
-                                .into(),
+                            definition["adapter"].clone().into(),
+                            definition["model_presets"].clone().into(),
                         ],
                     ))
                     .await?
@@ -75,5 +67,61 @@ impl MigrationTrait for Migration {
         Err(DbErr::Custom(
             "provider_model_presets 不可逆：管理员可能已编辑厂家目录".into(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fills_existing_text_presets_without_overwriting_admin_edits_and_is_repeatable() {
+        let db = crate::test_support::connect_test_database().await;
+        db.execute_unprepared(
+            "UPDATE model_provider_service SET definition = definition - 'model_presets';
+             UPDATE model_provider SET name = '管理员名称', enabled = false, revision = 10 WHERE id = 'openai';
+             UPDATE model_provider_service
+             SET definition = jsonb_set(definition, '{default_base_url}', '\"https://admin.example/v1\"')
+             WHERE provider_id = 'openai' AND id = 'responses';
+             UPDATE model_provider_service
+             SET definition = jsonb_set(definition, '{model_presets}', '[]')
+             WHERE provider_id = 'qwen' AND id = 'text';",
+        )
+        .await
+        .unwrap();
+        let manager = SchemaManager::new(&db);
+        Migration.up(&manager).await.unwrap();
+        let openai = a4n_db::config::provider_access::provider_by_id(&db, "openai")
+            .await
+            .unwrap();
+        assert_eq!(openai.name, "管理员名称");
+        assert!(!openai.enabled);
+        assert_eq!(openai.revision, 11);
+        let responses = openai.service("responses").unwrap();
+        assert_eq!(
+            responses.default_base_url.as_deref(),
+            Some("https://admin.example/v1")
+        );
+        assert!(
+            !responses.model_presets.is_empty(),
+            "existing text services must receive presets"
+        );
+        let qwen = a4n_db::config::provider_access::provider_by_id(&db, "qwen")
+            .await
+            .unwrap();
+        assert!(
+            qwen.service("text").unwrap().model_presets.is_empty(),
+            "explicit admin choices must survive"
+        );
+        let before = a4n_db::config::provider_access::list_providers(&db)
+            .await
+            .unwrap();
+        Migration.up(&manager).await.unwrap();
+        assert_eq!(
+            a4n_db::config::provider_access::list_providers(&db)
+                .await
+                .unwrap(),
+            before
+        );
     }
 }

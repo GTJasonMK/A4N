@@ -263,12 +263,24 @@ async fn model_contract_matrix_video_actual_parameters_and_artifacts() {
                 }
                 "ark-video" => {
                     assert_eq!(body["duration"], 6);
-                    assert_eq!(body["ratio"], "16:9");
+                    assert_eq!(
+                        body["ratio"],
+                        if req.media.first_frame().is_some() {
+                            "adaptive"
+                        } else {
+                            "16:9"
+                        }
+                    );
                     assert_eq!(body["resolution"], "720p");
                 }
                 "dashscope-video" => {
                     assert_eq!(body["parameters"]["duration"], 6);
-                    assert_eq!(body["parameters"]["ratio"], "16:9");
+                    if req.media.first_frame().is_some() {
+                        assert_eq!(body["input"]["media"][0]["type"], "first_frame");
+                        assert!(body["parameters"].get("ratio").is_none());
+                    } else {
+                        assert_eq!(body["parameters"]["ratio"], "16:9");
+                    }
                     assert_eq!(body["parameters"]["resolution"], "720P");
                 }
                 "vertex-veo-video" => {

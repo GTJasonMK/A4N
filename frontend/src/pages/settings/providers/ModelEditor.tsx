@@ -40,7 +40,7 @@ export function ModelEditor({ kind, model, provider, connections, adapters, conn
       initial.numbers = { ...initial.numbers, min_duration_secs: min, max_duration_secs: max, default_duration_secs: Math.min(Math.max(5, min), max) };
     }
   }
-  if (initialPreset) Object.assign(initial, applyModelPreset(initial, initialPreset, kind));
+  if (!model && initialPreset) Object.assign(initial, applyModelPreset(initial, initialPreset, kind));
   const [form, setForm] = useState(initial);
   const [baseline, setBaseline] = useState(initial);
   const [revision, setRevision] = useState(model?.revision ?? 1);
@@ -57,7 +57,7 @@ export function ModelEditor({ kind, model, provider, connections, adapters, conn
     const descriptor = adapters.find((adapter) => adapter.id === next?.adapter);
     const min = descriptor?.min_duration_secs ?? 1;
     const max = next?.limits.max_duration_secs ?? descriptor?.limits.max_duration_secs ?? 60;
-    const nextForm = { ...form, serviceId, model: next?.adapter === "local-hash" ? "local-sha256-hash" : "",
+    const nextForm = { ...form, serviceId, model: next?.adapter === "local-hash" ? "local-sha256-hash" : "", options: "",
       numbers: kind === "video" ? { ...form.numbers, min_duration_secs: min, max_duration_secs: max, default_duration_secs: Math.min(Math.max(5, min), max) } : form.numbers,
     };
     const preset = next?.model_presets[0];

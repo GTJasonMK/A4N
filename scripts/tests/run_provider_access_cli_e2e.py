@@ -155,23 +155,47 @@ def main():
             assert stale["exit_code"] != 0
             report["checks"].append("keep_credentials_and_reject_stale_connection_revision")
 
-            project = call(first, "create_canvas_project", {"input": {"title": "provider video execution", "description": "isolated provider access regression"}})
-            graph = call(first, "save_canvas_graph", {"input": {"project_id": project["id"], "expected_version": None, "graph": {"id": None, "name": "provider video", "graph_kind": "video_studio", "viewport_json": None,
-                "nodes": [
-                    {"client_id": "source", "node_kind": "TextInputNode", "ref_type": None, "ref_id": None, "config_json": {"content": "雨夜里的仓库入口。"}, "position_json": {"x": 0, "y": 0}, "state": "idle"},
-                    {"client_id": "video", "node_kind": "GenerateVideoNode", "ref_type": None, "ref_id": None, "config_json": {"video_config_id": models["video"]["id"], "input_mode": "text_only", "width": 1280, "height": 720, "duration_secs": 1, "fps": 24}, "position_json": {"x": 200, "y": 0}, "state": "idle"}],
-                "edges": [{"source_client_id": "source", "target_client_id": "video", "source_port": "text", "target_port": "text", "role": "context", "config_json": {}}]}}})
-            run = call(first, "run_canvas_graph", {"input": {"project_id": project["id"], "graph_id": graph["graph"]["id"], "target_node_id": None}})
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                detail = call(first, "get_workflow_run_detail", {"input": {"workflow_run_id": run["workflow_run_id"], "include_generation_runs": False}})
-                if detail["run"]["status"] in {"completed", "failed", "cancelled", "interrupted"}: break
-                time.sleep(.1)
-            assert detail["run"]["status"] == "completed", detail["run"]
-            current = call(first, "get_canvas_graph", {"input": {"project_id": project["id"], "graph_id": graph["graph"]["id"]}})
-            video = next(node for node in current["nodes"] if node["node_kind"] == "GenerateVideoNode")
-            assert video["state"] == "completed" and video["config_json"]["generated_video_id"] > 0 and video["config_json"]["file_path"], video
-            report["checks"].append("video_submits_polls_and_persists_an_artifact_with_account_configuration")
+            video_configs = [models["video"]]
+            for kind, provider_id, service_id in [
+                ("llm", "openai", "responses"), ("llm", "anthropic", "text"),
+                ("llm", "gemini", "text"), ("llm", "grok", "text"),
+                ("llm", "deepseek", "text"), ("llm", "qwen", "text"),
+                ("llm", "moonshot", "text"), ("llm", "zhipu", "text"),
+                ("image", "openai", "image"), ("image", "doubao", "image"),
+                ("image", "qwen", "image"), ("video", "doubao", "video"),
+                ("video", "qwen", "video"), ("video", "google-vertex", "video"),
+            ]:
+                catalog = call(admin, "list_model_provider_catalog", {})
+                provider = next(row for row in catalog["providers"] if row["id"] == provider_id)
+                service = next(row for row in provider["services"] if row["id"] == service_id)
+                preset = service["model_presets"][0]
+                address = args.provider_url
+                if service["adapter"] == "llm-gemini":
+                    address = address.removesuffix("/v1") + "/v1beta"
+                service.update(default_base_url=address, trusted_internal_origin=True)
+                call(admin, "admin_update_model_provider", {"input": provider})
+                label = f"{provider_id}/{service_id}"
+                connection = call(first, "create_provider_connection", {"input": {"provider_id": provider_id, "name": "preset " + label, "scope": "personal", "base_url": address, "api_key": "a4n-e2e-provider-key"}})
+                parameters = {key: value for key, value in preset["parameters"].items() if key != "modality"}
+                if kind == "llm":
+                    parameters.update(timeout_secs=120, agent_protocol="native_tool_calling")
+                if kind == "video":
+                    durations = parameters.pop("supported_durations")
+                    parameters.update(duration_mode="fixed" if durations else "range", supported_durations_json=durations or None)
+                config = {"name": "preset " + label, "model": preset["model"], "max_concurrent": 1, **parameters,
+                          "binding": {"provider_id": provider_id, "service_id": service_id, "connection_id": connection["id"], "scope": "personal"}}
+                command = {"llm": "create_llm_config", "image": "add_image_config", "video": "add_video_config"}[kind]
+                saved_model = call(first, command, {"input": config})
+                if kind == "video":
+                    video_configs.append(saved_model)
+                else:
+                    preview = call(first, f"preview_test_{kind}_config_request", {"configId": saved_model["id"], "scope": "personal"})
+                    assert preview["steps"] and preview["steps"][0]["request"], preview
+                    call(first, f"test_{kind}_config", {"configId": saved_model["id"], "scope": "personal"})
+                    report["checks"].append("builtin preset makes a real Mock request: " + label)
+
+            for video_config in video_configs:
+                verify_video_config(call, first, video_config, report)
             report["owner_user_id"] = first_user["id"]
             report["success"] = True
     except (RunnerError, OSError, ValueError, TypeError, KeyError, AssertionError, StopIteration) as error:
@@ -180,6 +204,26 @@ def main():
         secure_json(args.report, report)
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["success"] else 1
+
+
+def verify_video_config(call, first, video_config, report):
+    project = call(first, "create_canvas_project", {"input": {"title": "provider video execution", "description": "isolated provider access regression"}})
+    graph = call(first, "save_canvas_graph", {"input": {"project_id": project["id"], "expected_version": None, "graph": {"id": None, "name": "provider video", "graph_kind": "video_studio", "viewport_json": None,
+        "nodes": [
+            {"client_id": "source", "node_kind": "TextInputNode", "ref_type": None, "ref_id": None, "config_json": {"content": "雨夜里的仓库入口。"}, "position_json": {"x": 0, "y": 0}, "state": "idle"},
+            {"client_id": "video", "node_kind": "GenerateVideoNode", "ref_type": None, "ref_id": None, "config_json": {"video_config_id": video_config["id"], "input_mode": "text_only", "width": 1280, "height": 720, "duration_secs": video_config["default_duration_secs"], "fps": 24}, "position_json": {"x": 200, "y": 0}, "state": "idle"}],
+        "edges": [{"source_client_id": "source", "target_client_id": "video", "source_port": "text", "target_port": "text", "role": "context", "config_json": {}}]}}})
+    run = call(first, "run_canvas_graph", {"input": {"project_id": project["id"], "graph_id": graph["graph"]["id"], "target_node_id": None}})
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        detail = call(first, "get_workflow_run_detail", {"input": {"workflow_run_id": run["workflow_run_id"], "include_generation_runs": False}})
+        if detail["run"]["status"] in {"completed", "failed", "cancelled", "interrupted"}: break
+        time.sleep(.1)
+    assert detail["run"]["status"] == "completed", detail["run"]
+    current = call(first, "get_canvas_graph", {"input": {"project_id": project["id"], "graph_id": graph["graph"]["id"]}})
+    video = next(node for node in current["nodes"] if node["node_kind"] == "GenerateVideoNode")
+    assert video["state"] == "completed" and video["config_json"]["generated_video_id"] > 0 and video["config_json"]["file_path"], video
+    report["checks"].append("video submits, polls and persists an artifact: " + video_config["binding"]["provider_id"])
 
 
 if __name__ == "__main__":

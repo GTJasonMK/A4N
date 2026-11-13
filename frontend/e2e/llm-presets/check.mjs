@@ -21,6 +21,24 @@ try {
   await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/`);
   await waitText("写作模型");
   assert.equal(await browser.$("button=管理厂家").isExisting(), false);
+  await (await browser.$$("button=编辑")).at(-1).click();
+  assert.equal(await (await field("上下文上限")).getValue(), "262144");
+  assert.equal(await (await field("输出上限")).getValue(), "8192");
+  await click("保存", '[role="dialog"]'); await closed();
+  assert.deepEqual(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.models.llm[0].extra_body_json), { seed: 4 });
+  checks.push("editing_existing_model_preserves_custom_parameters");
+  await click("添加模型");
+  await choose("模型预设", "另一个预设 · second-model");
+  assert.equal(await (await field("模型 ID")).getValue(), "second-model");
+  assert.equal(await (await field("上下文上限")).getValue(), "131072");
+  assert.equal(await (await field("输出上限")).getValue(), "16384");
+  await setField("名称", "从预设建立的模型");
+  await browser.saveScreenshot(`${output}/preset-selection.png`);
+  await click("保存", '[role="dialog"]'); await closed();
+  const presetModel = await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.models.llm.at(-1));
+  assert.equal(presetModel.binding.connection_id, 1);
+  assert.deepEqual(presetModel.extra_body_json, { seed: 7 });
+  checks.push("preset_selection_applies_parameters_and_keeps_connection");
   for (const width of [1440, 1024, 390]) { await browser.setWindowSize(width, 1100); assert.equal(await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0); await browser.saveScreenshot(`${output}/default-${width}.png`); }
   await click("添加连接"); await setField("名称", "测试连接草稿"); await setField("接口地址", "https://new.example.invalid/v1"); await setField("API Key", "synthetic-new-key");
   await browser.execute(() => { window.__PROVIDER_ACCESS_E2E__.failSave = true; }); await click("保存", '[role="dialog"]'); await waitText("测试：版本已变化");

@@ -137,7 +137,6 @@ pub const VIDEO_PROVIDER_CAPABILITIES: &[VideoProviderCapabilities] = &[
         ..async_video_provider(ARK_VIDEO_BACKEND, "Seedance（火山方舟）", 4, 15)
     },
     VideoProviderCapabilities {
-        last_frame: false,
         max_reference_images: Some(0),
         first_frame_with_references: false,
         ..async_video_provider(DASHSCOPE_VIDEO_BACKEND, "Wan（百炼）", 2, 15)

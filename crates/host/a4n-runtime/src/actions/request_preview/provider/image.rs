@@ -45,6 +45,14 @@ fn image_provider_preview_payload(
     request: &ImageGenerationRequest,
 ) -> Result<(&'static str, String, Value), String> {
     let (kind, note) = match backend {
+        "seedream-image" => (
+            "image_generation_seedream",
+            "Seedream 方舟 /images/generations JSON 请求。".into(),
+        ),
+        "dashscope-image" => (
+            "image_generation_qwen",
+            "Qwen Image 百炼多模态图像生成 JSON 请求。".into(),
+        ),
         OPENAI_COMPATIBLE_IMAGE_BACKEND => (
             "image_generation_openai_compatible",
             "OpenAI 兼容 `/images/generations` JSON 请求；该后端不支持参考图输入。".into(),
@@ -109,5 +117,26 @@ fn join_preview_notes(first: Option<String>, second: Option<String>) -> Option<S
         None
     } else {
         Some(notes.join("；"))
+    }
+}
+
+#[cfg(all(test, feature = "embedded-media-providers"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_image_previews_use_their_protocol_body() {
+        let request = ImageGenerationRequest {
+            model: "image-model".into(),
+            prompt: "test".into(),
+            width: 2048,
+            height: 2048,
+            reference_images: Vec::new(),
+        };
+        let (_, _, ark) = image_provider_preview_payload("seedream-image", &request).unwrap();
+        assert_eq!(ark["size"], "2048x2048");
+        let (_, _, qwen) = image_provider_preview_payload("dashscope-image", &request).unwrap();
+        assert_eq!(qwen["parameters"]["size"], "2048*2048");
+        assert_eq!(qwen["input"]["messages"][0]["content"][0]["text"], "test");
     }
 }

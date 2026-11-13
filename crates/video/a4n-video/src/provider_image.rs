@@ -30,13 +30,7 @@ pub fn provider_image_input_transport_for_backend(
             "A4N_VIDEO_IMAGE_INPUT_TRANSPORT 无效：{other}；允许值为 auto、inline_data_url、public_url 或 remote_temp_upload"
         )),
     }?;
-    if matches!(
-        backend,
-        GEMINI_VEO_VIDEO_BACKEND
-            | ARK_VIDEO_BACKEND
-            | DASHSCOPE_VIDEO_BACKEND
-            | VERTEX_VEO_VIDEO_BACKEND
-    ) {
+    if matches!(backend, GEMINI_VEO_VIDEO_BACKEND | VERTEX_VEO_VIDEO_BACKEND) {
         if matches!(
             transport,
             Some(
@@ -44,8 +38,14 @@ pub fn provider_image_input_transport_for_backend(
                     | ProviderImageInputTransport::RemoteTempUpload
             )
         ) {
-            return Err("Gemini Veo 当前图片合同只支持 inline_data_url，不能使用 public_url 或 remote_temp_upload".into());
+            return Err(
+                "Veo 当前图片合同只支持 inline_data_url，不能使用 public_url 或 remote_temp_upload"
+                    .into(),
+            );
         }
+        return Ok(Some(ProviderImageInputTransport::InlineDataUrl));
+    }
+    if transport.is_none() && matches!(backend, ARK_VIDEO_BACKEND | DASHSCOPE_VIDEO_BACKEND) {
         return Ok(Some(ProviderImageInputTransport::InlineDataUrl));
     }
     Ok(transport)
@@ -113,6 +113,30 @@ mod tests {
         assert!(!is_provider_supported_image_content_type("image/gif"));
         assert_eq!(encode_query_component("abc-_.~"), "abc-_.~");
         assert!(encode_query_component("a b").contains('%'));
+    }
+
+    #[test]
+    fn native_transports_allow_urls_only_when_the_protocol_supports_them() {
+        for backend in [ARK_VIDEO_BACKEND, DASHSCOPE_VIDEO_BACKEND] {
+            assert_eq!(
+                provider_image_input_transport_for_backend(backend, None).unwrap(),
+                Some(ProviderImageInputTransport::InlineDataUrl)
+            );
+            assert_eq!(
+                provider_image_input_transport_for_backend(backend, Some("public_url")).unwrap(),
+                Some(ProviderImageInputTransport::PublicUrl)
+            );
+            assert_eq!(
+                provider_image_input_transport_for_backend(backend, Some("remote_temp_upload"))
+                    .unwrap(),
+                Some(ProviderImageInputTransport::RemoteTempUpload)
+            );
+        }
+        for backend in [GEMINI_VEO_VIDEO_BACKEND, VERTEX_VEO_VIDEO_BACKEND] {
+            assert!(
+                provider_image_input_transport_for_backend(backend, Some("public_url")).is_err()
+            );
+        }
     }
 
     #[test]

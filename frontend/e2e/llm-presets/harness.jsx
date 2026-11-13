@@ -15,8 +15,11 @@ const textOptions = { reasoning_replay: false, prompt_cache_options: false, nati
 const adapters = [
   ["llm-chat-completions", "Chat Completions", "llm"], ["llm-responses", "Responses", "llm"],
   ["openai-compatible-image", "Images", "image"], ["openai-compatible-video", "Video Jobs", "video"], ["embedding-api", "Embeddings", "embedding"],
-].map(([id, display_name, modality]) => ({ id, display_name, modality, requires_connection: true, requires_api_key: true, limits, min_duration_secs: modality === "video" ? 1 : null }));
-const services = adapters.map((adapter, index) => ({ id: `service-${index}`, name: adapter.display_name, adapter: adapter.id, enabled: true, api_key_required: true, default_base_url: "https://example.invalid/v1", trusted_internal_origin: false, limits, text_options: adapter.modality === "llm" ? textOptions : { ...textOptions, native_json_schema: false } }));
+].map(([id, display_name, modality]) => ({ id, display_name, modality, requires_connection: true, requires_api_key: true, supports_model_discovery: true, limits, min_duration_secs: modality === "video" ? 1 : null }));
+const services = adapters.map((adapter, index) => ({ id: `service-${index}`, name: adapter.display_name, adapter: adapter.id, enabled: true, api_key_required: true, default_base_url: "https://example.invalid/v1", trusted_internal_origin: false, limits, model_presets: index === 0 ? [
+  { model: "writing-model", name: "写作模型预设", parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096, extra_body_json: null } },
+  { model: "second-model", name: "另一个预设", parameters: { modality: "llm", max_context_tokens: 131072, max_output_tokens: 16384, extra_body_json: { seed: 7 } } },
+] : [], text_options: adapter.modality === "llm" ? textOptions : { ...textOptions, native_json_schema: false } }));
 const state = {
   catalog: { providers: [{ id: "example", name: "示例厂家", enabled: true, revision: 1, services }, { id: "second", name: "另一个厂家", enabled: true, revision: 1, services: [services[0]] }], adapters },
   connections: [{ id: 1, provider_id: "example", name: "写作连接", scope, base_url: "https://example.invalid/v1", has_api_key: true, revision: 1 }],
@@ -28,7 +31,7 @@ function summary(config, kind, id) {
   const connection = state.connections.find((item) => item.id === config.binding.connection_id);
   return { ...config, id, revision: 1, is_default: state.models[kind].length === 0, available: Boolean(provider.enabled && service.enabled && connection?.has_api_key), effective_limits: limits, provider: "custom-chat-completions", backend: service.adapter, base_url: connection?.base_url ?? "", has_api_key: connection?.has_api_key ?? false };
 }
-const first = summary({ name: "写作模型", binding: { provider_id: "example", service_id: "service-0", connection_id: 1, scope }, model: "writing-model", max_concurrent: 2, timeout_secs: 120, max_context_tokens: 32768, max_output_tokens: 4096, agent_protocol: "native_tool_calling", extra_body_json: null, pricing: {} }, "llm", 1);
+const first = summary({ name: "写作模型", binding: { provider_id: "example", service_id: "service-0", connection_id: 1, scope }, model: "writing-model", max_concurrent: 2, timeout_secs: 120, max_context_tokens: 262144, max_output_tokens: 8192, agent_protocol: "native_tool_calling", extra_body_json: { seed: 4 }, pricing: {} }, "llm", 1);
 state.models.llm.push(first);
 if (scope === "personal") state.models.llm.push({ ...first, id: -1, name: "系统默认模板", binding: { ...first.binding, connection_id: null }, is_default: false, available: false, has_api_key: false });
 window.__PROVIDER_ACCESS_E2E__ = state;
@@ -55,6 +58,12 @@ window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
   }
   const createKind = { create_llm_config: "llm", add_image_config: "image", add_video_config: "video", create_embedding_config: "embedding" }[command];
   if (createKind) { const saved = summary(args.input, createKind, 10 + state.models[createKind].length); state.models[createKind].push(saved); return saved; }
+  if (command === "update_llm_config") {
+    const current = state.models.llm.find((item) => item.id === args.configId);
+    if (current.revision !== args.input.expected_revision) throw new Error("测试：版本已变化，请重新读取");
+    Object.assign(current, args.input.config, { revision: current.revision + 1 });
+    return structuredClone(current);
+  }
   if (command === "admin_create_model_provider") { state.catalog.providers.push(args.input); return args.input; }
   if (command === "admin_update_model_provider") { state.catalog.providers = state.catalog.providers.map((item) => item.id === args.input.id ? { ...args.input, revision: item.revision + 1 } : item); return args.input; }
   if (command.startsWith("detect_")) return { models: [{ id: "discovered-model", name: "Discovered model", owned_by: null }] };

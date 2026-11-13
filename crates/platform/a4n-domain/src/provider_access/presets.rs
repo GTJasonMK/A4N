@@ -238,7 +238,10 @@ pub(super) fn configure_builtin_presets(providers: &mut [ModelProvider]) {
                     video("doubao-seedance-2-0-260128", "Seedance 2.0", 4, 15, 5, &[]),
                 ]
                 .into(),
-                ("qwen", "video") => vec![video("wan2.7-t2v", "Wan 2.7 文生视频", 2, 15, 5, &[])],
+                ("qwen", "video") => vec![
+                    video("wan2.7-t2v", "Wan 2.7 文生视频", 2, 15, 5, &[]),
+                    video("wan2.7-i2v-2026-04-25", "Wan 2.7 图生视频", 2, 15, 5, &[]),
+                ],
                 ("google-vertex", "video") => [
                     video("veo-3.1-generate-001", "Veo 3.1", 4, 8, 8, &[4, 6, 8]),
                     video(

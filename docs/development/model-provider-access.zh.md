@@ -14,9 +14,9 @@
 | --- | --- | --- |
 | 文本 | OpenAI/ChatGPT Responses、Claude、Gemini、Grok、DeepSeek、Qwen、Kimi、GLM | gpt-6.1-sol、claude-sonnet-5-5、gemini-3.8-flash、grok-4.7、deepseek-flash、qwen3.7-plus、kimi-k3.1-pro、glm-5.3 |
 | 图片 | OpenAI Image、Seedream、Qwen Image | gpt-image-2.5-sunburst、doubao-seedream-5-5-261028、qwen-image-2.0-pro |
-| 视频 | Seedance（火山方舟原生任务）、Wan（百炼异步任务）、Veo（Vertex AI 长任务） | doubao-seedance-2-5-260628、wan2.7-t2v、veo-3.1-generate-001 |
+| 视频 | Seedance（火山方舟原生任务）、Wan（百炼异步任务）、Veo（Vertex AI 长任务） | doubao-seedance-2-5-260628、wan2.7-t2v、wan2.7-i2v-2026-04-25、veo-3.1-generate-001 |
 
-预设由服务目录保存，管理员可以增删模型 ID；用户仍可手动填写未列出的模型。Seedance、Wan 和 Vertex 使用各自原生请求与轮询协议，不会把接口名称当成兼容协议。Vertex 连接保存 OAuth Access Token，Base URL 需要管理员按项目、区域和 publisher model endpoint 配置；当前没有自动刷新 OAuth Token。模型发现按钮只对适配器声明支持的协议开放，DashScope 图片/视频和 Vertex 直接使用预设或手动模型 ID。
+预设由服务目录保存，管理员可以增删模型 ID；用户仍可手动填写未列出的模型。Seedance、Wan 和 Vertex 使用各自原生请求与轮询协议。Wan 2.7 图生视频通过 `input.media` 传首尾帧，不发送文生视频的 `ratio`；Seedance 首帧模式按输入图片画幅生成。Vertex 连接保存 OAuth Access Token，Base URL 使用项目、区域和 publisher 的父路径，例如 `https://us-central1-aiplatform.googleapis.com/v1/projects/PROJECT/locations/us-central1/publishers/google`，由适配器追加模型与操作路径；当前没有自动刷新 OAuth Token。模型发现按钮只对适配器声明支持的协议开放，DashScope 图片/视频和 Vertex 直接使用预设或手动模型 ID。
 
 个人连接、模型和默认项按登录账号保存在服务器。普通用户只能引用自己的正数模型 ID；文本、图片和视频的 `-1` 表示系统默认模板，必须先绑定同厂家个人连接。系统连接的凭证不会借给个人使用。Embedding 独立选择个人默认模型，不使用系统模板。
 
@@ -44,7 +44,7 @@ Web、Tauri 和 CLI 在登录后认领旧本机模型配置。服务器以来源
 
 CLI 的旧 schema 2 只在本地存储迁移层读取。运行期请求只接收 schema 3，保留搜索、抓取和设备上下文，不接受客户端传入模型、地址或模型密钥。设备模型文件、路径及下载操作保留本机；路径按服务器、账号及迁移后的模型 ID 关联。
 
-旧数据库在完成 model_provider_access 后还会执行 provider_model_presets。该迁移只为缺少预设的内置服务补目录，不覆盖管理员已有的目录、名称、启停状态或连接配置。
+旧数据库在完成 model_provider_access 后还会执行 provider_model_presets。该迁移只为缺少 `model_presets` 字段且协议未更改的内置服务补预设；管理员显式保存的空数组也会保留。名称、启停状态和连接配置保持原值。
 
 ## 异步视频与删除
 
