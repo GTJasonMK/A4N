@@ -4636,6 +4636,14 @@
   "catalogs": {
     "image": [
       {
+        "id": "seedream-image",
+        "references": true
+      },
+      {
+        "id": "dashscope-image",
+        "references": true
+      },
+      {
         "id": "openai-compatible-image",
         "references": false
       },
@@ -4702,6 +4710,10 @@
         "protocol": "OpenAiChatCompletions"
       },
       {
+        "id": "grok",
+        "protocol": "OpenAiChatCompletions"
+      },
+      {
         "id": "qwen",
         "protocol": "OpenAiChatCompletions"
       },
@@ -4743,6 +4755,39 @@
       }
     ],
     "video": [
+      {
+        "asynchronous": true,
+        "delete": false,
+        "first_frame_with_references": false,
+        "fps_parameter": false,
+        "id": "ark-video",
+        "last_frame": true,
+        "max_reference_images": 9,
+        "reference_video_audio": true,
+        "status_query": true
+      },
+      {
+        "asynchronous": true,
+        "delete": false,
+        "first_frame_with_references": false,
+        "fps_parameter": false,
+        "id": "dashscope-video",
+        "last_frame": true,
+        "max_reference_images": 0,
+        "reference_video_audio": false,
+        "status_query": true
+      },
+      {
+        "asynchronous": true,
+        "delete": false,
+        "first_frame_with_references": false,
+        "fps_parameter": false,
+        "id": "vertex-veo-video",
+        "last_frame": true,
+        "max_reference_images": 3,
+        "reference_video_audio": false,
+        "status_query": true
+      },
       {
         "asynchronous": true,
         "delete": false,
@@ -4849,6 +4894,11 @@
     },
     {
       "crate": "a4n-image-providers",
+      "file": "crates/image/a4n-image-providers/src/native.rs",
+      "trait": "ImageProvider"
+    },
+    {
+      "crate": "a4n-image-providers",
       "file": "crates/image/a4n-image-providers/src/openai.rs",
       "trait": "ImageProvider"
     },
@@ -4920,6 +4970,11 @@
     {
       "crate": "a4n-video-providers",
       "file": "crates/video/a4n-video-providers/src/http.rs",
+      "trait": "VideoProvider"
+    },
+    {
+      "crate": "a4n-video-providers",
+      "file": "crates/video/a4n-video-providers/src/native.rs",
       "trait": "VideoProvider"
     },
     {
