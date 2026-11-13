@@ -170,6 +170,8 @@ def main():
                 service = next(row for row in provider["services"] if row["id"] == service_id)
                 preset = service["model_presets"][0]
                 address = args.provider_url
+                if service["adapter"] == "llm-anthropic":
+                    address = address.removesuffix("/v1")
                 if service["adapter"] == "llm-gemini":
                     address = address.removesuffix("/v1") + "/v1beta"
                 service.update(default_base_url=address, trusted_internal_origin=True)
