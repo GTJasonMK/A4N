@@ -81,8 +81,8 @@ pub(in crate::video) use job_status_rules::{
 pub(crate) use job_status_rules::{
     can_adopt_authoritative_video_completion, ensure_positive_generated_video_id,
     ensure_positive_project_id_for_video, ensure_positive_video_prompt_id,
-    normalized_provider_job_id, provider_poll_config_id, required_generated_video_failure_message,
-    required_provider_job_id, validate_generated_video_waiting_status,
+    normalized_provider_job_id, required_generated_video_failure_message, required_provider_job_id,
+    validate_generated_video_waiting_status,
 };
 pub(crate) use library::{
     image_type_rank, is_video_reference_image_candidate, resolve_video_reference_image_project_ids,
@@ -119,9 +119,9 @@ pub(in crate::video) use provider::request_rules::{
     MAX_CLIPROXY_VIDEO_REFERENCE_IMAGES, ProviderGenerationWorkflow,
     boundary_frame_missing_image_message, ensure_newapi_first_frame_image_supported,
     ensure_provider_generation_workflow, first_frame_chain_missing_start_image_message,
-    linked_video_preview_config_id, provider_image_binding_violation_messages,
-    reference_ids_with_storyboard_image, required_prompt_source_prompt_type,
-    required_video_execution_identity, storyboard_missing_image_message,
+    provider_image_binding_violation_messages, reference_ids_with_storyboard_image,
+    required_prompt_source_prompt_type, required_video_execution_identity,
+    storyboard_missing_image_message,
 };
 pub(crate) use provider::workflow_rules::{
     video_provider_progress_workflow_run_input, video_provider_workflow_business_key,
@@ -140,13 +140,11 @@ pub(in crate::video) use crate::OrchestratorContext;
 #[cfg(test)]
 pub(in crate::video) use tokio_util::sync::CancellationToken;
 
+pub(crate) use self::config::validate_video_duration_for_provider_config_secs;
 pub(in crate::video) use self::config::{
-    CLIPROXY_OPENAI_VIDEO_BACKEND, GEMINI_VEO_VIDEO_BACKEND, NEWAPI_VIDEO_BACKEND,
-    OPENAI_CHAT_VIDEO_BACKEND, OPENAI_COMPATIBLE_VIDEO_BACKEND, SEEDANCE2_VIDEO_BACKEND,
-    duration_capability_for_provider_config,
-};
-pub(crate) use self::config::{
-    validate_video_duration_for_provider_config_secs, video_provider_config_from_record,
+    ARK_VIDEO_BACKEND, CLIPROXY_OPENAI_VIDEO_BACKEND, GEMINI_VEO_VIDEO_BACKEND,
+    NEWAPI_VIDEO_BACKEND, OPENAI_CHAT_VIDEO_BACKEND, OPENAI_COMPATIBLE_VIDEO_BACKEND,
+    SEEDANCE2_VIDEO_BACKEND, duration_capability_for_provider_config,
 };
 
 pub(crate) use errors::video_db_error;

@@ -9,7 +9,22 @@ pub use a4n_domain::agent::{
 pub use a4n_domain::cost::PricingPlan;
 use a4n_provider_contract::{EmbeddingProviderConfig, LlmProviderConfig};
 
-use crate::serde_update::{deserialize_nullable_update_field, deserialize_required_nullable_field};
+use crate::provider_catalog::ModelConfigBinding;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateModelInput<T> {
+    pub expected_revision: i64,
+    pub config: T,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapModelInput<T> {
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+    pub config: T,
+}
 
 pub use a4n_domain::{ImageSize, VideoDurationMode};
 pub use a4n_model_discovery_contract::{DiscoveredModel, ModelDiscoveryResult};
@@ -71,44 +86,73 @@ pub trait SettingsImportApplicationPort: Send + Sync {
 /// port and never handle configuration ORM models.
 #[async_trait::async_trait]
 pub trait ConfigReadApplicationPort: Send + Sync {
+    async fn provider_catalog(
+        &self,
+        caller_user_id: i64,
+    ) -> Result<crate::provider_catalog::ModelProviderCatalog, a4n_error::AppError>;
+
+    async fn provider_connections(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<crate::provider_catalog::ProviderConnectionSummary>, a4n_error::AppError>;
+
     async fn llm_configs_exist(&self) -> Result<bool, a4n_error::AppError>;
 
     async fn image_configs_exist(&self) -> Result<bool, a4n_error::AppError>;
 
     async fn video_configs_exist(&self) -> Result<bool, a4n_error::AppError>;
 
-    async fn saved_api_key(
+    async fn discovery_connection(
         &self,
         caller_user_id: i64,
-        kind: ConfigProviderKind,
-        config_id: i64,
-    ) -> Result<Option<String>, a4n_error::AppError>;
+        input: ModelDiscoveryInput,
+    ) -> Result<a4n_provider_contract::ProviderConnectionConfig, a4n_error::AppError>;
 
     async fn llm_config_for_connectivity_test(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<LlmProviderConfig, a4n_error::AppError>;
 
     async fn embedding_config_for_connectivity_test(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<EmbeddingProviderConfig, a4n_error::AppError>;
 
     async fn image_config_for_connectivity_test(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<ImageConfigForConnectivityTest, a4n_error::AppError>;
 
-    async fn list_llm(&self) -> Result<Vec<LlmConfigSummary>, a4n_error::AppError>;
+    async fn list_llm(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<LlmConfigSummary>, a4n_error::AppError>;
 
-    async fn list_image(&self) -> Result<Vec<ImageConfigSummary>, a4n_error::AppError>;
+    async fn list_image(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<ImageConfigSummary>, a4n_error::AppError>;
 
-    async fn list_video(&self) -> Result<Vec<VideoConfigSummary>, a4n_error::AppError>;
+    async fn list_video(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<VideoConfigSummary>, a4n_error::AppError>;
 
-    async fn list_embedding(&self) -> Result<Vec<EmbeddingConfigSummary>, a4n_error::AppError>;
+    async fn list_embedding(
+        &self,
+        caller_user_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
+    ) -> Result<Vec<EmbeddingConfigSummary>, a4n_error::AppError>;
 }
 
 /// AI provider configuration mutation boundary.
@@ -118,21 +162,62 @@ pub trait ConfigReadApplicationPort: Send + Sync {
 /// port and never handle configuration ORM models.
 #[async_trait::async_trait]
 pub trait ConfigMutationApplicationPort: Send + Sync {
+    async fn import_legacy_models(
+        &self,
+        caller_user_id: i64,
+        input: LegacyModelImportInput,
+    ) -> Result<LegacyModelImportReceipt, a4n_error::AppError>;
+    async fn select_system_model(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::SelectSystemModelInput,
+    ) -> Result<(), a4n_error::AppError>;
+    async fn create_model_provider(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::ModelProvider,
+    ) -> Result<crate::provider_catalog::ModelProvider, a4n_error::AppError>;
+    async fn update_model_provider(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::ModelProvider,
+    ) -> Result<crate::provider_catalog::ModelProvider, a4n_error::AppError>;
+    async fn delete_model_provider(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::DeleteModelProvider,
+    ) -> Result<(), a4n_error::AppError>;
+    async fn create_provider_connection(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::CreateProviderConnection,
+    ) -> Result<crate::provider_catalog::ProviderConnectionSummary, a4n_error::AppError>;
+    async fn update_provider_connection(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::UpdateProviderConnection,
+    ) -> Result<crate::provider_catalog::ProviderConnectionSummary, a4n_error::AppError>;
+    async fn delete_provider_connection(
+        &self,
+        caller_user_id: i64,
+        input: crate::provider_catalog::DeleteProviderConnection,
+    ) -> Result<(), a4n_error::AppError>;
+
     async fn insert_baseline_embedding_if_empty(&self) -> Result<bool, a4n_error::AppError>;
 
     async fn insert_baseline_llm_if_empty(
         &self,
-        input: CreateLlmInput,
+        input: BootstrapModelInput<CreateLlmInput>,
     ) -> Result<bool, a4n_error::AppError>;
 
     async fn insert_baseline_image_if_empty(
         &self,
-        input: ImageConfigInput,
+        input: BootstrapModelInput<ImageConfigInput>,
     ) -> Result<bool, a4n_error::AppError>;
 
     async fn insert_baseline_video_if_empty(
         &self,
-        input: VideoConfigInput,
+        input: BootstrapModelInput<VideoConfigInput>,
     ) -> Result<bool, a4n_error::AppError>;
 
     async fn create_llm(
@@ -152,12 +237,14 @@ pub trait ConfigMutationApplicationPort: Send + Sync {
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn delete_llm(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn create_image(
@@ -177,12 +264,14 @@ pub trait ConfigMutationApplicationPort: Send + Sync {
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn delete_image(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn create_video(
@@ -202,12 +291,14 @@ pub trait ConfigMutationApplicationPort: Send + Sync {
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn delete_video(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn create_embedding(
@@ -227,55 +318,35 @@ pub trait ConfigMutationApplicationPort: Send + Sync {
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn delete_embedding(
         &self,
         caller_user_id: i64,
         config_id: i64,
+        scope: crate::provider_catalog::ConfigScope,
     ) -> Result<(), a4n_error::AppError>;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigProviderKind {
-    Llm,
-    Image,
-    Video,
 }
 
 /// Image configuration needed by the connectivity-test provider path.
 ///
-/// This is intentionally not serializable: the API port may return the
-/// provider secret to Runtime, but it must not become a wire/API DTO.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ImageConfigForConnectivityTest {
-    pub id: i64,
-    pub name: String,
-    pub backend: String,
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-    pub model: String,
-    pub max_concurrent: i32,
-    pub supported_sizes_json: Value,
-    pub pricing: PricingPlan,
-}
+/// This carries credentials inside the trusted worker boundary and must never
+/// be returned by a public configuration API.
+pub type ImageConfigForConnectivityTest = a4n_provider_contract::ImageProviderConfig;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend(
-    "required" = ["provider", "base_url", "config_id", "use_saved_api_key"]
-))]
 pub struct ModelDiscoveryInput {
-    pub provider: String,
-    pub base_url: String,
-    pub api_key: Option<String>,
-    #[serde(deserialize_with = "deserialize_required_nullable_field")]
-    pub config_id: Option<i64>,
-    pub use_saved_api_key: bool,
+    pub binding: ModelConfigBinding,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct EmbeddingConfigSummary {
+    pub available: bool,
+    pub effective_limits: crate::provider_catalog::ServiceLimits,
+    pub binding: ModelConfigBinding,
+    pub revision: i64,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -284,7 +355,6 @@ pub struct EmbeddingConfigSummary {
     pub model: String,
     pub dimension: i32,
     pub batch_size: i32,
-    pub local_model_path: Option<String>,
     pub is_default: bool,
     pub pricing: PricingPlan,
 }
@@ -293,52 +363,22 @@ pub struct EmbeddingConfigSummary {
 #[serde(deny_unknown_fields)]
 pub struct CreateEmbeddingInput {
     pub name: String,
-    pub backend: String,
-    pub base_url: Option<String>,
-    pub api_key_encrypted: Option<String>,
+    pub binding: ModelConfigBinding,
     pub model: String,
     pub dimension: i32,
     pub batch_size: i32,
-    pub local_model_path: Option<String>,
     #[serde(default)]
     pub pricing: PricingPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[schemars(extend(
-    "required" = [
-        "name",
-        "backend",
-        "base_url",
-        "model",
-        "dimension",
-        "batch_size",
-        "local_model_path"
-    ]
-))]
-pub struct UpdateEmbeddingInput {
-    pub name: String,
-    pub backend: String,
-    #[serde(deserialize_with = "deserialize_required_nullable_field")]
-    pub base_url: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nullable_update_field"
-    )]
-    pub api_key_encrypted: Option<Option<String>>,
-    pub model: String,
-    pub dimension: i32,
-    pub batch_size: i32,
-    #[serde(deserialize_with = "deserialize_required_nullable_field")]
-    pub local_model_path: Option<String>,
-    #[serde(default)]
-    pub pricing: PricingPlan,
-}
+pub type UpdateEmbeddingInput = UpdateModelInput<CreateEmbeddingInput>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ImageConfigSummary {
+    pub available: bool,
+    pub effective_limits: crate::provider_catalog::ServiceLimits,
+    pub binding: ModelConfigBinding,
+    pub revision: i64,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -355,9 +395,7 @@ pub struct ImageConfigSummary {
 #[serde(deny_unknown_fields)]
 pub struct ImageConfigInput {
     pub name: String,
-    pub backend: String,
-    pub base_url: String,
-    pub api_key_encrypted: Option<String>,
+    pub binding: ModelConfigBinding,
     pub model: String,
     pub max_concurrent: i32,
     pub supported_sizes: Vec<ImageSize>,
@@ -365,27 +403,14 @@ pub struct ImageConfigInput {
     pub pricing: PricingPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateImageConfigInput {
-    pub name: String,
-    pub backend: String,
-    pub base_url: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nullable_update_field"
-    )]
-    pub api_key_encrypted: Option<Option<String>>,
-    pub model: String,
-    pub max_concurrent: i32,
-    pub supported_sizes: Vec<ImageSize>,
-    #[serde(default)]
-    pub pricing: PricingPlan,
-}
+pub type UpdateImageConfigInput = UpdateModelInput<ImageConfigInput>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct LlmConfigSummary {
+    pub available: bool,
+    pub effective_limits: crate::provider_catalog::ServiceLimits,
+    pub binding: ModelConfigBinding,
+    pub revision: i64,
     pub id: i64,
     pub name: String,
     pub provider: String,
@@ -407,9 +432,7 @@ pub struct LlmConfigSummary {
 #[serde(deny_unknown_fields)]
 pub struct CreateLlmInput {
     pub name: String,
-    pub provider: String,
-    pub base_url: String,
-    pub api_key_encrypted: Option<String>,
+    pub binding: ModelConfigBinding,
     pub model: String,
     pub max_concurrent: i32,
     pub timeout_secs: i32,
@@ -422,43 +445,7 @@ pub struct CreateLlmInput {
     pub pricing: PricingPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[schemars(extend(
-    "required" = [
-        "name",
-        "provider",
-        "base_url",
-        "model",
-        "max_concurrent",
-        "timeout_secs",
-        "max_context_tokens",
-        "max_output_tokens",
-        "extra_body_json"
-    ]
-))]
-pub struct UpdateLlmInput {
-    pub name: String,
-    pub provider: String,
-    pub base_url: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nullable_update_field"
-    )]
-    pub api_key_encrypted: Option<Option<String>>,
-    pub model: String,
-    pub max_concurrent: i32,
-    pub timeout_secs: i32,
-    pub max_context_tokens: i32,
-    pub max_output_tokens: i32,
-    #[serde(default = "default_agent_protocol")]
-    pub agent_protocol: String,
-    #[serde(deserialize_with = "deserialize_required_nullable_field")]
-    pub extra_body_json: Option<Value>,
-    #[serde(default)]
-    pub pricing: PricingPlan,
-}
+pub type UpdateLlmInput = UpdateModelInput<CreateLlmInput>;
 
 fn default_agent_protocol() -> String {
     AGENT_PROTOCOL_NATIVE_TOOL_CALLING.to_string()
@@ -466,6 +453,10 @@ fn default_agent_protocol() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct VideoConfigSummary {
+    pub available: bool,
+    pub effective_limits: crate::provider_catalog::ServiceLimits,
+    pub binding: ModelConfigBinding,
+    pub revision: i64,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -489,9 +480,7 @@ pub struct VideoConfigSummary {
 #[serde(deny_unknown_fields)]
 pub struct VideoConfigInput {
     pub name: String,
-    pub backend: String,
-    pub base_url: String,
-    pub api_key_encrypted: Option<String>,
+    pub binding: ModelConfigBinding,
     pub model: String,
     pub max_concurrent: i32,
     pub default_width: i32,
@@ -506,30 +495,10 @@ pub struct VideoConfigInput {
     pub pricing: PricingPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateVideoConfigInput {
-    pub name: String,
-    pub backend: String,
-    pub base_url: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nullable_update_field"
-    )]
-    pub api_key_encrypted: Option<Option<String>>,
-    pub model: String,
-    pub max_concurrent: i32,
-    pub default_width: i32,
-    pub default_height: i32,
-    pub default_duration_secs: i32,
-    pub min_duration_secs: i32,
-    pub max_duration_secs: i32,
-    pub duration_mode: VideoDurationMode,
-    pub supported_durations_json: Option<Value>,
-    pub default_fps: i32,
-    #[serde(default)]
-    pub pricing: PricingPlan,
+pub type UpdateVideoConfigInput = UpdateModelInput<VideoConfigInput>;
+
+pub fn optional_model_config_id_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"anyOf": [{"type": "null"}, {"type": "integer", "const": -1}, {"type": "integer", "minimum": 1}]})
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -539,166 +508,132 @@ pub struct ImportAllConfigsInput {
     pub overwrite: bool,
 }
 
+mod legacy_import;
+pub use legacy_import::*;
+
 #[cfg(test)]
 mod tests {
-    use super::{
-        ImportAllConfigsInput, ModelDiscoveryInput, UpdateEmbeddingInput, UpdateImageConfigInput,
-        UpdateLlmInput, UpdateVideoConfigInput, VideoConfigInput, VideoDurationMode,
-    };
-    use serde_json::{Value, json};
+    use super::*;
+    use serde_json::json;
 
-    fn assert_key_forwarding<T>(base: Value)
-    where
-        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
-    {
-        for key in [None, Some(Value::Null), Some(json!("test-key"))] {
-            let mut input = base.clone();
-            if let Some(key) = key {
-                input["api_key_encrypted"] = key;
-            }
-            let parsed: T = serde_json::from_value(input.clone()).unwrap();
-            let forwarded = serde_json::to_value(&parsed).unwrap();
-            assert_eq!(
-                forwarded.get("api_key_encrypted"),
-                input.get("api_key_encrypted")
-            );
-            assert_eq!(serde_json::from_value::<T>(forwarded).unwrap(), parsed);
+    fn binding() -> Value {
+        json!({"provider_id":"example", "service_id":"service", "connection_id":7, "scope":"personal"})
+    }
+
+    fn rejects_inline_connection<T: serde::de::DeserializeOwned>(base: Value) {
+        assert!(serde_json::from_value::<T>(base.clone()).is_ok());
+        for field in [
+            "base_url",
+            "api_key_encrypted",
+            "backend",
+            "provider",
+            "local_model_path",
+        ] {
+            let mut value = base.clone();
+            value[field] = json!("forbidden-inline-value");
+            assert!(serde_json::from_value::<T>(value).is_err(), "{field}");
         }
     }
 
     #[test]
-    fn config_key_intent_survives_host_to_worker_serialization() {
-        assert_key_forwarding::<UpdateLlmInput>(json!({
-            "name": "llm", "provider": "openai", "base_url": "https://example.invalid/v1",
-            "model": "model", "max_concurrent": 1, "timeout_secs": 30,
-            "max_context_tokens": 4096, "max_output_tokens": 1024, "extra_body_json": null
-        }));
-        assert_key_forwarding::<UpdateImageConfigInput>(json!({
-            "name": "image", "backend": "openai-compatible-image", "base_url": "https://example.invalid/v1",
-            "model": "model", "max_concurrent": 1, "supported_sizes": [{"width": 1024, "height": 1024}]
-        }));
-        assert_key_forwarding::<UpdateVideoConfigInput>(json!({
-            "name": "video", "backend": "openai-compatible-video", "base_url": "https://example.invalid/v1",
-            "model": "model", "max_concurrent": 1, "default_width": 1280, "default_height": 720,
-            "default_duration_secs": 5, "min_duration_secs": 1, "max_duration_secs": 60,
-            "duration_mode": "range", "supported_durations_json": null, "default_fps": 24
-        }));
-        assert_key_forwarding::<UpdateEmbeddingInput>(json!({
-            "name": "embedding", "backend": "api", "base_url": "https://example.invalid/v1",
-            "model": "model", "dimension": 8, "batch_size": 2, "local_model_path": null
-        }));
+    fn models_bind_connections_without_accepting_credentials_or_device_paths() {
+        rejects_inline_connection::<CreateLlmInput>(
+            json!({"binding":binding(), "name":"llm", "model":"model", "max_concurrent":1, "timeout_secs":30, "max_context_tokens":4096, "max_output_tokens":1024, "extra_body_json":null}),
+        );
+        rejects_inline_connection::<ImageConfigInput>(
+            json!({"binding":binding(), "name":"image", "model":"model", "max_concurrent":1, "supported_sizes":[{"width":1024,"height":1024}]}),
+        );
+        rejects_inline_connection::<VideoConfigInput>(video());
+        rejects_inline_connection::<CreateEmbeddingInput>(
+            json!({"binding":binding(), "name":"embedding", "model":"model", "dimension":8, "batch_size":2}),
+        );
     }
 
     #[test]
-    fn config_updates_require_complete_fields_and_preserve_key_intent() {
-        let llm = json!({
-            "name": "updated",
-            "provider": "openai",
-            "base_url": "https://example.invalid/v1",
-            "model": "model",
-            "max_concurrent": 1,
-            "timeout_secs": 30,
-            "max_context_tokens": 4096,
-            "max_output_tokens": 1024,
-            "extra_body_json": null
-        });
-        let input: UpdateLlmInput = serde_json::from_value(llm.clone()).unwrap();
-        assert_eq!(input.api_key_encrypted, None);
-        let mut clear_key = llm.clone();
-        clear_key["api_key_encrypted"] = Value::Null;
-        let input: UpdateLlmInput = serde_json::from_value(clear_key).unwrap();
-        assert_eq!(input.api_key_encrypted, Some(None));
-        let mut missing_name = llm;
-        missing_name.as_object_mut().unwrap().remove("name");
-        assert!(serde_json::from_value::<UpdateLlmInput>(missing_name).is_err());
+    fn model_updates_require_revision_and_complete_fields() {
+        let value = json!({"expected_revision":3, "config":{"binding":binding(), "name":"llm", "model":"model", "max_concurrent":1, "timeout_secs":30, "max_context_tokens":4096, "max_output_tokens":1024, "extra_body_json":null}});
+        let parsed: UpdateLlmInput = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(parsed.expected_revision, 3);
+        assert_eq!(parsed.config.binding.connection_id, Some(7));
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove("expected_revision");
+        assert!(serde_json::from_value::<UpdateLlmInput>(missing).is_err());
+        let mut missing = value;
+        missing["config"].as_object_mut().unwrap().remove("name");
+        assert!(serde_json::from_value::<UpdateLlmInput>(missing).is_err());
+    }
 
-        assert!(
-            serde_json::from_value::<UpdateEmbeddingInput>(json!({
-                "name": "embedding",
-                "backend": "api",
-                "base_url": null,
-                "model": "model",
-                "dimension": 1536,
-                "batch_size": 32
-            }))
-            .is_err()
-        );
+    #[test]
+    fn credential_actions_survive_transport_and_reject_ambiguous_key_updates() {
+        use crate::provider_catalog::UpdateProviderConnection;
+        for credential in [
+            json!({"action":"keep"}),
+            json!({"action":"clear"}),
+            json!({"action":"replace","api_key":"synthetic-key"}),
+        ] {
+            let value = json!({"connection_id":7,"scope":"personal","name":"connection","base_url":"https://example.test/v1","expected_revision":3,"credential":credential});
+            let parsed: UpdateProviderConnection = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), value);
+        }
+        for credential in [
+            json!({}),
+            json!({"action":"replace"}),
+            json!({"action":"keep","api_key":"unintended-key"}),
+            json!({"action":"clear","api_key":"unintended-key"}),
+        ] {
+            assert!(serde_json::from_value::<UpdateProviderConnection>(json!({"connection_id":7,"scope":"personal","name":"connection","base_url":"https://example.test/v1","expected_revision":3,"credential":credential})).is_err());
+        }
     }
 
     #[test]
     fn full_config_import_contract_is_strict() {
-        let input: ImportAllConfigsInput = serde_json::from_value(json!({
-            "settings_json": "{}",
-            "overwrite": false
-        }))
-        .unwrap();
-        assert_eq!(input.settings_json, "{}");
         assert!(
-            serde_json::from_value::<ImportAllConfigsInput>(json!({
-                "settings_json": "{}",
-                "overwrite": false,
-                "legacy_mode": true
-            }))
+            serde_json::from_value::<ImportAllConfigsInput>(
+                json!({"settings_json":"{}","overwrite":false})
+            )
+            .is_ok()
+        );
+        assert!(
+            serde_json::from_value::<ImportAllConfigsInput>(
+                json!({"settings_json":"{}","overwrite":false,"legacy_mode":true})
+            )
             .is_err()
         );
     }
 
     #[test]
-    fn discovery_scope_fields_are_required() {
-        let input: ModelDiscoveryInput = serde_json::from_value(json!({
-            "provider": "openai",
-            "base_url": "https://example.invalid",
-            "api_key": null,
-            "config_id": null,
-            "use_saved_api_key": false
-        }))
-        .unwrap();
-        assert_eq!(input.config_id, None);
-        assert!(!input.use_saved_api_key);
+    fn discovery_requires_a_scoped_binding_and_rejects_inline_secrets() {
+        let input: ModelDiscoveryInput =
+            serde_json::from_value(json!({"binding":binding()})).unwrap();
+        assert_eq!(input.binding.connection_id, Some(7));
         assert!(
-            serde_json::from_value::<ModelDiscoveryInput>(json!({
-                "provider": "openai",
-                "base_url": "https://example.invalid",
-                "api_key": null,
-                "use_saved_api_key": false
-            }))
+            serde_json::from_value::<ModelDiscoveryInput>(
+                json!({"binding":binding(),"api_key":"unintended-key"})
+            )
             .is_err()
         );
         assert!(
-            serde_json::from_value::<ModelDiscoveryInput>(json!({
-                "provider": "openai",
-                "base_url": "https://example.invalid",
-                "api_key": null,
-                "config_id": null
-            }))
+            serde_json::from_value::<ModelDiscoveryInput>(
+                json!({"provider":"openai","base_url":"https://example.test"})
+            )
             .is_err()
         );
+    }
+
+    fn video() -> Value {
+        json!({"binding":binding(),"name":"video","model":"model","max_concurrent":1,"default_width":1280,"default_height":720,"default_duration_secs":5,"min_duration_secs":1,"max_duration_secs":60,"duration_mode":"range","supported_durations_json":null,"default_fps":24})
     }
 
     #[test]
     fn video_duration_mode_wire_contract_is_strict() {
-        let value = json!({
-            "name": "video",
-            "backend": "openai-compatible-video",
-            "base_url": "https://example.invalid/v1",
-            "api_key_encrypted": null,
-            "model": "video-model",
-            "max_concurrent": 1,
-            "default_width": 1280,
-            "default_height": 720,
-            "default_duration_secs": 5,
-            "min_duration_secs": 1,
-            "max_duration_secs": 60,
-            "duration_mode": "range",
-            "supported_durations_json": null,
-            "default_fps": 24
-        });
-        let input: VideoConfigInput =
-            serde_json::from_value(value.clone()).expect("canonical duration mode");
-        assert_eq!(input.duration_mode, VideoDurationMode::Range);
-
-        let mut noncanonical = value;
-        noncanonical["duration_mode"] = json!(" fixed ");
-        assert!(serde_json::from_value::<VideoConfigInput>(noncanonical).is_err());
+        let mut value = video();
+        assert_eq!(
+            serde_json::from_value::<VideoConfigInput>(value.clone())
+                .unwrap()
+                .duration_mode,
+            VideoDurationMode::Range
+        );
+        value["duration_mode"] = json!(" fixed ");
+        assert!(serde_json::from_value::<VideoConfigInput>(value).is_err());
     }
 }

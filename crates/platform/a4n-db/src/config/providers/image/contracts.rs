@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 pub struct ImageConfigRecordInput {
+    pub access: a4n_domain::provider_access::ModelRecordAccess,
     pub name: String,
     pub backend: String,
     pub base_url: String,

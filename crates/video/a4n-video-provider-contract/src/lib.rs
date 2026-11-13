@@ -54,6 +54,9 @@ pub const OPENAI_COMPATIBLE_VIDEO_BACKEND: &str = "openai-compatible-video";
 pub const NEWAPI_VIDEO_BACKEND: &str = "newapi-video";
 pub const GEMINI_VEO_VIDEO_BACKEND: &str = "gemini-veo-video";
 pub const SEEDANCE2_VIDEO_BACKEND: &str = "seedance2-video";
+pub const ARK_VIDEO_BACKEND: &str = "ark-video";
+pub const DASHSCOPE_VIDEO_BACKEND: &str = "dashscope-video";
+pub const VERTEX_VEO_VIDEO_BACKEND: &str = "vertex-veo-video";
 pub const CLIPROXY_OPENAI_VIDEO_BACKEND: &str = "cliproxy-openai-video";
 pub const OPENAI_CHAT_VIDEO_BACKEND: &str = "openai-chat-video";
 pub const MAX_CLIPROXY_VIDEO_PROMPT_BYTES: usize = 4096;
@@ -70,7 +73,10 @@ pub fn video_provider_prompt(
             .map(str::trim)
             .filter(|text| !text.is_empty()),
     ) {
-        (CLIPROXY_OPENAI_VIDEO_BACKEND | SEEDANCE2_VIDEO_BACKEND, Some(negative)) => {
+        (
+            CLIPROXY_OPENAI_VIDEO_BACKEND | SEEDANCE2_VIDEO_BACKEND | ARK_VIDEO_BACKEND,
+            Some(negative),
+        ) => {
             format!("{prompt}\n\nNegative constraints:\n{negative}")
         }
         _ => prompt.to_string(),
@@ -124,6 +130,22 @@ const fn async_video_provider(
 }
 
 pub const VIDEO_PROVIDER_CAPABILITIES: &[VideoProviderCapabilities] = &[
+    VideoProviderCapabilities {
+        max_reference_images: Some(9),
+        reference_video_audio: true,
+        first_frame_with_references: false,
+        ..async_video_provider(ARK_VIDEO_BACKEND, "Seedance（火山方舟）", 4, 15)
+    },
+    VideoProviderCapabilities {
+        max_reference_images: Some(0),
+        first_frame_with_references: false,
+        ..async_video_provider(DASHSCOPE_VIDEO_BACKEND, "Wan（百炼）", 2, 15)
+    },
+    VideoProviderCapabilities {
+        max_reference_images: Some(3),
+        first_frame_with_references: false,
+        ..async_video_provider(VERTEX_VEO_VIDEO_BACKEND, "Veo（Vertex AI）", 4, 8)
+    },
     VideoProviderCapabilities {
         fps_parameter: true,
         ..async_video_provider(OPENAI_COMPATIBLE_VIDEO_BACKEND, "OpenAI 兼容视频", 1, 60)
@@ -285,7 +307,7 @@ mod tests {
 
     #[test]
     fn registry_covers_all_supported_backends_once() {
-        assert_eq!(VIDEO_PROVIDER_CAPABILITIES.len(), 6);
+        assert_eq!(VIDEO_PROVIDER_CAPABILITIES.len(), 9);
         for backend in [
             OPENAI_COMPATIBLE_VIDEO_BACKEND,
             NEWAPI_VIDEO_BACKEND,

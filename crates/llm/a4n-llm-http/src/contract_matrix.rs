@@ -161,7 +161,7 @@ fn provider(
     timeout: u64,
 ) -> Box<dyn a4n_llm_provider_contract::LlmProvider> {
     super::pick_llm_provider(
-        kind,
+        &a4n_test_support::provider_http::provider_identity(kind, base),
         base.into(),
         "matrix-model".into(),
         Some("matrix-key".into()),

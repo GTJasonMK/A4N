@@ -1,4 +1,12 @@
     #[test]
+    fn every_advertised_command_resolves_to_its_descriptor() {
+        assert!(API_COMMANDS.windows(2).all(|pair| pair[0] < pair[1]));
+        for command in API_COMMANDS {
+            assert_eq!(command_descriptor(command).expect(command).name, *command);
+        }
+    }
+
+    #[test]
     fn manga_page_prompt_contract_stays_on_the_canonical_command() {
         assert!(command_descriptor("list_manga_panels").is_none());
         let descriptor = command_descriptor("list_manga_page_prompts").unwrap();
@@ -820,7 +828,7 @@
     }
 
     #[test]
-    fn provider_defaults_use_one_strict_admin_contract() {
+    fn provider_defaults_use_one_strict_scoped_contract() {
         assert!(command_descriptor("activate_image_config").is_none());
         assert!(command_descriptor("activate_video_config").is_none());
 
@@ -831,7 +839,8 @@
             "set_default_video_config",
         ] {
             let descriptor = command_descriptor(command).unwrap();
-            assert_eq!(descriptor.auth, "admin");
+            assert_eq!(descriptor.auth, "user");
+            assert!(descriptor.args_schema["properties"].get("scope").is_some());
             assert_eq!(
                 descriptor.args_schema["x-a4n-context-fields"],
                 serde_json::json!([])

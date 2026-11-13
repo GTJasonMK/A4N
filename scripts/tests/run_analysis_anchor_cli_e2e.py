@@ -4,6 +4,7 @@
 import json
 import tempfile
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from mock_openai.fixtures.reverse import message_text
 from mock_openai.fixtures.entities import character_sync_profile_name
@@ -52,7 +53,7 @@ def main():
                 snapshot = runtime_snapshot(base_url, embedding_dimension=384, llm_provider=args.llm_provider)
                 snapshot["llm"]["model"] = model
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             calls = []
 

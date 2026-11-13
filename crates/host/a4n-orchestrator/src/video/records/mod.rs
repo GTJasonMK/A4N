@@ -16,15 +16,12 @@ use a4n_domain::{
         WORKFLOW_MODE_MIXED, is_assembly_video_workflow_mode, is_generated_video_workflow_mode,
     },
 };
-use a4n_provider_contract::VideoProviderConfig;
 use a4n_video::{
     assembly_media_properties, canvas_frame_timestamp, imported_chapter_video_metadata,
     tail_frame_metadata_belongs_to_video, trimmed_video_metadata, validate_video_trim_range,
 };
 use a4n_video_contract::VideoSegmentWorkflowModeV1;
-use a4n_video_host_contract::{
-    ImportedVideoRecordFacts, VideoProviderHostPort, VideoProviderPollTarget,
-};
+use a4n_video_host_contract::{ImportedVideoRecordFacts, VideoProviderHostPort};
 use chrono::Utc;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;

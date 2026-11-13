@@ -18,7 +18,7 @@ fn structured_output_schemas_survive_each_protocol() {
     assert!(request.output_schema_tokens(|text| text.len()) > 0);
     for provider in ["openai", "openai-responses", "gemini", "anthropic"] {
         let body = crate::request_body_preview(
-            provider,
+            &a4n_test_support::provider_http::provider_identity(provider, "https://example.test"),
             "model",
             None,
             a4n_llm_provider_contract::ModelCapabilities {

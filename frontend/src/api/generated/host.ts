@@ -13,6 +13,9 @@ export const HOST_API_COMMANDS = [
   "add_image_config",
   "add_profile_attribute",
   "add_video_config",
+  "admin_create_model_provider",
+  "admin_delete_model_provider",
+  "admin_update_model_provider",
   "adopt_media_authoring_document",
   "advance_galgame_story_runtime",
   "apply_assembly_postprocess_edit",
@@ -54,6 +57,7 @@ export const HOST_API_COMMANDS = [
   "create_optimization_chat_session",
   "create_profile",
   "create_project",
+  "create_provider_connection",
   "create_scene_profile",
   "create_standalone_comic_project",
   "create_theme",
@@ -81,6 +85,7 @@ export const HOST_API_COMMANDS = [
   "delete_optimize_session",
   "delete_profile",
   "delete_project",
+  "delete_provider_connection",
   "delete_scene_profile",
   "delete_test_run",
   "delete_theme",
@@ -187,6 +192,7 @@ export const HOST_API_COMMANDS = [
   "import_canvas_project_upload",
   "import_chapter",
   "import_galgame_audio",
+  "import_legacy_models",
   "import_project_bundle_upload",
   "import_project_family_upload",
   "import_project_text_asset_upload",
@@ -246,6 +252,7 @@ export const HOST_API_COMMANDS = [
   "list_project_invites",
   "list_project_members",
   "list_projects",
+  "list_provider_connections",
   "list_scene_profiles",
   "list_sessions",
   "list_snapshots",
@@ -400,6 +407,7 @@ export const HOST_API_COMMANDS = [
   "save_media_authoring_document",
   "save_part_outline",
   "select_segment_video",
+  "select_system_model",
   "set_default_embedding_config",
   "set_default_image_config",
   "set_default_llm_config",
@@ -457,6 +465,7 @@ export const HOST_API_COMMANDS = [
   "update_package_preferences",
   "update_project",
   "update_project_member_role",
+  "update_provider_connection",
   "update_scene_profile",
   "update_theme",
   "update_theme_preference",
@@ -582,9 +591,6 @@ export const RUNTIME_CONFIG_POLICIES: Readonly<Record<string, RuntimeConfigPolic
   "preview_start_manga_pipeline_request": "without_secrets",
   "preview_sync_all_character_profiles_request": "without_secrets",
   "preview_sync_character_from_chapters_request": "without_secrets",
-  "preview_test_embedding_config_request": "without_secrets",
-  "preview_test_image_config_request": "without_secrets",
-  "preview_test_llm_config_request": "without_secrets",
   "rag_enhanced_search": "full",
   "rag_enhanced_search_with_vectors": "full",
   "rag_ingest_all": "full",
@@ -625,9 +631,6 @@ export const RUNTIME_CONFIG_POLICIES: Readonly<Record<string, RuntimeConfigPolic
   "sync_character_from_chapters": "full",
   "sync_outline_materials": "full",
   "sync_scene_profiles": "full",
-  "test_embedding_config": "full",
-  "test_image_config": "full",
-  "test_llm_config": "full",
   "update_chapter_content": "full",
   "update_chapter_outline": "full",
   "update_character_profile": "full",
@@ -1145,70 +1148,6 @@ export interface ArchiveAgentThreadInput {
   thread_id: string;
 }
 
-export interface RuntimeLlmConfig {
-  agent_protocol: string;
-  api_key_encrypted: string | null;
-  base_url: string;
-  extra_body_json: unknown;
-  id: number;
-  is_default: boolean;
-  max_concurrent: number;
-  max_context_tokens: number;
-  max_output_tokens: number;
-  model: string;
-  name: string;
-  pricing: PricingPlan;
-  provider: string;
-  timeout_secs: number;
-}
-
-export interface RuntimeImageConfig {
-  api_key_encrypted: string | null;
-  backend: string;
-  base_url: string | null;
-  id: number;
-  is_default: boolean;
-  max_concurrent: number;
-  model: string;
-  name: string;
-  pricing: PricingPlan;
-  supported_sizes: ImageSize[];
-}
-
-export interface RuntimeVideoConfig {
-  api_key_encrypted: string | null;
-  backend: string;
-  base_url: string | null;
-  default_duration_secs: number;
-  default_fps: number;
-  default_height: number;
-  default_width: number;
-  duration_mode: string;
-  id: number;
-  is_default: boolean;
-  max_concurrent: number;
-  max_duration_secs: number;
-  min_duration_secs: number;
-  model: string;
-  name: string;
-  pricing: PricingPlan;
-  supported_durations_json: unknown;
-}
-
-export interface RuntimeEmbeddingConfig {
-  api_key_encrypted: string | null;
-  backend: string;
-  base_url: string | null;
-  batch_size: number;
-  dimension: number;
-  id: number;
-  is_default: boolean;
-  local_model_path: string | null;
-  model: string;
-  name: string;
-  pricing: PricingPlan;
-}
-
 export interface RuntimeWebFetchConfig {
   enabled: boolean;
   max_body_chars: number;
@@ -1243,20 +1182,7 @@ export interface PricingPlan {
 
 export interface RuntimeConfigSnapshot {
   client_context: unknown;
-  embedding: RuntimeEmbeddingConfig | null;
-  image: RuntimeImageConfig | null;
-  image_configs: RuntimeImageConfig[];
-  image_default_source: string | null;
-  llm: RuntimeLlmConfig | null;
-  llm_configs: RuntimeLlmConfig[];
-  llm_default_source: string | null;
-  schema_version: number;
-  system_image_api_key_encrypted: string | null;
-  system_llm_api_key_encrypted: string | null;
-  system_video_api_key_encrypted: string | null;
-  video: RuntimeVideoConfig | null;
-  video_configs: RuntimeVideoConfig[];
-  video_default_source: string | null;
+  schema_version: 3;
   web_fetch: RuntimeWebFetchConfig | null;
   web_search: RuntimeWebSearchConfig | null;
 }
@@ -2458,7 +2384,7 @@ export interface UploadImageInput {
 
 export interface GenerateSceneImageInput {
   chapter_id?: number | null;
-  config_id?: number | null;
+  config_id: null | -1 | number;
   height: number;
   project_id: number;
   prompt: string;

@@ -125,10 +125,11 @@ use a4n_api_contract::{
     },
     config::{
         CreateEmbeddingInput, CreateLlmInput, DiscoveredModel, EmbeddingConfigSummary,
-        ImageConfigInput, ImageConfigSummary, ImportAllConfigsInput, LlmConfigSummary,
-        ModelDiscoveryInput, ModelDiscoveryResult, PricingPlan, UpdateEmbeddingInput,
-        UpdateImageConfigInput, UpdateLlmInput, UpdateVideoConfigInput, VideoConfigInput,
-        VideoConfigSummary, VideoDurationMode,
+        ImageConfigInput, ImageConfigSummary, ImportAllConfigsInput, ImportedModelId,
+        LegacyModelImportInput, LegacyModelImportReceipt, LegacyModelInput, LegacyModelSelection,
+        LegacySystemKey, LlmConfigSummary, ModelDiscoveryInput, ModelDiscoveryResult, PricingPlan,
+        UpdateEmbeddingInput, UpdateImageConfigInput, UpdateLlmInput, UpdateVideoConfigInput,
+        VideoConfigInput, VideoConfigSummary, VideoDurationMode,
     },
     cost::{
         ModelUsageCapabilityTotal, ModelUsageCurrencyTotal, ModelUsageEntry, ModelUsageReport,
@@ -289,8 +290,13 @@ use a4n_api_contract::{
         UpdatePromptInput, ValidateVarsInput, VersionDiffInput,
     },
     provider_catalog::{
-        EmbeddingProviderDescriptor, ImageProviderDescriptor, LlmProviderDescriptor,
-        ModelProviderCatalog, VideoProviderDescriptor,
+        ConfigScope, CreateProviderConnection, CredentialChange, DeleteModelProvider,
+        DeleteProviderConnection, EmbeddingProviderDescriptor, ImageProviderDescriptor,
+        ListProviderConnectionsInput, LlmProviderDescriptor, ModelAdapter, ModelAdapterDescriptor,
+        ModelConfigBinding, ModelModality, ModelProvider, ModelProviderCatalog,
+        ProviderConnectionSummary, ProviderExecutionIdentity, ProviderModelPreset,
+        ProviderModelPresetParameters, ProviderService, SelectSystemModelInput, ServiceLimits,
+        TextAdapterOptions, UpdateProviderConnection, VideoProviderDescriptor,
     },
     rag::{
         ClientRagIngestPrepareOutput, ClientRagIngestUploadInput, EnhancedSearchInput,
@@ -299,10 +305,7 @@ use a4n_api_contract::{
         RagPreparedEnhancedSearchOutput, RagSearchResult, UploadedRagEmbedding,
     },
     request_preview::{ModelRequestPreview, ModelRequestPreviewStep},
-    runtime_config::{
-        RuntimeConfigSnapshot, RuntimeEmbeddingConfig, RuntimeImageConfig, RuntimeLlmConfig,
-        RuntimeVideoConfig, RuntimeWebFetchConfig, RuntimeWebSearchConfig,
-    },
+    runtime_config::{RuntimeConfigSnapshot, RuntimeWebFetchConfig, RuntimeWebSearchConfig},
     shooting_script::{
         ChapterShootingScriptRecordSummary, ChapterShootingScriptSchemaVersion,
         ChapterShootingScriptSourceInput, ChapterShootingScriptUnitProgressView,

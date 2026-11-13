@@ -6,7 +6,7 @@ use futures::Stream;
 use std::pin::Pin;
 
 pub(super) struct OutputFormatProvider {
-    pub(super) provider: String,
+    pub(super) identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     pub(super) inner: Box<dyn LlmProvider>,
 }
 
@@ -16,8 +16,17 @@ impl LlmProvider for OutputFormatProvider {
         &self,
         request: ChatRequest,
     ) -> Result<Pin<Box<dyn Stream<Item = Result<ChatChunk, AppError>> + Send>>, AppError> {
+        self.identity
+            .validate_text(
+                request
+                    .tools
+                    .as_ref()
+                    .is_some_and(|tools| !tools.is_empty()),
+                !request.vision_images.is_empty(),
+            )
+            .map_err(AppError::ConfigError)?;
         self.inner
-            .chat_stream(prepare_output_format(&self.provider, request)?)
+            .chat_stream(prepare_output_format(&self.identity, request)?)
             .await
     }
     fn model_name(&self) -> &str {
@@ -37,7 +46,7 @@ impl LlmProvider for OutputFormatProvider {
 /// Compatibility is a declared protocol choice, never an HTTP-error fallback.
 /// Explicit strict schemas are rejected if the preset cannot enforce them.
 pub fn prepare_output_format(
-    provider: &str,
+    identity: &a4n_domain::provider_access::ProviderExecutionIdentity,
     mut request: ChatRequest,
 ) -> Result<ChatRequest, AppError> {
     request.protect_output_contract()?;
@@ -48,15 +57,7 @@ pub fn prepare_output_format(
     if format.json_schema.is_none() {
         return Ok(request);
     }
-    if matches!(
-        provider.trim().to_ascii_lowercase().as_str(),
-        "openai" | "openai-responses" | "custom-responses" | "gemini" | "custom-gemini"
-    ) || (provider.trim().eq_ignore_ascii_case("anthropic")
-        && format
-            .json_schema
-            .as_ref()
-            .is_some_and(|schema| schema.strict))
-    {
+    if identity.text_options.native_json_schema {
         return Ok(request);
     }
     let schema = format
@@ -65,7 +66,8 @@ pub fn prepare_output_format(
         .expect("validated schema format");
     if schema.strict {
         return Err(AppError::ConfigError(format!(
-            "{provider} 预设未声明原生严格 Schema 能力，不能执行 strict=true 请求"
+            "{} 接入服务未声明原生严格 Schema 能力，不能执行 strict=true 请求",
+            identity.service_id
         )));
     }
     request.response_format = Some(ResponseFormat::json_object());
@@ -91,14 +93,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            prepare_output_format("openai-responses", request.clone())
-                .unwrap()
-                .response_format
-                .unwrap()
-                .r#type,
+            prepare_output_format(
+                &a4n_test_support::provider_http::provider_identity(
+                    "openai-responses",
+                    "https://example.test"
+                ),
+                request.clone()
+            )
+            .unwrap()
+            .response_format
+            .unwrap()
+            .r#type,
             "json_schema"
         );
-        let prompt_only = prepare_output_format("deepseek", request.clone()).unwrap();
+        let prompt_only = prepare_output_format(
+            &a4n_test_support::provider_http::provider_identity("deepseek", "https://example.test"),
+            request.clone(),
+        )
+        .unwrap();
         assert_eq!(prompt_only.response_format.unwrap().r#type, "json_object");
         assert!(
             prompt_only
@@ -115,6 +127,15 @@ mod tests {
             .as_mut()
             .unwrap()
             .strict = true;
-        assert!(prepare_output_format("deepseek", strict).is_err());
+        assert!(
+            prepare_output_format(
+                &a4n_test_support::provider_http::provider_identity(
+                    "deepseek",
+                    "https://example.test"
+                ),
+                strict
+            )
+            .is_err()
+        );
     }
 }

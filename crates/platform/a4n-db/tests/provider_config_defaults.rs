@@ -1,11 +1,17 @@
-use a4n_db::config::{
-    LlmConfigRecordInput, ProviderConfigKind, create_llm_config_record, delete_llm_config_record,
-    list_llm_config_records, set_default_provider_config,
-};
+use a4n_db::config::provider_access::{model_records, set_system_default};
+use a4n_db::config::{LlmConfigRecordInput, create_llm_config_record, delete_llm_config_record};
+use a4n_domain::provider_access::ModelModality;
 use uuid::Uuid;
 
-fn llm_input(name: String) -> LlmConfigRecordInput {
+fn llm_input(name: String, connection_id: i64) -> LlmConfigRecordInput {
     LlmConfigRecordInput {
+        access: a4n_domain::provider_access::ModelRecordAccess {
+            owner_user_id: None,
+            provider_id: "openai".into(),
+            service_id: "chat".into(),
+            connection_id: Some(connection_id),
+            revision: 1,
+        },
         name,
         provider: "openai".to_string(),
         base_url: "https://llm.example.test/v1".to_string(),
@@ -25,38 +31,71 @@ fn llm_input(name: String) -> LlmConfigRecordInput {
 async fn default_switch_is_atomic_and_keeps_one_default() {
     let db = a4n_migration::test_support::connect_test_database().await;
     let suffix = Uuid::new_v4();
-    let first = create_llm_config_record(&db, llm_input(format!("default-a-{suffix}")))
-        .await
-        .unwrap();
-    let second = create_llm_config_record(&db, llm_input(format!("default-b-{suffix}")))
-        .await
-        .unwrap();
+    use a4n_db::config::provider_access::{
+        ConnectionWrite, allocate_connection_id, insert_connection,
+    };
+    use sea_orm::TransactionTrait;
+    let transaction = db.begin().await.unwrap();
+    let connection_id = allocate_connection_id(&transaction).await.unwrap();
+    insert_connection(
+        &transaction,
+        ConnectionWrite {
+            id: connection_id,
+            owner_user_id: None,
+            provider_id: "openai",
+            name: "default test",
+            base_url: "https://llm.example.test/v1",
+            credential_ciphertext: None,
+            version: 1,
+        },
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    let first =
+        create_llm_config_record(&db, llm_input(format!("default-a-{suffix}"), connection_id))
+            .await
+            .unwrap();
+    let second =
+        create_llm_config_record(&db, llm_input(format!("default-b-{suffix}"), connection_id))
+            .await
+            .unwrap();
 
-    set_default_provider_config(&db, ProviderConfigKind::Llm, first.id)
+    let transaction = db.begin().await.unwrap();
+    set_system_default(&transaction, ModelModality::Llm, first.id)
         .await
         .unwrap();
+    transaction.commit().await.unwrap();
+    let transaction = db.begin().await.unwrap();
     assert!(
-        set_default_provider_config(&db, ProviderConfigKind::Llm, i64::MAX)
+        set_system_default(&transaction, ModelModality::Llm, i64::MAX)
             .await
             .is_err()
     );
-    let rows = list_llm_config_records(&db).await.unwrap();
+    transaction.rollback().await.unwrap();
+    let rows = model_records(&db, None, ModelModality::Llm, None)
+        .await
+        .unwrap();
     assert_eq!(
         rows.iter()
-            .filter(|row| row.is_default)
-            .map(|row| row.id)
+            .filter(|row| row.record.is_default())
+            .map(|row| row.record.id())
             .collect::<Vec<_>>(),
         [first.id]
     );
 
-    set_default_provider_config(&db, ProviderConfigKind::Llm, second.id)
+    let transaction = db.begin().await.unwrap();
+    set_system_default(&transaction, ModelModality::Llm, second.id)
         .await
         .unwrap();
-    let rows = list_llm_config_records(&db).await.unwrap();
+    transaction.commit().await.unwrap();
+    let rows = model_records(&db, None, ModelModality::Llm, None)
+        .await
+        .unwrap();
     assert_eq!(
         rows.iter()
-            .filter(|row| row.is_default)
-            .map(|row| row.id)
+            .filter(|row| row.record.is_default())
+            .map(|row| row.record.id())
             .collect::<Vec<_>>(),
         [second.id]
     );

@@ -30,6 +30,11 @@ mod tests {
 
     fn model() -> image_gen_config::Model {
         image_gen_config::Model {
+            owner_user_id: None,
+            provider_id: Some("custom".into()),
+            service_id: Some("image".into()),
+            connection_id: Some(1),
+            config_revision: 1,
             id: 1,
             name: "image".to_string(),
             backend: OPENAI_COMPATIBLE_IMAGE_BACKEND.to_string(),

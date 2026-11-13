@@ -66,9 +66,51 @@ macro_rules! command_handler {
 }
 
 command_handler!(llm_exists, llm_exists, EmptyInput);
+command_handler!(provider_catalog, provider_catalog, EmptyInput);
+command_handler!(create_model_provider, create_model_provider, ModelProvider);
+command_handler!(update_model_provider, update_model_provider, ModelProvider);
+command_handler!(
+    delete_model_provider,
+    delete_model_provider,
+    DeleteModelProvider
+);
+command_handler!(
+    provider_connections,
+    provider_connections,
+    ConnectionListInput
+);
+command_handler!(
+    create_provider_connection,
+    create_provider_connection,
+    CreateProviderConnection
+);
+command_handler!(
+    update_provider_connection,
+    update_provider_connection,
+    UpdateProviderConnection
+);
+command_handler!(
+    delete_provider_connection,
+    delete_provider_connection,
+    DeleteProviderConnection
+);
+command_handler!(
+    select_system_model,
+    select_system_model,
+    SelectSystemModelInput
+);
+command_handler!(
+    import_legacy_models,
+    import_legacy_models,
+    a4n_api_contract::config::LegacyModelImportInput
+);
 command_handler!(image_exists, image_exists, EmptyInput);
 command_handler!(video_exists, video_exists, EmptyInput);
-command_handler!(saved_api_key, saved_api_key, SavedApiKeyInput);
+command_handler!(
+    discovery_connection,
+    discovery_connection,
+    ModelDiscoveryInput
+);
 command_handler!(llm_connectivity, llm_connectivity, ConfigIdInput);
 command_handler!(
     embedding_connectivity,
@@ -76,14 +118,14 @@ command_handler!(
     ConfigIdInput
 );
 command_handler!(image_connectivity, image_connectivity, ConfigIdInput);
-command_handler!(llm_list, llm_list, EmptyInput);
-command_handler!(image_list, image_list, EmptyInput);
-command_handler!(video_list, video_list, EmptyInput);
-command_handler!(embedding_list, embedding_list, EmptyInput);
+command_handler!(llm_list, llm_list, ConnectionListInput);
+command_handler!(image_list, image_list, ConnectionListInput);
+command_handler!(video_list, video_list, ConnectionListInput);
+command_handler!(embedding_list, embedding_list, ConnectionListInput);
 command_handler!(baseline_embedding, baseline_embedding, EmptyInput);
-command_handler!(baseline_llm, baseline_llm, CreateLlmCommand);
-command_handler!(baseline_image, baseline_image, CreateImageCommand);
-command_handler!(baseline_video, baseline_video, CreateVideoCommand);
+command_handler!(baseline_llm, baseline_llm, BootstrapLlmCommand);
+command_handler!(baseline_image, baseline_image, BootstrapImageCommand);
+command_handler!(baseline_video, baseline_video, BootstrapVideoCommand);
 command_handler!(create_llm, create_llm, CreateLlmCommand);
 command_handler!(update_llm, update_llm, UpdateLlmCommand);
 command_handler!(set_default_llm, set_default_llm, ConfigIdInput);

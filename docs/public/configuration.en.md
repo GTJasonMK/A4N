@@ -2,21 +2,21 @@
 
 [README](../../README.en.md) · [First run](getting-started.en.md) · [中文](configuration.zh.md)
 
-The full environment template is [`.env.example`](../../.env.example). Keep real credentials in ignored environment files, runtime configuration or the application's settings. Browser and desktop configuration paths can differ; follow the scope shown in the relevant settings page.
+The full environment template is [`.env.example`](../../.env.example). Model connections and encrypted credentials are stored on the server for each account. Device model files and paths remain local.
 
 ## Models and retrieval
 
 | Capability | Configuration and requirements |
 | --- | --- |
-| Text, analysis and Agents | LLM services in settings; model, URL, key, context capacity and timeout must match the provider |
-| Embedding | Local Embedding settings, with separate server defaults available to administrators; select the configuration and set it as default; remote vector dimensions must match |
-| Images | Image provider settings; input and output capabilities vary by backend |
-| Video | Video provider settings; configure supported resolutions, durations and input modes |
+| Text, analysis and Agents | Select a provider in Model services, add a connection and text model, then set it as default |
+| Embedding | The Embedding category on the same page; set an account default with vector dimensions matching the project index |
+| Images | The Images category; configure inputs and sizes supported by the service |
+| Video | The Video category; configure supported resolutions, durations and input modes |
 | RAG | Qdrant address and collection, with an Embedding identity matching the project's index |
 
 Desktop builds include on-device fastembed without `--full`. When the desktop connects to a local or remote Server, it manages and runs the device's embedding models; browsers, mobile clients and administrator server settings use server-side capabilities. Desktop source builds and execution require the project's pinned ONNX Runtime; see [First run](getting-started.en.md#2-install-runtime-dependencies-and-start).
 
-`A4N_PUBLIC_LLM_*`, `A4N_PUBLIC_IMAGE_*` and `A4N_PUBLIC_VIDEO_*` provide server-side public model defaults; see the template for fields. Personal keys and local overrides follow the scope shown in settings. Never put server credentials into `VITE_*` variables or public examples.
+Administrators maintain providers and services. `A4N_PUBLIC_LLM_*`, `A4N_PUBLIC_IMAGE_*` and `A4N_PUBLIC_VIDEO_*` initialize system default templates; personal use requires a connection owned by the current account. Old device model settings migrate after login, keeping source data on failure and offering retry in Model services. Never put server credentials into `VITE_*` variables or public examples.
 
 Text, Embedding, image and video requests are handled by their respective providers. External services receive the required text, retrieval inputs or media. Costs, content handling and model licensing follow the service's terms. Local-first does not promise that every provider runs offline or keeps requests on your machine.
 
@@ -26,6 +26,7 @@ Text, Embedding, image and video requests are handled by their respective provid
 | --- | --- |
 | `A4N_DATABASE_URL` | PostgreSQL connection string, required by desktop and Web |
 | `A4N_JWT_SECRET` | Runtime JWT secret |
+| `A4N_PROVIDER_CREDENTIAL_KEY` | Independent Base64 key containing 32 random bytes; back it up separately alongside database backups |
 | `A4N_BOOTSTRAP_ADMIN_USERNAME/EMAIL/PASSWORD` | Initial administrator for an empty database; all three are required together |
 | `A4N_WEB_ADDR` | Server listener; the desktop's local Server requires loopback |
 | `VITE_PORT` | Development frontend port, default `5173` |
@@ -75,7 +76,7 @@ a4n --output agent-json capabilities export
 a4n config runtime set --input @runtime-config.json
 ```
 
-`config runtime show/set/clear` manages runtime configuration corresponding to GUI local provider settings. Browser-local settings do not automatically sync to the CLI; save a CLI configuration separately and keep the text model, Embedding model and vector dimensions consistent. Generic `call` commands inject configuration according to the manifest's `full`, `without_secrets` or `none` policy. Preview requests omit provider credentials. These commands do not imply that an official installer has been released.
+`config runtime show/set/clear` manages schema 3 search, fetch and device context. The CLI and GUI use the current account's server model settings; runtime snapshots do not carry model credentials. Old schema 2 files migrate after login. Provider setup, migration and key rotation are documented in [Model provider access](../development/model-provider-access.zh.md). These commands do not imply that an official installer has been released.
 
 ## Linux desktop video
 

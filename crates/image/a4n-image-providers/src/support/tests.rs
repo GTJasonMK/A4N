@@ -141,7 +141,7 @@ async fn retries_transient_image_download_failures() {
         }
     });
 
-    let client = build_image_http_client().expect("image HTTP client");
+    let client = a4n_test_support::provider_http::http_client("openai-compatible-image", &url);
     let (bytes, format) = download_image_url(&client, &url, None)
         .await
         .expect("transient image download should be retried");

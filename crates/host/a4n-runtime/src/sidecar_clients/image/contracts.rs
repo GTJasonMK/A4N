@@ -8,6 +8,12 @@ pub(super) use a4n_image_contract::ImageGenerationOutput;
 pub(super) fn validated_image_provider_config(
     config: &ImageProviderConfig,
 ) -> Result<CreateImageConfigParams, String> {
+    config
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Image)?;
+    if config.backend != config.identity.adapter.backend_id() {
+        return Err("图片配置与适配器不一致".into());
+    }
     let base_url = config
         .base_url
         .clone()
@@ -30,14 +36,30 @@ pub(super) fn image_provider_payload(
     config: &ImageProviderConfig,
     request: ImageGenerationRequest,
 ) -> Result<ImageProviderPayload, String> {
+    config
+        .identity
+        .validate_api_key(config.api_key.as_deref())?;
     let params = validated_image_provider_config(config)?;
     let api_key = image_backend_api_key(&params.backend, params.api_key_encrypted.as_deref())
         .map_err(|error| error.to_string())?
         .to_string();
+    let mut payload = image_provider_preview_payload(config, request)?;
+    payload.api_key = api_key;
+    Ok(payload)
+}
+
+pub(super) fn image_provider_preview_payload(
+    config: &ImageProviderConfig,
+    request: ImageGenerationRequest,
+) -> Result<ImageProviderPayload, String> {
+    let params = validated_image_provider_config(config)?;
+    config
+        .identity
+        .validate_images(request.reference_images.len())?;
     Ok(ImageProviderPayload {
-        backend: params.backend,
+        identity: config.identity.clone(),
         base_url: params.base_url,
-        api_key,
+        api_key: String::new(),
         request,
     })
 }
@@ -65,6 +87,10 @@ mod strict_output_tests {
 
     fn image_config() -> ImageProviderConfig {
         ImageProviderConfig {
+            identity: a4n_test_support::provider_http::provider_identity(
+                "openai-compatible-image",
+                "https://example.invalid/v1",
+            ),
             id: 1,
             name: "test-image".to_string(),
             backend: "openai-compatible-image".to_string(),
@@ -106,6 +132,6 @@ mod strict_output_tests {
         )
         .expect_err("invalid image provider config must fail at the sidecar boundary");
 
-        assert!(error.contains("未知图片生成后端"));
+        assert!(error.contains("配置与适配器不一致"));
     }
 }

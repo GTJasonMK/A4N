@@ -1543,18 +1543,17 @@ fn runtime_config_is_persisted_and_injected_by_manifest_policy() {
     write_json(
         &snapshot,
         &json!({
-            "schema_version": 2,
-            "llm": {
-                "id": 1,
-                "name": "local",
-                "provider": "openai",
+            "schema_version": 3,
+            "web_search": {
+                "protocol": "openai-chat",
+                "provider": "custom",
                 "base_url": "https://example.test/v1",
                 "api_key_encrypted": "runtime-secret",
                 "model": "model",
-                "max_concurrent": 1,
                 "timeout_secs": 30,
-                "max_context_tokens": 4096,
-                "max_output_tokens": 1024
+                "max_results": 5,
+                "max_uses": 1,
+                "max_tokens": 1024
             }
         }),
     );
@@ -1595,7 +1594,7 @@ fn runtime_config_is_persisted_and_injected_by_manifest_policy() {
     let request = server_thread.join().unwrap();
     let body = request_json_body(&request);
     assert!(
-        body["runtime_config_snapshot"]["llm"]
+        body["runtime_config_snapshot"]["web_search"]
             .get("api_key_encrypted")
             .is_none_or(Value::is_null)
     );
@@ -1618,7 +1617,7 @@ fn runtime_config_is_persisted_and_injected_by_manifest_policy() {
     );
     let body = request_json_body(&server_thread.join().unwrap());
     assert_eq!(
-        body["runtime_config_snapshot"]["llm"]["api_key_encrypted"],
+        body["runtime_config_snapshot"]["web_search"]["api_key_encrypted"],
         "runtime-secret"
     );
 }
@@ -2618,18 +2617,17 @@ fn config_and_context_commands_persist_and_clear_hierarchical_state() {
     assert!(shown.get("access_token").is_none());
 
     let snapshot = json!({
-        "schema_version": 2,
-        "llm": {
-            "id": 1,
-            "name": "local",
-            "provider": "openai",
+        "schema_version": 3,
+        "web_search": {
+            "protocol": "openai-chat",
+            "provider": "custom",
             "base_url": "https://example.test/v1",
             "api_key_encrypted": "config-secret",
             "model": "model",
-            "max_concurrent": 1,
             "timeout_secs": 30,
-            "max_context_tokens": 4096,
-            "max_output_tokens": 1024
+            "max_results": 5,
+            "max_uses": 1,
+            "max_tokens": 1024
         }
     });
     let snapshot_text = snapshot.to_string();

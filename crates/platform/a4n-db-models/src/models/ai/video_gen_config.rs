@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "video_gen_config")]
 pub struct Model {
+    pub owner_user_id: Option<i64>,
+    pub provider_id: Option<String>,
+    pub service_id: Option<String>,
+    pub connection_id: Option<i64>,
+    #[sea_orm(default_value = 1)]
+    pub config_revision: i64,
     #[sea_orm(primary_key)]
     pub id: i64,
 

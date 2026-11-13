@@ -8,8 +8,17 @@ use a4n_domain::cost::PricingPlan;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConnectionConfig {
+    pub identity: a4n_domain::provider_access::ProviderExecutionIdentity,
+    pub base_url: String,
+    pub api_key: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LlmProviderConfig {
+    pub identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     pub id: i64,
     pub name: String,
     pub provider: String,
@@ -27,6 +36,7 @@ pub struct LlmProviderConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EmbeddingProviderConfig {
+    pub identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -41,6 +51,7 @@ pub struct EmbeddingProviderConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ImageProviderConfig {
+    pub identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     pub id: i64,
     pub name: String,
     pub backend: String,
@@ -54,6 +65,7 @@ pub struct ImageProviderConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VideoProviderConfig {
+    pub identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     pub id: i64,
     pub name: String,
     pub backend: String,

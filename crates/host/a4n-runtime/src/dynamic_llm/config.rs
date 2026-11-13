@@ -51,7 +51,7 @@ pub(super) fn make_provider(m: &LlmProviderConfig) -> Result<Box<dyn LlmProvider
     let timeout_secs = validated_timeout_secs(m)?;
     let capabilities = model_capabilities(m)?;
     a4n_llm_http::pick_llm_provider(
-        &m.provider,
+        &m.identity,
         m.base_url.clone(),
         m.model.clone(),
         m.api_key.clone(),

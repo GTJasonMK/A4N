@@ -1,10 +1,9 @@
-use super::super::shared::validate_runtime_snapshot_config_id;
 use crate::actions::request_preview::{
     ModelRequestPreview, ModelRequestPreviewStep, image_provider_request_step,
     model_request_preview, provider_request_step,
 };
 use crate::{AppState, actions::app_error_message};
-use a4n_api_contract::config::ImageConfigForConnectivityTest;
+use a4n_api_contract::provider_catalog::ConfigScope;
 use a4n_domain::cost::{
     ModelCapability, ModelUsageMeter, ModelUsageRecordCompletion, ModelUsageRecordStart,
 };
@@ -19,8 +18,10 @@ pub async fn test_image_config(
     state: &AppState,
     user_id: i64,
     config_id: i64,
+    scope: ConfigScope,
 ) -> Result<(), String> {
-    let config = resolve_image_config_for_connectivity_test(state, user_id, config_id).await?;
+    let config =
+        resolve_image_config_for_connectivity_test(state, user_id, config_id, scope).await?;
     let request = build_image_connectivity_test_request(&config)?;
     let request_json = match image_connectivity_request_step(state, &config, request.clone()).await
     {
@@ -107,8 +108,10 @@ pub async fn preview_test_image_config_request(
     state: &AppState,
     user_id: i64,
     config_id: i64,
+    scope: ConfigScope,
 ) -> Result<ModelRequestPreview, String> {
-    let config = resolve_image_config_for_connectivity_test(state, user_id, config_id).await?;
+    let config =
+        resolve_image_config_for_connectivity_test(state, user_id, config_id, scope).await?;
     let request = build_image_connectivity_test_request(&config)?;
     let step = image_connectivity_request_step(state, &config, request).await?;
     Ok(model_request_preview(
@@ -160,33 +163,13 @@ async fn resolve_image_config_for_connectivity_test(
     state: &AppState,
     user_id: i64,
     config_id: i64,
+    scope: ConfigScope,
 ) -> Result<ImageProviderConfig, String> {
-    if let Some(config) = crate::runtime_config::current_image_provider_config_for_id(None) {
-        validate_runtime_snapshot_config_id("image", config.id, config_id)?;
-        return Ok(config);
-    }
     state
         .config_read_application()
-        .image_config_for_connectivity_test(user_id, config_id)
+        .image_config_for_connectivity_test(user_id, config_id, scope)
         .await
-        .map(image_provider_config_from_connectivity_config)
         .map_err(app_error_message)
-}
-
-fn image_provider_config_from_connectivity_config(
-    config: ImageConfigForConnectivityTest,
-) -> ImageProviderConfig {
-    ImageProviderConfig {
-        id: config.id,
-        name: config.name,
-        backend: config.backend,
-        base_url: config.base_url,
-        api_key: config.api_key,
-        model: config.model,
-        max_concurrent: config.max_concurrent,
-        supported_sizes_json: config.supported_sizes_json,
-        pricing: config.pricing,
-    }
 }
 
 fn build_image_connectivity_test_request(

@@ -14,6 +14,7 @@ import time
 import traceback
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 from urllib.parse import unquote, urlparse
 
 from mock_openai.protocol import PNG_1X1_BASE64
@@ -62,7 +63,7 @@ def main():
                 request_log_path=args.provider_log,
             )
             secure_json(work / "runtime.json", runtime_snapshot(provider.base_url))
-            checked(cli, ["config", "runtime", "set", "--input", f"@{work / 'runtime.json'}"], "runtime")
+            configure_mock_models(cli, work / "runtime.json")
             described = set()
 
             def call(name, value, failure=False, destructive=False):

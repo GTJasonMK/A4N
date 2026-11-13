@@ -72,7 +72,7 @@ impl OrchestratorContext {
         check_cancelled(&cancel_token)?;
         let spec = generation_spec(stage);
         let prepared = self
-            .prepare_video_prompt_generation(context.runtime_video_config, input, stage, spec)
+            .prepare_video_prompt_generation(context.video_config, input, stage, spec)
             .await?;
         let result = self
             .execute_video_prompt_generation_stage(
@@ -92,7 +92,7 @@ impl OrchestratorContext {
 
     async fn prepare_video_prompt_generation(
         &self,
-        runtime_video_config: Option<&VideoProviderConfig>,
+        video_config: &dyn a4n_video_host_contract::VideoPromptGenerationHostPort,
         input: GenerateChapterVideoPromptInput,
         stage: PromptGenerationStage,
         spec: GenerationSpec,
@@ -134,9 +134,7 @@ impl OrchestratorContext {
         let (config, reference_access) = futures::join!(
             async {
                 if workflow_mode != chapter_video_prompt::WORKFLOW_MODE_CHAT_VIDEO {
-                    self.effective_video_config(runtime_video_config)
-                        .await
-                        .map(Some)
+                    video_config.resolve_video_config().await.map(Some)
                 } else {
                     Ok::<Option<VideoProviderConfig>, AppError>(None)
                 }
@@ -1050,24 +1048,6 @@ impl OrchestratorContext {
                 .await?;
         }
         Ok(())
-    }
-
-    async fn effective_video_config(
-        &self,
-        runtime_video_config: Option<&VideoProviderConfig>,
-    ) -> Result<VideoProviderConfig, AppError> {
-        match runtime_video_config {
-            Some(config) => Ok(config.clone()),
-            None => {
-                let config = self.default_video_config().await?;
-                super::super::super::video_provider_config_from_record(&config).map_err(|error| {
-                    AppError::InvalidState {
-                        current: error,
-                        operation: "读取视频 Provider 价格配置".to_string(),
-                    }
-                })
-            }
-        }
     }
 
     async fn verify_video_reference_image_access(

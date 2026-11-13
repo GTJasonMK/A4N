@@ -3,20 +3,8 @@ use super::format::image_format_hint;
 use a4n_domain::ProviderError as AppError;
 use std::time::Duration;
 
-const IMAGE_CONNECT_TIMEOUT_SECS: u64 = 20;
-const IMAGE_READ_TIMEOUT_SECS: u64 = 300;
 const IMAGE_DOWNLOAD_MAX_ATTEMPTS: usize = 3;
 const IMAGE_DOWNLOAD_RETRY_DELAY_MS: u64 = 250;
-
-pub(crate) fn build_image_http_client() -> Result<reqwest::Client, AppError> {
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(IMAGE_CONNECT_TIMEOUT_SECS))
-        .read_timeout(Duration::from_secs(IMAGE_READ_TIMEOUT_SECS))
-        .pool_idle_timeout(Duration::from_secs(30))
-        .http1_only()
-        .build()
-        .map_err(|e| internal_error(format!("图片 HTTP 客户端初始化失败：{e}")))
-}
 
 pub(crate) async fn send_image_request(
     label: &str,
@@ -52,7 +40,7 @@ pub(crate) async fn response_bytes(
 }
 
 pub(crate) async fn download_image_url(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     url: &str,
     declared_format: Option<&str>,
 ) -> Result<(Vec<u8>, String), AppError> {
@@ -82,12 +70,13 @@ pub(crate) async fn download_image_url(
 }
 
 async fn download_image_url_once(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     url: &str,
     declared_format: Option<&str>,
 ) -> Result<(Vec<u8>, String), ImageDownloadError> {
     let resp = client
-        .get(url)
+        .download_get(url, false)
+        .map_err(ImageDownloadError::Other)?
         .send()
         .await
         .map_err(ImageDownloadError::Request)?;

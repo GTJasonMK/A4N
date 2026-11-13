@@ -78,11 +78,6 @@ impl DynamicEmbeddingProvider {
         ),
         AppError,
     > {
-        if let Some(model) = runtime_config::current_embedding_provider_config() {
-            let provider = make_provider_from_model(&model, self.fastembed_cache_dir.clone())?;
-            return Ok((model, provider));
-        }
-
         let model = self.facade.default_embedding_config_optional().await?;
         let model = model.ok_or_else(missing_default_embedding_config_error)?;
         let provider = make_provider_from_default_model(

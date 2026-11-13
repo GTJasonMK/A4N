@@ -54,6 +54,13 @@ pub const LLM_PROVIDER_CAPABILITIES: &[LlmProviderCapabilities] = &[
         supports_prompt_cache_options: false,
     },
     LlmProviderCapabilities {
+        id: "grok",
+        display_name: "xAI Grok",
+        default_base_url: "https://api.x.ai/v1",
+        protocol: LlmProtocolKind::OpenAiChatCompletions,
+        supports_prompt_cache_options: false,
+    },
+    LlmProviderCapabilities {
         id: "qwen",
         display_name: "通义千问",
         default_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",

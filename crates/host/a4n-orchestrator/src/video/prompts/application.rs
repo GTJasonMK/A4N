@@ -65,7 +65,7 @@ pub struct GenerateChapterVideoPromptInput {
 }
 
 pub struct VideoPromptApplicationContext<'a> {
-    pub runtime_video_config: Option<&'a VideoProviderConfig>,
+    pub video_config: &'a dyn a4n_video_host_contract::VideoPromptGenerationHostPort,
     pub prompt_renderer: &'a dyn PromptRenderer,
 }
 

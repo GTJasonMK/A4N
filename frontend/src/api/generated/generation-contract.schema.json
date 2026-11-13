@@ -2367,13 +2367,20 @@
           "type": "array"
         },
         "config_id": {
-          "default": null,
-          "format": "int64",
-          "minimum": 1,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "const": -1,
+              "type": "integer"
+            },
+            {
+              "minimum": 1,
+              "type": "integer"
+            }
+          ],
+          "default": null
         },
         "image_uploads": {
           "default": [],

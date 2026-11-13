@@ -39,6 +39,15 @@ where
     }
     active.updated_at = Set(Utc::now().naive_utc());
     let updated = active.update(db).await?;
+    let bound = db.execute(sea_orm::Statement::from_sql_and_values(sea_orm::DbBackend::Postgres,
+        "UPDATE video_provider_execution SET provider_job_id = $2 WHERE video_id = $1 AND (provider_job_id IS NULL OR provider_job_id = $2)",
+        [video_id.into(), provider_job_id.into()],
+    )).await?.rows_affected();
+    if bound != 1 {
+        return Err(VideoDbError::InvalidArgument(
+            "视频缺少原执行身份或已绑定另一个 provider job".into(),
+        ));
+    }
     if let Some(prompt) = prompt {
         update_prompt_status_record(db, prompt, chapter_video_prompt::STATUS_RUNNING).await?;
     }

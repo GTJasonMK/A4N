@@ -414,7 +414,10 @@ async fn video_service_process_calls_local_fake_provider_and_stops() {
             "video-process-remote-secret-trace",
             VIDEO_PROVIDER_CAPABILITY_VERSION,
             VideoProviderPayload {
-                backend: "openai-compatible-video".to_string(),
+                identity: a4n_test_support::provider_http::provider_identity(
+                    &("openai-compatible-video".to_string()),
+                    &("http://127.0.0.1:1".to_string()),
+                ),
                 base_url: "http://127.0.0.1:1".to_string(),
                 api_key: "process-provider-secret".to_string(),
                 provider_idempotency_key_sha256: None,
@@ -448,7 +451,10 @@ async fn video_service_process_calls_local_fake_provider_and_stops() {
             "video-process-remote-content-trace",
             VIDEO_PROVIDER_CAPABILITY_VERSION,
             VideoProviderPayload {
-                backend: "openai-compatible-video".to_string(),
+                identity: a4n_test_support::provider_http::provider_identity(
+                    &("openai-compatible-video".to_string()),
+                    &(remote_provider.base_url()),
+                ),
                 base_url: remote_provider.base_url(),
                 api_key: String::new(),
                 provider_idempotency_key_sha256: None,
@@ -730,7 +736,10 @@ fn video_generation_request(
         trace_id,
         capability_version,
         VideoProviderPayload {
-            backend: backend.to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &(backend.to_string()),
+                &(base_url),
+            ),
             base_url,
             api_key: api_key.to_string(),
             provider_idempotency_key_sha256: None,
@@ -767,7 +776,10 @@ fn video_poll_request(
         trace_id,
         capability_version,
         VideoPollPayload {
-            backend: backend.to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &(backend.to_string()),
+                &(base_url),
+            ),
             base_url,
             api_key: api_key.to_string(),
             project_id: None,

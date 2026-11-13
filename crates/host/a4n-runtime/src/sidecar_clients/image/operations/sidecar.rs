@@ -13,7 +13,9 @@ use super::super::super::{
     sidecar_context_for_workflow_operation_with_root,
     typed_service_request_with_context_provider_secret_policy,
 };
-use super::super::contracts::{ImageGenerationOutput, image_provider_payload};
+use super::super::contracts::{
+    ImageGenerationOutput, image_provider_payload, image_provider_preview_payload,
+};
 
 pub(crate) async fn preview_image_provider_request(
     client: Option<Arc<dyn ImageClient>>,
@@ -23,7 +25,7 @@ pub(crate) async fn preview_image_provider_request(
     root_project_id: Option<i64>,
 ) -> Result<Value, String> {
     let client = client.ok_or_else(|| missing_sidecar_capability_message("image"))?;
-    let payload = image_provider_payload(config, request)?;
+    let payload = image_provider_preview_payload(config, request)?;
     let response = client
         .preview_request(typed_service_request_with_context_provider_secret_policy(
             SidecarRequestContext::current_global().with_project_scope(project_id, root_project_id),

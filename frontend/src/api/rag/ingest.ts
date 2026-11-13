@@ -1,11 +1,10 @@
 import { apiInvoke } from "../index";
-import { activeLocalEmbeddingConfig } from "../localRuntimeSettings";
-import { embedTextsLocally } from "../config/embedding";
+import { embedTextsLocally, localAccountEmbeddingConfig } from "../config/embedding";
+import type { EmbeddingConfig } from "../config";
 import {
   ensureEmbeddingIdentityMatches,
   ensureEmbeddingVectorCount,
 } from "../embeddingIdentity";
-import { canUseLocalDesktopEmbedding } from "../../utils/runtimeMode";
 import type {
   ClientRagIngestPrepareOutput,
   RagIngestResult,
@@ -30,8 +29,9 @@ export async function ragIngestAll(
   taskId?: string | null,
   rebuild = false,
 ): Promise<RagIngestResult> {
-  if (canUseLocalDesktopEmbedding()) {
-    return ragIngestAllWithLocalDesktopEmbedding(projectId, rebuild);
+  const localConfig = await localAccountEmbeddingConfig();
+  if (localConfig) {
+    return ragIngestAllWithLocalDesktopEmbedding(projectId, rebuild, localConfig);
   }
   return apiInvoke<RagIngestResult>("rag_ingest_all", {
     projectId: idNum(projectId),
@@ -43,9 +43,9 @@ export async function ragIngestAll(
 async function ragIngestAllWithLocalDesktopEmbedding(
   projectId: Id,
   rebuild: boolean,
+  embeddingConfig: EmbeddingConfig,
 ): Promise<RagIngestResult> {
   const projectIdNum = idNum(projectId);
-  const embeddingConfig = activeLocalEmbeddingConfig();
 
   const prepared = await apiInvoke<ClientRagIngestPrepareOutput>("rag_prepare_ingest_all", {
     projectId: projectIdNum,

@@ -2,9 +2,6 @@ import { apiInvoke } from "./index";
 import type { ModelRequestPreview } from "./requestPreview";
 import { idNum, type ApiId as Id } from "./shared";
 import type { DownstreamConflictStrategy } from "./generated/host";
-import { getLocalImageConfig } from "./localRuntimeSettings";
-import { buildRuntimeConfigSnapshot } from "./runtimeConfigSnapshot";
-import { usesLocalRuntimeSettings } from "../utils/runtimeMode";
 import { normalizeImageConfigId } from "./image/configs";
 import type {
   CreateObjectProfileInput,
@@ -111,12 +108,5 @@ export async function previewObjectProfileImageRequest(
   const configId = normalizeImageConfigId(input.config_id);
   return apiInvoke<ModelRequestPreview>("preview_object_profile_image_request", {
     input: { ...input, config_id: configId },
-    ...(usesLocalRuntimeSettings() && configId != null
-      ? {
-          runtime_config_snapshot: buildRuntimeConfigSnapshot({
-            image: getLocalImageConfig(configId),
-          }),
-        }
-      : {}),
   });
 }

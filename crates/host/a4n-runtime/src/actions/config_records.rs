@@ -3,12 +3,15 @@ mod discovery;
 mod embedding;
 mod image;
 mod llm;
-mod shared;
 mod video;
 mod web_fetch;
 mod web_search;
 
-pub use catalog::model_provider_catalog;
+pub use catalog::{
+    create_model_provider, create_provider_connection, delete_model_provider,
+    delete_provider_connection, import_legacy_models, list_provider_connections,
+    model_provider_catalog, select_system_model, update_model_provider, update_provider_connection,
+};
 pub use discovery::{
     detect_image_config_models, detect_llm_config_models, detect_video_config_models,
 };

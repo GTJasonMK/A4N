@@ -17,7 +17,10 @@ use crate::protocol::validate_embedding_request;
 #[tokio::test]
 async fn local_hash_embedding_runs_inside_sidecar_contract() {
     let provider = embedding_provider(&EmbedTextsPayload {
-        backend: "local_hash".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            &("local_hash".to_string()),
+            &(""),
+        ),
         base_url: None,
         api_key: None,
         model: "local-sha256-hash".to_string(),
@@ -42,7 +45,10 @@ async fn local_hash_embedding_runs_inside_sidecar_contract() {
 #[test]
 fn embedding_sidecar_accepts_api_backend() {
     let provider = embedding_provider(&EmbedTextsPayload {
-        backend: "api".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            &("api".to_string()),
+            &("https://provider.example/v1".to_string()),
+        ),
         base_url: Some("https://provider.example/v1".to_string()),
         api_key: Some("secret".to_string()),
         model: "remote-model".to_string(),
@@ -59,7 +65,10 @@ fn embedding_sidecar_accepts_api_backend() {
 #[test]
 fn embedding_sidecar_rejects_zero_batch_size() {
     let result = embedding_provider(&EmbedTextsPayload {
-        backend: "local_hash".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            &("local_hash".to_string()),
+            &(""),
+        ),
         base_url: None,
         api_key: None,
         model: "local-sha256-hash".to_string(),
@@ -118,7 +127,10 @@ fn model_operation_requires_a_nonblank_model() {
 #[test]
 fn api_key_requires_local_user_secret_policy() {
     let payload = EmbedTextsPayload {
-        backend: "api".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            &("api".to_string()),
+            &("https://provider.example/v1".to_string()),
+        ),
         base_url: Some("https://provider.example/v1".to_string()),
         api_key: Some("secret".to_string()),
         model: "remote-model".to_string(),

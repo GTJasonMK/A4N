@@ -37,6 +37,7 @@ pub mod project;
 pub mod project_reset;
 pub mod prompt_language;
 pub mod provider;
+pub mod provider_access;
 pub mod rag;
 pub mod scene_profile;
 pub mod shooting_script;

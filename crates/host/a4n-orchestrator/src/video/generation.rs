@@ -602,7 +602,6 @@ impl a4n_api_contract::video::VideoGenerationApplicationPort for OrchestratorCon
         handle: GenerationTaskHandle,
         host_port: &dyn VideoPromptGenerationHostPort,
     ) -> Result<(), String> {
-        let runtime_video_config = host_port.runtime_video_config();
         let prompt_renderer = VideoPromptRendererAdapter { host_port };
         OrchestratorContext::run_video_prompt_generation_task(
             self,
@@ -610,7 +609,7 @@ impl a4n_api_contract::video::VideoGenerationApplicationPort for OrchestratorCon
             input,
             handle,
             VideoPromptApplicationContext {
-                runtime_video_config: runtime_video_config.as_ref(),
+                video_config: host_port,
                 prompt_renderer: &prompt_renderer,
             },
         )

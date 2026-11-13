@@ -16,7 +16,19 @@ pub(crate) fn result_response<T>(
 pub(crate) fn validate_image_request(
     request: &ServiceRequest<ImageProviderPayload>,
 ) -> Result<(), ServiceError> {
-    request.validate_known_provider_request(IMAGE_SERVICE_NAME, Some(&request.payload.api_key))
+    request.validate_known_provider_request(IMAGE_SERVICE_NAME, Some(&request.payload.api_key))?;
+    request
+        .payload
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Image)
+        .and_then(|_| request.payload.identity.validate_caller(request.user_id))
+        .and_then(|_| {
+            request
+                .payload
+                .identity
+                .validate_images(request.payload.request.reference_images.len())
+        })
+        .map_err(|error| ServiceError::non_retryable(ServiceErrorCode::ConfigurationError, error))
 }
 
 fn service_error_code(error: &AppError) -> ServiceErrorCode {

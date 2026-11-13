@@ -46,7 +46,7 @@ use super::{
     VIDEO_GENERATION_PROGRESS_TOTAL, VideoGenerationProgress, VideoGenerationRecordInput,
     VideoProviderExecutionInput, boundary_frame_numbers_for_prompt,
     ensure_newapi_first_frame_image_supported, first_frame_prompt_matches_video_prompt,
-    frame_prompt_matches_video_prompt, latest_storyboard_image_id, linked_video_preview_config_id,
+    frame_prompt_matches_video_prompt, latest_storyboard_image_id,
     prompt_provider_workflow_for_recipe, reference_ids_with_storyboard_image,
     required_prompt_source_prompt_type, required_video_execution_identity,
     storyboard_prompt_matches_video_prompt, tail_frame_reference_belongs_to_video,

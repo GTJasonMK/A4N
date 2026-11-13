@@ -2,7 +2,7 @@ use super::env::{
     any_env_present, env_i32_or, env_string_or, optional_env_json, u64_to_i32, usize_to_i32,
 };
 use a4n_api_contract::config::{
-    ConfigMutationApplicationPort, ConfigReadApplicationPort, CreateLlmInput,
+    BootstrapModelInput, ConfigMutationApplicationPort, ConfigReadApplicationPort, CreateLlmInput,
 };
 use a4n_config::{
     app_config::LlmConfig, normalize_optional_config_value, optional_non_empty_env_string,
@@ -39,7 +39,9 @@ pub(super) async fn ensure_public_llm_config(
     Ok(())
 }
 
-fn public_llm_seed(fallback: &LlmConfig) -> Result<Option<CreateLlmInput>, AppError> {
+fn public_llm_seed(
+    fallback: &LlmConfig,
+) -> Result<Option<BootstrapModelInput<CreateLlmInput>>, AppError> {
     let public_api_key = optional_non_empty_env_string("A4N_PUBLIC_LLM_API_KEY")?;
     let api_key =
         public_api_key.or_else(|| normalize_optional_config_value(fallback.api_key.clone()));
@@ -81,19 +83,24 @@ fn public_llm_seed(fallback: &LlmConfig) -> Result<Option<CreateLlmInput>, AppEr
             "A4N_PUBLIC_LLM_MAX_OUTPUT_TOKENS",
         )?,
     )?;
-    Ok(Some(CreateLlmInput {
-        name,
-        provider,
-        base_url,
-        api_key_encrypted: api_key,
-        model,
-        max_concurrent,
-        timeout_secs,
-        max_context_tokens,
-        max_output_tokens,
-        agent_protocol: a4n_domain::agent::AGENT_PROTOCOL_NATIVE_TOOL_CALLING.to_string(),
-        extra_body_json: optional_env_json("A4N_PUBLIC_LLM_EXTRA_BODY_JSON")?
-            .or_else(|| fallback.extra_body_json.clone()),
-        pricing: Default::default(),
+    Ok(Some(BootstrapModelInput {
+        base_url: Some(base_url),
+        api_key,
+        config: CreateLlmInput {
+            name,
+            binding: super::bootstrap_binding(
+                a4n_domain::provider_access::ModelModality::Llm,
+                &provider,
+            )?,
+            model,
+            max_concurrent,
+            timeout_secs,
+            max_context_tokens,
+            max_output_tokens,
+            agent_protocol: a4n_domain::agent::AGENT_PROTOCOL_NATIVE_TOOL_CALLING.to_string(),
+            extra_body_json: optional_env_json("A4N_PUBLIC_LLM_EXTRA_BODY_JSON")?
+                .or_else(|| fallback.extra_body_json.clone()),
+            pricing: Default::default(),
+        },
     }))
 }

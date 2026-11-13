@@ -61,9 +61,7 @@ export type {
 type VideoGenConfigBase = Omit<
   VideoConfigSummary,
   "duration_mode" | "supported_durations_json"
-> & {
-  api_key_encrypted?: string | null;
-};
+>;
 
 export type VideoGenConfig = VideoGenConfigBase &
   (
@@ -76,6 +74,18 @@ export type VideoGenConfig = VideoGenConfigBase &
         supported_durations_json: number[];
       }
   );
+
+export function videoConfigFromSummary(config: VideoConfigSummary): VideoGenConfig {
+  if (config.duration_mode === "range" && config.supported_durations_json === null) {
+    return { ...config, duration_mode: "range", supported_durations_json: null };
+  }
+  const durations = config.supported_durations_json;
+  if (config.duration_mode === "fixed" && Array.isArray(durations) && durations.length > 0
+    && durations.every((duration): duration is number => typeof duration === "number" && Number.isSafeInteger(duration) && duration > 0)) {
+    return { ...config, duration_mode: "fixed", supported_durations_json: durations };
+  }
+  throw new Error(`视频配置 #${config.id} 的时长选项无效`);
+}
 
 export type GeneratedVideo = Omit<GeneratedVideoSummary, "workflow_mode"> & {
   workflow_mode: VideoWorkflowMode | null;
@@ -105,20 +115,7 @@ export type ApplyAssemblyPostprocessEditInput = Omit<
   source_video_id?: number | string | null;
 };
 
-export type CreateVideoConfigInput = Omit<VideoConfigInput, "supported_durations_json"> & {
-  supported_durations_json?: number[] | null;
-};
-
-export type UpdateVideoConfigInput = Omit<
-  ApiUpdateVideoConfigInput,
-  "supported_durations_json"
-> & {
-  supported_durations_json?: number[] | null;
-};
-
 import type {
-  UpdateVideoConfigInput as ApiUpdateVideoConfigInput,
-  VideoConfigInput,
   VideoConfigSummary,
   VideoDurationMode,
 } from "../generated/config";

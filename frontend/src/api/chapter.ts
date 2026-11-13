@@ -22,13 +22,12 @@ import type {
 } from "./generated/host";
 import type { ModelRequestPreview } from "./requestPreview";
 import { idNum, type ApiId as Id } from "./shared";
-import { activeLocalEmbeddingConfig } from "./localRuntimeSettings";
-import { embedTextsLocally } from "./config/embedding";
+import { embedTextsLocally, localAccountEmbeddingConfig } from "./config/embedding";
+import type { EmbeddingConfig } from "./config/types";
 import {
   ensureEmbeddingIdentityMatches,
   ensureEmbeddingVectorCount,
 } from "./embeddingIdentity";
-import { canUseLocalDesktopEmbedding } from "../utils/runtimeMode";
 import { isSafeInteger } from "../utils/numberRange";
 
 /**
@@ -139,8 +138,10 @@ export async function startChapterGeneration(
   let clientRagEmbeddingIdentity = input.client_rag_embedding_identity ?? null;
   let clientRagQueryFingerprint = input.client_rag_query_fingerprint ?? null;
   let clientRagQueryVectors = input.client_rag_query_vectors ?? null;
+  const localEmbedding = input.chapter_number > 1 && clientRagEmbeddingIdentity === null && clientRagQueryFingerprint === null && clientRagQueryVectors === null
+    ? await localAccountEmbeddingConfig() : null;
   if (
-    canUseLocalDesktopEmbedding()
+    localEmbedding
     && input.chapter_number > 1
     && clientRagEmbeddingIdentity === null
     && clientRagQueryFingerprint === null
@@ -149,6 +150,7 @@ export async function startChapterGeneration(
     const preparedQuery = await prepareClientGenerationRagQuery(
       projectId,
       input.chapter_number,
+      localEmbedding,
       input.writing_notes,
       input.min_word_count,
       input.max_word_count,
@@ -171,11 +173,11 @@ export async function startChapterGeneration(
 async function prepareClientGenerationRagQuery(
   projectId: number,
   chapterNumber: number,
+  embeddingConfig: EmbeddingConfig,
   writingNotes?: string | null,
   minWordCount?: number | null,
   maxWordCount?: number | null,
 ): Promise<PreparedClientGenerationRagQuery> {
-  const embeddingConfig = activeLocalEmbeddingConfig();
   const prepared = await apiInvoke<PreparedGenerationRagEmbeddingRequest>(
     "prepare_chapter_generation_rag_embedding",
     {

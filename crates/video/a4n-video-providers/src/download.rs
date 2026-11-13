@@ -8,21 +8,21 @@ use super::format::{
 use super::transport::{self, ApiKeyAuth};
 
 pub(crate) async fn download_video_url(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     url: &str,
     hint_format: Option<&str>,
 ) -> Result<(Vec<u8>, String), AppError> {
-    download_video_request(client.get(url), url, hint_format).await
+    download_video_request(client.download_get(url, false)?, url, hint_format).await
 }
 
 pub(crate) async fn download_video_url_with_api_key(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     url: &str,
     hint_format: Option<&str>,
     api_key: &str,
 ) -> Result<(Vec<u8>, String), AppError> {
     let request = transport::apply_api_key(
-        client.get(url),
+        client.download_get(url, true)?,
         api_key,
         ApiKeyAuth::TrimmedHeader("x-goog-api-key"),
     );
@@ -30,12 +30,16 @@ pub(crate) async fn download_video_url_with_api_key(
 }
 
 pub(crate) async fn download_video_url_with_bearer(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     url: &str,
     hint_format: Option<&str>,
     api_key: &str,
 ) -> Result<(Vec<u8>, String), AppError> {
-    let request = transport::apply_api_key(client.get(url), api_key, ApiKeyAuth::TrimmedBearer);
+    let request = transport::apply_api_key(
+        client.download_get(url, true)?,
+        api_key,
+        ApiKeyAuth::TrimmedBearer,
+    );
     download_video_request(request, url, hint_format).await
 }
 

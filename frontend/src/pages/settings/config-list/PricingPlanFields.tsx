@@ -1,7 +1,7 @@
 import React from "react";
 import type { PricingPlan } from "../../../api/generated/config";
 import { BookInput } from "../../../components/ui/BookInput";
-import { FormField } from "../ConfigListPanel";
+import { FormField } from "./FormField";
 import { useI18n } from "../../../i18n";
 
 interface PricingPlanFieldsProps {

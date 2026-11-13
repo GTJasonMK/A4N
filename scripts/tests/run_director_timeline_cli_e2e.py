@@ -16,6 +16,7 @@ import traceback
 import uuid
 import zipfile
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from mock_openai.protocol import PNG_1X1_BASE64
 from mock_openai.prompt_parsing import json_task_payload
@@ -39,7 +40,7 @@ def main():
                 snapshot["llm"]["model"] = model
                 snapshot["image"]["supported_sizes"] = [{"width": 1024, "height": 576}]
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             configure()
             described = set()
@@ -151,7 +152,7 @@ def main():
 
             baseline = copy.deepcopy(draft)
             options = {"source_chapter_id": chapter_id, "record_id": draft["record"]["id"], "expected_revision": draft["record"]["revision"],
-                "point_id": "inside", "user_description": "沿用参考画面，人物停在木门前。", "config_id": 900002}
+                "point_id": "inside", "user_description": "沿用参考画面，人物停在木门前。", "config_id": cli.model_config_ids["image"]}
             preview = call("preview_visual_plan_point_generation", {"project_id": project_id, "options": options})
             assert preview["reference_image_ids"] == [image["id"]] and preview["aspect_ratio"] == "16:9"
             before_images = len(provider_log_entries(args.provider_log))
@@ -169,7 +170,7 @@ def main():
 
             negative = "不要出现绿色圆形路牌"
             image_request = {"prompt": "旧车站走廊空景", "negative_prompt": negative,
-                "image_type": "scene", "chapter_id": chapter_id, "aspect_ratio": "16:9", "config_id": 900002}
+                "image_type": "scene", "chapter_id": chapter_id, "aspect_ratio": "16:9", "config_id": cli.model_config_ids["image"]}
             before_batch = len(provider_log_entries(args.provider_log))
             call("preview_batch_images_request", {"project_id": project_id, "requests": [{**image_request, "negative_prompt": 7}]},
                  failure="negative_prompt 必须是字符串")
@@ -269,7 +270,7 @@ def main():
             assert final_prompt["metadata_json"]["first_frame_chain"]["previous_video_shot_number"] is None
             assert final_prompt["metadata_json"]["segment"]["director_constraints"]["end_frame"] is None
             complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
-                "kind": "chapter", "chapter_id": chapter_id, "prompt_id": final_prompt["id"], "config_id": 900003,
+                "kind": "chapter", "chapter_id": chapter_id, "prompt_id": final_prompt["id"], "config_id": cli.model_config_ids["video"],
             }}))
             videos = call("list_videos_by_chapter", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
             video = videos[0]

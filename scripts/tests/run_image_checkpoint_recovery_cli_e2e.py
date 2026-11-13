@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from mock_openai.protocol import MP4_1S_BASE64, PNG_1X1_BASE64
 from mock_openai.transport import ProviderServer
@@ -55,7 +56,7 @@ def main():
                 for config in settings["image_configs"]:
                     config["max_concurrent"] = 1
                 secure_json(work / "runtime.json", settings)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
                 project = checked(cli, ["project", "create", "--title", "image checkpoint audit", "--project-type", "novel_long"], "project")[0]["data"]
 
                 def call(name, value):
@@ -66,7 +67,7 @@ def main():
                         "project_id": project["id"],
                         "meta": {"start_request_id": str(uuid.uuid4()), "retry_of_task_id": retry_of},
                         "operation": {"kind": "batch", "requests": [
-                            {"prompt": prompt, "image_type": "scene", "config_id": 900002, "aspect_ratio": "1:1"}
+                            {"prompt": prompt, "image_type": "scene", "config_id": cli.model_config_ids["image"], "aspect_ratio": "1:1"}
                             for prompt in (FIRST, SECOND)
                         ]},
                     })

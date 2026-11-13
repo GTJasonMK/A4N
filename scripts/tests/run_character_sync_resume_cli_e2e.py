@@ -8,6 +8,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from mock_openai.fixtures.reverse import message_text
 from mock_openai.fixtures.story import chapter_body_response
@@ -37,7 +38,7 @@ def main():
                 snapshot = runtime_snapshot(args.provider_url, embedding_dimension=384)
                 snapshot["llm"]["model"] = name
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+                configure_mock_models(cli, work / "runtime.json")
 
             def stage_calls(offset):
                 names = []

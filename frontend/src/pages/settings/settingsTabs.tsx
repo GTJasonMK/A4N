@@ -4,12 +4,9 @@ import {
   Activity,
   Blocks,
   Bot,
-  Brain,
   CircleUserRound,
   FileText,
-  Film,
   Globe2,
-  Image as ImageIcon,
   Palette,
   ScrollText,
   Shield,
@@ -41,12 +38,9 @@ interface TabDef {
 }
 
 export const TABS: TabDef[] = [
-  { id: "llm", labelKey: "settings.llm", icon: <Bot size={14} />, groupKey: "settings.local" },
+  { id: "llm", labelKey: "modelAccess.title", icon: <Bot size={14} />, groupKey: "settings.cloud" },
   { id: "web-search", labelKey: "settings.webSearch", icon: <Globe2 size={14} />, groupKey: "settings.local" },
   { id: "agent", labelKey: "settings.agent", icon: <Sparkles size={14} />, groupKey: "settings.local" },
-  { id: "embedding", labelKey: "settings.embedding", icon: <Brain size={14} />, groupKey: "settings.local" },
-  { id: "image", labelKey: "settings.image", icon: <ImageIcon size={14} />, groupKey: "settings.local" },
-  { id: "video", labelKey: "settings.video", icon: <Film size={14} />, groupKey: "settings.local" },
   { id: "prompt", labelKey: "settings.prompt", icon: <FileText size={14} />, groupKey: "settings.local" },
   { id: "prompt-assembly", labelKey: "settings.promptAssembly", icon: <Blocks size={14} />, groupKey: "settings.local" },
   { id: "theme", labelKey: "settings.theme", icon: <Palette size={14} />, groupKey: "settings.local" },

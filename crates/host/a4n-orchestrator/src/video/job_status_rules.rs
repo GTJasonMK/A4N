@@ -56,39 +56,6 @@ pub fn has_active_provider_job(provider_job_id: Option<&str>, status: &str) -> b
     active_provider_job_id(provider_job_id, status).is_some()
 }
 
-/// 旧画布/章节 provider job 恢复轮询时使用的配置 ID。
-pub fn provider_poll_config_id(video: &GeneratedVideoRecord) -> Result<Option<i64>, String> {
-    let raw_config_id = video
-        .metadata_json
-        .as_ref()
-        .and_then(|metadata| metadata.get("config_id"));
-    if !is_canvas_video_record(video) {
-        return raw_config_id
-            .map(|value| positive_provider_poll_config_id(video, value))
-            .transpose();
-    }
-    let config_id = raw_config_id.ok_or_else(|| {
-        format!(
-            "画布视频 #{} 缺少 metadata_json.config_id，不能恢复 provider 轮询",
-            video.id
-        )
-    })?;
-    positive_provider_poll_config_id(video, config_id).map(Some)
-}
-
-fn positive_provider_poll_config_id(
-    video: &GeneratedVideoRecord,
-    value: &serde_json::Value,
-) -> Result<i64, String> {
-    let config_id = value.as_i64().filter(|id| *id > 0).ok_or_else(|| {
-        format!(
-            "视频 #{} 的 metadata_json.config_id 必须是正整数，不能恢复 provider 轮询",
-            video.id
-        )
-    })?;
-    Ok(config_id)
-}
-
 pub fn is_canvas_video_record(video: &GeneratedVideoRecord) -> bool {
     a4n_video::is_canvas_video_record_fields(video.chapter_id, video.workflow_mode.as_deref())
 }
@@ -291,34 +258,6 @@ mod tests {
         assert!(ensure_positive_project_id_for_video(0).is_err());
         assert!(ensure_positive_video_prompt_id(3).is_ok());
         assert!(ensure_positive_video_prompt_id(-1).is_err());
-    }
-
-    #[test]
-    fn provider_poll_config_requires_valid_canvas_config() {
-        assert_eq!(
-            provider_poll_config_id(&video(
-                a4n_domain::video_workflow::VIDEO_TYPE_CHAPTER,
-                Some("boundary_frames")
-            ))
-            .unwrap(),
-            None
-        );
-        assert!(
-            provider_poll_config_id(&canvas_video(Some(json!({
-                "canvas": {"workflow_run_id": 1, "graph_id": 2, "node_id": 3}
-            }))))
-            .unwrap_err()
-            .contains("缺少 metadata_json.config_id")
-        );
-        assert!(
-            provider_poll_config_id(&canvas_video(Some(json!({"config_id": 0}))))
-                .unwrap_err()
-                .contains("必须是正整数")
-        );
-        assert_eq!(
-            provider_poll_config_id(&canvas_video(Some(json!({"config_id": 9})))).unwrap(),
-            Some(9)
-        );
     }
 
     #[test]

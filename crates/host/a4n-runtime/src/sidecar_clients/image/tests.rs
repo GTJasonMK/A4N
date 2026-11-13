@@ -12,6 +12,10 @@ use std::sync::Arc;
 
 fn image_config() -> ImageProviderConfig {
     ImageProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            "openai-compatible-image",
+            "https://example.test/v1",
+        ),
         id: 1,
         name: "test-image".to_string(),
         backend: "openai-compatible-image".to_string(),
@@ -127,11 +131,12 @@ async fn image_provider_preview_uses_typed_capability_request() {
     let request = client
         .last_preview_request()
         .expect("recorded preview request");
-    assert!(request.secret_policy.is_local_user_secret_only());
+    assert!(request.secret_policy.is_deny_all());
     assert_eq!(request.project_id, Some(42));
     assert_eq!(request.root_project_id, Some(3));
     let payload = serde_json::to_value(&request.payload).expect("image payload serializes");
-    assert_eq!(payload["backend"], "openai-compatible-image");
+    assert_eq!(payload["identity"]["adapter"], "openai-compatible-image");
+    assert_eq!(payload["api_key"], "");
     assert!(payload.get("project_id").is_none());
     assert_eq!(payload["request"]["prompt"], "test image");
 }

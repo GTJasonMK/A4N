@@ -33,6 +33,7 @@ thiserror = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+sea-orm-migration = { version = "1", default-features = false, features = ["runtime-tokio", "sqlx-postgres"] }
 a4n-document-export-core = { workspace = true }
 a4n-migration = { workspace = true }
 a4n-test-support = { workspace = true }

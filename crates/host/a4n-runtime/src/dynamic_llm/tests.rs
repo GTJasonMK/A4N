@@ -100,10 +100,8 @@ async fn llm_connectivity_uses_probe_without_chat_fallback() {
 
 #[tokio::test]
 async fn prepared_agent_request_is_stable_when_chat_preparation_runs_again() {
-    let facade = crate::provider_runtime::DynamicProviderFacade::new(
-        Arc::new(TestProviderPort::default()),
-        crate::RuntimeRole::Host,
-    );
+    let facade =
+        crate::provider_runtime::DynamicProviderFacade::new(Arc::new(TestProviderPort::default()));
     let provider = DynamicLlmProvider::new(facade);
     let mut request = test_chat_request();
     request.trace_context = Some(LlmTraceContext {
@@ -137,15 +135,21 @@ async fn prepared_agent_request_is_stable_when_chat_preparation_runs_again() {
         "output_contract": null
     }));
 
-    let prepared = provider
-        .prepare_chat_request_with_config_id(None, request)
-        .await
-        .expect("first preparation");
+    let prepared = crate::runtime_config::request_scope(
+        7,
+        None,
+        provider.prepare_chat_request_with_config_id(None, request),
+    )
+    .await
+    .expect("first preparation");
     let snapshot = prepared.snapshot_value().expect("prepared snapshot");
-    let prepared_again = provider
-        .prepare_chat_request_with_config_id(None, prepared)
-        .await
-        .expect("second preparation");
+    let prepared_again = crate::runtime_config::request_scope(
+        7,
+        None,
+        provider.prepare_chat_request_with_config_id(None, prepared),
+    )
+    .await
+    .expect("second preparation");
 
     assert_eq!(prepared_again.snapshot_value().unwrap(), snapshot);
     assert!(snapshot["trace_context"]["context_plan_json"].is_object());
@@ -154,10 +158,8 @@ async fn prepared_agent_request_is_stable_when_chat_preparation_runs_again() {
 
 #[tokio::test]
 async fn already_prepared_requests_still_apply_provider_cache_capabilities() {
-    let facade = crate::provider_runtime::DynamicProviderFacade::new(
-        Arc::new(TestProviderPort::default()),
-        crate::RuntimeRole::Host,
-    );
+    let facade =
+        crate::provider_runtime::DynamicProviderFacade::new(Arc::new(TestProviderPort::default()));
     let provider = DynamicLlmProvider::new(facade);
     let mut config = test_llm_model();
     config.model = "gpt-6-luna".into();
@@ -210,10 +212,8 @@ fn budget_test_manifest(dynamic_content: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn runtime_writes_adaptive_budget_to_the_wire_and_replans_stale_preparation() {
-    let facade = crate::provider_runtime::DynamicProviderFacade::new(
-        Arc::new(TestProviderPort::default()),
-        crate::RuntimeRole::Host,
-    );
+    let facade =
+        crate::provider_runtime::DynamicProviderFacade::new(Arc::new(TestProviderPort::default()));
     let provider = DynamicLlmProvider::new(facade);
     let mut config = test_llm_model();
     config.max_context_tokens = 16_000;
@@ -278,7 +278,6 @@ async fn runtime_writes_adaptive_budget_to_the_wire_and_replans_stale_preparatio
 async fn untraced_runtime_requests_also_use_the_final_adaptive_budget() {
     let provider = DynamicLlmProvider::new(crate::provider_runtime::DynamicProviderFacade::new(
         Arc::new(TestProviderPort::default()),
-        crate::RuntimeRole::Host,
     ));
     let mut config = test_llm_model();
     config.max_context_tokens = 16_000;
@@ -398,11 +397,13 @@ async fn sidecar_chat_keeps_incremental_tool_calls_and_tail_usage() {
 
     let port = Arc::new(TestProviderPort::default());
     let provider = DynamicLlmProvider::new_with_sidecar_client(
-        crate::provider_runtime::DynamicProviderFacade::new(port.clone(), crate::RuntimeRole::Host),
+        crate::provider_runtime::DynamicProviderFacade::new(port.clone()),
         Arc::new(ToolStreamClient),
     );
-    let response = provider
-        .chat_with_config_id(
+    let response = crate::runtime_config::request_scope(
+        7,
+        None,
+        provider.chat_with_config_id(
             None,
             test_chat_request().with_trace_context(LlmTraceContext {
                 project_id: Some(1),
@@ -416,9 +417,10 @@ async fn sidecar_chat_keeps_incremental_tool_calls_and_tail_usage() {
                 context_plan_json: None,
                 context_pack_refs_json: None,
             }),
-        )
-        .await
-        .expect("sidecar tool stream should collect");
+        ),
+    )
+    .await
+    .expect("sidecar tool stream should collect");
 
     let call = response.message.tool_calls.expect("tool call").remove(0);
     assert_eq!(call.id, "call-1");
@@ -429,19 +431,13 @@ async fn sidecar_chat_keeps_incremental_tool_calls_and_tail_usage() {
 }
 
 #[tokio::test]
-async fn remote_identity_without_snapshot_never_resolves_server_credentials() {
+async fn missing_account_never_resolves_credentials() {
     let port = Arc::new(TestProviderPort::default());
     let provider = DynamicLlmProvider::new(crate::provider_runtime::DynamicProviderFacade::new(
         port.clone(),
-        crate::RuntimeRole::Host,
     ));
-    let result = crate::runtime_config::request_scope(
-        7,
-        None,
-        provider.chat_with_config_id(None, test_chat_request()),
-    )
-    .await;
-    assert!(matches!(result, Err(AppError::ConfigError(_))));
+    let result = provider.resolve_llm_config(None).await;
+    assert!(matches!(result, Err(AppError::Unauthorized(_))));
     assert_eq!(
         port.resolutions.load(std::sync::atomic::Ordering::SeqCst),
         0
@@ -449,60 +445,22 @@ async fn remote_identity_without_snapshot_never_resolves_server_credentials() {
 }
 
 #[tokio::test]
-async fn snapshot_llm_config_id_resolves_without_server_lookup_for_preview() {
+async fn account_model_resolves_on_server_without_a_model_snapshot() {
     let port = Arc::new(TestProviderPort::default());
     let provider = DynamicLlmProvider::new(crate::provider_runtime::DynamicProviderFacade::new(
         port.clone(),
-        crate::RuntimeRole::Host,
     ));
-    let snapshot = crate::runtime_config::RuntimeConfigSnapshot {
-        schema_version: 2,
-        llm: None,
-        llm_configs: vec![crate::runtime_config::RuntimeLlmConfig {
-            id: 3,
-            name: "snapshot-llm".to_string(),
-            provider: "openai".to_string(),
-            base_url: "https://example.test/v1".to_string(),
-            api_key_encrypted: Some("snapshot-key".to_string()),
-            model: "snapshot-model".to_string(),
-            max_concurrent: 1,
-            timeout_secs: 30,
-            max_context_tokens: 16_384,
-            max_output_tokens: 2_048,
-            agent_protocol: "native_tool_calling".to_string(),
-            extra_body_json: None,
-            is_default: true,
-            pricing: Default::default(),
-        }],
-        image: None,
-        image_configs: Vec::new(),
-        video: None,
-        video_configs: Vec::new(),
-        embedding: None,
-        web_search: None,
-        web_fetch: None,
-        llm_default_source: None,
-        image_default_source: None,
-        video_default_source: None,
-        system_llm_api_key_encrypted: None,
-        system_image_api_key_encrypted: None,
-        system_video_api_key_encrypted: None,
-        client_context: None,
-    };
 
-    let config = crate::runtime_config::request_scope(
-        7,
-        Some(snapshot),
-        provider.resolve_llm_config(Some(3)),
-    )
-    .await
-    .expect("snapshot LLM config should resolve");
+    let config =
+        crate::runtime_config::request_scope(7, None, provider.resolve_llm_config(Some(3)))
+            .await
+            .expect("account model should resolve");
 
     assert_eq!(config.id, 3);
-    assert_eq!(config.model, "snapshot-model");
+    assert_eq!(config.identity.owner_user_id, Some(7));
     assert_eq!(
         port.resolutions.load(std::sync::atomic::Ordering::SeqCst),
-        0
+        1
     );
 }
 
@@ -511,7 +469,6 @@ async fn desktop_host_uses_its_persisted_model_for_authenticated_native_requests
     let port = Arc::new(TestProviderPort::default());
     let provider = DynamicLlmProvider::new(crate::provider_runtime::DynamicProviderFacade::new(
         port.clone(),
-        crate::RuntimeRole::DesktopHost,
     ));
     crate::runtime_config::request_scope(7, None, async {
         provider.capabilities_for_config_id(None).await.unwrap();
@@ -525,14 +482,13 @@ async fn desktop_host_uses_its_persisted_model_for_authenticated_native_requests
 }
 
 #[tokio::test]
-async fn client_claiming_local_tauri_cannot_enable_host_credentials_on_http_host() {
+async fn client_context_cannot_supply_the_account_identity() {
     let port = Arc::new(TestProviderPort::default());
     let provider = DynamicLlmProvider::new(crate::provider_runtime::DynamicProviderFacade::new(
         port.clone(),
-        crate::RuntimeRole::Host,
     ));
     let snapshot = serde_json::from_value(json!({
-        "schema_version": 2,
+        "schema_version": 3,
         "client_context": {
             "frontend_kind": "tauri",
             "backend_kind": "local_tauri",
@@ -540,12 +496,8 @@ async fn client_claiming_local_tauri_cannot_enable_host_credentials_on_http_host
         }
     }))
     .unwrap();
-    let result = crate::runtime_config::request_scope(
-        7,
-        Some(snapshot),
-        provider.capabilities_for_config_id(None),
-    )
-    .await;
+    let result =
+        crate::runtime_config::scope(snapshot, provider.capabilities_for_config_id(None)).await;
     assert!(result.is_err());
     assert_eq!(
         port.resolutions.load(std::sync::atomic::Ordering::SeqCst),
@@ -558,7 +510,7 @@ async fn queue_cancellation_ends_a_sidecar_stream_as_cancelled() {
     use futures::StreamExt;
     let port = Arc::new(TestProviderPort::default());
     let provider = DynamicLlmProvider::new_with_sidecar_client(
-        crate::provider_runtime::DynamicProviderFacade::new(port.clone(), crate::RuntimeRole::Host),
+        crate::provider_runtime::DynamicProviderFacade::new(port.clone()),
         Arc::new(RecordingLlmClient::new(successful_probe_response())),
     );
     let mut request = test_chat_request();
@@ -574,10 +526,13 @@ async fn queue_cancellation_ends_a_sidecar_stream_as_cancelled() {
         context_plan_json: None,
         context_pack_refs_json: None,
     });
-    let mut stream = provider
-        .chat_stream_with_config_id(None, request)
-        .await
-        .unwrap();
+    let mut stream = crate::runtime_config::request_scope(
+        7,
+        None,
+        provider.chat_stream_with_config_id(None, request),
+    )
+    .await
+    .unwrap();
     port.cancel.cancel();
     assert!(matches!(
         stream.next().await,
@@ -667,6 +622,10 @@ fn authoritative_trace_root_rejects_invalid_stored_scope() {
 
 fn test_llm_model() -> LlmProviderConfig {
     LlmProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            "openai",
+            "https://example.invalid/v1",
+        ),
         id: 1,
         name: "test-llm".to_string(),
         provider: "openai".to_string(),

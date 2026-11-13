@@ -2,7 +2,7 @@ use super::super::contracts::{
     ChatRequestStepInput, ChatRequestStepWithBudgetInput, ModelRequestPreviewStep,
 };
 use super::chat_request_step_with_budget;
-use crate::{AppState, dynamic_llm, runtime_config};
+use crate::{AppState, dynamic_llm};
 use a4n_provider_contract::LlmProviderConfig;
 
 pub(crate) async fn chat_request_step_for_state(
@@ -50,24 +50,6 @@ pub(crate) async fn chat_request_step_for_state(
 async fn resolve_preview_llm_model_for_state(
     state: &AppState,
 ) -> Result<LlmProviderConfig, String> {
-    if let Some(model) = runtime_config::current_llm_provider_config() {
-        return Ok(model);
-    }
-    if runtime_config::uses_system_default_llm_template() {
-        let mut model = state
-            .provider_runtime()
-            .resolve_llm_config(None)
-            .await
-            .map_err(|err| err.to_string())?;
-        model.api_key = None;
-        return Ok(model);
-    }
-    if !state.provider_runtime().allows_host_provider_config() {
-        return Err(
-            "LLM 请求预览需要用户 LLM 配置快照或系统默认模板；请先在用户配置页选择默认 LLM"
-                .to_string(),
-        );
-    }
     state
         .provider_runtime()
         .resolve_llm_config(None)

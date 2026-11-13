@@ -9,7 +9,9 @@ use a4n_domain::llm::{
 };
 use a4n_domain::task_queue::{LlmConcurrencyLimit, TaskKind};
 use a4n_error::AppError;
-use a4n_provider_contract::{EmbeddingProviderConfig, LlmProviderConfig};
+use a4n_provider_contract::{
+    EmbeddingProviderConfig, ImageProviderConfig, LlmProviderConfig, VideoProviderConfig,
+};
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
@@ -37,14 +39,31 @@ pub trait TaskLease: Send {
 pub trait ProviderRuntimePort: Send + Sync {
     async fn resolve_llm_config(
         &self,
+        caller_user_id: i64,
         config_id: Option<i64>,
     ) -> Result<LlmProviderConfig, AppError>;
 
     async fn default_embedding_config_optional(
         &self,
+        caller_user_id: i64,
     ) -> Result<Option<EmbeddingProviderConfig>, AppError>;
 
-    async fn default_embedding_config(&self) -> Result<EmbeddingProviderConfig, AppError>;
+    async fn default_embedding_config(
+        &self,
+        caller_user_id: i64,
+    ) -> Result<EmbeddingProviderConfig, AppError>;
+
+    async fn resolve_image_config(
+        &self,
+        caller_user_id: i64,
+        config_id: Option<i64>,
+    ) -> Result<ImageProviderConfig, AppError>;
+
+    async fn resolve_video_config(
+        &self,
+        caller_user_id: i64,
+        config_id: Option<i64>,
+    ) -> Result<VideoProviderConfig, AppError>;
 
     async fn project_root_id(&self, project_id: i64) -> Result<Option<i64>, AppError>;
 

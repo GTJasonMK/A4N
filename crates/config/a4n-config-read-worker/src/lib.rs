@@ -6,27 +6,30 @@ use a4n_api_contract::config::{
     EmbeddingConfigSummary, ImageConfigForConnectivityTest, ImageConfigSummary, LlmConfigSummary,
     VideoConfigSummary,
 };
+use a4n_api_contract::provider_catalog::*;
 use a4n_config::ensure_default_config_delete_allowed;
-use a4n_config_read_core::{
-    embedding_provider_config, embedding_summary, image_connectivity_config, image_summary,
-    llm_provider_config, llm_summary, video_summary,
+use a4n_config_read_core::{embedding_summary, image_summary, llm_summary, video_summary};
+use a4n_config_read_worker_contract::{
+    CONFIG_CONNECTION_CREATE_OPERATION, CONFIG_CONNECTION_DELETE_OPERATION,
+    CONFIG_CONNECTION_LIST_OPERATION, CONFIG_CONNECTION_UPDATE_OPERATION,
+    CONFIG_PROVIDER_CATALOG_OPERATION, CONFIG_PROVIDER_CREATE_OPERATION,
+    CONFIG_PROVIDER_DELETE_OPERATION, CONFIG_PROVIDER_UPDATE_OPERATION, ConnectionListInput,
 };
 use a4n_config_read_worker_contract::{
-    CONFIG_MUTATION_CAPABILITY, CONFIG_READ_CAPABILITY,
+    CONFIG_MUTATION_CAPABILITY, CONFIG_READ_CAPABILITY, CONFIG_READ_DISCOVERY_CONNECTION_OPERATION,
     CONFIG_READ_EMBEDDING_CONNECTIVITY_OPERATION, CONFIG_READ_EMBEDDING_LIST_OPERATION,
     CONFIG_READ_IMAGE_CONNECTIVITY_OPERATION, CONFIG_READ_IMAGE_EXISTS_OPERATION,
     CONFIG_READ_IMAGE_LIST_OPERATION, CONFIG_READ_LLM_CONNECTIVITY_OPERATION,
     CONFIG_READ_LLM_EXISTS_OPERATION, CONFIG_READ_LLM_LIST_OPERATION,
-    CONFIG_READ_SAVED_API_KEY_OPERATION, CONFIG_READ_VIDEO_EXISTS_OPERATION,
-    CONFIG_READ_VIDEO_LIST_OPERATION, CONFIG_READ_WORKER_CONTRACT_VERSION, CONFIG_READ_WORKER_ID,
-    CONFIG_SETTINGS_CAPABILITY, ConfigIdInput, ConfigProviderKindWire, CreateEmbeddingCommand,
-    CreateImageCommand, CreateLlmCommand, CreateVideoCommand, EmptyInput, SavedApiKeyInput,
-    SettingsExportInput, SettingsImportCommand, SettingsPrepareImportResult,
+    CONFIG_READ_VIDEO_EXISTS_OPERATION, CONFIG_READ_VIDEO_LIST_OPERATION,
+    CONFIG_READ_WORKER_CONTRACT_VERSION, CONFIG_READ_WORKER_ID,
+    CONFIG_SELECT_SYSTEM_MODEL_OPERATION, CONFIG_SETTINGS_CAPABILITY, ConfigIdInput,
+    CreateEmbeddingCommand, CreateImageCommand, CreateLlmCommand, CreateVideoCommand, EmptyInput,
+    ModelDiscoveryInput, SettingsExportInput, SettingsImportCommand, SettingsPrepareImportResult,
     UpdateEmbeddingCommand, UpdateImageCommand, UpdateLlmCommand, UpdateVideoCommand,
 };
 use a4n_db::DbHandle;
-use a4n_db::config::ProviderConfigKind;
-use a4n_domain::auth::{UserRole, parse_user_role};
+use a4n_domain::auth::UserRole;
 use a4n_provider_contract::{EmbeddingProviderConfig, LlmProviderConfig};
 use a4n_worker_contract::WORKER_AUTH_HEADER;
 use a4n_worker_contract::{
@@ -79,12 +82,52 @@ impl ConfigReadWorker {
         Router::new()
             .route(WORKER_HEALTH_PATH, get(health))
             .route(WORKER_CAPABILITIES_PATH, get(capabilities))
+            .route(
+                "/v1/commands/config.providers.catalog",
+                post(provider_catalog),
+            )
+            .route(
+                "/v1/commands/config.providers.create",
+                post(create_model_provider),
+            )
+            .route(
+                "/v1/commands/config.providers.update",
+                post(update_model_provider),
+            )
+            .route(
+                "/v1/commands/config.providers.delete",
+                post(delete_model_provider),
+            )
+            .route(
+                "/v1/commands/config.connections.list",
+                post(provider_connections),
+            )
+            .route(
+                "/v1/commands/config.connections.create",
+                post(create_provider_connection),
+            )
+            .route(
+                "/v1/commands/config.connections.update",
+                post(update_provider_connection),
+            )
+            .route(
+                "/v1/commands/config.connections.delete",
+                post(delete_provider_connection),
+            )
+            .route(
+                "/v1/commands/config.models.select_system",
+                post(select_system_model),
+            )
+            .route(
+                "/v1/commands/config.models.import_legacy",
+                post(import_legacy_models),
+            )
             .route("/v1/commands/config.read.llm_exists", post(llm_exists))
             .route("/v1/commands/config.read.image_exists", post(image_exists))
             .route("/v1/commands/config.read.video_exists", post(video_exists))
             .route(
-                "/v1/commands/config.read.saved_api_key",
-                post(saved_api_key),
+                "/v1/commands/config.read.discovery_connection",
+                post(discovery_connection),
             )
             .route(
                 "/v1/commands/config.read.llm_connectivity",
@@ -201,3 +244,5 @@ include!("worker/llm.rs");
 include!("worker/mutations.rs");
 include!("worker/settings.rs");
 include!("worker/helpers.rs");
+include!("worker/provider_access.rs");
+include!("worker/legacy_import.rs");

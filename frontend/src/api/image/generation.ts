@@ -1,9 +1,6 @@
 import { apiInvoke } from "../index";
 import type { ModelRequestPreview } from "../requestPreview";
 import { idNum, type ApiId as Id } from "../shared";
-import { getLocalImageConfig } from "../localRuntimeSettings";
-import { buildRuntimeConfigSnapshot } from "../runtimeConfigSnapshot";
-import { usesLocalRuntimeSettings } from "../../utils/runtimeMode";
 import { normalizeImageConfigId } from "./configs";
 import { generationClient } from "../generationTasks";
 import {
@@ -83,13 +80,6 @@ export async function previewSceneImageRequest(
   };
   return apiInvoke<ModelRequestPreview>("preview_scene_image_request", {
     input,
-    ...(usesLocalRuntimeSettings() && normalizedConfigId != null
-      ? {
-          runtime_config_snapshot: buildRuntimeConfigSnapshot({
-            image: getLocalImageConfig(normalizedConfigId),
-          }),
-        }
-      : {}),
   });
 }
 

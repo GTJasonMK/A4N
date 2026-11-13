@@ -7,7 +7,6 @@ use a4n_llm_provider_contract::provider::ModelCapabilities;
 use a4n_provider_contract::LlmProviderConfig;
 
 use super::super::contracts::{DynamicLlmProvider, ResolvedLlmModel};
-use crate::runtime_config;
 
 impl DynamicLlmProvider {
     pub(crate) async fn resolve_llm_config(
@@ -61,43 +60,7 @@ impl DynamicLlmProvider {
         &self,
         config_id: Option<i64>,
     ) -> Result<LlmProviderConfig, AppError> {
-        if let Some(snapshot_model) = runtime_config::current_llm_provider_config_for_id(config_id)
-        {
-            return Ok(snapshot_model);
-        }
-        if config_id.is_none() && runtime_config::uses_system_default_llm_template() {
-            return self.resolve_system_default_template_with_user_key().await;
-        }
-        if let Some(id) = config_id
-            && runtime_config::current_llm_snapshot_scope_present()
-        {
-            return Err(AppError::ConfigError(format!(
-                "runtime_config_snapshot.llm_configs 不包含 LLM 配置 #{id}"
-            )));
-        }
-        if !self.facade.allows_host_provider_config() {
-            return Err(AppError::ConfigError(match config_id {
-                Some(id) => format!(
-                    "远程用户请求不能直接使用服务器 LLM 配置 #{id}；请在用户配置页使用个人 LLM 配置快照"
-                ),
-                None => "使用系统默认 LLM 需要先在用户配置页填写并保存你的个人 API Key".to_string(),
-            }));
-        }
-
         self.facade.resolve_llm_config(config_id).await
-    }
-
-    async fn resolve_system_default_template_with_user_key(
-        &self,
-    ) -> Result<LlmProviderConfig, AppError> {
-        let api_key = runtime_config::current_system_llm_api_key().ok_or_else(|| {
-            AppError::ConfigError(
-                "使用系统默认 LLM 需要先在用户配置页填写并保存你的个人 API Key".to_string(),
-            )
-        })?;
-        let mut model = self.facade.resolve_llm_config(None).await?;
-        model.api_key = Some(api_key);
-        Ok(model)
     }
 
     pub(in crate::dynamic_llm) async fn resolve_runtime_model_by_id(

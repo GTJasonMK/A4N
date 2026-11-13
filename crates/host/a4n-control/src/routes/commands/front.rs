@@ -11,17 +11,19 @@ pub(super) use auth::{
     update_user_profile,
 };
 pub(super) use config::{
-    add_image_config, add_video_config, create_embedding_config, create_llm_config,
-    delete_embedding_config, delete_llm_config, detect_image_config_models,
-    detect_llm_config_models, detect_video_config_models, export_all_configs_json,
-    import_all_configs, list_agent_skills, list_embedding_config, list_image_configs,
-    list_llm_config, list_model_provider_catalog, list_video_configs,
+    add_image_config, add_video_config, admin_create_model_provider, admin_delete_model_provider,
+    admin_update_model_provider, create_embedding_config, create_llm_config,
+    create_provider_connection, delete_embedding_config, delete_llm_config,
+    delete_provider_connection, detect_image_config_models, detect_llm_config_models,
+    detect_video_config_models, export_all_configs_json, import_all_configs, import_legacy_models,
+    list_agent_skills, list_embedding_config, list_image_configs, list_llm_config,
+    list_model_provider_catalog, list_provider_connections, list_video_configs,
     preview_test_embedding_config_request, preview_test_image_config_request,
-    preview_test_llm_config_request, remove_image_config, remove_video_config,
+    preview_test_llm_config_request, remove_image_config, remove_video_config, select_system_model,
     set_default_embedding_config, set_default_image_config, set_default_llm_config,
     set_default_video_config, test_embedding_config, test_image_config, test_llm_config,
     update_agent_skill_configuration, update_embedding_config, update_image_config,
-    update_llm_config, update_video_config, web_fetch, web_search,
+    update_llm_config, update_provider_connection, update_video_config, web_fetch, web_search,
 };
 pub(super) use prompt::{
     prompt_assembly_get, prompt_assembly_list, prompt_assembly_reset, prompt_assembly_save,

@@ -293,7 +293,10 @@ fn gateway_request_with_policy(
             LLM_CHAT_CAPABILITY_VERSION,
             LlmGatewayPayload {
                 provider: LlmGatewayProviderConfig {
-                    provider: "openai".to_string(),
+                    identity: a4n_test_support::provider_http::provider_identity(
+                        &("openai".to_string()),
+                        &(provider_base_url.to_string()),
+                    ),
                     base_url: provider_base_url.to_string(),
                     model: provider_model.to_string(),
                     api_key: api_key.map(str::to_string),
@@ -322,7 +325,10 @@ pub(crate) fn gateway_probe_request(
         LLM_CHAT_CAPABILITY_VERSION,
         LlmGatewayPayload {
             provider: LlmGatewayProviderConfig {
-                provider: "openai".to_string(),
+                identity: a4n_test_support::provider_http::provider_identity(
+                    &("openai".to_string()),
+                    &(provider_base_url.to_string()),
+                ),
                 base_url: provider_base_url.to_string(),
                 model: "process-fake-model".to_string(),
                 api_key: Some("process-provider-secret".to_string()),
@@ -350,7 +356,10 @@ pub(crate) fn gateway_models_request(
     .with_payload(
         LLM_CHAT_CAPABILITY_VERSION,
         ModelDiscoveryRequest {
-            provider: "openai".to_string(),
+            identity: a4n_test_support::provider_http::provider_identity(
+                &("openai".to_string()),
+                &(provider_base_url.to_string()),
+            ),
             base_url: provider_base_url.to_string(),
             api_key: Some("process-provider-secret".to_string()),
         },

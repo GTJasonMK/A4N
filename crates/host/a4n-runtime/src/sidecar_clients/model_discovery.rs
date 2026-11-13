@@ -1,6 +1,6 @@
 use a4n_image_client::ImageClient;
 use a4n_llm_client::LlmClient;
-use a4n_model_discovery::discover_models as discover_provider_models;
+use a4n_model_discovery::discover_models_from_request as discover_provider_models;
 use a4n_model_discovery_contract::{ModelDiscoveryRequest, ModelDiscoveryResult};
 use a4n_service_protocol::{
     IMAGE_SERVICE_NAME, LLM_SERVICE_NAME, VIDEO_SERVICE_NAME,
@@ -29,12 +29,7 @@ pub(crate) async fn discover_models(
     request: ModelDiscoveryRequest,
 ) -> Result<ModelDiscoveryResult, String> {
     if !profile.uses_sidecars() {
-        return discover_provider_models(
-            &request.provider,
-            &request.base_url,
-            request.api_key.as_deref(),
-        )
-        .await;
+        return discover_provider_models(request).await;
     }
 
     let service_name = kind.service_name();

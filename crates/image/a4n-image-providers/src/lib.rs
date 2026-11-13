@@ -9,6 +9,7 @@ mod comfyui;
 #[cfg(test)]
 mod contract_matrix;
 mod factory;
+mod native;
 mod openai;
 mod openai_edit;
 mod sd_webui;

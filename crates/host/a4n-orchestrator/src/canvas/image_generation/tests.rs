@@ -174,6 +174,10 @@ impl ImageGenerationHostPort for TestImageHost {
 
 fn image_config() -> ImageProviderConfig {
     ImageProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            "openai-compatible-image",
+            "http://127.0.0.1:47645",
+        ),
         id: 7,
         name: "Canvas 图片测试配置".to_string(),
         backend: "test-image-provider".to_string(),
@@ -342,7 +346,7 @@ fn canvas_image_input_rules_are_owned_by_orchestrator() {
     });
     let provider_error = build_canvas_image_node_input_for_preview(&unresolved_provider, &document)
         .expect_err("未绑定的图片 Provider 必须在输入构造阶段失败");
-    assert!(provider_error.contains("缺少可用的 图片 Provider"));
+    assert!(provider_error.contains("缺少可用的 图片 模型配置"));
 }
 
 #[test]

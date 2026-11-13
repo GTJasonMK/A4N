@@ -8,11 +8,12 @@ use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 use super::{
-    CLIPROXY_OPENAI_VIDEO_BACKEND, MAX_CLIPROXY_VIDEO_REFERENCE_IMAGES, SEEDANCE2_VIDEO_BACKEND,
-    validate_video_duration_for_provider_config_secs,
+    ARK_VIDEO_BACKEND, CLIPROXY_OPENAI_VIDEO_BACKEND, MAX_CLIPROXY_VIDEO_REFERENCE_IMAGES,
+    SEEDANCE2_VIDEO_BACKEND, validate_video_duration_for_provider_config_secs,
 };
 
 pub(crate) const MAX_SEEDANCE2_IMAGE_FILES: usize = 9;
+pub(crate) const MAX_ARK_IMAGE_FILES: usize = 9;
 pub(crate) const MAX_SEEDANCE2_VIDEO_FILES: usize = 3;
 pub(crate) const MAX_SEEDANCE2_AUDIO_FILES: usize = 3;
 
@@ -311,10 +312,11 @@ pub(crate) fn build_reference_media_video_request(
     } = input;
     let (max_image_files, image_only) = match config.backend.as_str() {
         SEEDANCE2_VIDEO_BACKEND => (MAX_SEEDANCE2_IMAGE_FILES, false),
+        ARK_VIDEO_BACKEND => (MAX_ARK_IMAGE_FILES, false),
         CLIPROXY_OPENAI_VIDEO_BACKEND => (MAX_CLIPROXY_VIDEO_REFERENCE_IMAGES, true),
         backend => {
             return Err(format!(
-                "参考媒体模式必须使用 {SEEDANCE2_VIDEO_BACKEND} 或 {CLIPROXY_OPENAI_VIDEO_BACKEND} 视频配置，当前配置 backend={backend}"
+                "参考媒体模式必须使用 {SEEDANCE2_VIDEO_BACKEND}、{ARK_VIDEO_BACKEND} 或 {CLIPROXY_OPENAI_VIDEO_BACKEND} 视频配置，当前配置 backend={backend}"
             ));
         }
     };
@@ -362,7 +364,7 @@ pub(crate) fn reference_media_provider_request_note(
         return Err("参考媒体请求要求 media.type=references".to_string());
     };
     match config.backend.as_str() {
-        SEEDANCE2_VIDEO_BACKEND => Ok(format!(
+        SEEDANCE2_VIDEO_BACKEND | ARK_VIDEO_BACKEND => Ok(format!(
             "{source_label}；config_id={}，backend={}；Seedance 2.0 使用 /videos 的 input_reference；image_files={}，video_files={}，audio_files={}；参考媒体按输入顺序发送，并在 prompt 中明确每个媒体用途。",
             config.id,
             config.backend,
@@ -391,6 +393,10 @@ mod tests {
             _ => (1, 60),
         };
         VideoProviderConfig {
+            identity: a4n_test_support::provider_http::provider_identity(
+                backend,
+                "https://example.test",
+            ),
             id: 9,
             name: "reference media".to_string(),
             backend: backend.to_string(),

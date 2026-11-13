@@ -26,25 +26,33 @@ use crate::transport::{self, ApiKeyAuth};
 pub(crate) struct CliProxyOpenAiVideoProvider {
     base_url: String,
     api_key: String,
-    client: reqwest::Client,
+    client: a4n_provider_http::ProviderHttpClient,
 }
 
 impl CliProxyOpenAiVideoProvider {
-    pub(crate) fn new(base_url: &str, api_key: &str) -> Self {
+    pub(crate) fn new(
+        base_url: &str,
+        api_key: &str,
+        client: a4n_provider_http::ProviderHttpClient,
+    ) -> Self {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key: api_key.to_string(),
-            client: reqwest::Client::new(),
+            client,
         }
     }
 
     fn videos_url(&self) -> String {
-        if self.base_url.ends_with("/videos/generations") {
-            self.base_url.trim_end_matches("/generations").to_string()
-        } else if self.base_url.ends_with("/videos") {
-            self.base_url.clone()
+        Self::videos_url_for_base(&self.base_url)
+    }
+
+    fn videos_url_for_base(base_url: &str) -> String {
+        if base_url.ends_with("/videos/generations") {
+            base_url.trim_end_matches("/generations").to_string()
+        } else if base_url.ends_with("/videos") {
+            base_url.into()
         } else {
-            format!("{}/videos", self.base_url)
+            format!("{base_url}/videos")
         }
     }
 
@@ -76,7 +84,10 @@ impl CliProxyOpenAiVideoProvider {
         req: &VideoGenerationRequest,
         base_url: &str,
     ) -> Result<Value, AppError> {
-        Self::new(base_url, "").request_body_for_config(req)
+        request_body_for_route(
+            req,
+            Self::videos_url_for_base(base_url.trim_end_matches('/')).contains("/openai/"),
+        )
     }
 
     async fn download_completed_video(
@@ -108,7 +119,7 @@ impl CliProxyOpenAiVideoProvider {
     ) -> Result<VideoGenerationResult, AppError> {
         let url = self.content_url(video_id);
         let request = transport::apply_api_key(
-            self.client.get(&url),
+            self.client.get(&url)?,
             &self.api_key,
             ApiKeyAuth::TrimmedBearer,
         );
@@ -288,7 +299,7 @@ impl VideoProvider for CliProxyOpenAiVideoProvider {
             ));
         }
         let request = transport::apply_api_key(
-            self.client.delete(self.video_url(video_id)),
+            self.client.delete(&self.video_url(video_id))?,
             &self.api_key,
             ApiKeyAuth::TrimmedBearer,
         );

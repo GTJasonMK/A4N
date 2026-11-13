@@ -1621,9 +1621,16 @@ async fn server_process_recovers_snapshot_only_generation_subscription() {
             &db,
             a4n_db::config::VideoConfigRecordInput {
                 name: format!("cleanup-video-{suffix}"),
+                access: test_model_access(
+                    &db,
+                    owner.id,
+                    "cliproxy-openai-video",
+                    &format!("http://{provider_addr}/openai/v1"),
+                )
+                .await,
                 backend: "cliproxy-openai-video".to_string(),
                 base_url: format!("http://{provider_addr}/openai/v1"),
-                api_key_encrypted: Some("provider-cleanup-key".to_string()),
+                api_key_encrypted: Some("process-test-key".to_string()),
                 model: "cleanup-video-model".to_string(),
                 max_concurrent: 1,
                 default_width: 1280,
@@ -1639,7 +1646,7 @@ async fn server_process_recovers_snapshot_only_generation_subscription() {
         )
         .await
         .unwrap();
-        a4n_db::video::create_generated_video_record(
+        let cleanup_video = a4n_db::video::create_generated_video_record(
             &db,
             a4n_domain::media::CreateGeneratedVideoRecordDraftInput {
                 project_id: project.id,
@@ -1658,6 +1665,29 @@ async fn server_process_recovers_snapshot_only_generation_subscription() {
                 provider_job_id: Some("provider-job-owner-lost".to_string()),
                 metadata_json: Some(json!({"config_id": config.id})),
             },
+        )
+        .await
+        .unwrap();
+        let execution = a4n_config_read_core::provider_access::resolve_video_config(
+            &db,
+            a4n_config_read_core::provider_access::ConfigurationCaller::User(owner.id),
+            Some(config.id),
+        )
+        .await
+        .unwrap();
+        a4n_config_read_core::provider_access::save_video_execution(
+            &db,
+            cleanup_video.id,
+            &execution,
+        )
+        .await
+        .unwrap();
+        a4n_db::video::mark_generated_video_job_and_prompt_record(
+            &db,
+            cleanup_video.id,
+            "provider-job-owner-lost",
+            None,
+            None,
         )
         .await
         .unwrap();
@@ -1804,10 +1834,7 @@ async fn server_process_recovers_snapshot_only_generation_subscription() {
                 .expect("provider DELETE should reach the loopback OpenAI Videos adapter")
                 .expect("provider DELETE observer should remain active");
         assert_eq!(provider_job_id, "provider-job-owner-lost");
-        assert_eq!(
-            authorization.as_deref(),
-            Some("Bearer provider-cleanup-key")
-        );
+        assert_eq!(authorization.as_deref(), Some("Bearer process-test-key"));
     }
     // Startup recovery intentionally interrupts tasks that were already active.
     // Create this task after the process is ready so the test exercises the
@@ -2228,6 +2255,7 @@ async fn server_process_streams_chapter_generation_failure_terminal() {
         &db,
         a4n_db::config::LlmConfigRecordInput {
             name: format!("chapter-process-{suffix}"),
+            access: test_model_access(&db, owner.id, "openai", "http://127.0.0.1:1/v1").await,
             provider: "openai".to_string(),
             base_url: "http://127.0.0.1:1/v1".to_string(),
             api_key_encrypted: None,
@@ -2243,9 +2271,10 @@ async fn server_process_streams_chapter_generation_failure_terminal() {
     )
     .await
     .unwrap();
-    a4n_db::config::set_default_provider_config(
+    a4n_db::config::provider_access::set_account_default(
         &db,
-        a4n_db::config::ProviderConfigKind::Llm,
+        owner.id,
+        a4n_domain::provider_access::ModelModality::Llm,
         llm.id,
     )
     .await
@@ -2434,6 +2463,7 @@ async fn server_process_streams_outline_generation_failure_terminal() {
         &db,
         a4n_db::config::LlmConfigRecordInput {
             name: format!("outline-process-{suffix}"),
+            access: test_model_access(&db, owner.id, "openai", "http://127.0.0.1:1/v1").await,
             provider: "openai".to_string(),
             base_url: "http://127.0.0.1:1/v1".to_string(),
             api_key_encrypted: None,
@@ -2449,9 +2479,10 @@ async fn server_process_streams_outline_generation_failure_terminal() {
     )
     .await
     .unwrap();
-    a4n_db::config::set_default_provider_config(
+    a4n_db::config::provider_access::set_account_default(
         &db,
-        a4n_db::config::ProviderConfigKind::Llm,
+        owner.id,
+        a4n_domain::provider_access::ModelModality::Llm,
         llm.id,
     )
     .await
@@ -2674,6 +2705,7 @@ async fn server_process_reconnects_inspiration_sse_ten_times_without_losing_one_
         &db,
         a4n_db::config::LlmConfigRecordInput {
             name: format!("inspiration-process-success-{suffix}"),
+            access: test_model_access(&db, owner.id, "openai", &provider.base_url()).await,
             provider: "openai".to_string(),
             base_url: provider.base_url(),
             api_key_encrypted: None,
@@ -2689,9 +2721,10 @@ async fn server_process_reconnects_inspiration_sse_ten_times_without_losing_one_
     )
     .await
     .unwrap();
-    a4n_db::config::set_default_provider_config(
+    a4n_db::config::provider_access::set_account_default(
         &db,
-        a4n_db::config::ProviderConfigKind::Llm,
+        owner.id,
+        a4n_domain::provider_access::ModelModality::Llm,
         llm.id,
     )
     .await
@@ -2721,12 +2754,7 @@ async fn server_process_reconnects_inspiration_sse_ten_times_without_losing_one_
                 "retry_of_task_id": null
             },
             "project_id": project.id,
-            "message": "请帮我梳理主角动机",
-            "runtime_config_snapshot": {
-                "schema_version": 2,
-                "llm_default_source": "system",
-                "system_llm_api_key_encrypted": "process-test-key"
-            }
+            "message": "请帮我梳理主角动机"
         }))
         .send()
         .await
@@ -2932,6 +2960,13 @@ async fn server_process_streams_image_generation_success_terminal() {
         &db,
         a4n_db::config::ImageConfigRecordInput {
             name: format!("image-process-success-{suffix}"),
+            access: test_model_access(
+                &db,
+                owner.id,
+                "openai-compatible-image",
+                &provider.base_url(),
+            )
+            .await,
             backend: "openai-compatible-image".to_string(),
             base_url: provider.base_url(),
             api_key_encrypted: Some("process-test-key".to_string()),
@@ -2944,9 +2979,10 @@ async fn server_process_streams_image_generation_success_terminal() {
     .await
     .unwrap();
     let image_config_id = image_config.id;
-    a4n_db::config::set_default_provider_config(
+    a4n_db::config::provider_access::set_account_default(
         &db,
-        a4n_db::config::ProviderConfigKind::Image,
+        owner.id,
+        a4n_domain::provider_access::ModelModality::Image,
         image_config_id,
     )
     .await
@@ -2983,20 +3019,6 @@ async fn server_process_streams_image_generation_success_terminal() {
                 "chapter_id": null,
                 "width": 1024,
                 "height": 1024,
-            },
-            "runtime_config_snapshot": {
-                "schema_version": 2,
-                "image": {
-                    "id": image_config_id,
-                    "name": image_config.name,
-                    "backend": image_config.backend,
-                    "base_url": image_config.base_url,
-                    "api_key_encrypted": "process-test-key",
-                    "model": image_config.model,
-                    "max_concurrent": image_config.max_concurrent,
-                    "supported_sizes": [{"width": 1024, "height": 1024}],
-                    "is_default": true
-                }
             }
         }))
         .send()
@@ -3125,6 +3147,7 @@ async fn server_process_streams_inspiration_generation_failure_terminal() {
         &db,
         a4n_db::config::LlmConfigRecordInput {
             name: format!("inspiration-process-{suffix}"),
+            access: test_model_access(&db, owner.id, "openai", "http://127.0.0.1:1/v1").await,
             provider: "openai".to_string(),
             base_url: "http://127.0.0.1:1/v1".to_string(),
             api_key_encrypted: None,
@@ -3140,9 +3163,10 @@ async fn server_process_streams_inspiration_generation_failure_terminal() {
     )
     .await
     .unwrap();
-    a4n_db::config::set_default_provider_config(
+    a4n_db::config::provider_access::set_account_default(
         &db,
-        a4n_db::config::ProviderConfigKind::Llm,
+        owner.id,
+        a4n_domain::provider_access::ModelModality::Llm,
         llm.id,
     )
     .await
@@ -3322,6 +3346,7 @@ async fn server_process_streams_optimize_chat_generation_failure_terminal() {
         &db,
         a4n_db::config::LlmConfigRecordInput {
             name: format!("optimize-chat-process-{suffix}"),
+            access: test_model_access(&db, owner.id, "openai", "http://127.0.0.1:1/v1").await,
             provider: "openai".to_string(),
             base_url: "http://127.0.0.1:1/v1".to_string(),
             api_key_encrypted: None,
@@ -3337,9 +3362,10 @@ async fn server_process_streams_optimize_chat_generation_failure_terminal() {
     )
     .await
     .unwrap();
-    a4n_db::config::set_default_provider_config(
+    a4n_db::config::provider_access::set_account_default(
         &db,
-        a4n_db::config::ProviderConfigKind::Llm,
+        owner.id,
+        a4n_domain::provider_access::ModelModality::Llm,
         llm.id,
     )
     .await
@@ -3570,6 +3596,69 @@ fn generation_reservation_input(
     }
 }
 
+async fn test_model_access(
+    db: &DatabaseConnection,
+    owner: i64,
+    backend: &str,
+    base_url: &str,
+) -> a4n_domain::provider_access::ModelRecordAccess {
+    use a4n_db::config::provider_access as records;
+    use a4n_domain::provider_access::{
+        ModelAdapter, ModelModality, ModelRecordAccess, legacy_provider_service,
+    };
+    let kind = if backend == "openai" {
+        ModelModality::Llm
+    } else {
+        ModelAdapter::ALL
+            .iter()
+            .find(|adapter| adapter.backend_id() == backend)
+            .expect("known test adapter")
+            .modality()
+    };
+    let (provider_id, service_id) = legacy_provider_service(kind, backend).unwrap();
+    let transaction = db.begin().await.unwrap();
+    let mut provider = records::provider_by_id(&transaction, provider_id)
+        .await
+        .unwrap();
+    let service = provider
+        .services
+        .iter_mut()
+        .find(|service| service.id == service_id)
+        .unwrap();
+    service.default_base_url = Some(base_url.into());
+    service.trusted_internal_origin = true;
+    records::update_provider(&transaction, &provider)
+        .await
+        .unwrap();
+    let id = records::allocate_connection_id(&transaction).await.unwrap();
+    let ciphertext = a4n_config::provider_credentials::CredentialCipher::from_env()
+        .unwrap()
+        .encrypt(Some(owner), id, 1, "process-test-key")
+        .unwrap();
+    records::insert_connection(
+        &transaction,
+        records::ConnectionWrite {
+            id,
+            owner_user_id: Some(owner),
+            provider_id,
+            name: &format!("process-model-{id}"),
+            base_url,
+            credential_ciphertext: Some(ciphertext),
+            version: 1,
+        },
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    ModelRecordAccess {
+        owner_user_id: Some(owner),
+        provider_id: provider_id.into(),
+        service_id: service_id.into(),
+        connection_id: Some(id),
+        revision: 1,
+    }
+}
+
 async fn mark_package_installed(db: &DatabaseConnection, package_id: &str) {
     a4n_db::package::ensure_host_package_states(db, &[package_id.to_string()])
         .await
@@ -3797,6 +3886,9 @@ fn server_command(
         .or_else(|| server_binary.parent())
         .expect("a4n-server test binary should have a parent directory");
     let executable = |name: &str| {
+        if cfg!(feature = "test-embedded-processes") && name != "a4n-novel-planning-worker" {
+            return server_binary.to_path_buf();
+        }
         #[cfg(windows)]
         {
             binary_dir.join(format!("{name}.exe"))
@@ -3845,6 +3937,19 @@ fn server_command(
         .env("RUST_LOG", "error")
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    let mut worker_listeners = Vec::new();
+    for worker in a4n_process_catalog::stateful_worker_catalog().unwrap() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let worker_addr = listener.local_addr().unwrap();
+        command.env(&worker.addr_env, worker_addr.to_string()).env(
+            format!("{}_BINARY", worker.addr_env.strip_suffix("_ADDR").unwrap()),
+            executable(&worker.binary),
+        );
+        worker_listeners.push(listener);
+    }
+    if cfg!(feature = "test-embedded-processes") {
+        command.env("A4N_MANAGED_SIDECARS", "0");
+    }
     command
 }
 

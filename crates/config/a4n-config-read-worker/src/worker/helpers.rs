@@ -52,19 +52,16 @@ fn positive_id(value: i64) -> Result<i64, WorkerFailure> {
 }
 
 async fn require_admin(database: &DbHandle, user_id: i64) -> Result<(), WorkerFailure> {
-    let user = a4n_db::auth::user_summary_by_id(database.executor(), user_id)
-        .await
-        .map_err(app_error)?;
-    if !user.is_active {
-        return Err(WorkerFailure::unauthorized("用户已停用"));
-    }
-    if parse_user_role(&user.role)
-        .map_err(|error| app_error(error.into()))?
-        != UserRole::Admin
-    {
+    if active_user_role(database, user_id).await? != UserRole::Admin {
         return Err(WorkerFailure::unauthorized("需要管理员配置权限"));
     }
     Ok(())
+}
+
+async fn active_user_role(database: &DbHandle, user_id: i64) -> Result<UserRole, WorkerFailure> {
+    a4n_config_read_core::provider_access::active_user_role(database.executor(), user_id)
+        .await
+        .map_err(app_error)
 }
 
 fn app_error(error: a4n_error::AppError) -> WorkerFailure {

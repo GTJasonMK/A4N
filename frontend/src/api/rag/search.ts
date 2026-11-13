@@ -1,11 +1,9 @@
 import { apiInvoke } from "../index";
-import { activeLocalEmbeddingConfig } from "../localRuntimeSettings";
-import { embedTextsLocally } from "../config/embedding";
+import { embedTextsLocally, localAccountEmbeddingConfig } from "../config/embedding";
 import {
   ensureEmbeddingIdentityMatches,
   ensureEmbeddingVectorCount,
 } from "../embeddingIdentity";
-import { canUseLocalDesktopEmbedding } from "../../utils/runtimeMode";
 import type {
   EnhancedSearchInput,
   RagEnhancedSearchOutput,
@@ -23,8 +21,8 @@ export async function ragEnhancedSearch(
     chapter_number: input.chapter_number ?? null,
     data_types: input.data_types ?? null,
   };
-  if (canUseLocalDesktopEmbedding()) {
-    const embeddingConfig = activeLocalEmbeddingConfig();
+  const embeddingConfig = await localAccountEmbeddingConfig();
+  if (embeddingConfig) {
     const prepared = await apiInvoke<RagPreparedEnhancedSearchOutput>(
       "rag_prepare_enhanced_search",
       {

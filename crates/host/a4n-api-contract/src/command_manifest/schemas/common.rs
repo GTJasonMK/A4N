@@ -4,8 +4,11 @@ use serde_json::{Value, json};
 pub(crate) fn args_config_id() -> Value {
     json!({
         "type": "object",
-        "properties": { "configId": { "type": "integer", "minimum": 1 } },
-        "required": ["configId"],
+        "properties": {
+            "configId": { "type": "integer", "anyOf": [{ "const": -1 }, { "minimum": 1 }] },
+            "scope": { "enum": ["personal", "system"] },
+        },
+        "required": ["configId", "scope"],
         "additionalProperties": false,
         "x-a4n-schema-quality": "typed",
     })

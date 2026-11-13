@@ -74,20 +74,6 @@ impl VideoApplication {
             .map_err(AppError::from)
     }
 
-    pub(in crate::context) async fn generated_videos_by_provider_job_id(
-        &self,
-        project_id: Option<i64>,
-        provider_job_id: &str,
-    ) -> Result<Vec<GeneratedVideoRecord>, AppError> {
-        a4n_db::video::read_models::generated_videos_by_provider_job_id(
-            self.connection(),
-            project_id,
-            provider_job_id,
-        )
-        .await
-        .map_err(AppError::from)
-    }
-
     pub(in crate::context) async fn update_generated_video_record(
         &self,
         video_id: i64,

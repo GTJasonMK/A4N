@@ -18,7 +18,7 @@ use super::{MediaFileEntry, ProjectFamilyPackage, VideoStudioProjectPackage};
 
 mod shooting_upgrade;
 
-pub(crate) const PROJECT_BUNDLE_PACKAGE_VERSION: &str = "a4n_project_bundle_v1";
+pub(crate) const PROJECT_BUNDLE_PACKAGE_VERSION: &str = "a4n_project_bundle_v2";
 pub(crate) const MANIFEST_PATH: &str = "a4n-project-bundle.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,12 +46,34 @@ pub(crate) struct ProjectBundleProviderSlot {
     pub source_config_id: Option<i64>,
     pub capability: String,
     pub provider: Option<String>,
+    pub service_id: Option<String>,
     pub backend: Option<String>,
     pub model: Option<String>,
     pub base_url: Option<String>,
     pub parameters: Value,
     pub configuration_fingerprint_sha256: String,
     pub requires_credentials: bool,
+}
+
+impl ProjectBundleProviderSlot {
+    pub(crate) fn matches_model(&self, model: &a4n_domain::config::StoredProviderModel) -> bool {
+        let Some(source_id) = self.source_config_id else {
+            return false;
+        };
+        let access = model.record.access();
+        (source_id == -1) == (model.record.id() == -1)
+            && self.capability == model.service.adapter.modality().as_str()
+            && self.provider.as_deref() == Some(access.provider_id.as_str())
+            && self.service_id.as_deref() == Some(access.service_id.as_str())
+            && self.backend.as_deref() == Some(model.service.adapter.backend_id())
+            && self.model.as_deref() == Some(model.record.model())
+            && self.base_url == model.base_url
+            && model.provider_enabled
+            && model.service.enabled
+            && model.record.access().connection_id.is_some()
+            && model.base_url.is_some()
+            && (!model.service.api_key_required || model.has_api_key)
+    }
 }
 
 impl ProjectBundlePackage {
@@ -253,25 +275,28 @@ pub(crate) fn assemble_project_bundle(
 
 pub(crate) fn add_canvas_provider_slot(
     provider_slots: &mut Vec<ProjectBundleProviderSlot>,
-    source_config_id: i64,
-    capability: &str,
-    provider: Option<String>,
-    backend: Option<String>,
-    model: Option<String>,
-    base_url: Option<String>,
+    config: &a4n_domain::config::StoredProviderModel,
 ) -> Result<(), String> {
-    if source_config_id <= 0 {
-        return Err("画布 Provider 配置 ID 必须大于 0".to_string());
+    let source_config_id = config.record.id();
+    if source_config_id != -1 && source_config_id <= 0 {
+        return Err("画布 Provider 配置 ID 无效".to_string());
     }
+    let capability = config.service.adapter.modality().as_str();
     if provider_slots.iter().any(|slot| {
         slot.source_config_id == Some(source_config_id) && slot.capability == capability
     }) {
         return Ok(());
     }
+    let provider = Some(config.record.access().provider_id.clone());
+    let service_id = Some(config.record.access().service_id.clone());
+    let backend = Some(config.service.adapter.backend_id().to_string());
+    let model = Some(config.record.model().to_string());
+    let base_url = config.base_url.clone();
     let slot_key = format!("canvas_config:{capability}:{source_config_id}");
     let fingerprint_input = json!({
         "capability": capability,
         "provider": provider,
+        "service_id": service_id,
         "backend": backend,
         "model": model,
         "base_url": base_url,
@@ -284,12 +309,13 @@ pub(crate) fn add_canvas_provider_slot(
         source_config_id: Some(source_config_id),
         capability: capability.to_string(),
         provider,
+        service_id,
         backend,
         model,
         base_url,
         parameters: json!({}),
         configuration_fingerprint_sha256: hex_sha256(&fingerprint_bytes),
-        requires_credentials: true,
+        requires_credentials: config.service.api_key_required,
     });
     Ok(())
 }
@@ -434,6 +460,7 @@ fn insert_provider_slot(
             source_config_id: None,
             capability: capability.to_string(),
             provider,
+            service_id: None,
             backend: None,
             model,
             base_url,
@@ -462,15 +489,33 @@ fn validate_media_entries(entries: &[MediaFileEntry]) -> Result<(), String> {
 
 pub(crate) fn validate_provider_slots(slots: &[ProjectBundleProviderSlot]) -> Result<(), String> {
     let mut keys = HashSet::with_capacity(slots.len());
+    let mut sources = HashSet::new();
     for slot in slots {
         if slot.slot_key.is_empty()
             || slot.configuration_fingerprint_sha256.len() != 64
-            || slot.source_config_id.is_some_and(|id| id <= 0)
+            || !slot
+                .configuration_fingerprint_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || slot.source_config_id.is_some_and(|id| id != -1 && id <= 0)
         {
             return Err("项目包 Provider 槽位缺少稳定指纹".to_string());
         }
+        if slot.source_config_id.is_some()
+            && (!matches!(slot.capability.as_str(), "llm" | "image" | "video")
+                || [&slot.provider, &slot.service_id, &slot.backend, &slot.model]
+                    .iter()
+                    .any(|value| value.as_ref().is_none_or(|value| value.trim().is_empty())))
+        {
+            return Err("画布 Provider 槽位缺少厂家、服务或模型身份".to_string());
+        }
         if !keys.insert(slot.slot_key.clone()) {
             return Err(format!("Provider 槽位重复: {}", slot.slot_key));
+        }
+        if let Some(id) = slot.source_config_id
+            && !sources.insert((slot.capability.as_str(), id))
+        {
+            return Err("画布 Provider 配置身份重复".to_string());
         }
     }
     Ok(())
@@ -508,7 +553,7 @@ mod tests {
 
     #[test]
     fn bundle_version_is_explicit() {
-        assert_eq!(PROJECT_BUNDLE_PACKAGE_VERSION, "a4n_project_bundle_v1");
+        assert_eq!(PROJECT_BUNDLE_PACKAGE_VERSION, "a4n_project_bundle_v2");
         let _ = std::mem::size_of::<ProjectBundlePackage>();
     }
 
@@ -528,28 +573,80 @@ mod tests {
             media_files: Vec::new(),
             media_sha256: BTreeMap::new(),
         };
-        add_canvas_provider_slot(
-            &mut package.provider_slots,
-            7,
-            "image",
-            None,
-            Some("openai".to_string()),
-            Some("image-model".to_string()),
-            None,
-        )
-        .expect("Provider 槽位应可写入");
-        add_canvas_provider_slot(
-            &mut package.provider_slots,
-            7,
-            "image",
-            None,
-            Some("openai".to_string()),
-            Some("image-model".to_string()),
-            None,
-        )
-        .expect("重复 Provider 槽位应幂等");
+        let model = image_model(7);
+        add_canvas_provider_slot(&mut package.provider_slots, &model)
+            .expect("Provider 槽位应可写入");
+        add_canvas_provider_slot(&mut package.provider_slots, &model)
+            .expect("重复 Provider 槽位应幂等");
         assert_eq!(package.provider_slots.len(), 1);
         assert_eq!(package.provider_slots[0].source_config_id, Some(7));
         validate_provider_slots(&package.provider_slots).expect("Provider 槽位应通过包校验");
+    }
+
+    fn image_model(id: i64) -> a4n_domain::config::StoredProviderModel {
+        use a4n_domain::config::{ImageConfigReadRecord, ModelConfigRecord, StoredProviderModel};
+        use a4n_domain::provider_access::{ModelRecordAccess, builtin_providers};
+        let provider = builtin_providers()
+            .into_iter()
+            .find(|provider| provider.id == "custom")
+            .unwrap();
+        let service = provider.service("image").unwrap().clone();
+        let base_url = Some("https://models.example.test/v1".to_string());
+        StoredProviderModel {
+            record: ModelConfigRecord::Image(ImageConfigReadRecord {
+                access: ModelRecordAccess {
+                    owner_user_id: Some(2),
+                    provider_id: provider.id,
+                    service_id: service.id.clone(),
+                    connection_id: Some(9),
+                    revision: 1,
+                },
+                id,
+                name: "image".into(),
+                backend: service.adapter.backend_id().into(),
+                model: "image-model".into(),
+                base_url: base_url.clone(),
+                api_key_encrypted: None,
+                max_concurrent: 1,
+                supported_sizes_json: serde_json::json!([]),
+                pricing_json: serde_json::json!({}),
+                is_default: false,
+            }),
+            service,
+            base_url,
+            provider_enabled: true,
+            provider_revision: 1,
+            connection_version: Some(3),
+            has_api_key: true,
+        }
+    }
+
+    #[test]
+    fn canvas_slots_require_the_exact_available_service_and_template_kind() {
+        let model = image_model(-1);
+        let mut slots = Vec::new();
+        add_canvas_provider_slot(&mut slots, &model).unwrap();
+        validate_provider_slots(&slots).unwrap();
+        let slot = &slots[0];
+        assert!(slot.matches_model(&model));
+        assert!(!slot.matches_model(&image_model(7)));
+        let mut changed = model.clone();
+        changed.has_api_key = false;
+        assert!(!slot.matches_model(&changed));
+        changed = model.clone();
+        changed.provider_enabled = false;
+        assert!(!slot.matches_model(&changed));
+        let mut changed_slot = slot.clone();
+        changed_slot.service_id = Some("other-image-service".into());
+        assert!(!changed_slot.matches_model(&model));
+        changed_slot = slot.clone();
+        changed_slot.source_config_id = None;
+        assert!(!changed_slot.matches_model(&model));
+        changed_slot = slot.clone();
+        changed_slot.source_config_id = Some(0);
+        assert!(validate_provider_slots(&[changed_slot]).is_err());
+        let mut duplicate = slot.clone();
+        duplicate.slot_key = "duplicate".into();
+        assert!(validate_provider_slots(&[slot.clone(), duplicate]).is_err());
     }
 }

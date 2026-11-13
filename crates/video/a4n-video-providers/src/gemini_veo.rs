@@ -25,15 +25,19 @@ use crate::transport::{self, ApiKeyAuth};
 pub(crate) struct GeminiVeoVideoProvider {
     base_url: String,
     api_key: String,
-    client: reqwest::Client,
+    client: a4n_provider_http::ProviderHttpClient,
 }
 
 impl GeminiVeoVideoProvider {
-    pub(crate) fn new(base_url: &str, api_key: &str) -> Self {
+    pub(crate) fn new(
+        base_url: &str,
+        api_key: &str,
+        client: a4n_provider_http::ProviderHttpClient,
+    ) -> Self {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key: api_key.trim().to_string(),
-            client: reqwest::Client::new(),
+            client,
         }
     }
 
@@ -94,7 +98,7 @@ impl GeminiVeoVideoProvider {
         })
     }
 
-    fn request_body_with_image_mapper(
+    pub(crate) fn request_body_with_image_mapper(
         req: &VideoGenerationRequest,
         image_value: fn(&str, &str) -> Result<Value, AppError>,
     ) -> Result<Value, AppError> {

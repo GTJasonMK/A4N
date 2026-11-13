@@ -4,6 +4,13 @@ use super::super::super::{ApiError, required_arg};
 
 const SYSTEM_DEFAULT_CONFIG_ID: i64 = -1;
 
+pub(super) fn config_scope(
+    args: &Value,
+) -> Result<a4n_api_contract::provider_catalog::ConfigScope, ApiError> {
+    serde_json::from_value(required_arg(args, "scope")?.clone())
+        .map_err(|error| ApiError::bad_request(error.to_string()))
+}
+
 pub(super) fn i64_arg_or_system_default(args: &Value, key: &str) -> Result<i64, ApiError> {
     let value = required_arg(args, key)?
         .as_i64()
@@ -17,16 +24,17 @@ pub(super) fn i64_arg_or_system_default(args: &Value, key: &str) -> Result<i64, 
     }
 }
 
-macro_rules! config_web_no_arg_command {
+macro_rules! config_web_scoped_list_command {
     ($name:ident, $action:path $(,)?) => {
         pub(in crate::routes::commands) async fn $name(
             state: &$crate::state::ServerState,
-            _user_id: i64,
+            user_id: i64,
             args: &serde_json::Value,
         ) -> Result<serde_json::Value, $crate::routes::commands::ApiError> {
-            $crate::routes::commands::empty_command_args(args, stringify!($name))?;
+            let input: a4n_api_contract::provider_catalog::ListProviderConnectionsInput =
+                $crate::routes::commands::direct_command_input(args, stringify!($name))?;
             $crate::routes::commands::to_value(
-                $action(state.runtime())
+                $action(state.runtime(), user_id, input.scope)
                     .await
                     .map_err($crate::routes::commands::ApiError::bad_request)?,
             )
@@ -79,10 +87,14 @@ macro_rules! config_web_id_unit_command {
             $crate::routes::commands::reject_unknown_command_args(
                 args,
                 stringify!($name),
-                &["configId"],
+                &["configId", "scope"],
             )?;
-            let config_id = $crate::routes::commands::i64_arg(args, "configId")?;
-            $action(state.runtime(), user_id, config_id).await?;
+            let config_id =
+                $crate::routes::commands::front::config::shared::i64_arg_or_system_default(
+                    args, "configId",
+                )?;
+            let scope = $crate::routes::commands::front::config::shared::config_scope(args)?;
+            $action(state.runtime(), user_id, config_id, scope).await?;
             Ok(serde_json::Value::Null)
         }
     };
@@ -114,5 +126,5 @@ macro_rules! config_web_model_discovery_command {
 pub(super) use config_web_id_unit_command;
 pub(super) use config_web_input_command;
 pub(super) use config_web_model_discovery_command;
-pub(super) use config_web_no_arg_command;
+pub(super) use config_web_scoped_list_command;
 pub(super) use config_web_update_command;

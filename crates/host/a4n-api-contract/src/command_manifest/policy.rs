@@ -75,20 +75,17 @@ pub(crate) const REFERENCES_MEDIA_BINDING_IDS_MEDIA_ASSET_IDS: &[&str] =
 pub(crate) const REFERENCES_PROJECT_IDS: &[&str] = &["project_ids"];
 pub(crate) const REFERENCES_TASK_IDS: &[&str] = &["task_ids"];
 pub(crate) const REFERENCES_WORKFLOW_RUN_IDS: &[&str] = &["workflow_run_ids"];
-pub(crate) const PROVIDER_SECRET_POINTERS: &[&str] =
-    &["/input/api_key_encrypted", "/input/api_key"];
+pub(crate) const PROVIDER_SECRET_POINTERS: &[&str] = &[
+    "/input/api_key_encrypted",
+    "/input/api_key",
+    "/input/credential/api_key",
+];
+pub(crate) const LEGACY_MODEL_IMPORT_SECRET_POINTERS: &[&str] =
+    &["/input/models", "/input/system_keys"];
 pub(crate) const OAUTH_CODE_SECRET_POINTERS: &[&str] = &["/input/code", "/input/code_verifier"];
 pub(crate) const CHANGE_PASSWORD_SECRET_POINTERS: &[&str] =
     &["/input/old_password", "/input/new_password"];
 pub(crate) const PASSWORD_SECRET_POINTERS: &[&str] = &["/input/password"];
 pub(crate) const REFRESH_TOKEN_SECRET_POINTERS: &[&str] = &["/input/refresh_token"];
-pub(crate) const RUNTIME_SECRET_POINTERS: &[&str] = &[
-    "/runtime_config_snapshot/llm/api_key_encrypted",
-    "/runtime_config_snapshot/image/api_key_encrypted",
-    "/runtime_config_snapshot/video/api_key_encrypted",
-    "/runtime_config_snapshot/embedding/api_key_encrypted",
-    "/runtime_config_snapshot/web_search/api_key_encrypted",
-    "/runtime_config_snapshot/system_llm_api_key_encrypted",
-    "/runtime_config_snapshot/system_image_api_key_encrypted",
-    "/runtime_config_snapshot/system_video_api_key_encrypted",
-];
+pub(crate) const RUNTIME_SECRET_POINTERS: &[&str] =
+    &["/runtime_config_snapshot/web_search/api_key_encrypted"];

@@ -29,7 +29,7 @@ fn provider_from_config(
     config: LlmGatewayProviderConfig,
 ) -> Result<Box<dyn LlmProvider>, AppError> {
     a4n_llm_http::pick_llm_provider(
-        &config.provider,
+        &config.identity,
         config.base_url,
         config.model,
         config.api_key,

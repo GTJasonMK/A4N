@@ -21,7 +21,7 @@ pub(super) fn decode_job_status(value: &Value) -> Result<VideoJobStatus, AppErro
 }
 
 pub(super) async fn decode_result(
-    client: &reqwest::Client,
+    client: &a4n_provider_http::ProviderHttpClient,
     value: &Value,
     provider_job_id: Option<String>,
 ) -> Result<Option<VideoGenerationResult>, AppError> {

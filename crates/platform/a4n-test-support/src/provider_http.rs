@@ -1,4 +1,52 @@
 //! Real loopback HTTP transport used by adapter tests, including multipart bytes.
+pub fn http_client(backend: &str, base_url: &str) -> a4n_provider_http::ProviderHttpClient {
+    a4n_provider_http::ProviderHttpClient::new(
+        &provider_identity(backend, base_url),
+        base_url,
+        120,
+        20,
+        false,
+    )
+    .unwrap()
+}
+
+pub fn provider_identity(
+    backend: &str,
+    base_url: &str,
+) -> a4n_domain::provider_access::ProviderExecutionIdentity {
+    use a4n_domain::provider_access::*;
+    let adapter = ModelAdapter::ALL
+        .iter()
+        .copied()
+        .find(|adapter| adapter.backend_id() == backend);
+    let kind = adapter
+        .map(ModelAdapter::modality)
+        .unwrap_or(ModelModality::Llm);
+    let (provider_id, service_id) =
+        legacy_provider_service(kind, backend).expect("known test provider");
+    let provider = builtin_providers()
+        .into_iter()
+        .find(|provider| provider.id == provider_id)
+        .expect("built-in test provider");
+    let service = provider.service(service_id).expect("built-in test service");
+    ProviderExecutionIdentity {
+        owner_user_id: None,
+        provider_id: provider.id.clone(),
+        service_id: service_id.into(),
+        provider_revision: 1,
+        adapter: service.adapter,
+        api_key_required: service.api_key_required,
+        connection_id: service.adapter.requires_connection().then_some(1),
+        connection_version: service.adapter.requires_connection().then_some(1),
+        limits: service.limits.clone(),
+        text_options: service.text_options.clone(),
+        trusted_internal_origin: (base_url.starts_with("http://127.0.0.1:")
+            || base_url.starts_with("http://localhost:")
+            || base_url.starts_with("http://[::1]:"))
+        .then(|| base_url.into()),
+    }
+}
+
 use axum::{
     Router,
     body::{Body, to_bytes},

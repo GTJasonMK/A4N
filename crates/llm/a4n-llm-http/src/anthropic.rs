@@ -9,8 +9,7 @@ use futures::{Stream, StreamExt};
 use serde_json::{Map, Value, json};
 
 use super::errors::{
-    build_http_client, normalized_connect_timeout_secs, normalized_timeout_secs, request_error,
-    response_text,
+    normalized_connect_timeout_secs, normalized_timeout_secs, request_error, response_text,
 };
 use super::response::{llm_api_status_error, optional_usize, required_usize};
 
@@ -39,11 +38,12 @@ impl AnthropicLlmProvider {
         timeout_secs: u64,
         extra_body: Option<Value>,
         caps: ModelCapabilities,
+        client: reqwest::Client,
     ) -> Result<Self, AppError> {
         let timeout_secs = normalized_timeout_secs(timeout_secs);
         let connect_timeout_secs = normalized_connect_timeout_secs(timeout_secs);
         Ok(Self {
-            client: build_http_client(timeout_secs, connect_timeout_secs),
+            client,
             base_url: base_url.into().trim_end_matches('/').to_string(),
             api_key,
             model: model.into(),
@@ -611,6 +611,11 @@ mod tests {
                 max_context_tokens: 1_048_576,
                 max_output_tokens: 393_216,
             },
+            a4n_test_support::provider_http::http_client(
+                "custom-chat-completions",
+                "https://example.test",
+            )
+            .into_inner(),
         )
         .expect("provider should accept model capabilities");
         let request = ChatRequest::system_user("system", "user", None, None);
@@ -640,6 +645,11 @@ mod tests {
                 max_context_tokens: 4096,
                 max_output_tokens: 1024,
             },
+            a4n_test_support::provider_http::http_client(
+                "custom-chat-completions",
+                "https://example.test",
+            )
+            .into_inner(),
         )
         .unwrap();
         let mut request = ChatRequest::system_user("system", "检查这张图", None, Some(100));
@@ -667,6 +677,11 @@ mod tests {
                 max_context_tokens: 100_000,
                 max_output_tokens: 8192,
             },
+            a4n_test_support::provider_http::http_client(
+                "custom-chat-completions",
+                "https://example.test",
+            )
+            .into_inner(),
         )
         .unwrap();
         let mut request = ChatRequest::system_user("rules", "shared\nnew task", None, None);

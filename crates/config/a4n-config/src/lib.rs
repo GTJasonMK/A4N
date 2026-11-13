@@ -13,6 +13,7 @@ mod delete;
 mod validation;
 
 pub mod app_config;
+pub mod provider_credentials;
 
 pub use embedding::validate_embedding_config_params;
 pub use image::{

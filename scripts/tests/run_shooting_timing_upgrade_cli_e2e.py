@@ -14,6 +14,7 @@ import json
 import uuid
 import zipfile
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from mock_openai.protocol import PNG_1X1_BASE64
 from run_cli_contract_e2e import checked, cli_e2e_parser, command_error, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
@@ -45,7 +46,7 @@ def main():
     try:
         cli = logged_in_cli(args, args.state_dir)
         secure_json(args.state_dir / "runtime.json", runtime_snapshot(args.provider_url))
-        checked(cli, ["config", "runtime", "set", "--input", "@" + str(args.state_dir / "runtime.json")], "runtime")
+        configure_mock_models(cli, args.state_dir / "runtime.json")
         described = set()
 
         def call(name, value, *, raw=False, destructive=False, failure=None):

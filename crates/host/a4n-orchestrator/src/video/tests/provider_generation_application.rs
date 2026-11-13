@@ -336,6 +336,10 @@ impl ChapterVideoPreviewHostPort for RejectingChapterHost {
 
 fn seedance_config(id: i64) -> VideoProviderConfig {
     VideoProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            SEEDANCE2_VIDEO_BACKEND,
+            "http://127.0.0.1:47645",
+        ),
         id,
         name: "Seedance 测试配置".to_string(),
         backend: SEEDANCE2_VIDEO_BACKEND.to_string(),

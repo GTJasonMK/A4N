@@ -162,18 +162,8 @@ mod tests {
     #[tokio::test]
     async fn generation_worker_inherits_runtime_context() {
         let snapshot = serde_json::from_value(json!({
-            "schema_version": 2,
-            "image": {
-                "id": 1,
-                "name": "request image config",
-                "backend": "openai-compatible-image",
-                "base_url": "https://example.test/v1",
-                "api_key_encrypted": "sk-test",
-                "model": "image-test",
-                "max_concurrent": 1,
-                "supported_sizes": [{"width": 512, "height": 512}],
-                "is_default": true
-            }
+            "schema_version": 3,
+            "client_context": {"frontend_kind": "tauri", "backend_kind": "remote_http"}
         }))
         .unwrap();
 
@@ -182,14 +172,14 @@ mod tests {
                 let snapshot = crate::runtime_config::current_snapshot().unwrap();
                 (
                     crate::runtime_config::current_user_id(),
-                    snapshot.image.unwrap().name,
+                    snapshot.client_context.unwrap()["frontend_kind"]
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
                 )
             }));
 
-            assert_eq!(
-                worker.await.unwrap(),
-                (Some(42), "request image config".to_string())
-            );
+            assert_eq!(worker.await.unwrap(), (Some(42), "tauri".to_string()));
         })
         .await;
     }

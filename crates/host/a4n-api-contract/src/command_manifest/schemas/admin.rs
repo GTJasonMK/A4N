@@ -1,6 +1,46 @@
 use super::builders::*;
 use serde_json::{Value, json};
 
+pub(crate) fn args_model_provider() -> Value {
+    strict_typed_input_schema::<crate::provider_catalog::ModelProvider>()
+}
+pub(crate) fn args_delete_model_provider() -> Value {
+    strict_typed_input_schema::<crate::provider_catalog::DeleteModelProvider>()
+}
+pub(crate) fn args_list_provider_connections() -> Value {
+    strict_typed_input_schema::<crate::provider_catalog::ListProviderConnectionsInput>()
+}
+pub(crate) fn args_list_model_configs() -> Value {
+    typed_schema::<crate::provider_catalog::ListProviderConnectionsInput>()
+}
+pub(crate) fn args_create_provider_connection() -> Value {
+    strict_typed_input_schema::<crate::provider_catalog::CreateProviderConnection>()
+}
+pub(crate) fn args_update_provider_connection() -> Value {
+    strict_typed_input_schema::<crate::provider_catalog::UpdateProviderConnection>()
+}
+pub(crate) fn args_delete_provider_connection() -> Value {
+    strict_typed_input_schema::<crate::provider_catalog::DeleteProviderConnection>()
+}
+pub(crate) fn args_select_system_model() -> Value {
+    strict_typed_input_schema::<crate::provider_catalog::SelectSystemModelInput>()
+}
+pub(crate) fn args_import_legacy_models() -> Value {
+    strict_typed_input_schema::<crate::config::LegacyModelImportInput>()
+}
+pub(crate) fn result_import_legacy_models() -> Value {
+    typed_schema::<crate::config::LegacyModelImportReceipt>()
+}
+pub(crate) fn result_model_provider() -> Value {
+    typed_schema::<crate::provider_catalog::ModelProvider>()
+}
+pub(crate) fn result_provider_connection() -> Value {
+    typed_schema::<crate::provider_catalog::ProviderConnectionSummary>()
+}
+pub(crate) fn result_provider_connections() -> Value {
+    typed_schema::<Vec<crate::provider_catalog::ProviderConnectionSummary>>()
+}
+
 pub(crate) fn args_activate_theme() -> Value {
     json!({
         "type": "object",
@@ -211,16 +251,7 @@ pub(crate) fn args_login_user() -> Value {
     typed_input_schema::<crate::auth::LoginInput>()
 }
 pub(crate) fn args_preview_test_embedding_config_request() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "configId": { "type": "integer", "minimum": 1 },
-            "runtime_config_snapshot": { "type": ["object", "null"] },
-        },
-        "required": ["configId"],
-        "additionalProperties": false,
-        "x-a4n-schema-quality": "typed",
-    })
+    super::common::args_config_id()
 }
 pub(crate) fn args_read_recent_logs() -> Value {
     typed_input_schema::<crate::logging::ReadLogsInput>()

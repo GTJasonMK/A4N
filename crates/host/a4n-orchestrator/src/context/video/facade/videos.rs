@@ -106,33 +106,10 @@ impl OrchestratorContext {
                 "provider_kind 不能为空".to_string(),
             ));
         }
-        let videos = self
-            .video
-            .generated_videos_by_provider_job_id(project_id, provider_job_id)
+        let config = self
+            .settings
+            .video_execution_for_job(project_id, provider_job_id)
             .await?;
-        let video = match videos.as_slice() {
-            [] => {
-                return Err(AppError::NotFound(format!(
-                    "找不到 provider job 本地 identity: {provider_job_id}"
-                )));
-            }
-            [video] => video,
-            _ => {
-                return Err(AppError::InvalidState {
-                    current: "duplicate_provider_job_identity".to_string(),
-                    operation: "恢复视频 provider job".to_string(),
-                });
-            }
-        };
-        let config_id = crate::video::provider_poll_config_id(video)
-            .map_err(AppError::ConfigError)
-            .and_then(|id| {
-                id.ok_or_else(|| AppError::InvalidState {
-                    current: "missing_video_config_identity".to_string(),
-                    operation: "恢复视频 provider job".to_string(),
-                })
-            })?;
-        let config = self.video_config_by_id(config_id).await?;
         let capabilities =
             a4n_video::video_provider_capabilities(&config.backend).ok_or_else(|| {
                 AppError::ConfigError(format!("未知视频生成后端: {}", config.backend))
@@ -151,12 +128,7 @@ impl OrchestratorContext {
                 operation: format!("恢复 backend={}", config.backend),
             });
         }
-        crate::video::video_provider_config_from_record(&config).map_err(|error| {
-            AppError::InvalidState {
-                current: error,
-                operation: "恢复视频 Provider 价格配置".to_string(),
-            }
-        })
+        Ok(config)
     }
 
     pub(crate) async fn update_generated_video_record(

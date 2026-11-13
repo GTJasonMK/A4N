@@ -335,14 +335,28 @@ fn required_status_rejects_missing_status_without_defaulting() {
 
 #[test]
 fn route_detection_and_content_urls_match_base_url() {
-    let native = CliProxyOpenAiVideoProvider::new("http://127.0.0.1:8317/v1", "key");
+    let native = CliProxyOpenAiVideoProvider::new(
+        "http://127.0.0.1:8317/v1",
+        "key",
+        a4n_test_support::provider_http::http_client(
+            "cliproxy-openai-video",
+            "http://127.0.0.1:8317/v1",
+        ),
+    );
     assert!(!native.uses_openai_route());
     assert_eq!(
         native.content_url("job-1"),
         "http://127.0.0.1:8317/v1/videos/job-1/content?variant=video"
     );
 
-    let wrapper = CliProxyOpenAiVideoProvider::new("http://127.0.0.1:8317/openai/v1", "key");
+    let wrapper = CliProxyOpenAiVideoProvider::new(
+        "http://127.0.0.1:8317/openai/v1",
+        "key",
+        a4n_test_support::provider_http::http_client(
+            "cliproxy-openai-video",
+            "http://127.0.0.1:8317/openai/v1",
+        ),
+    );
     assert!(wrapper.uses_openai_route());
     assert_eq!(
         wrapper.content_url("job-1"),
@@ -377,8 +391,14 @@ async fn generate_posts_to_route_specific_creation_endpoint() {
                 .await
                 .unwrap();
         });
-        let provider =
-            CliProxyOpenAiVideoProvider::new(&format!("http://{addr}{base_path}"), "key");
+        let provider = CliProxyOpenAiVideoProvider::new(
+            &format!("http://{addr}{base_path}"),
+            "key",
+            a4n_test_support::provider_http::http_client(
+                "cliproxy-openai-video",
+                &format!("http://{addr}{base_path}"),
+            ),
+        );
         let mut req = request();
         req.media = VideoMediaInput::None;
         let result = provider.generate(req, None).await.unwrap();
@@ -419,7 +439,14 @@ async fn delete_uses_openai_video_endpoint_and_treats_not_found_as_idempotent() 
                 .await
                 .expect("write delete response");
         });
-        let provider = CliProxyOpenAiVideoProvider::new(&format!("http://{addr}/openai/v1"), "key");
+        let provider = CliProxyOpenAiVideoProvider::new(
+            &format!("http://{addr}/openai/v1"),
+            "key",
+            a4n_test_support::provider_http::http_client(
+                "cliproxy-openai-video",
+                &format!("http://{addr}/openai/v1"),
+            ),
+        );
 
         assert_eq!(provider.delete("job-42").await.unwrap(), expected);
         server.await.expect("delete provider task");

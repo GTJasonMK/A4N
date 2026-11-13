@@ -1,18 +1,23 @@
-use super::super::shared::validate_runtime_snapshot_config_id;
 use super::contracts::{positive_model_context_cap, positive_model_output_cap};
 use crate::actions::request_preview::{
     ChatRequestStepInput, ChatRequestStepWithBudgetInput, ModelRequestPreview,
     chat_request_step_with_budget, model_request_preview,
 };
 use crate::{AppState, actions::app_error_message};
+use a4n_api_contract::provider_catalog::ConfigScope;
 use a4n_llm_provider_contract::provider::{ChatMessage, ChatRequest};
 use a4n_provider_contract::LlmProviderConfig;
 
 const LLM_CONNECTIVITY_TEST_PROMPT: &str = "ping";
 const LLM_CONNECTIVITY_TEST_MAX_TOKENS: usize = 512;
 
-pub async fn test_llm_config(state: &AppState, user_id: i64, config_id: i64) -> Result<(), String> {
-    let config = resolve_llm_config_for_connectivity_test(state, user_id, config_id).await?;
+pub async fn test_llm_config(
+    state: &AppState,
+    user_id: i64,
+    config_id: i64,
+    scope: ConfigScope,
+) -> Result<(), String> {
+    let config = resolve_llm_config_for_connectivity_test(state, user_id, config_id, scope).await?;
     let request = build_llm_connectivity_test_request(&config)?;
     let provider = state
         .dynamic_llm_provider_for_profile()
@@ -37,8 +42,9 @@ pub async fn preview_test_llm_config_request(
     state: &AppState,
     user_id: i64,
     config_id: i64,
+    scope: ConfigScope,
 ) -> Result<ModelRequestPreview, String> {
-    let config = resolve_llm_config_for_connectivity_test(state, user_id, config_id).await?;
+    let config = resolve_llm_config_for_connectivity_test(state, user_id, config_id, scope).await?;
     let request = build_llm_connectivity_test_request(&config)?;
     let context_cap = positive_model_context_cap(config.max_context_tokens)?;
     let output_cap = positive_model_output_cap(config.max_output_tokens)?;
@@ -71,14 +77,11 @@ async fn resolve_llm_config_for_connectivity_test(
     state: &AppState,
     user_id: i64,
     config_id: i64,
+    scope: ConfigScope,
 ) -> Result<LlmProviderConfig, String> {
-    if let Some(config) = crate::runtime_config::current_llm_provider_config() {
-        validate_llm_runtime_snapshot_config_id(&config, config_id)?;
-        return Ok(config);
-    }
     state
         .config_read_application()
-        .llm_config_for_connectivity_test(user_id, config_id)
+        .llm_config_for_connectivity_test(user_id, config_id, scope)
         .await
         .map_err(app_error_message)
 }
@@ -96,13 +99,6 @@ fn build_llm_connectivity_test_request(
 
 fn connectivity_test_max_tokens(model_max_output_tokens: i32) -> Result<usize, String> {
     Ok(LLM_CONNECTIVITY_TEST_MAX_TOKENS.min(positive_model_output_cap(model_max_output_tokens)?))
-}
-
-pub(super) fn validate_llm_runtime_snapshot_config_id(
-    config: &a4n_provider_contract::LlmProviderConfig,
-    config_id: i64,
-) -> Result<(), String> {
-    validate_runtime_snapshot_config_id("llm", config.id, config_id)
 }
 
 #[cfg(test)]

@@ -5,8 +5,6 @@
 use async_trait::async_trait;
 use reqwest::Client;
 use serde_json::Value;
-use std::sync::LazyLock;
-use std::time::Duration;
 
 use a4n_domain::ProviderError as AppError;
 use a4n_embedding_provider_contract::{EmbeddingBackend, EmbeddingProvider};
@@ -50,27 +48,31 @@ pub struct HttpEmbeddingProvider {
 impl HttpEmbeddingProvider {
     /// 手动创建，并显式指定批量大小
     pub fn new_with_batch(
+        identity: &a4n_domain::provider_access::ProviderExecutionIdentity,
         base_url: impl Into<String>,
         model: impl Into<String>,
         dimension: usize,
         api_key: Option<String>,
         batch_size: usize,
-    ) -> Self {
-        static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-            Client::builder()
-                .timeout(Duration::from_secs(60))
-                .build()
-                .expect("创建 HTTP 客户端失败")
-        });
-
-        Self {
-            client: CLIENT.clone(),
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+    ) -> Result<Self, AppError> {
+        identity
+            .validate_for(a4n_domain::provider_access::ModelModality::Embedding)
+            .map_err(AppError::Configuration)?;
+        identity
+            .validate_api_key(api_key.as_deref())
+            .map_err(AppError::Configuration)?;
+        let base_url = base_url.into().trim_end_matches('/').to_string();
+        let client =
+            a4n_provider_http::ProviderHttpClient::new(identity, &base_url, 60, 20, false)?
+                .into_inner();
+        Ok(Self {
+            client,
+            base_url,
             api_key,
             model: model.into(),
             dim: dimension,
             batch: batch_size,
-        }
+        })
     }
 
     /// 单批请求

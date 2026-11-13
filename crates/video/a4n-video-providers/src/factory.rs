@@ -4,11 +4,13 @@ use super::chat::ChatCompletionsVideoProvider;
 use super::cliproxy_openai::CliProxyOpenAiVideoProvider;
 use super::gemini_veo::GeminiVeoVideoProvider;
 use super::http::HttpVideoProvider;
+use super::native::{NativeVideoProtocol, NativeVideoProvider};
 use super::newapi::NewApiVideoProvider;
 use super::seedance2::Seedance2VideoProvider;
 use a4n_video_provider_contract::{
-    CLIPROXY_OPENAI_VIDEO_BACKEND, GEMINI_VEO_VIDEO_BACKEND, NEWAPI_VIDEO_BACKEND,
-    OPENAI_CHAT_VIDEO_BACKEND, OPENAI_COMPATIBLE_VIDEO_BACKEND, SEEDANCE2_VIDEO_BACKEND,
+    ARK_VIDEO_BACKEND, CLIPROXY_OPENAI_VIDEO_BACKEND, DASHSCOPE_VIDEO_BACKEND,
+    GEMINI_VEO_VIDEO_BACKEND, NEWAPI_VIDEO_BACKEND, OPENAI_CHAT_VIDEO_BACKEND,
+    OPENAI_COMPATIBLE_VIDEO_BACKEND, SEEDANCE2_VIDEO_BACKEND, VERTEX_VEO_VIDEO_BACKEND,
     VideoProvider,
 };
 use a4n_video_sidecar_contract::{
@@ -17,31 +19,65 @@ use a4n_video_sidecar_contract::{
 use serde_json::Value;
 
 pub fn pick_video_provider(
-    backend: &str,
+    identity: &a4n_domain::provider_access::ProviderExecutionIdentity,
     base_url: &str,
     api_key: &str,
 ) -> Result<Box<dyn VideoProvider>, AppError> {
+    identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Video)
+        .map_err(AppError::Configuration)?;
+    identity
+        .validate_api_key(Some(api_key))
+        .map_err(AppError::Configuration)?;
+    let backend = identity.adapter.backend_id();
+    let client = a4n_provider_http::ProviderHttpClient::new(identity, base_url, 300, 20, false)?;
     let inner: Result<Box<dyn VideoProvider>, AppError> = match backend {
-        OPENAI_COMPATIBLE_VIDEO_BACKEND => Ok(Box::new(HttpVideoProvider::new(base_url, api_key))),
-        NEWAPI_VIDEO_BACKEND => Ok(Box::new(NewApiVideoProvider::new(base_url, api_key))),
-        GEMINI_VEO_VIDEO_BACKEND => Ok(Box::new(GeminiVeoVideoProvider::new(base_url, api_key))),
-        SEEDANCE2_VIDEO_BACKEND => Ok(Box::new(Seedance2VideoProvider::new(base_url, api_key))),
+        OPENAI_COMPATIBLE_VIDEO_BACKEND => {
+            Ok(Box::new(HttpVideoProvider::new(base_url, api_key, client)))
+        }
+        NEWAPI_VIDEO_BACKEND => Ok(Box::new(NewApiVideoProvider::new(
+            base_url, api_key, client,
+        ))),
+        GEMINI_VEO_VIDEO_BACKEND => Ok(Box::new(GeminiVeoVideoProvider::new(
+            base_url, api_key, client,
+        ))),
+        SEEDANCE2_VIDEO_BACKEND => Ok(Box::new(Seedance2VideoProvider::new(
+            base_url, api_key, client,
+        ))),
+        ARK_VIDEO_BACKEND => Ok(Box::new(NativeVideoProvider::new(
+            NativeVideoProtocol::Ark,
+            base_url,
+            api_key,
+            client,
+        )?)),
+        DASHSCOPE_VIDEO_BACKEND => Ok(Box::new(NativeVideoProvider::new(
+            NativeVideoProtocol::Dashscope,
+            base_url,
+            api_key,
+            client,
+        )?)),
+        VERTEX_VEO_VIDEO_BACKEND => Ok(Box::new(NativeVideoProvider::new(
+            NativeVideoProtocol::Vertex,
+            base_url,
+            api_key,
+            client,
+        )?)),
         CLIPROXY_OPENAI_VIDEO_BACKEND => Ok(Box::new(CliProxyOpenAiVideoProvider::new(
-            base_url, api_key,
+            base_url, api_key, client,
         ))),
         OPENAI_CHAT_VIDEO_BACKEND => Ok(Box::new(ChatCompletionsVideoProvider::new(
-            base_url, api_key,
+            base_url, api_key, client,
         )?)),
         _ => Err(AppError::Internal(format!("未知视频 backend={backend}"))),
     };
     Ok(Box::new(ValidatedVideoProvider {
-        backend: backend.to_string(),
+        identity: identity.clone(),
         inner: inner?,
     }))
 }
 
 struct ValidatedVideoProvider {
-    backend: String,
+    identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     inner: Box<dyn VideoProvider>,
 }
 
@@ -52,8 +88,18 @@ impl VideoProvider for ValidatedVideoProvider {
         request: a4n_video_sidecar_contract::VideoGenerationRequest,
         key: Option<&str>,
     ) -> Result<a4n_video_provider_contract::VideoGenerationResult, AppError> {
-        a4n_video_provider_contract::validate_video_provider_request(&self.backend, &request)
+        self.identity
+            .validate_video(
+                request.duration_secs,
+                request.media.reference_images().len(),
+                request.media.last_frame().is_some(),
+            )
             .map_err(AppError::InvalidArgument)?;
+        a4n_video_provider_contract::validate_video_provider_request(
+            self.identity.adapter.backend_id(),
+            &request,
+        )
+        .map_err(AppError::InvalidArgument)?;
         self.inner.generate(request, key).await
     }
     async fn poll(
@@ -117,6 +163,15 @@ pub fn video_provider_request_body_preview(
         NEWAPI_VIDEO_BACKEND => NewApiVideoProvider::request_body(request),
         GEMINI_VEO_VIDEO_BACKEND => GeminiVeoVideoProvider::request_body_preview(request),
         SEEDANCE2_VIDEO_BACKEND => Seedance2VideoProvider::request_body(request),
+        ARK_VIDEO_BACKEND => {
+            NativeVideoProvider::request_body_preview(NativeVideoProtocol::Ark, request)
+        }
+        DASHSCOPE_VIDEO_BACKEND => {
+            NativeVideoProvider::request_body_preview(NativeVideoProtocol::Dashscope, request)
+        }
+        VERTEX_VEO_VIDEO_BACKEND => {
+            NativeVideoProvider::request_body_preview(NativeVideoProtocol::Vertex, request)
+        }
         CLIPROXY_OPENAI_VIDEO_BACKEND => {
             CliProxyOpenAiVideoProvider::request_body_preview_for_base_url(request, base_url)
         }
@@ -159,7 +214,15 @@ mod tests {
                 };
             }
             assert!(
-                pick_video_provider(backend.backend, "http://localhost:3000", "test-key").is_ok(),
+                pick_video_provider(
+                    &a4n_test_support::provider_http::provider_identity(
+                        backend.backend,
+                        "http://localhost:3000"
+                    ),
+                    "http://localhost:3000",
+                    "test-key"
+                )
+                .is_ok(),
                 "backend should be accepted: {}",
                 backend.backend
             );
@@ -177,10 +240,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_video_backend() {
+    fn rejects_non_video_adapter() {
         assert!(
             pick_video_provider(
-                "unsupported-video-backend",
+                &a4n_test_support::provider_http::provider_identity(
+                    "openai",
+                    "http://localhost:3000"
+                ),
                 "http://localhost:3000",
                 "test-key",
             )
@@ -207,11 +273,28 @@ mod tests {
 
     #[test]
     fn chat_video_backend_requires_base_url() {
-        assert!(pick_video_provider("openai-chat-video", "", "test-key").is_err());
+        assert!(
+            pick_video_provider(
+                &a4n_test_support::provider_http::provider_identity("openai-chat-video", ""),
+                "",
+                "test-key"
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn chat_video_backend_requires_api_key() {
-        assert!(pick_video_provider("openai-chat-video", "http://localhost:3000", "").is_err());
+        assert!(
+            pick_video_provider(
+                &a4n_test_support::provider_http::provider_identity(
+                    "openai-chat-video",
+                    "http://localhost:3000"
+                ),
+                "http://localhost:3000",
+                ""
+            )
+            .is_err()
+        );
     }
 }

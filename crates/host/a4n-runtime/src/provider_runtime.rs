@@ -8,7 +8,9 @@ use a4n_domain::llm::{
 };
 use a4n_error::AppError;
 use a4n_llm_provider_contract::provider::LlmTraceContext;
-use a4n_provider_contract::{EmbeddingProviderConfig, LlmProviderConfig};
+use a4n_provider_contract::{
+    EmbeddingProviderConfig, ImageProviderConfig, LlmProviderConfig, VideoProviderConfig,
+};
 use a4n_provider_runtime_contract::{
     ModelUsageRecordHandle, ProviderRuntimePort, ProviderTaskPriority, TaskLease,
 };
@@ -21,39 +23,60 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone)]
 pub struct DynamicProviderFacade {
     port: Arc<dyn ProviderRuntimePort>,
-    runtime_role: crate::RuntimeRole,
 }
 
 impl DynamicProviderFacade {
-    pub(crate) fn new(
-        port: Arc<dyn ProviderRuntimePort>,
-        runtime_role: crate::RuntimeRole,
-    ) -> Self {
-        Self { port, runtime_role }
+    pub(crate) fn new(port: Arc<dyn ProviderRuntimePort>) -> Self {
+        Self { port }
     }
 
-    pub(crate) fn allows_host_provider_config(&self) -> bool {
-        self.runtime_role == crate::RuntimeRole::DesktopHost
-            || crate::runtime_config::current_user_id().is_none()
+    fn caller_user_id(&self) -> Result<i64, AppError> {
+        crate::runtime_config::current_user_id()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| AppError::Unauthorized("模型调用缺少账号身份".into()))
     }
 
     pub(crate) async fn resolve_llm_config(
         &self,
         config_id: Option<i64>,
     ) -> Result<LlmProviderConfig, AppError> {
-        self.port.resolve_llm_config(config_id).await
+        self.port
+            .resolve_llm_config(self.caller_user_id()?, config_id)
+            .await
+    }
+
+    pub(crate) async fn resolve_image_config(
+        &self,
+        config_id: Option<i64>,
+    ) -> Result<ImageProviderConfig, AppError> {
+        self.port
+            .resolve_image_config(self.caller_user_id()?, config_id)
+            .await
+    }
+
+    pub(crate) async fn resolve_video_config(
+        &self,
+        config_id: Option<i64>,
+    ) -> Result<VideoProviderConfig, AppError> {
+        self.port
+            .resolve_video_config(self.caller_user_id()?, config_id)
+            .await
     }
 
     pub(crate) async fn default_embedding_config_optional(
         &self,
     ) -> Result<Option<EmbeddingProviderConfig>, AppError> {
-        self.port.default_embedding_config_optional().await
+        self.port
+            .default_embedding_config_optional(self.caller_user_id()?)
+            .await
     }
 
     pub(crate) async fn default_embedding_config(
         &self,
     ) -> Result<EmbeddingProviderConfig, AppError> {
-        self.port.default_embedding_config().await
+        self.port
+            .default_embedding_config(self.caller_user_id()?)
+            .await
     }
 
     pub(crate) async fn project_root_id(&self, project_id: i64) -> Result<Option<i64>, AppError> {

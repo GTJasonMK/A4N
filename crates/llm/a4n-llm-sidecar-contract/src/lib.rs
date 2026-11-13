@@ -3,6 +3,7 @@
 //! Provider implementations, LLM domain types, and HTTP transport stay outside
 //! this crate so clients can depend on the wire shape alone.
 
+pub use a4n_provider_access_contract::{ModelModality, ProviderExecutionIdentity};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -13,7 +14,7 @@ pub const LLM_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47642";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LlmGatewayProviderConfig {
-    pub provider: String,
+    pub identity: ProviderExecutionIdentity,
     pub base_url: String,
     pub model: String,
     #[serde(deserialize_with = "deserialize_required_option")]

@@ -290,7 +290,7 @@ pub(crate) fn args_preview_chapter_video_request() -> Value {
             "projectId": { "type": "integer", "minimum": 1 },
             "chapterId": { "type": "integer", "minimum": 1 },
             "promptId": { "type": "integer", "minimum": 1 },
-            "configId": { "type": ["integer", "null"], "minimum": 1 },
+            "configId": crate::config::optional_model_config_id_schema(&mut schemars::SchemaGenerator::default()),
             "promptOverride": property_schema::<crate::video::PreviewChapterVideoPromptOverrideInput>("promptOverride"),
             "runtime_config_snapshot": { "type": ["object", "null"] },
         },
@@ -366,19 +366,7 @@ pub(crate) fn args_prepare_standalone_comic_source() -> Value {
     strict_typed_input_schema::<crate::manga::PrepareStandaloneComicSourceInput>()
 }
 pub(crate) fn args_preview_test_image_config_request() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "configId": {
-                "type": "integer",
-                "anyOf": [{ "const": -1 }, { "minimum": 1 }],
-            },
-            "runtime_config_snapshot": { "type": ["object", "null"] },
-        },
-        "required": ["configId"],
-        "additionalProperties": false,
-        "x-a4n-schema-quality": "typed",
-    })
+    super::common::args_config_id()
 }
 pub(crate) fn args_push_assembled_chapter_video() -> Value {
     json!({

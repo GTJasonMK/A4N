@@ -11,16 +11,19 @@ use serde_json::json;
 /// Stable Diffusion WebUI provider：AUTOMATIC1111 / sd-webui API。
 pub(super) struct StableDiffusionWebUiImageProvider {
     base_url: String,
-    client: reqwest::Client,
+    client: a4n_provider_http::ProviderHttpClient,
 }
 
 impl StableDiffusionWebUiImageProvider {
-    pub(super) fn new(base_url: &str) -> Result<Self, AppError> {
+    pub(super) fn new(
+        base_url: &str,
+        client: a4n_provider_http::ProviderHttpClient,
+    ) -> Result<Self, AppError> {
         Ok(Self {
             base_url: required_non_empty(base_url, "base_url")?
                 .trim_end_matches('/')
                 .to_string(),
-            client: reqwest::Client::new(),
+            client,
         })
     }
 
@@ -72,7 +75,7 @@ impl ImageProvider for StableDiffusionWebUiImageProvider {
 
         let resp = self
             .client
-            .post(&url)
+            .post(&url)?
             .json(&body)
             .send()
             .await

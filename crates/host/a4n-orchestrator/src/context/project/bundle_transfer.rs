@@ -4,16 +4,16 @@ use a4n_api_contract::project_transfer::{
     ExportProjectBundleApplicationInput, ImportProjectPackageApplicationInput,
     ProjectBundleImportReport, ProjectPackageTransferHostPort,
 };
+use a4n_config_read_core::provider_access::visible_models;
 use a4n_db::canvas::{VideoStudioProjectImportMediaError, VideoStudioProjectImportMediaFileWriter};
-use a4n_db::config::{
-    list_image_config_records, list_llm_config_records, list_video_config_records,
-};
 use a4n_db::project::bundle::{
     ProjectBundleEntityIdMaps, ProjectBundleHistoryImportSummary, ProjectBundleHistoryRows,
 };
 use a4n_db::project::family::import::{
     ProjectFamilyMediaFileImporter, ProjectFamilyMediaImportError,
 };
+use a4n_domain::config::StoredProviderModel;
+use a4n_domain::provider_access::{ConfigScope, ModelModality};
 use sha2::{Digest, Sha256};
 
 use super::super::OrchestratorContext;
@@ -166,7 +166,10 @@ impl OrchestratorContext {
             history,
             media_files,
         )?;
-        self.attach_canvas_provider_slots(&mut package).await?;
+        let slots = self
+            .canvas_provider_slots(input.user_id, &mut package.canvas_projects)
+            .await?;
+        package.provider_slots.extend(slots);
         package.validate().map_err(InternalTransferError::Message)?;
         let host_input = project_package_export_input(
             &package,
@@ -185,118 +188,91 @@ impl OrchestratorContext {
         })
     }
 
-    async fn attach_canvas_provider_slots(
-        &self,
-        package: &mut ProjectBundlePackage,
-    ) -> Result<(), InternalTransferError> {
-        let slots = self.canvas_provider_slots(&package.canvas_projects).await?;
-        package.provider_slots.extend(slots);
-        Ok(())
-    }
-
     pub(super) async fn canvas_provider_slots(
         &self,
-        canvas_projects: &[VideoStudioProjectPackage],
+        user_id: i64,
+        canvas_projects: &mut [VideoStudioProjectPackage],
     ) -> Result<Vec<ProjectBundleProviderSlot>, InternalTransferError> {
         if canvas_projects.is_empty() {
             return Ok(Vec::new());
         }
-        let (llm, image, video) = tokio::try_join!(
-            list_llm_config_records(self.database.executor()),
-            list_image_config_records(self.database.executor()),
-            list_video_config_records(self.database.executor()),
-        )
-        .map_err(|error| InternalTransferError::Message(error.to_string()))?;
-
-        let mut descriptors = Vec::new();
+        let models = self.canvas_models(user_id).await?;
+        let mut provider_slots = Vec::new();
         for canvas in canvas_projects {
-            for node in &canvas.canvas_nodes {
+            for node in &mut canvas.canvas_nodes {
                 let (capability, config_key) = match node.node_kind.as_str() {
                     "LlmTextNode" => ("llm", "llm_config_id"),
                     "GenerateImageNode" => ("image", "image_config_id"),
                     "GenerateVideoNode" => ("video", "video_config_id"),
                     _ => continue,
                 };
-                let Some(config_id) = node
-                    .config_json
-                    .get(config_key)
-                    .and_then(serde_json::Value::as_i64)
-                else {
+                let config = node.config_json.as_object_mut().ok_or_else(|| {
+                    InternalTransferError::Message("画布节点配置必须为对象".into())
+                })?;
+                if config
+                    .get("a4n_provider_slot_unresolved")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                {
+                    continue;
+                }
+                let config_id = match config.get(config_key) {
+                    None | Some(serde_json::Value::Null) => models
+                        .iter()
+                        .find(|model| {
+                            model.service.adapter.modality().as_str() == capability
+                                && model.record.is_default()
+                        })
+                        .map(|model| model.record.id()),
+                    Some(value) => Some(value.as_i64().ok_or_else(|| {
+                        InternalTransferError::Message("画布模型配置 ID 必须为整数".into())
+                    })?),
+                };
+                let Some(config_id) = config_id else {
+                    config.insert(
+                        "a4n_provider_slot_unresolved".into(),
+                        serde_json::Value::Bool(true),
+                    );
                     continue;
                 };
-                match capability {
-                    "llm" => {
-                        let config = llm
-                            .iter()
-                            .find(|config| config.id == config_id)
-                            .ok_or_else(|| {
-                                InternalTransferError::Message(format!(
-                                    "画布节点引用的 LLM 配置不存在: {config_id}"
-                                ))
-                            })?;
-                        descriptors.push((
-                            config_id,
-                            capability,
-                            Some(config.provider.clone()),
-                            None,
-                            Some(config.model.clone()),
-                            Some(config.base_url.clone()),
-                        ));
-                    }
-                    "image" => {
-                        let config = image
-                            .iter()
-                            .find(|config| config.id == config_id)
-                            .ok_or_else(|| {
-                                InternalTransferError::Message(format!(
-                                    "画布节点引用的图片配置不存在: {config_id}"
-                                ))
-                            })?;
-                        descriptors.push((
-                            config_id,
-                            capability,
-                            None,
-                            Some(config.backend.clone()),
-                            Some(config.model.clone()),
-                            config.base_url.clone(),
-                        ));
-                    }
-                    "video" => {
-                        let config = video
-                            .iter()
-                            .find(|config| config.id == config_id)
-                            .ok_or_else(|| {
-                                InternalTransferError::Message(format!(
-                                    "画布节点引用的视频配置不存在: {config_id}"
-                                ))
-                            })?;
-                        descriptors.push((
-                            config_id,
-                            capability,
-                            None,
-                            Some(config.backend.clone()),
-                            Some(config.model.clone()),
-                            config.base_url.clone(),
-                        ));
-                    }
-                    _ => unreachable!(),
-                }
+                config.insert(config_key.into(), serde_json::Value::from(config_id));
+                let model = models
+                    .iter()
+                    .find(|model| {
+                        model.record.id() == config_id
+                            && model.service.adapter.modality().as_str() == capability
+                    })
+                    .ok_or_else(|| {
+                        InternalTransferError::Message(format!(
+                            "画布节点引用的 {capability} 配置不属于当前账号: {config_id}"
+                        ))
+                    })?;
+                crate::project::add_canvas_provider_slot(&mut provider_slots, model)
+                    .map_err(InternalTransferError::Message)?;
             }
         }
-        let mut provider_slots = Vec::new();
-        for (config_id, capability, provider, backend, model, base_url) in descriptors {
-            crate::project::add_canvas_provider_slot(
-                &mut provider_slots,
-                config_id,
-                capability,
-                provider,
-                backend,
-                model,
-                base_url,
-            )
-            .map_err(InternalTransferError::Message)?;
-        }
         Ok(provider_slots)
+    }
+
+    async fn canvas_models(
+        &self,
+        user_id: i64,
+    ) -> Result<Vec<StoredProviderModel>, InternalTransferError> {
+        let read = |kind| {
+            visible_models(
+                self.database.executor(),
+                user_id,
+                ConfigScope::Personal,
+                kind,
+            )
+        };
+        let (llm, image, video) = tokio::try_join!(
+            read(ModelModality::Llm),
+            read(ModelModality::Image),
+            read(ModelModality::Video),
+        )
+        .map_err(|error| InternalTransferError::Message(error.to_string()))?;
+        Ok(llm.into_iter().chain(image).chain(video).collect())
     }
 
     async fn read_project_bundle<Host>(
@@ -336,11 +312,12 @@ impl OrchestratorContext {
     where
         Host: ProjectPackageTransferHostPort + ?Sized,
     {
+        let user_id = input.user_id;
         let (package, media_bytes) = self.read_project_bundle(input, host_port).await?;
         validate_bundle_media(&package, &media_bytes)?;
         Ok(bundle_report(
             history_summary(&package.history),
-            self.provider_slot_reports(&package).await?,
+            self.provider_slot_reports(user_id, &package).await?,
         ))
     }
 
@@ -357,7 +334,9 @@ impl OrchestratorContext {
         let result = async {
             let (package, media_bytes) = self.read_project_bundle(input, host_port).await?;
             let (family_payload, canvas_payloads) = validate_bundle_media(&package, &media_bytes)?;
-            let provider_resolutions = self.provider_slot_resolutions(&package).await?;
+            let provider_resolutions = self
+                .resolve_provider_slots(user_id, &package.provider_slots)
+                .await?;
             let missing_provider_slots =
                 provider_slot_reports_from_resolutions(&package, &provider_resolutions);
             let mut root_project_ids = HashMap::new();
@@ -520,69 +499,26 @@ impl OrchestratorContext {
         Ok(())
     }
 
-    async fn provider_slot_resolutions(
-        &self,
-        package: &ProjectBundlePackage,
-    ) -> Result<HashMap<String, Option<i64>>, InternalTransferError> {
-        self.resolve_provider_slots(&package.provider_slots).await
-    }
-
     pub(super) async fn resolve_provider_slots(
         &self,
+        user_id: i64,
         provider_slots: &[ProjectBundleProviderSlot],
     ) -> Result<HashMap<String, Option<i64>>, InternalTransferError> {
-        let (llm, image, video) = tokio::try_join!(
-            list_llm_config_records(self.database.executor()),
-            list_image_config_records(self.database.executor()),
-            list_video_config_records(self.database.executor()),
-        )
-        .map_err(|error| InternalTransferError::Message(error.to_string()))?;
+        if !provider_slots
+            .iter()
+            .any(|slot| slot.source_config_id.is_some())
+        {
+            return Ok(HashMap::new());
+        }
+        let models = self.canvas_models(user_id).await?;
         Ok(provider_slots
             .iter()
             .map(|slot| {
-                let model_matches = |model: &str| slot.model.as_deref() == Some(model);
-                let matched = match slot.capability.as_str() {
-                    "llm" => llm
-                        .iter()
-                        .find(|config| {
-                            model_matches(&config.model)
-                                && slot.provider.as_deref() == Some(config.provider.as_str())
-                                && slot
-                                    .base_url
-                                    .as_deref()
-                                    .is_none_or(|url| url == config.base_url)
-                        })
-                        .map(|config| config.id),
-                    "image" => image
-                        .iter()
-                        .find(|config| {
-                            model_matches(&config.model)
-                                && slot
-                                    .backend
-                                    .as_deref()
-                                    .is_none_or(|backend| backend == config.backend)
-                                && slot
-                                    .base_url
-                                    .as_deref()
-                                    .is_none_or(|url| config.base_url.as_deref() == Some(url))
-                        })
-                        .map(|config| config.id),
-                    "video" => video
-                        .iter()
-                        .find(|config| {
-                            model_matches(&config.model)
-                                && slot
-                                    .backend
-                                    .as_deref()
-                                    .is_none_or(|backend| backend == config.backend)
-                                && slot
-                                    .base_url
-                                    .as_deref()
-                                    .is_none_or(|url| config.base_url.as_deref() == Some(url))
-                        })
-                        .map(|config| config.id),
-                    _ => None,
-                };
+                let mut candidates = models.iter().filter(|model| slot.matches_model(model));
+                let first = candidates.next();
+                let matched = first
+                    .filter(|_| candidates.next().is_none())
+                    .map(|model| model.record.id());
                 (slot.slot_key.clone(), matched)
             })
             .collect())
@@ -590,12 +526,15 @@ impl OrchestratorContext {
 
     async fn provider_slot_reports(
         &self,
+        user_id: i64,
         package: &ProjectBundlePackage,
     ) -> Result<
         Vec<a4n_api_contract::project_transfer::ProjectBundleProviderSlotReport>,
         InternalTransferError,
     > {
-        let resolutions = self.provider_slot_resolutions(package).await?;
+        let resolutions = self
+            .resolve_provider_slots(user_id, &package.provider_slots)
+            .await?;
         Ok(provider_slot_reports_from_resolutions(
             package,
             &resolutions,
@@ -725,7 +664,7 @@ fn bundle_report(
         generation_runs_imported: history.generation_runs_imported,
         missing_provider_slots: provider_slots,
         warnings: if has_missing_provider_slots {
-            vec!["项目包不包含可用的本机 Provider 凭证；恢复生成前必须显式绑定配置".to_string()]
+            vec!["项目包中的部分模型未匹配当前账号配置；恢复生成前请绑定模型".to_string()]
         } else {
             Vec::new()
         },
@@ -754,9 +693,10 @@ fn provider_slot_reports_from_resolutions(
         .provider_slots
         .iter()
         .filter(|slot| {
-            resolutions
-                .get(&slot.slot_key)
-                .is_none_or(|resolution| resolution.is_none())
+            slot.source_config_id.is_some()
+                && resolutions
+                    .get(&slot.slot_key)
+                    .is_none_or(|resolution| resolution.is_none())
         })
         .map(
             |slot| a4n_api_contract::project_transfer::ProjectBundleProviderSlotReport {
@@ -790,18 +730,11 @@ pub(super) fn remap_canvas_provider_slots(
         if source_config_id.is_none() && configured_model.is_none() {
             continue;
         }
-        let slot = source_config_id
-            .and_then(|source_config_id| {
-                provider_slots.iter().find(|slot| {
-                    slot.capability == capability && slot.source_config_id == Some(source_config_id)
-                })
+        let slot = source_config_id.and_then(|source_config_id| {
+            provider_slots.iter().find(|slot| {
+                slot.capability == capability && slot.source_config_id == Some(source_config_id)
             })
-            .or_else(|| {
-                provider_slots
-                    .iter()
-                    .filter(|slot| slot.capability == capability)
-                    .find(|slot| slot.model.as_deref() == configured_model)
-            });
+        });
         let resolved_id = slot.and_then(|slot| resolutions.get(&slot.slot_key).copied().flatten());
         if let Some(config_id) = resolved_id {
             config.insert(config_key.to_string(), serde_json::Value::from(config_id));

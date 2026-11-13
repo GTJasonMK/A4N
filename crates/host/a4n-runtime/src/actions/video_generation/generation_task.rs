@@ -50,8 +50,11 @@ impl VideoPromptGenerationHostPort for RuntimeVideoPromptGenerationHostPort<'_> 
         .await
     }
 
-    fn runtime_video_config(&self) -> Option<VideoProviderConfig> {
-        crate::runtime_config::current_video_provider_config()
+    async fn resolve_video_config(&self) -> Result<VideoProviderConfig, AppError> {
+        self.state
+            .provider_runtime()
+            .resolve_video_config(None)
+            .await
     }
 }
 

@@ -37,22 +37,20 @@ fn command_manifest_is_sorted_unique_and_self_consistent() {
 #[test]
 fn security_and_lifecycle_metadata_remain_explicit() {
     let provider = command_descriptor("create_llm_config").unwrap();
-    assert_eq!(provider.auth, "admin");
+    assert_eq!(provider.auth, "user");
+    assert!(provider.secret_pointers.is_empty());
+    let connection = command_descriptor("create_provider_connection").unwrap();
     assert!(
-        provider
+        connection
             .secret_pointers
-            .contains(&"/input/api_key_encrypted".to_string())
+            .contains(&"/input/api_key".to_string())
     );
 
     let generation = command_descriptor("start_chapter_generation").unwrap();
     assert_eq!(generation.execution, "task");
     assert_eq!(generation.idempotency, "client_request_id");
     assert_eq!(generation.runtime_config_policy, RuntimeConfigPolicy::Full);
-    assert!(
-        generation
-            .secret_pointers
-            .contains(&"/runtime_config_snapshot/llm/api_key_encrypted".to_string())
-    );
+    assert!(!generation.secret_pointers.iter().any(|pointer| pointer.contains("/llm/")));
     let web_search = command_descriptor("web_search").unwrap();
     assert_eq!(web_search.runtime_config_policy, RuntimeConfigPolicy::Full);
     assert!(

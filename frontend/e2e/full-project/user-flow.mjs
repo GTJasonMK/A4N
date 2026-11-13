@@ -4,7 +4,6 @@ import { writeFileSync } from "node:fs";
 const username = process.env.A4N_BROWSER_E2E_USERNAME;
 const password = process.env.A4N_BROWSER_E2E_PASSWORD;
 const providerUrl = process.env.A4N_BROWSER_E2E_PROVIDER_URL;
-const configuredKeys = [];
 const activeDialogs = '.a4n-modal-layer:not([data-modal-state="exiting"]) [role="dialog"]';
 const failedProgress = /生成失败|任务失败|调用失败|分析失败|同步失败|已取消|已停止/;
 
@@ -445,70 +444,56 @@ async function createProject() {
   return Number(match[1]);
 }
 
-async function configureServerEmbedding() {
-  await browser.url("/settings#admin");
-  await waitForBodyText("设置", 60_000);
-  await clickButton("管理员");
-  await clickButton("配置");
-  await clickButton("嵌入");
-  await waitForBodyMatch(/嵌入配置|Embedding 配置/);
-  const create = await buttonMatching(/新增\s*(Embedding|嵌入).*配置|新建\s*(Embedding|嵌入).*配置/i);
-  await create.click();
-  await waitForBodyMatch(/新建.*(?:嵌入|Embedding).*配置|嵌入配置|Embedding 配置/);
-  await setField("配置名称", "Chromium E2E 嵌入");
-  const backend = await fieldByLabel("后端", 'button[role="combobox"]');
-  await backend.click();
-  const option = await $('//div[@role="option" and normalize-space(.)="OpenAI 兼容 API"]');
-  await option.waitForClickable({ timeout: 30_000 });
-  await option.click();
-  await setField("模型", "a4n-virtual-embedding");
-  await setField("接口地址", providerUrl);
-  await setField("访问密钥", "a4n-e2e-provider-key");
-  await setField("维度", process.env.A4N_E2E_EMBEDDING_DIMENSION ?? "32");
-  await setField("批量大小", "32");
-  await clickButton("创建");
-  await waitForBodyText("Chromium E2E 嵌入", 60_000);
-  // 新建后列表不会自动切换当前配置；先通过可见列表项选中刚创建的配置，
-  // 再打开该配置的操作菜单。
-  const created = await firstVisibleContaining("aside button", "Chromium E2E 嵌入");
-  assert.ok(created, "创建的 Embedding 配置未出现在列表中");
-  await created.waitForClickable({ timeout: 30_000 });
-  await created.click();
-  await browser.waitUntil(async () => (await created.getAttribute("aria-current")) === "true", {
-    timeout: 30_000,
-    interval: 250,
-    timeoutMsg: "创建的 Embedding 配置未被选中",
-  });
-  const more = await buttonMatching("更多操作");
-  await more.click();
-  await clickButton("设为默认");
-  await waitForBodyMatch(/默认配置已设置|已设为默认|设置成功/, 60_000);
-}
-
-async function configureSystemProviderKey(tabLabel, title) {
-  await browser.url("/settings");
-  await waitForBodyText("设置", 60_000);
-  // 设置页 hash 只在初次挂载时读取；连续 browser.url('/settings#...')
-  // 不保证切换 React 内部 Tab，因此必须走用户可见的侧栏按钮。
-  await clickButton(tabLabel);
-  await waitForBodyText(title, 60_000);
-  const key = await fieldByLabel("访问密钥");
-  await key.waitForDisplayed({ timeout: 30_000 });
-  await key.setValue("a4n-e2e-provider-key");
-  await clickButton(/^保存\s/);
-  const kind = { "LLM 服务": "llm", "生图模型": "image", "视频生成": "video" }[tabLabel];
-  assert.ok(kind, "unknown provider kind");
-  configuredKeys.push(kind);
-  let present;
-  await browser.waitUntil(async () => {
-    present = await browser.execute(() => {
-      const settings = JSON.parse(localStorage.getItem("a4n:local-runtime-settings:v1") ?? "{}");
-      return Object.fromEntries(["llm", "image", "video"].map((name) => [name, Boolean(settings[`system_${name}_api_key_encrypted`])]));
-    });
-    return configuredKeys.every((name) => present[name]);
-  }, { timeout: 10_000, interval: 100, timeoutMsg: `保存 ${tabLabel} 后个人密钥没有完整保留` }).finally(() => {
-    writeFileSync(`${process.env.A4N_BROWSER_E2E_ARTIFACT_DIR}/provider-key-presence.json`, JSON.stringify({ after: tabLabel, configured: configuredKeys, present }));
-  });
+async function configureAccountModels() {
+  await browser.url("/settings#llm");
+  await waitForBodyText("模型服务", 60_000);
+  const runId = String(Date.now());
+  let activeProvider;
+  const configured = [];
+  const configurations = [
+    { kind: "文本", provider: "OpenAI", model: "a4n-creation-journey", fields: { "并发数": 2, "超时（秒）": 180, "上下文上限（token）": 128000, "输出上限（token）": 8192 } },
+    { kind: "图片", provider: "自定义兼容接入", service: "image-edit", model: "a4n-virtual-image", fields: { "并发数": 2, "支持的尺寸": "1024x1024, 1920x1080" } },
+    { kind: "视频", provider: "自定义兼容接入", service: "video", model: "a4n-virtual-video", fields: { "并发数": 2, "默认宽度": 1280, "默认高度": 720, "默认时长（秒）": 6, "最短时长（秒）": 1, "最长时长（秒）": 10, "帧率": 24 } },
+    { kind: "Embedding", provider: "自定义兼容接入", service: "embedding", model: "a4n-virtual-embedding", fields: { "向量维度": process.env.A4N_E2E_EMBEDDING_DIMENSION ?? "32", "批量大小": 32 } },
+  ];
+  for (const config of configurations) {
+    if (config.provider !== activeProvider) {
+      const providers = await $('nav[aria-label="模型厂家"]');
+      await providers.waitForDisplayed({ timeout: 30_000 });
+      await clickButton(config.provider, providers);
+      await clickButton("添加连接");
+      await setField("名称", `Chromium E2E ${config.provider} ${runId}`);
+      await setField("接口地址", providerUrl);
+      await setField("API Key", "a4n-e2e-provider-key");
+      await clickButton("保存", await currentDialog());
+      await waitForNoDialog();
+      await waitForBodyText(`Chromium E2E ${config.provider} ${runId}`);
+      activeProvider = config.provider;
+    }
+    const types = await $('[role="group"][aria-label="模型配置"]');
+    await clickButton(config.kind, types);
+    await clickButton("添加模型");
+    if (config.service) {
+      await (await fieldByLabel("接入服务", 'button[role="combobox"]')).click();
+      const option = await $(`[role="option"]=${config.service}`);
+      await option.waitForClickable({ timeout: 30_000 });
+      await option.click();
+    }
+    const name = `Chromium E2E ${config.kind} ${runId}`;
+    await setField("名称", name);
+    await setField("模型 ID", config.model);
+    for (const [label, value] of Object.entries(config.fields)) await setField(label, value);
+    await clickButton("保存", await currentDialog());
+    await waitForNoDialog();
+    await waitForBodyText(name);
+    const row = () => $(`//span[normalize-space()=${JSON.stringify(name)}]/../../..`);
+    const select = await buttonMatching("设为默认", await row());
+    if (await select.isEnabled()) await select.click();
+    await (await buttonMatching("重新读取")).waitForEnabled({ timeout: 30_000 });
+    assert.equal(await (await buttonMatching("设为默认", await row())).isEnabled(), false);
+    configured.push(config.kind);
+  }
+  writeFileSync(`${process.env.A4N_BROWSER_E2E_ARTIFACT_DIR}/provider-key-presence.json`, JSON.stringify({ scope: "personal", configured }));
 }
 
 
@@ -539,12 +524,7 @@ export async function prepareSession() {
   assert.ok(providerUrl?.endsWith("/v1"), "缺少 A4N_BROWSER_E2E_PROVIDER_URL（必须是 /v1）");
   await login();
 
-  // Web 端将系统模板的个人密钥保存在浏览器运行时设置中；后续正文、图片和派生流程
-  // 的请求都会由这些真实页面配置注入 runtime snapshot。
-  await configureSystemProviderKey("LLM 服务", "LLM 配置");
-  await configureSystemProviderKey("生图模型", "图片生成配置");
-  await configureSystemProviderKey("视频生成", "视频生成配置");
-  await configureServerEmbedding();
+  await configureAccountModels();
   // 设置页完成配置后回到项目列表，后续“创建项目”操作必须由项目列表真实触发。
   await browser.url("/");
   await waitForBodyText("创建项目", 60_000);

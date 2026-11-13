@@ -70,6 +70,58 @@ fn assemble_clip_edge(source: &str, target: &str, order_index: i64) -> CanvasEdg
 }
 
 #[tokio::test]
+async fn rebinding_an_imported_model_clears_only_its_unresolved_marker() {
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let project = crate::project::create_canvas_project_record(
+        &db,
+        1,
+        crate::project::CreateCanvasProjectParams {
+            title: "重新绑定账号模型".into(),
+            description: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let cases = [
+        ("LlmTextNode", "llm_config_id", Some(-1)),
+        ("GenerateImageNode", "image_config_id", Some(7)),
+        ("GenerateVideoNode", "video_config_id", Some(8)),
+        ("LlmTextNode", "llm_config_id", None),
+        ("LlmTextNode", "llm_config_id", Some(0)),
+    ];
+    let nodes = cases
+        .iter()
+        .enumerate()
+        .map(|(index, (kind, key, id))| {
+            let mut config =
+                json!({"a4n_provider_slot_unresolved": true, "instruction": "preserved"});
+            if let Some(id) = id {
+                config[*key] = json!(id);
+            }
+            node_with_kind(kind, &format!("node-{index}"), None, None, config)
+        })
+        .collect();
+    let saved = save_canvas_graph_record(
+        &db,
+        project.id,
+        graph_input(nodes, vec![]),
+        Utc::now().naive_utc(),
+    )
+    .await
+    .unwrap();
+    for (node, (_, _, id)) in saved.document.nodes.iter().zip(cases) {
+        let bound = id.is_some_and(|id| id == -1 || id > 0);
+        assert_eq!(
+            node.config_json
+                .get("a4n_provider_slot_unresolved")
+                .is_none(),
+            bound
+        );
+        assert_eq!(node.config_json["instruction"], "preserved");
+    }
+}
+
+#[tokio::test]
 async fn media_inputs_read_current_reference_metadata_without_persisting_copies() {
     use a4n_db_models::models::{
         ai::{generated_image, generated_video},

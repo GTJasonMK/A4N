@@ -31,7 +31,10 @@ async fn run(cli: Cli, output: OutputOptions) -> Result<()> {
     } = cli;
     let config_path = resolve_config_path(config)?;
     let stored = StoredConfig::load(&config_path)?;
-    let client = ApiClient::new(config_path, stored, server.as_deref())?;
+    let mut client = ApiClient::new(config_path, stored, server.as_deref())?;
+    if client.is_authenticated() && !matches!(&command, Command::Config { .. } | Command::Auth { .. }) {
+        client.migrate_legacy_model_settings().await?;
+    }
     let session_context = SessionContext::load(context, client.api_base())?;
     let mut runtime = CliRuntime {
         client,
@@ -313,7 +316,7 @@ async fn execute_command(runtime: &mut CliRuntime, command: Command) -> Result<(
         Command::Workflow { command } => run_workflow(runtime, command, &output).await,
         Command::Agent { command } => run_agent(runtime, command, &output).await,
         Command::Media { command } => run_media(&mut runtime.client, command, &output).await,
-        Command::Config { command } => run_config(&mut runtime.client, command, &output),
+        Command::Config { command } => run_config(&mut runtime.client, command, &output).await,
         Command::Context { command } => run_context(runtime, command, &output).await,
         Command::Page { command } => page::run(runtime, command, &output).await,
     }

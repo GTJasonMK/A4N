@@ -25,9 +25,45 @@ pub(crate) struct StoredConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ui_session_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) runtime_config_snapshot: Option<RuntimeConfigSnapshot>,
+    pub(crate) runtime_config_snapshot: Option<StoredRuntimeConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) model_import: Option<ModelImportState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pending_oauth: Option<PendingOAuth>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(untagged)]
+pub(crate) enum StoredRuntimeConfig {
+    Current(RuntimeConfigSnapshot),
+    Legacy(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for StoredRuntimeConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+            == Some(2)
+        {
+            return Ok(Self::Legacy(value));
+        }
+        serde_json::from_value(value)
+            .map(Self::Current)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModelImportState {
+    pub(crate) source_id: String,
+    pub(crate) owner_user_id: i64,
+    pub(crate) server: String,
+    pub(crate) receipt: Option<a4n_api_contract::config::LegacyModelImportReceipt>,
+    #[serde(default)]
+    pub(crate) embedding_device_paths: std::collections::BTreeMap<i64, String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

@@ -39,7 +39,7 @@ impl OrchestratorContext {
         let media_files = video_studio_export_media_files(&rows)?;
         let mut package = assemble_video_studio_export_package(project.clone(), rows, media_files)?;
         package.provider_slots = self
-            .canvas_provider_slots(std::slice::from_ref(&package))
+            .canvas_provider_slots(input.user_id, std::slice::from_mut(&mut package))
             .await?;
         let host_input = project_package_export_input(
             &package,
@@ -92,7 +92,9 @@ impl OrchestratorContext {
         validate_canvas_package_manifest(&package, &media_payload)
             .map_err(AppError::InvalidArgument)?;
         let provider_slots = package.provider_slots.clone();
-        let provider_resolutions = self.resolve_provider_slots(&provider_slots).await?;
+        let provider_resolutions = self
+            .resolve_provider_slots(input.user_id, &provider_slots)
+            .await?;
         super::bundle_transfer::remap_canvas_provider_slots(
             &mut package,
             &provider_slots,
@@ -236,6 +238,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn import_does_not_guess_a_provider_slot_from_the_model_name() {
+        let mut package = canvas_package();
+        package.canvas_nodes[0].config_json["image_config_id"] = json!(8);
+        let slots = vec![image_provider_slot()];
+        let resolutions = HashMap::from([("canvas_config:image:7".to_string(), Some(99))]);
+        remap_canvas_provider_slots(&mut package, &slots, &resolutions);
+        assert!(
+            package.canvas_nodes[0]
+                .config_json
+                .get("image_config_id")
+                .is_none()
+        );
+        assert_eq!(
+            package.canvas_nodes[0].config_json["a4n_provider_slot_unresolved"],
+            true
+        );
+    }
+
     fn canvas_package() -> VideoStudioProjectPackage {
         let now = chrono::Utc::now().naive_utc();
         let project = ProjectRecord {
@@ -260,7 +281,7 @@ mod tests {
             updated_at: now,
         };
         VideoStudioProjectPackage {
-            version: "canvas_project_v1".to_string(),
+            version: "canvas_project_v2".to_string(),
             exported_at: String::new(),
             mode: "canvas_project".to_string(),
             project,
@@ -300,6 +321,7 @@ mod tests {
             source_config_id: Some(7),
             capability: "image".to_string(),
             provider: None,
+            service_id: Some("image".into()),
             backend: Some("replicate".to_string()),
             model: Some("image-model".to_string()),
             base_url: None,

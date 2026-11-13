@@ -1,5 +1,6 @@
 [package]
 name = "a4n-migration"
+default-run = "a4n-migration"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
@@ -7,6 +8,7 @@ license.workspace = true
 [dependencies]
 a4n-db = { workspace = true }
 a4n-config = { workspace = true }
+a4n-config-read-core = { workspace = true }
 a4n-db-models = { workspace = true }
 a4n-domain = { workspace = true }
 a4n-service-protocol = { workspace = true }

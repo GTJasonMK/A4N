@@ -35,7 +35,6 @@ impl SidecarRequestContext {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn with_user_id(mut self, user_id: Option<i64>) -> Self {
         self.user_id = user_id;
         self

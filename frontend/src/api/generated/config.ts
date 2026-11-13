@@ -15,11 +15,7 @@ export interface PricingPlan {
 }
 
 export interface ModelDiscoveryInput {
-  api_key?: string | null;
-  base_url: string;
-  config_id: number | null;
-  provider: string;
-  use_saved_api_key: boolean;
+  binding: ModelConfigBinding;
 }
 
 export interface DiscoveredModel {
@@ -33,41 +29,34 @@ export interface ModelDiscoveryResult {
 }
 
 export interface EmbeddingConfigSummary {
+  available: boolean;
   backend: string;
   base_url: string | null;
   batch_size: number;
+  binding: ModelConfigBinding;
   dimension: number;
+  effective_limits: ServiceLimits;
   has_api_key: boolean;
   id: number;
   is_default: boolean;
-  local_model_path: string | null;
   model: string;
   name: string;
   pricing: PricingPlan;
+  revision: number;
 }
 
 export interface CreateEmbeddingInput {
-  api_key_encrypted?: string | null;
-  backend: string;
-  base_url?: string | null;
   batch_size: number;
+  binding: ModelConfigBinding;
   dimension: number;
-  local_model_path?: string | null;
   model: string;
   name: string;
   pricing?: PricingPlan;
 }
 
 export interface UpdateEmbeddingInput {
-  api_key_encrypted?: string | null;
-  backend: string;
-  base_url: string | null;
-  batch_size: number;
-  dimension: number;
-  local_model_path: string | null;
-  model: string;
-  name: string;
-  pricing?: PricingPlan;
+  config: CreateEmbeddingInput;
+  expected_revision: number;
 }
 
 export interface ImageSize {
@@ -111,8 +100,11 @@ export const TEMP_MEDIA_BROWSER_MIME_TYPES: Readonly<Record<"image" | "video" | 
 };
 
 export interface ImageConfigSummary {
+  available: boolean;
   backend: string;
   base_url: string;
+  binding: ModelConfigBinding;
+  effective_limits: ServiceLimits;
   has_api_key: boolean;
   id: number;
   is_default: boolean;
@@ -120,13 +112,12 @@ export interface ImageConfigSummary {
   model: string;
   name: string;
   pricing: PricingPlan;
+  revision: number;
   supported_sizes: ImageSize[];
 }
 
 export interface ImageConfigInput {
-  api_key_encrypted?: string | null;
-  backend: string;
-  base_url: string;
+  binding: ModelConfigBinding;
   max_concurrent: number;
   model: string;
   name: string;
@@ -135,19 +126,16 @@ export interface ImageConfigInput {
 }
 
 export interface UpdateImageConfigInput {
-  api_key_encrypted?: string | null;
-  backend: string;
-  base_url: string;
-  max_concurrent: number;
-  model: string;
-  name: string;
-  pricing?: PricingPlan;
-  supported_sizes: ImageSize[];
+  config: ImageConfigInput;
+  expected_revision: number;
 }
 
 export interface LlmConfigSummary {
   agent_protocol: string;
+  available: boolean;
   base_url: string;
+  binding: ModelConfigBinding;
+  effective_limits: ServiceLimits;
   extra_body_json: unknown;
   has_api_key: boolean;
   id: number;
@@ -159,13 +147,13 @@ export interface LlmConfigSummary {
   name: string;
   pricing: PricingPlan;
   provider: string;
+  revision: number;
   timeout_secs: number;
 }
 
 export interface CreateLlmInput {
   agent_protocol?: string;
-  api_key_encrypted?: string | null;
-  base_url: string;
+  binding: ModelConfigBinding;
   extra_body_json?: unknown;
   max_concurrent: number;
   max_context_tokens: number;
@@ -173,23 +161,12 @@ export interface CreateLlmInput {
   model: string;
   name: string;
   pricing?: PricingPlan;
-  provider: string;
   timeout_secs: number;
 }
 
 export interface UpdateLlmInput {
-  agent_protocol?: string;
-  api_key_encrypted?: string | null;
-  base_url: string;
-  extra_body_json: unknown;
-  max_concurrent: number;
-  max_context_tokens: number;
-  max_output_tokens: number;
-  model: string;
-  name: string;
-  pricing?: PricingPlan;
-  provider: string;
-  timeout_secs: number;
+  config: CreateLlmInput;
+  expected_revision: number;
 }
 
 export const DEFAULT_LLM_MAX_CONTEXT_TOKENS = 128000;
@@ -199,13 +176,16 @@ export const AGENT_PROTOCOL_JSON_COMPAT = "json_compat";
 export const LLM_RESERVED_REQUEST_OPTION_KEYS: readonly string[] = ["model", "messages", "stream", "temperature", "max_tokens", "max_completion_tokens", "response_format", "output_config", "prompt_cache_key", "tools", "tool_choice", "stop", "stop_sequences", "system", "anthropic_version", "cache_control", "input", "max_output_tokens", "text", "include", "store", "contents", "systeminstruction", "toolconfig"];
 
 export interface VideoConfigSummary {
+  available: boolean;
   backend: string;
   base_url: string;
+  binding: ModelConfigBinding;
   default_duration_secs: number;
   default_fps: number;
   default_height: number;
   default_width: number;
   duration_mode: VideoDurationMode;
+  effective_limits: ServiceLimits;
   has_api_key: boolean;
   id: number;
   is_default: boolean;
@@ -215,13 +195,12 @@ export interface VideoConfigSummary {
   model: string;
   name: string;
   pricing: PricingPlan;
+  revision: number;
   supported_durations_json: unknown;
 }
 
 export interface VideoConfigInput {
-  api_key_encrypted?: string | null;
-  backend: string;
-  base_url: string;
+  binding: ModelConfigBinding;
   default_duration_secs: number;
   default_fps: number;
   default_height: number;
@@ -237,21 +216,8 @@ export interface VideoConfigInput {
 }
 
 export interface UpdateVideoConfigInput {
-  api_key_encrypted?: string | null;
-  backend: string;
-  base_url: string;
-  default_duration_secs: number;
-  default_fps: number;
-  default_height: number;
-  default_width: number;
-  duration_mode: VideoDurationMode;
-  max_concurrent: number;
-  max_duration_secs: number;
-  min_duration_secs: number;
-  model: string;
-  name: string;
-  pricing?: PricingPlan;
-  supported_durations_json?: unknown;
+  config: VideoConfigInput;
+  expected_revision: number;
 }
 
 export interface ImportAllConfigsInput {
@@ -327,8 +293,175 @@ export interface EmbeddingProviderDescriptor {
 }
 
 export interface ModelProviderCatalog {
-  embedding: EmbeddingProviderDescriptor[];
-  image: ImageProviderDescriptor[];
-  llm: LlmProviderDescriptor[];
-  video: VideoProviderDescriptor[];
+  adapters: ModelAdapterDescriptor[];
+  providers: ModelProvider[];
 }
+
+export interface SelectSystemModelInput {
+  connection_id: number;
+  modality: ModelModality;
+}
+
+export interface LegacyModelImportInput {
+  defaults: LegacyModelSelection[];
+  models: LegacyModelInput[];
+  source_id: string;
+  system_keys: LegacySystemKey[];
+}
+
+export interface LegacyModelInput {
+  api_key?: string | null;
+  backend: string;
+  base_url?: string | null;
+  local_id: number;
+  modality: ModelModality;
+  parameters: unknown;
+}
+
+export interface LegacyModelSelection {
+  local_id: number;
+  modality: ModelModality;
+}
+
+export interface LegacySystemKey {
+  api_key: string;
+  modality: ModelModality;
+}
+
+export interface ImportedModelId {
+  config_id: number;
+  connection_id: number | null;
+  local_id: number;
+  modality: ModelModality;
+}
+
+export interface LegacyModelImportReceipt {
+  fingerprint: string;
+  models: ImportedModelId[];
+  source_id: string;
+}
+
+export type ConfigScope = "personal" | "system";
+
+export type ModelAdapter = "llm-chat-completions" | "llm-responses" | "llm-anthropic" | "llm-gemini" | "openai-compatible-image" | "openai-compatible-image-edit" | "seedream-image" | "dashscope-image" | "openai-chat-image" | "cliproxy-image" | "stable-diffusion" | "comfyui" | "openai-compatible-video" | "newapi-video" | "gemini-veo-video" | "seedance2-video" | "ark-video" | "dashscope-video" | "vertex-veo-video" | "cliproxy-openai-video" | "openai-chat-video" | "embedding-api" | "fastembed" | "local-hash";
+
+export interface ModelAdapterDescriptor {
+  display_name: string;
+  id: ModelAdapter;
+  limits: ServiceLimits;
+  min_duration_secs: number | null;
+  modality: ModelModality;
+  requires_api_key: boolean;
+  requires_connection: boolean;
+  supports_model_discovery: boolean;
+}
+
+export type ModelModality = "llm" | "image" | "video" | "embedding";
+
+export interface ModelProvider {
+  enabled: boolean;
+  id: string;
+  name: string;
+  revision: number;
+  services: ProviderService[];
+}
+
+export interface ProviderModelPreset {
+  model: string;
+  name: string;
+  parameters: ProviderModelPresetParameters;
+}
+
+export type ProviderModelPresetParameters = { extra_body_json?: unknown; max_context_tokens: number; max_output_tokens: number; modality: "llm" } | { modality: "image"; supported_sizes: ImageSize[] } | { default_duration_secs: number; default_fps: number; default_height: number; default_width: number; max_duration_secs: number; min_duration_secs: number; modality: "video"; supported_durations: number[] };
+
+export interface ProviderService {
+  adapter: ModelAdapter;
+  api_key_required: boolean;
+  default_base_url: string | null;
+  enabled: boolean;
+  id: string;
+  limits: ServiceLimits;
+  model_presets: ProviderModelPreset[];
+  name: string;
+  text_options: TextAdapterOptions;
+  trusted_internal_origin: boolean;
+}
+
+export interface ServiceLimits {
+  last_frame: boolean | null;
+  max_duration_secs: number | null;
+  max_reference_images: number | null;
+  tools: boolean | null;
+  vision: boolean | null;
+}
+
+export interface TextAdapterOptions {
+  native_json_schema: boolean;
+  prompt_cache_options: boolean;
+  reasoning_replay: boolean;
+}
+
+export interface ProviderConnectionSummary {
+  base_url: string;
+  has_api_key: boolean;
+  id: number;
+  name: string;
+  provider_id: string;
+  revision: number;
+  scope: ConfigScope;
+}
+
+export interface CreateProviderConnection {
+  api_key: string | null;
+  base_url: string;
+  name: string;
+  provider_id: string;
+  scope: ConfigScope;
+}
+
+export interface UpdateProviderConnection {
+  base_url: string;
+  connection_id: number;
+  credential: CredentialChange;
+  expected_revision: number;
+  name: string;
+  scope: ConfigScope;
+}
+
+export interface DeleteProviderConnection {
+  connection_id: number;
+  expected_revision: number;
+  scope: ConfigScope;
+}
+
+export interface DeleteModelProvider {
+  expected_revision: number;
+  id: string;
+}
+
+export interface ListProviderConnectionsInput {
+  scope: ConfigScope;
+}
+
+export interface ModelConfigBinding {
+  connection_id: number | null;
+  provider_id: string;
+  scope: ConfigScope;
+  service_id: string;
+}
+
+export interface ProviderExecutionIdentity {
+  adapter: ModelAdapter;
+  api_key_required: boolean;
+  connection_id: number | null;
+  connection_version: number | null;
+  limits: ServiceLimits;
+  owner_user_id: number | null;
+  provider_id: string;
+  provider_revision: number;
+  service_id: string;
+  text_options: TextAdapterOptions;
+  trusted_internal_origin: string | null;
+}
+
+export type CredentialChange = { action: "keep" } | { action: "replace"; api_key: string } | { action: "clear" };

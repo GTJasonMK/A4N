@@ -258,7 +258,10 @@ fn trusted_remote_user_secret_policy() -> a4n_service_protocol::SecretForwarding
 
 fn video_payload(api_key: &str) -> VideoProviderPayload {
     VideoProviderPayload {
-        backend: "openai-compatible-video".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            &("openai-compatible-video".to_string()),
+            &("https://provider.example/v1".to_string()),
+        ),
         base_url: "https://provider.example/v1".to_string(),
         api_key: api_key.to_string(),
         provider_idempotency_key_sha256: None,
@@ -278,7 +281,10 @@ fn video_payload(api_key: &str) -> VideoProviderPayload {
 
 fn video_poll_payload(api_key: &str) -> VideoPollPayload {
     VideoPollPayload {
-        backend: "openai-compatible-video".to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(
+            &("openai-compatible-video".to_string()),
+            &("https://provider.example/v1".to_string()),
+        ),
         base_url: "https://provider.example/v1".to_string(),
         api_key: api_key.to_string(),
         project_id: None,

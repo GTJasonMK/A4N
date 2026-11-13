@@ -20,14 +20,19 @@ pub(super) fn embedding_texts_payload(
     model: &EmbeddingProviderConfig,
     texts: Vec<String>,
 ) -> Result<EmbedTextsPayload, AppError> {
-    let backend = embedding_provider_capabilities(&model.backend).ok_or_else(|| {
-        AppError::ConfigError(format!(
-            "embedding sidecar 不支持 backend={}",
-            model.backend.trim()
-        ))
-    })?;
+    model
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Embedding)
+        .map_err(AppError::ConfigError)?;
+    let backend =
+        embedding_provider_capabilities(model.identity.adapter.backend_id()).ok_or_else(|| {
+            AppError::ConfigError(format!(
+                "embedding sidecar 不支持 backend={}",
+                model.backend.trim()
+            ))
+        })?;
     Ok(EmbedTextsPayload {
-        backend: backend.backend.to_string(),
+        identity: model.identity.clone(),
         base_url: if backend.requires_base_url {
             Some(required_text(
                 model.base_url.as_deref(),

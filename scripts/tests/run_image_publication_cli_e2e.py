@@ -6,6 +6,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from run_cli_contract_e2e import checked, cli_e2e_parser, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
 
@@ -22,7 +23,7 @@ def main():
             for name in ("start_image_generation", "list_images_by_project", "delete_image"):
                 checked(cli, ["capabilities", "describe", name], name + " contract")
             secure_json(work / "runtime.json", runtime_snapshot(args.provider_url, embedding_dimension=384))
-            checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "runtime")
+            configure_mock_models(cli, work / "runtime.json")
 
             def call(name, value, destructive=False):
                 command = ["call", name, "--args", json.dumps({"input": value}, ensure_ascii=False)]
@@ -35,7 +36,7 @@ def main():
                 "--project-type", "novel_long",
             ], "project")[0]["data"]
             report["project_id"] = project["id"]
-            item = {"prompt": "雨夜中的仓库入口，电影感构图", "image_type": "scene", "config_id": 900002, "aspect_ratio": "1:1"}
+            item = {"prompt": "雨夜中的仓库入口，电影感构图", "image_type": "scene", "config_id": cli.model_config_ids["image"], "aspect_ratio": "1:1"}
 
             def generate(requests=None, expected_error=None):
                 handle = call("start_image_generation", {"project_id": project["id"],

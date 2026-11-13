@@ -746,7 +746,7 @@ export interface StartVideoGenerationInput {
  */
 export interface ReferenceMediaVideoInput {
   audio_uploads?: ReferenceMediaUploadInput[];
-  config_id?: number | null;
+  config_id?: null | -1 | number;
   image_uploads?: ReferenceMediaUploadInput[];
   /**
    * 当前共享片段规划。预览与生成使用同一规划身份。

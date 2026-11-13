@@ -1,8 +1,8 @@
 use super::openai::OpenAiCompatibleImageProvider;
 use super::support::{
-    build_image_http_client, image_provider_http_error, image_result_from_openai_payload,
-    internal_error, prepare_reference_image_for_upload, prompt_with_reference_labels,
-    reference_image_field_name, required_non_empty, response_text, send_image_request,
+    image_provider_http_error, image_result_from_openai_payload, internal_error,
+    prepare_reference_image_for_upload, prompt_with_reference_labels, reference_image_field_name,
+    required_non_empty, response_text, send_image_request,
 };
 use a4n_domain::ProviderError as AppError;
 use a4n_image_contract::ImageGenerationRequest;
@@ -18,19 +18,23 @@ use serde_json::{Value, json};
 pub(super) struct OpenAiCompatibleImageEditProvider {
     base_url: String,
     api_key: String,
-    client: reqwest::Client,
+    client: a4n_provider_http::ProviderHttpClient,
     generation_provider: OpenAiCompatibleImageProvider,
 }
 
 impl OpenAiCompatibleImageEditProvider {
-    pub(super) fn new(base_url: &str, api_key: &str) -> Result<Self, AppError> {
+    pub(super) fn new(
+        base_url: &str,
+        api_key: &str,
+        client: a4n_provider_http::ProviderHttpClient,
+    ) -> Result<Self, AppError> {
         Ok(Self {
             base_url: required_non_empty(base_url, "base_url")?
                 .trim_end_matches('/')
                 .to_string(),
             api_key: required_non_empty(api_key, "api_key")?.to_string(),
-            client: build_image_http_client()?,
-            generation_provider: OpenAiCompatibleImageProvider::new(base_url, api_key)?,
+            client: client.clone(),
+            generation_provider: OpenAiCompatibleImageProvider::new(base_url, api_key, client)?,
         })
     }
 
@@ -118,7 +122,7 @@ impl ImageProvider for OpenAiCompatibleImageEditProvider {
         let resp = send_image_request(
             "图片编辑请求失败",
             self.client
-                .post(&url)
+                .post(&url)?
                 .bearer_auth(&self.api_key)
                 .multipart(form),
         )

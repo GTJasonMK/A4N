@@ -1,146 +1,38 @@
 import { apiInvoke } from "../index";
 import { runtimeInvoke } from "../runtime";
-import type { ModelRequestPreview } from "../requestPreview";
-import type {
-  CreateEmbeddingInput,
-  EmbeddingConfig,
-  EmbeddingModelDownloadInfo,
-  LocalEmbedTextsOutput,
-  LocalEmbeddingConfigInput,
-  LocalEmbeddingModel,
-  UpdateEmbeddingInput,
-} from "./types";
-import { type ApiId as Id, idNum } from "../shared";
-import {
-  createLocalEmbeddingConfig,
-  deleteLocalEmbeddingConfig,
-  getLocalEmbeddingConfig,
-  listLocalEmbeddingConfigs,
-  setDefaultLocalEmbeddingConfig,
-  updateLocalEmbeddingConfig,
-} from "../localRuntimeSettings";
-import { buildRuntimeConfigSnapshot } from "../runtimeConfigSnapshot";
+import { idNum, type ApiId } from "../shared";
+import type { EmbeddingConfig, LocalEmbeddingModel, LocalEmbedTextsOutput, EmbeddingModelDownloadInfo, LocalEmbeddingConfigInput } from "./types";
+import type { ConfigScope } from "../generated/config";
 import type { ModelConfigScope } from "../modelDiscovery";
-import {
-  canUseLocalDesktopEmbedding,
-  usesLocalRuntimeSettings,
-} from "../../utils/runtimeMode";
+import { canUseLocalDesktopEmbedding } from "../../utils/runtimeMode";
+import { readEmbeddingDevicePath } from "../embeddingDeviceSettings";
+import { listModelConfigs, testModelConfig } from "../modelConfigs";
 
-function usesScopedLocalEmbeddingSettings(scope: ModelConfigScope): boolean {
-  return scope === "local" && usesLocalRuntimeSettings();
+export const listEmbeddingConfig = (scope: ConfigScope = "personal") => listModelConfigs("embedding", scope);
+export async function testEmbeddingConfig(id: ApiId, scope: ConfigScope = "personal"): Promise<void> {
+  const configId = idNum(id);
+  if (scope === "personal" && canUseLocalDesktopEmbedding()) {
+    const config = (await listEmbeddingConfig(scope)).find((config) => config.id === configId);
+    if (!config) throw new Error("Embedding 配置不存在");
+    if (config.backend === "fastembed" || config.backend === "local_hash") {
+      return runtimeInvoke("local_test_embedding_config", { input: localEmbeddingConfigInput(config) });
+    }
+  }
+  return testModelConfig("embedding", configId, scope);
 }
-
+export async function activeAccountEmbeddingConfig(): Promise<EmbeddingConfig> {
+  const config = (await listEmbeddingConfig()).find((config) => config.is_default);
+  if (!config) throw new Error("请先设置默认 Embedding 模型");
+  if (!config.available) throw new Error("默认 Embedding 模型不可用，请检查厂家服务和连接");
+  return config;
+}
+export async function localAccountEmbeddingConfig(): Promise<EmbeddingConfig | null> {
+  if (!canUseLocalDesktopEmbedding()) return null;
+  const config = await activeAccountEmbeddingConfig();
+  return config.backend === "fastembed" || config.backend === "local_hash" ? config : null;
+}
 function usesScopedLocalDesktopEmbedding(scope: ModelConfigScope): boolean {
-  return scope === "local" && canUseLocalDesktopEmbedding();
-}
-
-export async function listEmbeddingConfig(
-  scope: ModelConfigScope,
-): Promise<EmbeddingConfig[]> {
-  if (usesScopedLocalEmbeddingSettings(scope)) return listLocalEmbeddingConfigs();
-  return apiInvoke<EmbeddingConfig[]>("list_embedding_config");
-}
-
-export async function createEmbeddingConfig(
-  input: CreateEmbeddingInput,
-  scope: ModelConfigScope,
-): Promise<EmbeddingConfig> {
-  if (usesScopedLocalEmbeddingSettings(scope)) return createLocalEmbeddingConfig(input);
-  return apiInvoke<EmbeddingConfig>("create_embedding_config", { input });
-}
-
-export async function setDefaultEmbeddingConfig(
-  configId: Id,
-  scope: ModelConfigScope,
-): Promise<void> {
-  if (usesScopedLocalEmbeddingSettings(scope)) {
-    return setDefaultLocalEmbeddingConfig(idNum(configId, "Embedding 配置 ID"));
-  }
-  return apiInvoke<void>("set_default_embedding_config", {
-    configId: idNum(configId, "Embedding 配置 ID"),
-  });
-}
-
-export async function deleteEmbeddingConfig(
-  configId: Id,
-  scope: ModelConfigScope,
-): Promise<void> {
-  if (usesScopedLocalEmbeddingSettings(scope)) {
-    return deleteLocalEmbeddingConfig(idNum(configId, "Embedding 配置 ID"));
-  }
-  return apiInvoke<void>("delete_embedding_config", {
-    configId: idNum(configId, "Embedding 配置 ID"),
-  });
-}
-
-export async function updateEmbeddingConfig(
-  configId: Id,
-  input: UpdateEmbeddingInput,
-  scope: ModelConfigScope,
-): Promise<EmbeddingConfig> {
-  if (usesScopedLocalEmbeddingSettings(scope)) {
-    return updateLocalEmbeddingConfig(
-      idNum(configId, "Embedding 配置 ID"),
-      input,
-    );
-  }
-  return apiInvoke<EmbeddingConfig>("update_embedding_config", {
-    configId: idNum(configId, "Embedding 配置 ID"),
-    input,
-  });
-}
-
-function resolveEmbeddingConnectivityTarget(
-  configId: Id,
-  scope: ModelConfigScope,
-): {
-  configId: number;
-  config: EmbeddingConfig | null;
-} {
-  const id = idNum(configId, "Embedding 配置 ID");
-  return {
-    configId: id,
-    config: usesScopedLocalEmbeddingSettings(scope)
-      ? getLocalEmbeddingConfig(id)
-      : null,
-  };
-}
-
-export async function testEmbeddingConfig(
-  configId: Id,
-  scope: ModelConfigScope,
-): Promise<void> {
-  const target = resolveEmbeddingConnectivityTarget(configId, scope);
-  if (target.config && usesScopedLocalDesktopEmbedding(scope)) {
-    return runtimeInvoke<void>("local_test_embedding_config", {
-      input: localEmbeddingConfigInput(target.config),
-    });
-  }
-  return apiInvoke<void>("test_embedding_config", {
-    configId: target.configId,
-    runtime_config_snapshot: target.config
-      ? buildRuntimeConfigSnapshot({ embedding: target.config })
-      : null,
-  });
-}
-
-export async function previewTestEmbeddingConfigRequest(
-  configId: Id,
-  scope: ModelConfigScope,
-): Promise<ModelRequestPreview> {
-  const target = resolveEmbeddingConnectivityTarget(configId, scope);
-  return apiInvoke<ModelRequestPreview>(
-    "preview_test_embedding_config_request",
-    {
-      configId: target.configId,
-      runtime_config_snapshot: target.config
-        ? buildRuntimeConfigSnapshot(
-            { embedding: target.config },
-            { includeProviderApiKeys: false },
-          )
-        : null,
-    },
-  );
+  return scope === "personal" && canUseLocalDesktopEmbedding();
 }
 
 export async function listLocalEmbeddingModels(
@@ -236,6 +128,6 @@ function localEmbeddingConfigInput(
     model: config.model,
     dimension: config.dimension,
     batch_size: config.batch_size,
-    local_model_path: config.local_model_path,
+    local_model_path: readEmbeddingDevicePath(config.id),
   };
 }

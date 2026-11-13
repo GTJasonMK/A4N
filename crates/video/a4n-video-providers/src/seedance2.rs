@@ -24,15 +24,19 @@ use crate::transport::{self, ApiKeyAuth};
 pub(crate) struct Seedance2VideoProvider {
     base_url: String,
     api_key: String,
-    client: reqwest::Client,
+    client: a4n_provider_http::ProviderHttpClient,
 }
 
 impl Seedance2VideoProvider {
-    pub(crate) fn new(base_url: &str, api_key: &str) -> Self {
+    pub(crate) fn new(
+        base_url: &str,
+        api_key: &str,
+        client: a4n_provider_http::ProviderHttpClient,
+    ) -> Self {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key: api_key.to_string(),
-            client: reqwest::Client::new(),
+            client,
         }
     }
 

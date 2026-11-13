@@ -46,10 +46,6 @@ impl SidecarEmbeddingProvider {
     }
 
     async fn resolve_default_model(&self) -> Result<EmbeddingProviderConfig, AppError> {
-        if let Some(model) = runtime_config::current_embedding_provider_config() {
-            return Ok(model);
-        }
-
         self.facade.default_embedding_config().await
     }
 

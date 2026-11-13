@@ -1,11 +1,11 @@
 use super::shared::{
     config_web_id_unit_command, config_web_input_command, config_web_model_discovery_command,
-    config_web_no_arg_command, config_web_update_command,
+    config_web_scoped_list_command, config_web_update_command,
 };
 use crate::routes::commands::config_records_actions;
 use a4n_api_contract::config::{UpdateVideoConfigInput, VideoConfigInput};
 
-config_web_no_arg_command!(
+config_web_scoped_list_command!(
     list_video_configs,
     config_records_actions::list_video_configs,
 );

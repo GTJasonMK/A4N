@@ -8,8 +8,16 @@ use a4n_service_protocol::{
 pub(crate) fn validate_embedding_request(
     request: &ServiceRequest<EmbedTextsPayload>,
 ) -> Result<(), ServiceError> {
+    request.validate_known_provider_request(
+        EMBEDDING_SERVICE_NAME,
+        request.payload.api_key.as_deref(),
+    )?;
     request
-        .validate_known_provider_request(EMBEDDING_SERVICE_NAME, request.payload.api_key.as_deref())
+        .payload
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Embedding)
+        .and_then(|_| request.payload.identity.validate_caller(request.user_id))
+        .map_err(|error| ServiceError::non_retryable(ServiceErrorCode::ConfigurationError, error))
 }
 
 fn service_error_code(error: &AppError) -> ServiceErrorCode {

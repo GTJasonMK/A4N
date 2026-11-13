@@ -24,7 +24,7 @@ mod validation;
 pub(crate) use validation::MediaEntryOwnerIndex;
 
 /// 视频画布项目包版本号。
-pub(crate) const VIDEO_STUDIO_PACKAGE_VERSION: &str = "canvas_project_v1";
+pub(crate) const VIDEO_STUDIO_PACKAGE_VERSION: &str = "canvas_project_v2";
 /// 视频画布项目包 mode。
 pub(crate) const PACKAGE_MODE: &str = "canvas_project";
 /// zip 内清单路径。

@@ -29,12 +29,18 @@ pub use sizes::{
     image_sizes_from_json, image_sizes_to_json, validate_image_sizes,
 };
 
-pub const OPENAI_COMPATIBLE_IMAGE_BACKEND: &str = "openai-compatible-image";
-pub const OPENAI_COMPATIBLE_IMAGE_EDIT_BACKEND: &str = "openai-compatible-image-edit";
-pub const OPENAI_CHAT_IMAGE_BACKEND: &str = "openai-chat-image";
-pub const CLIPROXY_IMAGE_BACKEND: &str = "cliproxy-image";
-pub const STABLE_DIFFUSION_IMAGE_BACKEND: &str = "stable-diffusion";
-pub const COMFYUI_IMAGE_BACKEND: &str = "comfyui";
+pub const OPENAI_COMPATIBLE_IMAGE_BACKEND: &str =
+    crate::provider_access::ModelAdapter::OpenaiCompatibleImage.backend_id();
+pub const OPENAI_COMPATIBLE_IMAGE_EDIT_BACKEND: &str =
+    crate::provider_access::ModelAdapter::OpenaiCompatibleImageEdit.backend_id();
+pub const OPENAI_CHAT_IMAGE_BACKEND: &str =
+    crate::provider_access::ModelAdapter::OpenaiChatImage.backend_id();
+pub const CLIPROXY_IMAGE_BACKEND: &str =
+    crate::provider_access::ModelAdapter::CliproxyImage.backend_id();
+pub const STABLE_DIFFUSION_IMAGE_BACKEND: &str =
+    crate::provider_access::ModelAdapter::StableDiffusion.backend_id();
+pub const COMFYUI_IMAGE_BACKEND: &str = crate::provider_access::ModelAdapter::Comfyui.backend_id();
+pub const CLIPROXY_MAX_REFERENCE_IMAGES: usize = 3;
 #[cfg(test)]
 mod tests {
     use super::*;

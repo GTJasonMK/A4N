@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
 import hashlib
 import json
@@ -31,6 +32,7 @@ from runner_support import raise_interrupted
 ROOT = Path(__file__).resolve().parents[2]
 STAGES = ("inspiration", "blueprint", "outline", "chapter", "analysis", "director", "shooting", "segments", "media")
 SUITES = {
+    "provider_access": ("run_provider_access_cli_e2e.py", set(STAGES)),
     "authoring": ("run_authoring_stage_cli_e2e.py", set(STAGES[:5])),
     "checkpoints": ("run_checkpoint_call_cli_e2e.py", {"blueprint", "shooting", "segments", "media"}),
     "facts": ("run_fact_feedback_cli_e2e.py", {"chapter", "analysis"}),
@@ -496,6 +498,7 @@ def main() -> int:
         env.update({
             "A4N_DATABASE_URL": f"postgres://a4n_e2e:{quote(password, safe='')}@127.0.0.1:{pg_port}/a4n_e2e",
             "A4N_JWT_SECRET": secrets.token_urlsafe(32), "A4N_RUNTIME_PROFILE": "full",
+            "A4N_PROVIDER_CREDENTIAL_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
             "A4N_MANAGED_SIDECARS": "0", "A4N_WEB_ADDR": f"127.0.0.1:{api_port}", "A4N_CONTROL_ADDR": f"127.0.0.1:{port()}",
             "A4N_DATA_DIR": str(data), "A4N_CACHE_DIR": str(data / "cache"), "A4N_TEMP_DIR": str(data / "tmp"), "TMPDIR": str(data / "tmp"),
             "A4N_LOG_DIR": str(data / "logs"), "A4N_QDRANT_URL": f"http://127.0.0.1:{qdrant_grpc}", "A4N_QDRANT_COLLECTION": "creation_e2e",

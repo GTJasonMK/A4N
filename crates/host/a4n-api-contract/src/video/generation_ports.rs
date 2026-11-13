@@ -1,18 +1,9 @@
 use super::*;
 use a4n_provider_contract::VideoProviderConfig;
-use a4n_video_host_contract::VideoProviderPollTarget;
 
-/// Host-facing lookup boundary for persisted video provider configuration.
-///
-/// Runtime may apply a local snapshot or user-scope policy before falling back
-/// to this owner; the implementation remains free of runtime state and ORM
-/// types.
+/// Trusted background lookup of the configuration pinned to an existing job.
 #[async_trait::async_trait]
 pub trait VideoProviderConfigPort: Send + Sync {
-    async fn by_id(&self, config_id: i64) -> Result<VideoProviderConfig, a4n_error::AppError>;
-
-    async fn default(&self) -> Result<VideoProviderConfig, a4n_error::AppError>;
-
     async fn for_provider_job(
         &self,
         project_id: Option<i64>,
@@ -27,17 +18,10 @@ pub trait VideoProviderConfigPort: Send + Sync {
 /// supplies only the provider execution adapter from `a4n-video-host-contract`.
 #[async_trait::async_trait]
 pub trait VideoProviderExecutionApplicationPort: Send + Sync {
-    async fn poll_target(
-        &self,
-        user_id: i64,
-        video_id: i64,
-    ) -> Result<VideoProviderPollTarget, a4n_error::AppError>;
-
     async fn poll_provider_job(
         &self,
         user_id: i64,
         video_id: i64,
-        config: Option<&VideoProviderConfig>,
         host_port: &dyn a4n_video_host_contract::VideoProviderHostPort,
     ) -> Result<GeneratedVideoSummary, a4n_error::AppError>;
 }

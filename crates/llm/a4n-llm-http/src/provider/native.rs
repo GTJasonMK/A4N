@@ -114,6 +114,8 @@ mod tests {
                     max_context_tokens: 128,
                     max_output_tokens: 32,
                 },
+                a4n_test_support::provider_http::http_client("custom-chat-completions", base)
+                    .into_inner(),
             )
             .unwrap()
             .with_protocol(protocol);

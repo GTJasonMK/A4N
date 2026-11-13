@@ -39,6 +39,14 @@ pub(crate) async fn embed_texts(
 pub(crate) fn embedding_provider(
     payload: &EmbedTextsPayload,
 ) -> Result<Box<dyn EmbeddingProvider>, AppError> {
+    payload
+        .identity
+        .validate_for(a4n_domain::provider_access::ModelModality::Embedding)
+        .map_err(AppError::Configuration)?;
+    payload
+        .identity
+        .validate_api_key(payload.api_key.as_deref())
+        .map_err(AppError::Configuration)?;
     let model = payload.model.trim();
     if model.is_empty() {
         return Err(AppError::Configuration(
@@ -56,12 +64,13 @@ pub(crate) fn embedding_provider(
         ));
     }
 
-    let backend = embedding_provider_capabilities(&payload.backend).ok_or_else(|| {
-        AppError::Configuration(format!(
-            "embedding sidecar 不支持 backend={}",
-            payload.backend.trim()
-        ))
-    })?;
+    let backend = embedding_provider_capabilities(payload.identity.adapter.backend_id())
+        .ok_or_else(|| {
+            AppError::Configuration(format!(
+                "embedding sidecar 不支持 backend={}",
+                payload.identity.adapter.backend_id()
+            ))
+        })?;
     let provider: Box<dyn EmbeddingProvider> = match backend.kind {
         #[cfg(feature = "fastembed")]
         EmbeddingBackendKind::FastEmbed => Box::new(FastEmbedProvider::try_new(
@@ -86,12 +95,13 @@ pub(crate) fn embedding_provider(
             Box::new(expected_model)
         }
         EmbeddingBackendKind::Api => Box::new(HttpEmbeddingProvider::new_with_batch(
+            &payload.identity,
             required_api_base_url(payload)?,
             model,
             payload.dimension,
             payload.api_key.clone(),
             payload.batch_size,
-        )),
+        )?),
     };
 
     if provider.dimension() != payload.dimension {

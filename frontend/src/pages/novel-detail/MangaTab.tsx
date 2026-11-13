@@ -88,7 +88,6 @@ import { useI18n } from "../../i18n";
 import { useImageGenerationSize } from "../../components/image/ImageSizeSelect";
 import { explainMangaPipelineAiConfigError } from "./manga/mangaPipelineErrors";
 import {
-  mangaPipelineConfigBlockReason,
   type MangaTabProps,
 } from "./manga/mangaPipelineProgress";
 import {
@@ -1639,11 +1638,6 @@ export const MangaTab: React.FC<MangaTabProps> = ({
     const title = isResume
       ? t("comic.pipelineResumeTitle")
       : t("comic.pipelineStartTitle");
-    const configBlockReason = mangaPipelineConfigBlockReason(t);
-    if (configBlockReason) {
-      addToast(configBlockReason, "error");
-      return;
-    }
     if (!beginAction(actionKey)) return;
     const actionSeq = actionSeqRef.current + 1;
     actionSeqRef.current = actionSeq;

@@ -44,7 +44,7 @@ fn embedding_process_env(cache_dir: &std::path::Path) -> Vec<(String, String)> {
 
 fn embedding_payload(backend: &str, dimension: usize, text: &str) -> EmbedTextsPayload {
     EmbedTextsPayload {
-        backend: backend.to_string(),
+        identity: a4n_test_support::provider_http::provider_identity(&(backend.to_string()), &("")),
         base_url: None,
         api_key: None,
         model: "local-sha256-hash".to_string(),

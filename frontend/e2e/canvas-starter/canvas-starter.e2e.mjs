@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
-const reportDir = resolve(process.cwd(), "../target/browser-canvas-starter");
+const reportDir = resolve(process.cwd(), "../data/provider-cleanup-canvas-browser");
 
 async function measureOverflow(width, height, screenshotName) {
   await browser.setWindowSize(width, height);
@@ -20,10 +20,49 @@ async function measureOverflow(width, height, screenshotName) {
 }
 
 describe("independent video canvas starter", () => {
+  it("selects and saves system templates with the keyboard", async () => {
+    mkdirSync(reportDir, { recursive: true });
+    await browser.url("/e2e/canvas-starter/?unbound=1");
+    const template = await browser.$('//button[normalize-space()="使用文本到视频模板"]');
+    await template.waitForClickable();
+    await template.click();
+    for (const [id, key, label] of [[2, "llm_config_id", "系统文本模板"], [3, "video_config_id", "系统视频模板"]]) {
+      const node = await browser.$(`.react-flow__node[data-id="${id}"]`);
+      await node.waitForClickable();
+      await node.click();
+      const select = await browser.$('//label[contains(normalize-space(), "配置")]//button[@role="combobox"]');
+      await select.waitForClickable();
+      assert.match(await select.getText(), /已删除或不可用配置/);
+      await select.click();
+      await browser.keys("End");
+      await browser.keys("Enter");
+      await browser.waitUntil(async () => (await select.getText()).includes(label));
+      const save = await browser.$('//button[contains(normalize-space(), "保存画布")]');
+      await save.waitForClickable();
+      await save.click();
+      await browser.waitUntil(async () => await browser.execute((nodeId, configKey) =>
+        window.__A4N_CANVAS_STARTER_E2E__.getGraph().nodes.find((node) => node.id === nodeId)?.config_json[configKey] === -1,
+      id, key));
+      assert.match(await select.getText(), new RegExp(label));
+    }
+    await measureOverflow(1440, 900, "templates-1440.png");
+    await measureOverflow(1024, 820, "templates-1024.png");
+    await measureOverflow(390, 844, "templates-390.png");
+    await browser.$('button[aria-label="更多操作"]').click();
+    await browser.$('//button[contains(normalize-space(), "打开属性面板")]').click();
+    const inspector = await browser.$('[role="dialog"]');
+    await inspector.waitForDisplayed();
+    assert.match(await inspector.getText(), /系统视频模板/);
+    await measureOverflow(390, 844, "template-inspector-390.png");
+    await browser.keys("Escape");
+    await inspector.waitForExist({ reverse: true });
+    await browser.setWindowSize(1440, 900);
+  });
+
   it("creates a text-to-video graph and binds a project text asset", async () => {
     mkdirSync(reportDir, { recursive: true });
     await browser.url("/e2e/canvas-starter/");
-    await browser.waitUntil(async () => (await browser.$("h1").getText()) === "独立视频工作流");
+    await browser.$('//button[normalize-space()="使用文本到视频模板"]').waitForDisplayed();
 
     await measureOverflow(1440, 900, "empty-1440.png");
     await measureOverflow(1024, 820, "empty-1024.png");

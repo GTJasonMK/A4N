@@ -9,6 +9,7 @@ import time
 import traceback
 import uuid
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 
 from run_agent_cli_e2e import data, thread_snapshot, wait_for_run
 from mock_openai.fixtures.reverse import embedded_json_objects, message_text
@@ -43,7 +44,7 @@ def main():
             provider, log_path = start_provider(args, args.report.parent, uuid.uuid4().hex,
                                                 request_log_path=args.provider_log)
             secure_json(work / "runtime.json", runtime_snapshot(provider.base_url, embedding_dimension=384))
-            checked(cli, ["config", "runtime", "set", "--input", f"@{work / 'runtime.json'}"], "runtime")
+            configure_mock_models(cli, work / "runtime.json")
             described = set()
 
             def call(name, value, failure=False, destructive=False):

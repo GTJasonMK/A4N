@@ -11,6 +11,7 @@ import traceback
 import uuid
 import zipfile
 from pathlib import Path
+from run_cli_contract_e2e import configure_mock_models
 from urllib.request import urlopen
 
 from mock_openai.fixtures.story import chapter_body_response
@@ -40,7 +41,7 @@ def main():
                 work / "runtime.json",
                 mock_runtime,
             )
-            checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "configure mock provider")
+            configure_mock_models(cli, work / "runtime.json")
             described = set()
 
             def call(name, value, *, raw=False, destructive=False, reject=None):
@@ -159,7 +160,7 @@ def main():
                 if provider is not None:
                     snapshot["llm"]["provider"] = provider
                 secure_json(work / "runtime.json", snapshot)
-                checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "preprocessing model")
+                configure_mock_models(cli, work / "runtime.json")
 
             preprocessing_names = ["manga_preprocessing_" + step for step in ("facts", "speech", "visuals", "synthesis")]
 
@@ -430,7 +431,7 @@ def main():
             snapshot = copy.deepcopy(mock_runtime)
             snapshot["llm"].update(provider="openai-responses", model="a4n-output-recover-trailing-json", max_output_tokens=20000)
             secure_json(work / "runtime.json", snapshot)
-            checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "configure Responses correction")
+            configure_mock_models(cli, work / "runtime.json")
             offset = len(provider_log_entries(args.provider_log))
             recovered = generate(recovery_project)
             attempts = [row for row in provider_log_entries(args.provider_log)[offset:]
@@ -894,7 +895,7 @@ def main():
                         snapshot = copy.deepcopy(mock_runtime)
                         snapshot["image"]["model"] = model
                         secure_json(work / "runtime.json", snapshot)
-                        checked(cli, ["config", "runtime", "set", "--input", "@" + str(work / "runtime.json")], "reference image model")
+                        configure_mock_models(cli, work / "runtime.json")
 
                     def reference_terminal(handle):
                         deadline = time.monotonic() + 60

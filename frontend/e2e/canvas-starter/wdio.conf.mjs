@@ -1,4 +1,6 @@
 import { startVite, stopProcess } from "../process.mjs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const host = "127.0.0.1";
 const port = 4176;
@@ -25,6 +27,18 @@ export const config = {
   waitforTimeout: 20_000,
   logLevel: "warn",
   baseUrl,
+  afterTest: async (_test, _context, { passed }) => {
+    if (passed) return;
+    const directory = resolve(process.cwd(), "../data/provider-cleanup-canvas-browser");
+    mkdirSync(directory, { recursive: true });
+    await browser.saveScreenshot(resolve(directory, "failure.png"));
+    writeFileSync(resolve(directory, "failure.html"), await browser.getPageSource());
+    writeFileSync(resolve(directory, "failure.json"), JSON.stringify({
+      graph: await browser.execute(() => window.__A4N_CANVAS_STARTER_E2E__?.getGraph()),
+      calls: await browser.execute(() => window.__A4N_CANVAS_STARTER_E2E__?.calls),
+      console: await browser.getLogs("browser"),
+    }, null, 2));
+  },
   onPrepare: async () => {
     viteProcess = await startVite(port, "/e2e/canvas-starter/", {
       VITE_A4N_API_TRANSPORT: "tauri",

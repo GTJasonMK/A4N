@@ -118,11 +118,9 @@ if rg -n 'OrchestratorContext|state\.orchestrator\(\)' \
     exit 1
 fi
 
-if ! rg -n 'video_provider_config\(\)' \
-    crates/host/a4n-runtime/src/actions/video_generation/provider_host.rs \
-    crates/host/a4n-runtime/src/actions/video_generation/config.rs \
-    crates/host/a4n-runtime/src/actions/video_generation/poll.rs; then
-    printf 'Runtime video provider config resolution must use the injected narrow port\n' >&2
+if ! rg -U -n '\.provider_runtime\(\)\s*\.resolve_video_config\(' \
+    crates/host/a4n-runtime/src/actions/video_generation/config_state.rs; then
+    printf 'Runtime video config resolution must use the shared account provider runtime\n' >&2
     exit 1
 fi
 
@@ -163,8 +161,9 @@ if rg -n 'a4n_orchestrator::media::ImageProviderConfigPort|crate::media::ImagePr
     exit 1
 fi
 
-if ! rg -n 'pub trait ImageProviderConfigPort' crates/host/a4n-api-contract/src/image.rs; then
-    printf 'ImageProviderConfigPort contract is missing\n' >&2
+if ! rg -U -n '\.provider_runtime\(\)\s*\.resolve_image_config\(' \
+    crates/host/a4n-runtime/src/actions/image_generation/config.rs; then
+    printf 'Runtime image config resolution must use the shared account provider runtime\n' >&2
     exit 1
 fi
 

@@ -7,7 +7,7 @@ use a4n_image_contract::ImageGenerationRequest;
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-const MAX_XAI_IMAGE_EDIT_REFERENCES: usize = 3;
+use a4n_domain::image::CLIPROXY_MAX_REFERENCE_IMAGES as MAX_XAI_IMAGE_EDIT_REFERENCES;
 
 impl CliProxyImageProvider {
     pub(super) fn generation_body(req: &ImageGenerationRequest) -> Value {

@@ -9,6 +9,10 @@ use super::model_identity_from_config;
 
 fn embedding_model(backend: &str) -> EmbeddingProviderConfig {
     EmbeddingProviderConfig {
+        identity: a4n_test_support::provider_http::provider_identity(
+            "fastembed",
+            "https://example.test/v1",
+        ),
         id: 1,
         name: "embedding-test".to_string(),
         backend: backend.to_string(),

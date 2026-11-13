@@ -357,6 +357,32 @@ class MockOpenAIProviderTest(unittest.TestCase):
         self.assertEqual(chunks[-1], b"IEND")
         self.assertTrue(zlib.decompress(idat))
 
+    def test_native_media_jobs_require_protocol_fields_and_complete(self) -> None:
+        auth = {"Authorization": "Bearer fixture"}
+        for path, body, headers, status_path in [
+            ("/v1/contents/generations/tasks", {"model": "seedance", "content": [{"type": "text", "text": "test"}]}, auth, "/v1/contents/generations/tasks/"),
+            ("/v1/services/aigc/video-generation/video-synthesis", {"model": "wan", "input": {"prompt": "test"}, "parameters": {"resolution": "720P"}}, {**auth, "X-DashScope-Async": "enable"}, "/v1/tasks/"),
+            ("/v1/models/veo:predictLongRunning", {"instances": [{"prompt": "test"}], "parameters": {"durationSeconds": 8}}, auth, None),
+        ]:
+            _, value = self.request_json(path, body, headers=headers)
+            job = value.get("id") or value.get("name") or value["output"]["task_id"]
+            if status_path:
+                _, completed = self.request_json(status_path + job)
+                _, completed = self.request_json(status_path + job)
+                _, completed = self.request_json(status_path + job)
+                self.assertIn("video_url", json.dumps(completed))
+            else:
+                _, pending = self.request_json("/v1/models/veo:fetchPredictOperation", {"operationName": job}, headers=auth)
+                self.assertNotIn("done", pending)
+                _, completed = self.request_json("/v1/models/veo:fetchPredictOperation", {"operationName": job}, headers=auth)
+                _, completed = self.request_json("/v1/models/veo:fetchPredictOperation", {"operationName": job}, headers=auth)
+                self.assertTrue(completed["done"])
+                self.assertEqual(base64.b64decode(completed["response"]["videos"][0]["bytesBase64Encoded"]), base64.b64decode(self.server.video_base64))
+        with self.assertRaises(HTTPError) as caught:
+            self.request_json("/v1/services/aigc/video-generation/video-synthesis", {"model": "wan", "input": {"prompt": "test"}, "parameters": {"resolution": "720P"}}, headers=auth)
+        self.assertEqual(caught.exception.code, 400)
+        caught.exception.close()
+
     def test_models_and_health(self) -> None:
         for path in ("/models", "/v1/models"):
             status, payload = self.request_json(path)

@@ -1,9 +1,12 @@
+#[cfg(test)]
 use a4n_domain::{DEFAULT_LLM_MAX_CONTEXT_TOKENS, DEFAULT_LLM_MAX_OUTPUT_TOKENS};
 use a4n_error::AppError;
 use a4n_llm_provider_contract::{LlmProtocolKind, ModelCapabilities, normalize_extra_body};
 use serde_json::Value;
 
-use crate::errors::{build_http_client, normalized_connect_timeout_secs, normalized_timeout_secs};
+#[cfg(test)]
+use crate::errors::build_http_client;
+use crate::errors::{normalized_connect_timeout_secs, normalized_timeout_secs};
 
 use super::HttpLlmProvider;
 
@@ -12,6 +15,7 @@ impl HttpLlmProvider {
     ///
     /// 流式请求不会使用总超时，因为 reqwest 的总超时会覆盖整个响应体读取，
     /// 长文本生成即使持续输出也可能在固定时间后被强制中断。
+    #[cfg(test)]
     pub(crate) fn new_with_timeout(
         base_url: impl Into<String>,
         model: impl Into<String>,
@@ -40,6 +44,7 @@ impl HttpLlmProvider {
     }
 
     /// 手动创建并追加 provider-specific JSON 请求字段。
+    #[cfg(test)]
     pub(crate) fn new_with_timeout_and_options(
         base_url: impl Into<String>,
         model: impl Into<String>,
@@ -59,11 +64,21 @@ impl HttpLlmProvider {
         timeout_secs: u64,
         extra_body: Option<Value>,
         caps: ModelCapabilities,
+        client: reqwest::Client,
     ) -> Result<Self, AppError> {
-        let mut provider =
-            Self::new_with_timeout_and_options(base_url, model, api_key, timeout_secs, extra_body)?;
-        provider.caps = caps;
-        Ok(provider)
+        let timeout_secs = normalized_timeout_secs(timeout_secs);
+        Ok(Self {
+            client,
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+            model: model.into(),
+            api_key,
+            timeout_secs,
+            connect_timeout_secs: normalized_connect_timeout_secs(timeout_secs),
+            extra_body: normalize_extra_body(extra_body)?,
+            caps,
+            protocol: LlmProtocolKind::OpenAiChatCompletions,
+            replay_reasoning: false,
+        })
     }
 }
 

@@ -15,14 +15,6 @@ use a4n_video_sidecar_contract::{VideoGenerationInput, VideoMediaSource};
 use async_trait::async_trait;
 use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
-/// Minimal target returned before provider-job polling. The video owner
-/// decides whether a job is active; Runtime only resolves the selected config.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VideoProviderPollTarget {
-    Inactive,
-    Active { config_id: Option<i64> },
-}
-
 /// Media facts discovered by a Host probe before the video owner persists a
 /// generated or imported record.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -323,7 +315,7 @@ pub trait VideoPromptGenerationHostPort: Send + Sync {
         project_id: Option<i64>,
     ) -> Result<String, AppError>;
 
-    fn runtime_video_config(&self) -> Option<VideoProviderConfig>;
+    async fn resolve_video_config(&self) -> Result<VideoProviderConfig, AppError>;
 }
 
 /// Runtime adapters needed to prepare a canvas video request for preview.

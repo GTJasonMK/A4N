@@ -214,7 +214,12 @@ fn chat_auto_video_rejects_unsupported_data_uri_mime() {
 
 #[tokio::test]
 async fn chat_video_provider_poll_always_errors() {
-    let provider = ChatCompletionsVideoProvider::new("http://127.0.0.1:9", "test-key").unwrap();
+    let provider = ChatCompletionsVideoProvider::new(
+        "http://127.0.0.1:9",
+        "test-key",
+        a4n_test_support::provider_http::http_client("openai-chat-video", "http://127.0.0.1:9"),
+    )
+    .unwrap();
     let err = provider.poll("any-job-id").await.unwrap_err();
     assert!(err.to_string().contains("不支持轮询"));
 }

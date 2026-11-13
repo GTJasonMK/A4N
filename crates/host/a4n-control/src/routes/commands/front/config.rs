@@ -2,6 +2,7 @@ mod agent;
 mod embedding;
 mod image;
 mod llm;
+mod provider_access;
 mod settings_all;
 mod shared;
 mod video;
@@ -22,6 +23,11 @@ pub(in crate::routes::commands) use image::{
 pub(in crate::routes::commands) use llm::{
     create_llm_config, delete_llm_config, detect_llm_config_models, list_llm_config,
     preview_test_llm_config_request, set_default_llm_config, test_llm_config, update_llm_config,
+};
+pub(in crate::routes::commands) use provider_access::{
+    admin_create_model_provider, admin_delete_model_provider, admin_update_model_provider,
+    create_provider_connection, delete_provider_connection, import_legacy_models,
+    list_provider_connections, select_system_model, update_provider_connection,
 };
 pub(in crate::routes::commands) use settings_all::{export_all_configs_json, import_all_configs};
 pub(in crate::routes::commands) use video::{

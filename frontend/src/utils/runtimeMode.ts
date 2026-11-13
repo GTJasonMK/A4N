@@ -67,7 +67,7 @@ type ExecutionLocation = "local" | "server";
 interface WorkspaceContext {
   backendKind: BackendKind;
   frontendKind: FrontendKind;
-  settingsAuthority: "local";
+  settingsAuthority: "account";
   assetAuthority: "cloud" | "local";
   executionLocation: ExecutionLocation;
   apiBaseUrl: string | null;
@@ -87,7 +87,7 @@ export function workspaceContext(): WorkspaceContext {
   return {
     backendKind,
     frontendKind: tauri ? "tauri" : "web",
-    settingsAuthority: "local",
+    settingsAuthority: "account",
     assetAuthority: httpBackend ? "cloud" : "local",
     executionLocation,
     apiBaseUrl: httpBackend ? apiBaseUrl() : null,

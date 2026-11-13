@@ -13,6 +13,7 @@ mod gemini_veo;
 mod http;
 mod idempotency;
 mod media;
+mod native;
 mod newapi;
 mod response;
 mod seedance2;
