@@ -679,17 +679,10 @@ impl WorkerState {
             )
             .await?;
         let transaction = self.database.begin().await.map_err(app_error)?;
-        access_records::lock_video_connection(
-            &transaction,
-            owner,
-            positive_id(request.payload.connection_id)?,
-        )
-        .await
-        .map_err(app_error)?;
         access_records::delete_connection(
             &transaction,
             owner,
-            request.payload.connection_id,
+            positive_id(request.payload.connection_id)?,
             request.payload.expected_revision,
         )
         .await

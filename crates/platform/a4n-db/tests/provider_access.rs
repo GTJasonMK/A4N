@@ -3,6 +3,8 @@ use a4n_db::config::provider_access::{self as records, ConnectionWrite};
 use a4n_domain::provider_access::{ModelProvider, builtin_providers};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 
+#[path = "provider_access/connection_deletion.rs"]
+mod connection_deletion;
 #[path = "provider_access/video_execution_migration.rs"]
 mod video_execution_migration;
 
@@ -178,9 +180,20 @@ async fn connection_revisions_are_private_and_keep_previous_task_credentials() {
             .unwrap(),
         "new-test-key"
     );
-    assert!(records::delete_connection(&db, other, id, 2).await.is_err());
-    assert!(records::delete_connection(&db, owner, id, 1).await.is_err());
-    records::delete_connection(&db, owner, id, 2).await.unwrap();
+    for (caller, revision) in [(other, 2), (owner, 1)] {
+        let transaction = db.begin().await.unwrap();
+        assert!(
+            records::delete_connection(&transaction, caller, id, revision)
+                .await
+                .is_err()
+        );
+        transaction.commit().await.unwrap();
+    }
+    let transaction = db.begin().await.unwrap();
+    records::delete_connection(&transaction, owner, id, 2)
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
 }
 
 #[tokio::test]
@@ -302,10 +315,12 @@ async fn deleted_video_releases_connection_only_after_remote_cleanup_completes()
         .await
         .unwrap();
         let transaction = db.begin().await.unwrap();
+        let error = records::delete_connection(&transaction, Some(owner), id, 1)
+            .await
+            .unwrap_err();
         assert!(
-            records::delete_connection(&transaction, Some(owner), id, 1)
-                .await
-                .is_err()
+            matches!(error, a4n_error::AppError::InvalidArgument(ref message) if message.contains("远程清理任务")),
+            "{error}"
         );
         transaction.rollback().await.unwrap();
         assert!(
@@ -321,6 +336,16 @@ async fn deleted_video_releases_connection_only_after_remote_cleanup_completes()
     ))
     .await
     .unwrap();
+    let transaction = db.begin().await.unwrap();
+    assert!(matches!(
+        records::delete_connection(&transaction, Some(owner), id, 0).await,
+        Err(a4n_error::AppError::InvalidState { .. })
+    ));
+    transaction.commit().await.unwrap();
+    assert!(
+        records::saved_video_execution(&db, 123456).await.is_ok(),
+        "stale delete must not prune credential references"
+    );
     let transaction = db.begin().await.unwrap();
     records::delete_connection(&transaction, Some(owner), id, 1)
         .await

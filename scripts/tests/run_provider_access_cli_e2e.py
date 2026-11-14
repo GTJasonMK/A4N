@@ -10,7 +10,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from run_cli_contract_e2e import Cli, RunnerError, checked, cli_e2e_parser, configure_mock_models, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
+from run_cli_contract_e2e import Cli, RunnerError, checked, cli_e2e_parser, command_error, configure_mock_models, logged_in_cli, provider_log_entries, runtime_snapshot, secure_json
 
 
 def main():
@@ -59,6 +59,18 @@ def main():
                 assert len(personal) == 1 and personal[0]["is_default"] and personal[0]["available"], rows
                 models[kind] = personal[0]
                 assert not [row for row in call(second, command, {"scope": "personal"}) if row["id"] > 0]
+            connections = {row["id"]: row for row in call(first, "list_provider_connections", {"input": {"scope": "personal"}})}
+            for kind, label, command in [("llm", "文本模型", "list_llm_config"), ("image", "图片模型", "list_image_configs"), ("video", "视频模型", "list_video_configs"), ("embedding", "Embedding 模型", "list_embedding_config")]:
+                connection = connections[models[kind]["binding"]["connection_id"]]
+                deletion = first.run(["call", "delete_provider_connection", "--allow-destructive", "--args", json.dumps({"input": {"scope": "personal", "connection_id": connection["id"], "expected_revision": connection["revision"]}})])
+                error = command_error(deletion)
+                assert deletion["exit_code"] != 0 and label in error.get("message", ""), error
+                assert "foreign key" not in error["message"].lower(), error
+                assert next(row for row in call(first, command, {"scope": "personal"}) if row["id"] == models[kind]["id"]) == models[kind]
+            spare = call(first, "create_provider_connection", {"input": {"provider_id": "openai", "name": "unused connection deletion", "scope": "personal", "base_url": args.provider_url, "api_key": "a4n-e2e-provider-key"}})
+            checked(first, ["call", "delete_provider_connection", "--allow-destructive", "--args", json.dumps({"input": {"scope": "personal", "connection_id": spare["id"], "expected_revision": spare["revision"]}})], "delete unused account connection")
+            assert not any(row["id"] == spare["id"] for row in call(first, "list_provider_connections", {"input": {"scope": "personal"}}))
+            report["checks"].append("connection_deletion_reports_all_model_references_and_deletes_only_unused_connections")
             before = len(provider_log_entries(args.provider_log))
             denied = second.run(["call", "test_llm_config", "--args", json.dumps({"configId": models["llm"]["id"], "scope": "personal"})])
             assert denied["exit_code"] != 0

@@ -547,11 +547,48 @@ pub async fn update_connection(
 }
 
 pub async fn delete_connection(
-    db: &impl ConnectionTrait,
+    db: &impl crate::DbTransactionExecutor,
     owner: Option<i64>,
     id: i64,
     expected_revision: i64,
 ) -> Result<(), AppError> {
+    let connection = db.query_one(statement(
+        "SELECT revision FROM provider_connection WHERE id = $1 AND owner_user_id IS NOT DISTINCT FROM $2 FOR UPDATE",
+        [id.into(), owner.into()],
+    )).await?.ok_or_else(|| AppError::NotFound("API 连接不存在".into()))?;
+    if connection.try_get::<i64>("", "revision")? != expected_revision {
+        return Err(conflict("删除连接"));
+    }
+    let references = db.query_one(statement(
+        "SELECT EXISTS(SELECT 1 FROM llm_config WHERE connection_id = $1) AS llm,
+                EXISTS(SELECT 1 FROM image_gen_config WHERE connection_id = $1) AS image,
+                EXISTS(SELECT 1 FROM video_gen_config WHERE connection_id = $1) AS video,
+                EXISTS(SELECT 1 FROM embedding_config WHERE connection_id = $1) AS embedding,
+                EXISTS(SELECT 1 FROM account_template_connection WHERE connection_id = $1) AS template",
+        [id.into()],
+    )).await?.ok_or_else(|| AppError::ConfigError("无法检查连接引用".into()))?;
+    let mut models = Vec::new();
+    for (kind, label) in [
+        ("llm", "文本模型"),
+        ("image", "图片模型"),
+        ("video", "视频模型"),
+        ("embedding", "Embedding 模型"),
+    ] {
+        if references.try_get::<bool>("", kind)? {
+            models.push(label);
+        }
+    }
+    if !models.is_empty() {
+        return Err(AppError::InvalidArgument(format!(
+            "该连接仍被{}使用，请先删除相关模型配置或将其改用其他连接",
+            models.join("、")
+        )));
+    }
+    if references.try_get::<bool>("", "template")? {
+        return Err(AppError::InvalidArgument(
+            "该连接仍被系统模板绑定使用，请先为系统模板改绑其他连接".into(),
+        ));
+    }
     // Deleted videos retain credentials until every remote cleanup intent has finished.
     db.execute(statement(
         "DELETE FROM video_provider_execution e WHERE e.connection_id = $1
@@ -564,6 +601,18 @@ pub async fn delete_connection(
         [id.into(), owner.into()],
     ))
     .await?;
+    if db
+        .query_one(statement(
+            "SELECT 1 FROM video_provider_execution WHERE connection_id = $1 LIMIT 1",
+            [id.into()],
+        ))
+        .await?
+        .is_some()
+    {
+        return Err(AppError::InvalidArgument(
+            "该连接仍被视频记录或远程清理任务使用，无法删除；可以新建连接用于后续生成".into(),
+        ));
+    }
     let changed = db.execute(statement(
         "DELETE FROM provider_connection WHERE id = $1 AND owner_user_id IS NOT DISTINCT FROM $2 AND revision = $3",
         [id.into(), owner.into(), expected_revision.into()],

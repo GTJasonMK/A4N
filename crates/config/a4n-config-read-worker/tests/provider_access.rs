@@ -4,8 +4,8 @@ use a4n_api_contract::config::{
     ConfigMutationApplicationPort, ConfigReadApplicationPort, CreateLlmInput, UpdateModelInput,
 };
 use a4n_api_contract::provider_catalog::{
-    ConfigScope, CreateProviderConnection, CredentialChange, ModelConfigBinding,
-    UpdateProviderConnection,
+    ConfigScope, CreateProviderConnection, CredentialChange, DeleteProviderConnection,
+    ModelConfigBinding, UpdateProviderConnection,
 };
 use a4n_config_read_worker::ConfigReadWorker;
 use a4n_config_read_worker_client::ConfigReadWorkerClient;
@@ -673,6 +673,29 @@ async fn assert_video_execution_is_pinned(
         pricing: Default::default(),
     };
     let model = client.create_video(owner, input.clone()).await.unwrap();
+    let error = client
+        .delete_provider_connection(
+            owner,
+            DeleteProviderConnection {
+                connection_id: connection.id,
+                scope: ConfigScope::Personal,
+                expected_revision: connection.revision,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, a4n_error::AppError::InvalidArgument(ref message) if message.contains("视频模型") && message.contains("改用其他连接")),
+        "{error}"
+    );
+    assert!(
+        client
+            .list_video(owner, ConfigScope::Personal)
+            .await
+            .unwrap()
+            .iter()
+            .any(|saved| saved.id == model.id)
+    );
     let project = a4n_db::project::create_project_record(
         db,
         a4n_db::project::CreateProjectRecordInput {
