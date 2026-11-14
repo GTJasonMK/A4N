@@ -56,10 +56,33 @@ impl MigrationTrait for Migration {
 }
 
 async fn migrate_video_executions(db: &impl ConnectionTrait) -> Result<(), DbErr> {
+    use a4n_db::cleanup_outbox::{CLEANUP_STATUS_COMPLETED, GENERATION_PROVIDER_JOB_CLEANUP_KIND};
     use a4n_domain::config::ModelConfigRecord;
-    let rows = db.query_all(Statement::from_string(DbBackend::Postgres,
-        "SELECT id, metadata_json, provider_job_id FROM generated_video WHERE provider_job_id IS NOT NULL".to_string(),
-    )).await?;
+    use a4n_domain::video_workflow::{
+        VIDEO_STATUS_CANCELLED, VIDEO_STATUS_COMPLETED, VIDEO_STATUS_FAILED,
+    };
+    // Historical artifacts need no credentials; resumable jobs and outstanding cleanup do.
+    let rows = db
+        .query_all(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT v.id, v.metadata_json, v.provider_job_id FROM generated_video v
+         WHERE v.provider_job_id IS NOT NULL AND (
+             v.status NOT IN ($1, $2, $3) OR EXISTS (
+                 SELECT 1 FROM project_cleanup_outbox c
+                 WHERE c.cleanup_kind = $4 AND c.status <> $5
+                   AND c.payload_json->>'provider_job_id' = v.provider_job_id
+                   AND (c.project_id IS NULL OR c.project_id = v.project_id)
+             )
+         ) ORDER BY v.id",
+            [
+                VIDEO_STATUS_COMPLETED.into(),
+                VIDEO_STATUS_FAILED.into(),
+                VIDEO_STATUS_CANCELLED.into(),
+                GENERATION_PROVIDER_JOB_CLEANUP_KIND.into(),
+                CLEANUP_STATUS_COMPLETED.into(),
+            ],
+        ))
+        .await?;
     for row in rows {
         let video_id: i64 = row.try_get("", "id")?;
         let metadata: Option<serde_json::Value> = row.try_get("", "metadata_json")?;
@@ -78,7 +101,11 @@ async fn migrate_video_executions(db: &impl ConnectionTrait) -> Result<(), DbErr
         };
         let stored = records::model_record(db, None, ModelModality::Video, config_id)
             .await
-            .map_err(migration_error)?;
+            .map_err(|error| {
+                DbErr::Custom(format!(
+                    "视频 #{video_id} 引用的原配置 #{config_id} 无法读取：{error}，迁移已停止"
+                ))
+            })?;
         let bound = a4n_config_read_core::provider_access::resolve_model_binding(
             db,
             None,
