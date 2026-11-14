@@ -3,6 +3,9 @@ use a4n_db::config::provider_access::{self as records, ConnectionWrite};
 use a4n_domain::provider_access::{ModelProvider, builtin_providers};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 
+#[path = "provider_access/video_execution_migration.rs"]
+mod video_execution_migration;
+
 async fn user(db: &sea_orm::DatabaseConnection, name: &str) -> i64 {
     a4n_db::auth::create_user_summary(
         db,
