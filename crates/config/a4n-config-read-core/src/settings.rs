@@ -28,6 +28,14 @@ pub enum ModelDraft {
 }
 
 impl ModelDraft {
+    pub fn model(&self) -> &str {
+        match self {
+            Self::Llm(input) => &input.model,
+            Self::Image(input) => &input.model,
+            Self::Video(input) => &input.model,
+            Self::Embedding(input) => &input.model,
+        }
+    }
     pub fn kind(&self) -> ModelModality {
         match self {
             Self::Llm(_) => ModelModality::Llm,
@@ -175,14 +183,19 @@ pub fn validate_all_configs_export(incoming: &AllConfigsExport) -> Result<(), St
     let mut names = HashSet::new();
     let mut defaults = HashSet::new();
     for model in &incoming.models {
+        let binding = model.config.binding();
         let kind = model.config.kind();
+        if !a4n_domain::provider_access::is_model_manufacturer(&binding.provider_id)
+            && !(kind == ModelModality::Embedding && binding.provider_id == "local-hash")
+        {
+            return Err("备份仍包含按中转平台归类的模型，请先按真实厂家迁移或重新导出".into());
+        }
         if !names.insert((kind, model.config.name().trim())) {
             return Err("备份包含重复模型名称".into());
         }
         if model.is_default && !defaults.insert(kind) {
             return Err("同一模态只能有一个系统默认模型".into());
         }
-        let binding = model.config.binding();
         if binding.scope != ConfigScope::System {
             return Err("系统备份不能包含个人模型".into());
         }
@@ -259,7 +272,7 @@ pub fn import_details_from_counts(
 mod tests {
     use super::*;
     #[test]
-    fn backup_rejects_old_format_and_personal_bindings() {
+    fn backup_rejects_old_format_personal_and_gateway_bindings() {
         let mut backup = AllConfigsExport {
             version: "3.0".into(),
             export_time: String::new(),
@@ -275,13 +288,13 @@ mod tests {
         assert!(validate_all_configs_export(&backup).is_err());
         backup.version = SETTINGS_ALL_FORMAT_VERSION.into();
         assert!(validate_all_configs_export(&backup).is_ok());
-        backup.providers = a4n_domain::provider_access::builtin_providers();
+        backup.providers = a4n_domain::provider_access::bootstrap_providers();
         backup.models.push(SystemModelBackup {
             is_default: true,
             config: ModelDraft::Embedding(CreateEmbeddingInput {
                 binding: ModelConfigBinding {
-                    provider_id: "local".into(),
-                    service_id: "hash".into(),
+                    provider_id: "local-hash".into(),
+                    service_id: "embedding".into(),
                     connection_id: None,
                     scope: ConfigScope::Personal,
                 },
@@ -296,6 +309,14 @@ mod tests {
             validate_all_configs_export(&backup)
                 .unwrap_err()
                 .contains("个人模型")
+        );
+        backup.models[0].config.binding_mut().scope = ConfigScope::System;
+        assert!(validate_all_configs_export(&backup).is_ok());
+        backup.models[0].config.binding_mut().provider_id = "custom".into();
+        assert!(
+            validate_all_configs_export(&backup)
+                .unwrap_err()
+                .contains("按中转平台归类")
         );
     }
 }

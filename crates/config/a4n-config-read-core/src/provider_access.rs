@@ -63,6 +63,72 @@ pub fn adapter_descriptors() -> Vec<ModelAdapterDescriptor> {
         .collect()
 }
 
+/// Resolves ownership from the model catalog; endpoint URLs never determine manufacturers.
+pub async fn manufacturer_binding_for_import(
+    db: &impl ConnectionTrait,
+    binding: &ModelConfigBinding,
+    model: &str,
+) -> Result<ModelConfigBinding, AppError> {
+    use a4n_domain::provider_access::{is_model_manufacturer, manufacturer_for_model};
+    if is_model_manufacturer(&binding.provider_id) {
+        return Ok(binding.clone());
+    }
+    let source = records::provider_by_id(db, &binding.provider_id).await?;
+    let adapter = source
+        .service(&binding.service_id)
+        .map_err(AppError::ConfigError)?
+        .adapter;
+    if adapter == ModelAdapter::LocalHash {
+        return Ok(binding.clone());
+    }
+    let providers = records::list_providers(db).await?;
+    let named = manufacturer_for_model(adapter.modality(), model);
+    let candidates = providers
+        .iter()
+        .filter(|provider| is_model_manufacturer(&provider.id))
+        .filter(|provider| match named {
+            Some(id) => provider.id == id,
+            None => provider.services.iter().any(|service| {
+                service.adapter.modality() == adapter.modality()
+                    && service
+                        .model_presets
+                        .iter()
+                        .any(|preset| preset.model == model)
+            }),
+        })
+        .collect::<Vec<_>>();
+    let provider = match candidates.as_slice() {
+        [] => {
+            return Err(AppError::ConfigError(format!(
+                "模型 {model} 尚未登记所属厂家，请先补充厂家与型号目录；原配置已保留"
+            )));
+        }
+        [provider] => *provider,
+        _ => {
+            return Err(AppError::ConfigError(format!(
+                "模型 {model} 的厂家目录有歧义，请明确选择厂家"
+            )));
+        }
+    };
+    let service = provider
+        .services
+        .iter()
+        .find(|service| service.adapter == adapter)
+        .ok_or_else(|| {
+            AppError::ConfigError(format!(
+                "厂家 {} 尚未配置原调用协议 {}，原配置已保留",
+                provider.name,
+                adapter.display_name()
+            ))
+        })?;
+    Ok(ModelConfigBinding {
+        provider_id: provider.id.clone(),
+        service_id: service.id.clone(),
+        connection_id: binding.connection_id,
+        scope: binding.scope,
+    })
+}
+
 pub fn validate_provider_capabilities(provider: &ModelProvider) -> Result<(), AppError> {
     provider.validate().map_err(AppError::InvalidArgument)?;
     let adapters = adapter_descriptors();

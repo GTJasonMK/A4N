@@ -24,7 +24,7 @@ pub fn provider_identity(
         .unwrap_or(ModelModality::Llm);
     let (provider_id, service_id) =
         legacy_provider_service(kind, backend).expect("known test provider");
-    let provider = builtin_providers()
+    let provider = bootstrap_providers()
         .into_iter()
         .find(|provider| provider.id == provider_id)
         .expect("built-in test provider");

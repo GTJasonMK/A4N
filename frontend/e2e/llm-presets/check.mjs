@@ -40,7 +40,7 @@ try {
     if (width === 1440) await browser.execute(() => document.documentElement.classList.add("dark"));
     const providerNav = await browser.$('nav[aria-label="模型厂家"]');
     const lastProvider = await providerNav.$("button=滚动测试厂家 24");
-    const lastModel = await browser.$("span=滚动测试模型 24");
+    const lastModel = await browser.$('article[aria-label="备用模型"]');
     const region = await browser.$(width >= 1024 ? 'nav[aria-label="模型厂家"] + section' : width >= 768 ? ".a4n-settings-content > div > div" : ".a4n-settings-content");
     if (width >= 1024) {
       await wheel(providerNav, 100000);
@@ -68,14 +68,31 @@ try {
   }
   await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/`);
   await waitText("写作模型");
+  await browser.execute(() => { window.__PROVIDER_ACCESS_E2E__.catalog.providers[0].services[0].enabled = false; });
+  await click("重新读取");
+  await browser.waitUntil(async () => await browser.$("button=添加模型").isExisting());
+  await click("添加模型");
+  await setField("名称", "启用服务的新模型"); await setField("模型 ID", "responses-model");
+  await click("保存", '[role="dialog"]'); await closed(); await waitText("启用服务的新模型");
+  assert.equal(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.models.llm.at(-1).binding.service_id), "service-1");
+  await browser.saveScreenshot(`${output}/disabled-presets-390.png`);
+  checks.push("disabled_presets_keep_enabled_service_model_creation_available");
+  await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/`);
+  await waitText("写作模型");
+  await browser.execute(() => { window.__PROVIDER_ACCESS_E2E__.models.llm[0].model = "proxy-writing"; });
+  await click("重新读取"); await waitText("proxy-writing");
+  assert.equal(await browser.$('article[aria-label="写作模型预设"]').isExisting(), false, "中转别名不应产生重复的未配置型号");
   assert.equal(await browser.$("button=管理厂家").isExisting(), false);
   await (await browser.$$("button=编辑")).at(-1).click();
   assert.equal(await (await field("上下文上限")).getValue(), "262144");
   assert.equal(await (await field("输出上限")).getValue(), "8192");
+  assert.equal(await (await field("模型 ID")).getValue(), "proxy-writing");
   await click("保存", '[role="dialog"]'); await closed();
   assert.deepEqual(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.models.llm[0].extra_body_json), { seed: 4 });
+  assert.equal(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.models.llm[0].model), "proxy-writing");
   checks.push("editing_existing_model_preserves_custom_parameters");
-  await click("添加模型");
+  assert.equal(await browser.$("button=添加模型").isExisting(), false);
+  await browser.$('article[aria-label="另一个预设"] button').click();
   await choose("模型预设", "另一个预设 · second-model");
   assert.equal(await (await field("模型 ID")).getValue(), "second-model");
   assert.equal(await (await field("上下文上限")).getValue(), "131072");
@@ -103,14 +120,16 @@ try {
   }
   await waitText("未设置密钥"); checks.push("connection_create_error_draft_replace_clear_keep");
   for (const [kind, name] of [["文本", "文本"], ["图片", "图片"], ["视频", "视频"], ["Embedding", "向量"]]) {
-    await click(kind); await click("添加模型"); await setField("名称", `新增${name}模型`); await setField("模型 ID", `${name}-model`);
-    if (kind === "文本") { await click("读取模型列表", '[role="dialog"]'); await browser.waitUntil(async () => (await browser.$$("datalist option")).length === 1); }
+    await click(kind);
+    if (kind === "文本") await browser.$('article[aria-label="工作模型"] button').click(); else await click("添加模型");
+    await setField("名称", `新增${name}模型`); await setField("模型 ID", `${name}-model`);
+    if (kind === "图片") { await click("读取模型列表", '[role="dialog"]'); await browser.waitUntil(async () => (await browser.$$("datalist option")).length === 1); }
     await click("保存", '[role="dialog"]'); await closed(); await waitText(`新增${name}模型`);
     assert.equal(await browser.execute((modality) => window.__PROVIDER_ACCESS_E2E__.models[modality].at(-1).binding.connection_id, { "文本": "llm", "图片": "image", "视频": "video", "Embedding": "embedding" }[kind]), 2);
   }
   checks.push("all_modalities_create_and_discovery");
   await click("文本"); await click("绑定连接并使用"); await click("保存", '[role="dialog"]'); await closed();
-  await click("添加模型"); await browser.keys("Escape"); await closed(); checks.push("template_binding_and_escape");
+  await browser.$('article[aria-label="备用模型"] button').click(); await browser.keys("Escape"); await closed(); checks.push("template_binding_and_escape");
   await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/?scope=system`); await waitText("管理厂家"); await click("管理厂家"); await click("添加厂家", '[role="dialog"]');
   await setField("厂家 ID", "new-provider"); await setField("名称", "新厂家"); await browser.saveScreenshot(`${output}/provider-editor-390.png`); await click("保存", '[role="dialog"]'); await waitText("新厂家");
   await browser.saveScreenshot(`${output}/directory-390.png`); checks.push("admin_provider_create_same_adapter");

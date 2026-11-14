@@ -10,6 +10,8 @@ use crate::image::{ImageSize, validate_image_sizes};
 pub struct ProviderModelPreset {
     pub model: String,
     pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
     pub parameters: ProviderModelPresetParameters,
 }
 
@@ -23,6 +25,10 @@ pub enum ProviderModelPresetParameters {
     },
     Image {
         supported_sizes: Vec<ImageSize>,
+    },
+    Embedding {
+        dimension: i32,
+        batch_size: i32,
     },
     Video {
         default_width: i32,
@@ -44,6 +50,14 @@ impl ProviderModelPreset {
             || self.name.len() > 256
         {
             return Err("模型预设名称或模型 ID 无效".into());
+        }
+        if self.aliases.len() > 64
+            || self
+                .aliases
+                .iter()
+                .any(|alias| alias.is_empty() || alias != alias.trim() || alias.len() > 256)
+        {
+            return Err("模型调用别名无效".into());
         }
         match &self.parameters {
             ProviderModelPresetParameters::Llm {
@@ -76,6 +90,14 @@ impl ProviderModelPreset {
                 if modality == ModelModality::Image =>
             {
                 validate_image_sizes(supported_sizes)?;
+            }
+            ProviderModelPresetParameters::Embedding {
+                dimension,
+                batch_size,
+            } if modality == ModelModality::Embedding => {
+                if *dimension <= 0 || *batch_size <= 0 {
+                    return Err("Embedding 模型预设的维度或批量大小无效".into());
+                }
             }
             ProviderModelPresetParameters::Video {
                 default_width,
@@ -111,6 +133,7 @@ fn llm(model: &str, name: &str) -> ProviderModelPreset {
     ProviderModelPreset {
         model: model.into(),
         name: name.into(),
+        aliases: super::model_catalog::aliases(model),
         parameters: ProviderModelPresetParameters::Llm {
             max_context_tokens: 32768,
             max_output_tokens: 4096,
@@ -123,6 +146,7 @@ fn image(model: &str, name: &str, sizes: &[(i32, i32)]) -> ProviderModelPreset {
     ProviderModelPreset {
         model: model.into(),
         name: name.into(),
+        aliases: super::model_catalog::aliases(model),
         parameters: ProviderModelPresetParameters::Image {
             supported_sizes: sizes
                 .iter()
@@ -143,6 +167,7 @@ fn video(
     ProviderModelPreset {
         model: model.into(),
         name: name.into(),
+        aliases: super::model_catalog::aliases(model),
         parameters: ProviderModelPresetParameters::Video {
             default_width: 1280,
             default_height: 720,
@@ -155,54 +180,48 @@ fn video(
     }
 }
 
+fn embedding(model: &str, name: &str, dimension: i32) -> ProviderModelPreset {
+    ProviderModelPreset {
+        model: model.into(),
+        name: name.into(),
+        aliases: super::model_catalog::aliases(model),
+        parameters: ProviderModelPresetParameters::Embedding {
+            dimension,
+            batch_size: 16,
+        },
+    }
+}
+
 pub(super) fn configure_builtin_presets(providers: &mut [ModelProvider]) {
     for provider in providers {
         if provider.id == "openai" {
             provider.name = "OpenAI / ChatGPT".into();
         }
         for service in &mut provider.services {
+            if service.adapter.modality() == ModelModality::Llm {
+                service.model_presets = super::model_catalog::text_models(&provider.id)
+                    .iter()
+                    .filter(|(model, _)| {
+                        provider.id != "openai"
+                            || service.adapter != super::ModelAdapter::LlmChatCompletions
+                            || !model.ends_with("-pro")
+                    })
+                    .map(|(model, name)| llm(model, name))
+                    .collect();
+                continue;
+            }
             service.model_presets = match (provider.id.as_str(), service.id.as_str()) {
-                ("openai", "responses") => [
-                    ("gpt-6.1-sol", "GPT-6.1 Sol"),
-                    ("gpt-6-astra", "GPT-6 Astra"),
-                    ("gpt-6-luna", "GPT-6 Luna"),
-                    ("gpt-6.1-terra", "GPT-6.1 Terra"),
-                ]
-                .map(|(model, name)| llm(model, name))
-                .into(),
-                ("anthropic", "text") => [
-                    ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
-                    ("claude-opus-5-5", "Claude Opus 5.5"),
-                    ("claude-haiku-5-5", "Claude Haiku 5.5"),
-                    ("claude-fable-5-2", "Claude Fable 5.2"),
-                ]
-                .map(|(model, name)| llm(model, name))
-                .into(),
-                ("gemini", "text") => [
-                    ("gemini-3.8-flash", "Gemini 3.8 Flash"),
-                    ("gemini-3.6-flash", "Gemini 3.6 Flash"),
-                    ("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite"),
-                ]
-                .map(|(model, name)| llm(model, name))
-                .into(),
-                ("grok", "text") => vec![llm("grok-4.7", "Grok 4.7")],
-                ("deepseek", "text") => [
-                    llm("deepseek-flash", "DeepSeek Flash"),
-                    llm("deepseek-v4-pro", "DeepSeek V4 Pro"),
-                ]
-                .into(),
-                ("qwen", "text") => [
-                    llm("qwen3.7-plus", "Qwen 3.7 Plus"),
-                    llm("qwen3.8-flash", "Qwen 3.8 Flash"),
-                ]
-                .into(),
-                ("moonshot", "text") => [
-                    llm("kimi-k3.1-pro", "Kimi K3.1 Pro"),
-                    llm("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed"),
-                ]
-                .into(),
-                ("zhipu", "text") => [llm("glm-5.3", "GLM-5.3"), llm("glm-4.7", "GLM-4.7")].into(),
                 ("openai", "image") => [
+                    image(
+                        "gpt-image-2.6-sunburst",
+                        "GPT Image 2.6 Sunburst",
+                        &[(1024, 1024), (1536, 1024), (1024, 1536)],
+                    ),
+                    image(
+                        "gpt-image-2.6-flare",
+                        "GPT Image 2.6 Flare",
+                        &[(1024, 1024), (1536, 1024), (1024, 1536)],
+                    ),
                     image(
                         "gpt-image-2.5-sunburst",
                         "GPT Image 2.5 Sunburst",
@@ -215,12 +234,72 @@ pub(super) fn configure_builtin_presets(providers: &mut [ModelProvider]) {
                     ),
                 ]
                 .into(),
-                ("doubao", "image") => vec![image(
-                    "doubao-seedream-5-5-261028",
-                    "Seedream 5.5",
-                    &[(2048, 2048), (2560, 1440), (1440, 2560)],
-                )],
+                ("gemini", "image") => [
+                    ("gemini-nano-banana-2.1", "Nano Banana 2.1"),
+                    ("gemini-3.1-flash-image", "Nano Banana 2"),
+                    ("gemini-3.1-flash-lite-image", "Nano Banana 2 Lite"),
+                    ("gemini-3-pro-image", "Nano Banana Pro"),
+                    ("gemini-2.5-flash-image", "Nano Banana"),
+                    ("imagen-4.0-generate", "Imagen 4"),
+                ]
+                .map(|(model, name)| {
+                    image(model, name, &[(1024, 1024), (1536, 1024), (1024, 1536)])
+                })
+                .into(),
+                ("doubao", "image") => [
+                    ("doubao-seedream-5-5-261028", "Seedream 5.5"),
+                    ("doubao-seedream-5-0-pro-260628", "Seedream 5.0 Pro"),
+                    ("doubao-seedream-5-0-flash-260915", "Seedream 5.0 Flash"),
+                    ("doubao-seedream-5-0-260128", "Seedream 5.0"),
+                    ("doubao-seedream-5-0-lite-260128", "Seedream 5.0 Lite"),
+                    ("doubao-seedream-4-5-251128", "Seedream 4.5"),
+                    ("doubao-seedream-4-0-250828", "Seedream 4.0"),
+                ]
+                .map(|(model, name)| {
+                    image(model, name, &[(2048, 2048), (2560, 1440), (1440, 2560)])
+                })
+                .into(),
                 ("qwen", "image") => [
+                    image(
+                        "qwen-image-3.0",
+                        "Qwen Image 3.0",
+                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
+                    ),
+                    image(
+                        "qwen-image-2.1-pro",
+                        "Qwen Image 2.1 Pro",
+                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
+                    ),
+                    image(
+                        "qwen-image-2.1-turbo",
+                        "Qwen Image 2.1 Turbo",
+                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
+                    ),
+                    image(
+                        "qwen-image-2.0-pro-2026-06-22",
+                        "Qwen Image 2.0 Pro 260622",
+                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
+                    ),
+                    image(
+                        "qwen-image-2.0-pro-2026-04-22",
+                        "Qwen Image 2.0 Pro 260422",
+                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
+                    ),
+                    image(
+                        "qwen-image-2.0-pro-2026-03-03",
+                        "Qwen Image 2.0 Pro 260303",
+                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
+                    ),
+                    image(
+                        "qwen-image-2.0-2026-03-03",
+                        "Qwen Image 2.0 260303",
+                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
+                    ),
+                    image(
+                        "qwen-image-3.0-pro",
+                        "Qwen Image 3.0 Pro",
+                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
+                    ),
                     image(
                         "qwen-image-2.0-pro",
                         "Qwen Image 2.0 Pro",
@@ -236,13 +315,62 @@ pub(super) fn configure_builtin_presets(providers: &mut [ModelProvider]) {
                 ("doubao", "video") => [
                     video("doubao-seedance-2-5-260628", "Seedance 2.5", 4, 15, 5, &[]),
                     video("doubao-seedance-2-0-260128", "Seedance 2.0", 4, 15, 5, &[]),
+                    video(
+                        "doubao-seedance-2-0-fast-260128",
+                        "Seedance 2.0 Fast",
+                        4,
+                        15,
+                        5,
+                        &[],
+                    ),
+                    video(
+                        "doubao-seedance-2-0-mini-260615",
+                        "Seedance 2.0 Mini",
+                        4,
+                        15,
+                        5,
+                        &[],
+                    ),
+                    video(
+                        "doubao-seedance-1-0-pro-250528",
+                        "Seedance 1.0 Pro",
+                        4,
+                        12,
+                        5,
+                        &[],
+                    ),
+                    video(
+                        "doubao-seedance-1-0-pro-fast-251015",
+                        "Seedance 1.0 Pro Fast",
+                        4,
+                        12,
+                        5,
+                        &[],
+                    ),
                 ]
                 .into(),
                 ("qwen", "video") => vec![
                     video("wan2.7-t2v", "Wan 2.7 文生视频", 2, 15, 5, &[]),
+                    video(
+                        "wan2.7-t2v-2026-06-12",
+                        "Wan 2.7 文生视频 260612",
+                        2,
+                        15,
+                        5,
+                        &[],
+                    ),
+                    video(
+                        "wan2.7-t2v-2026-04-25",
+                        "Wan 2.7 文生视频 260425",
+                        2,
+                        15,
+                        5,
+                        &[],
+                    ),
+                    video("wan2.7-i2v", "Wan 2.7 图生视频", 2, 15, 5, &[]),
                     video("wan2.7-i2v-2026-04-25", "Wan 2.7 图生视频", 2, 15, 5, &[]),
                 ],
-                ("google-vertex", "video") => [
+                ("gemini", "video-vertex") | ("google-vertex", "video") => [
                     video("veo-3.1-generate-001", "Veo 3.1", 4, 8, 8, &[4, 6, 8]),
                     video(
                         "veo-3.1-fast-generate-001",
@@ -254,8 +382,166 @@ pub(super) fn configure_builtin_presets(providers: &mut [ModelProvider]) {
                     ),
                 ]
                 .into(),
+                ("gemini", "video") => vec![
+                    video("veo-3.1-generate-preview", "Veo 3.1", 4, 8, 8, &[4, 6, 8]),
+                    video(
+                        "veo-3.1-fast-generate-preview",
+                        "Veo 3.1 Fast",
+                        4,
+                        8,
+                        8,
+                        &[4, 6, 8],
+                    ),
+                    video("veo-3.0-generate-001", "Veo 3.0", 4, 8, 8, &[4, 6, 8]),
+                    video(
+                        "veo-3.0-fast-generate-001",
+                        "Veo 3.0 Fast",
+                        4,
+                        8,
+                        8,
+                        &[4, 6, 8],
+                    ),
+                    video("veo-2.0-generate-001", "Veo 2.0", 5, 8, 8, &[]),
+                ],
+                ("grok", "image") => ["grok-imagine-image-2.0", "grok-imagine-image"]
+                    .map(|model| image(model, model, &[(1024, 1024), (1536, 1024), (1024, 1536)]))
+                    .into(),
+                ("grok", "video") => [
+                    "grok-imagine-video-1.5",
+                    "grok-imagine-video-1.5-lite",
+                    "grok-imagine-video",
+                ]
+                .map(|model| video(model, model, 1, 15, 5, &[]))
+                .into(),
+                ("lightricks", "video") => ["ltx-2.3", "ltx-2", "ltx-video"]
+                    .map(|model| video(model, model, 1, 20, 5, &[]))
+                    .into(),
+                ("stability", "image") => [
+                    "stable-diffusion-3.5-large",
+                    "stable-diffusion-3.5-large-turbo",
+                    "stable-diffusion-3.5-medium",
+                    "stable-diffusion-xl-base-1.0",
+                    "stable-diffusion-v1-5",
+                ]
+                .map(|model| image(model, model, &[(1024, 1024), (768, 768), (512, 512)]))
+                .into(),
+                ("openai", "embedding") => vec![
+                    embedding("text-embedding-3-small", "text-embedding-3-small", 1536),
+                    embedding("text-embedding-3-large", "text-embedding-3-large", 3072),
+                    embedding("text-embedding-ada-002", "text-embedding-ada-002", 1536),
+                ],
+                ("gemini", "embedding") => vec![
+                    embedding("gemini-embedding-2", "Gemini Embedding 2", 3072),
+                    embedding("gemini-embedding-001", "Gemini Embedding", 3072),
+                ],
+                ("qwen", "embedding") => vec![
+                    embedding("text-embedding-v4", "text-embedding-v4", 1024),
+                    embedding("text-embedding-v3", "text-embedding-v3", 1024),
+                    embedding("qwen3.7-text-embedding", "Qwen 3.7 Embedding", 1024),
+                    embedding(
+                        "qwen3.7-text-embedding-flash",
+                        "Qwen 3.7 Embedding Flash",
+                        1024,
+                    ),
+                ],
+                ("zhipu", "embedding") => vec![
+                    embedding("embedding-3", "GLM Embedding 3", 2048),
+                    embedding("embedding-2", "GLM Embedding 2", 1024),
+                ],
+                ("baai", "embedding") => vec![
+                    embedding("BGESmallZHV15", "BGE Small 中文 v1.5", 512),
+                    embedding("BGELargeZHV15", "BGE Large 中文 v1.5", 1024),
+                    embedding("BGESmallENV15", "BGE Small 英文 v1.5", 384),
+                    embedding("BGEBaseENV15", "BGE Base 英文 v1.5", 768),
+                    embedding("BGELargeENV15", "BGE Large 英文 v1.5", 1024),
+                    embedding("BGESmallENV15Q", "BGE Small 英文 v1.5（量化）", 384),
+                    embedding("BGEBaseENV15Q", "BGE Base 英文 v1.5（量化）", 768),
+                    embedding("BGELargeENV15Q", "BGE Large 英文 v1.5（量化）", 1024),
+                    embedding("BGEM3", "BGE M3", 1024),
+                ],
                 _ => Vec::new(),
             };
+        }
+        let defaults = provider
+            .services
+            .iter()
+            .filter(|service| !service.model_presets.is_empty())
+            .map(|service| (service.adapter.modality(), service.model_presets.clone()))
+            .collect::<Vec<_>>();
+        for service in &mut provider.services {
+            if service.model_presets.is_empty()
+                && let Some((_, presets)) = defaults
+                    .iter()
+                    .find(|(kind, _)| *kind == service.adapter.modality())
+            {
+                service.model_presets = presets.clone();
+            }
+            if provider.id == "qwen"
+                && matches!(
+                    service.adapter,
+                    super::ModelAdapter::OpenaiCompatibleImage
+                        | super::ModelAdapter::OpenaiCompatibleImageEdit
+                        | super::ModelAdapter::CliproxyImage
+                        | super::ModelAdapter::OpenaiChatImage
+                )
+            {
+                for model in [
+                    "z-image-turbo",
+                    "wan2.7-image-pro",
+                    "wan2.7-image",
+                    "wan2.6-t2i",
+                    "wan2.6-image",
+                    "wan2.5-t2i-preview",
+                    "wan2.2-t2i-plus",
+                    "wan2.2-t2i-flash",
+                    "wan2.1-t2i-plus",
+                    "wan2.1-t2i-turbo",
+                    "wanx2.0-t2i-turbo",
+                ] {
+                    service.model_presets.push(image(
+                        model,
+                        model,
+                        &[(1024, 1024), (1536, 1024), (1024, 1536)],
+                    ));
+                }
+            }
+            if provider.id == "qwen"
+                && matches!(
+                    service.adapter,
+                    super::ModelAdapter::OpenaiCompatibleVideo
+                        | super::ModelAdapter::CliproxyOpenaiVideo
+                        | super::ModelAdapter::NewapiVideo
+                        | super::ModelAdapter::OpenaiChatVideo
+                )
+            {
+                for model in [
+                    "wan3.0-video",
+                    "wan3.0-video-prime",
+                    "wan2.7-r2v",
+                    "wan2.7-r2v-2026-06-12",
+                    "wan2.7-videoedit",
+                    "wan2.6-t2v",
+                    "wan2.6-i2v",
+                    "wan2.6-i2v-flash",
+                    "wan2.6-r2v",
+                    "wan2.6-r2v-flash",
+                    "wan2.5-t2v-preview",
+                    "wan2.5-i2v-preview",
+                    "wan2.2-t2v-plus",
+                    "wan2.2-i2v-plus",
+                    "wan2.2-i2v-flash",
+                    "wan2.2-kf2v-flash",
+                    "wan2.1-t2v-plus",
+                    "wan2.1-t2v-turbo",
+                    "wan2.1-i2v-plus",
+                    "wan2.1-i2v-turbo",
+                    "wan2.1-kf2v-plus",
+                ] {
+                    service
+                        .model_presets
+                        .push(video(model, model, 5, 5, 5, &[5]));
+                }
+            }
         }
     }
 }

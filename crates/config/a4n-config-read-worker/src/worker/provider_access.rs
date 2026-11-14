@@ -35,6 +35,9 @@ impl WorkerState {
         update: Option<(i64, i64)>,
     ) -> Result<StoredProviderModel, WorkerFailure> {
         let kind = draft.kind();
+        if !a4n_domain::provider_access::is_model_manufacturer(&draft.binding().provider_id) {
+            return Err(WorkerFailure::invalid_request("请选择模型所属厂家；调用地址可填写官方或中转地址"));
+        }
         let owner = self
             .request_owner(request, operation, draft.binding().scope)
             .await?;
@@ -98,6 +101,8 @@ impl WorkerState {
         {
             return Ok(false);
         }
+        let binding = a4n_config_read_core::provider_access::manufacturer_binding_for_import(&transaction, draft.binding(), draft.model()).await.map_err(app_error)?;
+        *draft.binding_mut() = binding;
         self.bootstrap_connection(
             &transaction,
             draft.binding_mut(),
@@ -420,10 +425,20 @@ impl WorkerState {
             ConfigScope::Personal,
         )
         .await?;
-        Ok(ModelProviderCatalog {
-            providers: access_records::list_providers(self.database.executor())
+        let mut providers: Vec<_> = access_records::list_providers(self.database.executor())
                 .await
-                .map_err(app_error)?,
+                .map_err(app_error)?
+                .into_iter()
+                .filter(|provider| a4n_domain::provider_access::is_model_manufacturer(&provider.id))
+                .collect();
+        let official = a4n_domain::provider_access::builtin_providers();
+        for provider in &mut providers {
+            if let Some(defaults) = official.iter().find(|defaults| defaults.id == provider.id) {
+                provider.services.sort_by_key(|service| defaults.services.iter().position(|default| default.id == service.id).unwrap_or(usize::MAX));
+            }
+        }
+        Ok(ModelProviderCatalog {
+            providers,
             adapters: a4n_config_read_core::provider_access::adapter_descriptors(),
         })
     }
@@ -525,6 +540,9 @@ impl WorkerState {
             )
             .await?;
         let input = request.payload;
+        if !a4n_domain::provider_access::is_model_manufacturer(&input.provider_id) {
+            return Err(WorkerFailure::invalid_request("连接应绑定模型厂家，不能绑定中转平台"));
+        }
         let name = connection_name(&input.name)?;
         let key = normalize_connection_key(input.api_key)?;
         let base_url = validate_connection_address(&input.base_url, key.as_deref())?;

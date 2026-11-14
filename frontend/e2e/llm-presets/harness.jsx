@@ -17,8 +17,10 @@ const adapters = [
   ["openai-compatible-image", "Images", "image"], ["openai-compatible-video", "Video Jobs", "video"], ["embedding-api", "Embeddings", "embedding"],
 ].map(([id, display_name, modality]) => ({ id, display_name, modality, requires_connection: true, requires_api_key: true, supports_model_discovery: true, limits, min_duration_secs: modality === "video" ? 1 : null }));
 const services = adapters.map((adapter, index) => ({ id: `service-${index}`, name: adapter.display_name, adapter: adapter.id, enabled: true, api_key_required: true, default_base_url: "https://example.invalid/v1", trusted_internal_origin: false, limits, model_presets: index === 0 ? [
-  { model: "writing-model", name: "写作模型预设", parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096, extra_body_json: null } },
-  { model: "second-model", name: "另一个预设", parameters: { modality: "llm", max_context_tokens: 131072, max_output_tokens: 16384, extra_body_json: { seed: 7 } } },
+  { model: "writing-model", name: "写作模型预设", aliases: ["proxy-writing"], parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096, extra_body_json: null } },
+  { model: "second-model", name: "另一个预设", aliases: [], parameters: { modality: "llm", max_context_tokens: 131072, max_output_tokens: 16384, extra_body_json: { seed: 7 } } },
+  { model: "third-model", name: "工作模型", aliases: [], parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096 } },
+  { model: "fourth-model", name: "备用模型", aliases: [], parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096 } },
 ] : [], text_options: adapter.modality === "llm" ? textOptions : { ...textOptions, native_json_schema: false } }));
 const state = {
   catalog: { providers: [{ id: "example", name: "示例厂家", enabled: true, revision: 1, services }, { id: "second", name: "另一个厂家", enabled: true, revision: 1, services: [services[0]] }], adapters },

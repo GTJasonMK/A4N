@@ -2,21 +2,37 @@
 
 [开发与测试](README.md) · [设计与接口](../design/README.md)
 
-文本、图片、视频和 Embedding 共用厂家目录。厂家描述提供哪些接入服务；接入服务选择现有协议适配器并声明能力；账号连接保存地址及加密凭证；模型配置保存服务绑定、模型 ID、生成参数和价格。新增使用既有协议的厂家只需修改目录，无需修改协议工厂。
+文本、图片、视频和 Embedding 共用模型厂家目录。厂家表示模型的研发归属；接入服务选择请求协议并声明能力；账号连接保存调用地址及加密凭证。调用地址可以是原厂、中转或自部署服务，地址不参与模型厂家归属判断。模型配置保存厂家、协议、连接、调用模型名、生成参数和价格。
 
 ## 配置和调用
 
 管理员在后台的模型服务中管理厂家、接入服务及系统默认模板。普通用户在“设置 → 模型服务”中选择厂家、添加个人连接，再按模态添加模型并设为默认。连接可被同厂家不同模态的模型复用。更新密钥时明确选择保留、替换或清除；接口与页面均不返回已保存的密钥。
 
-内置目录提供这些可直接选择的模型预设：
+内置目录按真实模型厂家组织。Seedance、Seedream 和豆包文本模型统一属于字节跳动；Gemini 与 Vertex 上的 Veo 统一属于 Google。CLIProxy、New API、硅基流动、Ollama、ComfyUI、FastEmbed 和开发哈希算法不作为模型厂家出现在目录中。普通创建接口也拒绝将新连接或模型绑定到这些旧平台 ID。
+
+选择厂家和模态后，页面直接列出已登记型号，点击“配置”带入默认参数。同一型号有多个接入协议时只列一次；切换协议保留调用模型名，已有中转别名不会被替换为官方 ID。`sd-2-fast` 等已确认别名与对应 Seedance 型号关联，不产生重复的未配置卡片。
+
+型号清单于 2026-11-14 按官方资料核对，覆盖本项目支持的文本、图片、视频和文本 Embedding，不把音频、3D、排序等专用接口列为通用模型。默认预算是应用的调用预算，并非厂商宣称的最大上下文。清单与别名集中在 [model_catalog.rs](../../crates/platform/a4n-domain/src/provider_access/model_catalog.rs) 和 [presets.rs](../../crates/platform/a4n-domain/src/provider_access/presets.rs)，管理员可通过厂家目录维护型号，通过目录 API 登记调用别名。
 
 | 模态 | 厂家与协议 | 代表预设 |
 | --- | --- | --- |
-| 文本 | OpenAI/ChatGPT Responses、Claude、Gemini、Grok、DeepSeek、Qwen、Kimi、GLM | gpt-6.1-sol、claude-sonnet-5-5、gemini-3.8-flash、grok-4.7、deepseek-flash、qwen3.7-plus、kimi-k3.1-pro、glm-5.3 |
-| 图片 | OpenAI Image、Seedream、Qwen Image | gpt-image-2.5-sunburst、doubao-seedream-5-5-261028、qwen-image-2.0-pro |
-| 视频 | Seedance（火山方舟原生任务）、Wan（百炼异步任务）、Veo（Vertex AI 长任务） | doubao-seedance-2-5-260628、wan2.7-t2v、wan2.7-i2v-2026-04-25、veo-3.1-generate-001 |
+| 文本 | OpenAI、Anthropic、Google、xAI、DeepSeek、阿里巴巴、Moonshot、智谱、字节跳动 | GPT、Claude、Gemini、Grok、DeepSeek、Qwen、Kimi、GLM、豆包 Seed |
+| 图片 | OpenAI、Google、字节跳动、阿里巴巴、xAI、Stability AI | GPT Image、Nano Banana、Imagen、Seedream、Qwen Image、Z-Image、Wan Image、Grok Imagine、Stable Diffusion |
+| 视频 | 字节跳动、阿里巴巴、Google、xAI、Lightricks | Seedance、Wan、Veo、Grok Imagine Video、LTX |
+| Embedding | OpenAI、Google、阿里巴巴、智谱、北京智源 | Text Embedding、Gemini Embedding、Qwen Embedding、GLM Embedding、BGE |
 
-预设由服务目录保存，管理员可以增删模型 ID；用户仍可手动填写未列出的模型。Seedance、Wan 和 Vertex 使用各自原生请求与轮询协议。Wan 2.7 图生视频通过 `input.media` 传首尾帧，不发送文生视频的 `ratio`；Seedance 首帧模式按输入图片画幅生成。Vertex 连接保存 OAuth Access Token，Base URL 使用项目、区域和 publisher 的父路径，例如 `https://us-central1-aiplatform.googleapis.com/v1/projects/PROJECT/locations/us-central1/publishers/google`，由适配器追加模型与操作路径；当前没有自动刷新 OAuth Token。模型发现按钮只对适配器声明支持的协议开放，DashScope 图片/视频和 Vertex 直接使用预设或手动模型 ID。
+预设由服务目录保存；调用模型名可以按当前连接的别名填写，厂家归属保持不变。原厂协议与兼容协议分别表示请求格式；通过兼容协议接入的型号需要对应接口，不能只替换域名。Seedance、Wan 2.7 和 Vertex 的原厂服务使用原生请求与轮询协议。Wan 2.7 图生视频通过 `input.media` 传首尾帧，不发送文生视频的 `ratio`；Seedance 首帧模式按输入图片画幅生成，1.0 型号不发送 2.x 的音频生成参数。Vertex 连接保存 OAuth Access Token，Base URL 使用项目、区域和 publisher 的父路径，例如 `https://us-central1-aiplatform.googleapis.com/v1/projects/PROJECT/locations/us-central1/publishers/google`；当前没有自动刷新 OAuth Token。
+
+Google 图片及 Embedding 当前使用兼容协议，需要提供支持该格式的调用地址。
+
+官方资料：
+
+- [OpenAI Docs：全部型号](https://developers.openai.com/api/docs/models/all)
+- [Anthropic 型号](https://platform.claude.com/docs/en/models/overview)；[Google 型号](https://aistudio.google.com/docs/models)
+- [xAI 型号与价格](https://docs.x.ai/developers/models)；[DeepSeek 型号与价格](https://api-docs.deepseek.com/quick_start/pricing)
+- [阿里巴巴型号与价格](https://help.aliyun.com/zh/model-studio/model-pricing)；[字节跳动型号](https://docs.volcengine.com/docs/ark/model-list?lang=zh)
+- [Kimi 型号与价格](https://platform.kimi.com/docs/pricing/chat)；[智谱型号](https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3)
+- [Lightricks LTX](https://huggingface.co/Lightricks/LTX-2.3)；[智源 BGE](https://huggingface.co/BAAI/bge-small-zh-v1.5)；[Z-Image 归属](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)
 
 个人连接、模型和默认项按登录账号保存在服务器。普通用户只能引用自己的正数模型 ID；文本、图片和视频的 `-1` 表示系统默认模板，必须先绑定同厂家个人连接。系统连接的凭证不会借给个人使用。Embedding 独立选择个人默认模型，不使用系统模板。
 
@@ -46,6 +62,8 @@ CLI 的旧 schema 2 只在本地存储迁移层读取。运行期请求只接收
 
 旧数据库在完成 model_provider_access 后还会执行 provider_model_presets。该迁移只为缺少 `model_presets` 字段且协议未更改的内置服务补预设；管理员显式保存的空数组也会保留。名称、启停状态和连接配置保持原值。
 
+`model_manufacturer_catalog` 将已确认型号从旧平台分类重新绑定到研发厂家，并补齐已核实型号。已有生成参数、模型 ID、账号默认选择和创作记录保留。一个旧连接服务多家模型时，按厂家复制连接并用对应账号、连接 ID、版本重新加密所有凭证版本；保留原地址和名称，同名冲突才追加连接 ID。视频执行身份仍指向原凭证版本，系统模板的个人连接同步更新。未被引用的旧平台连接会清理，无法确认归属的历史记录不按地址猜测厂家；新导入会明确报错并保留原配置，等待补全型号归属。开发哈希算法保留内部运行配置，不作为模型厂家展示。
+
 ## 异步视频与删除
 
 视频提交前，在连接行锁事务内检查该账号连接和模型的并发容量，并登记执行身份。两个账号选择同一个系统模板不会共享额度，同一个连接的并发提交不会同时越过限制。
@@ -57,6 +75,8 @@ CLI 的旧 schema 2 只在本地存储迁移层读取。运行期请求只接收
 ## 配置备份与轮换
 
 系统配置 JSON 格式为 `4.0`，包含厂家目录、系统连接的当前加密凭证、模型参数和绑定，以及原有主题、系统设置及自定义提示词。个人模型、个人连接和设备路径不在系统 JSON 中；完整账号灾备应备份 PostgreSQL 和对应主密钥。
+
+仍按旧中转平台归类的模型备份会被明确拒绝，不能通过恢复备份重新创建平台模型；应先完成厂家归类迁移，再重新导出。历史项目包里的旧平台槽位会按现有未绑定规则保留创作内容，重新选择对应厂家模型后才能执行。
 
 本机工具备份使用 schema `2`，只包含联网工具和当前账号的设备模型路径，不导入或覆盖服务器上的模型与连接。旧本机模型由登录迁移流程处理，不能通过工具备份重新写入。
 

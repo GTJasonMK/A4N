@@ -21,9 +21,10 @@ function newService(adapter: ModelAdapterDescriptor, id: string): ProviderServic
 }
 
 function newPreset(adapter: ModelAdapterDescriptor, index: number): ProviderModelPreset {
-  if (adapter.modality === "llm") return { model: "", name: "Model " + index, parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096 } };
-  if (adapter.modality === "image") return { model: "", name: "Image " + index, parameters: { modality: "image", supported_sizes: [{ width: 1024, height: 1024 }] } };
-  return { model: "", name: "Video " + index, parameters: { modality: "video", default_width: 1280, default_height: 720, default_duration_secs: 5, min_duration_secs: adapter.min_duration_secs ?? 1, max_duration_secs: adapter.limits.max_duration_secs ?? 60, default_fps: 24, supported_durations: [] } };
+  if (adapter.modality === "llm") return { model: "", name: "Model " + index, aliases: [], parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096 } };
+  if (adapter.modality === "image") return { model: "", name: "Image " + index, aliases: [], parameters: { modality: "image", supported_sizes: [{ width: 1024, height: 1024 }] } };
+  if (adapter.modality === "embedding") return { model: "", name: "Embedding " + index, aliases: [], parameters: { modality: "embedding", dimension: 1024, batch_size: 16 } };
+  return { model: "", name: "Video " + index, aliases: [], parameters: { modality: "video", default_width: 1280, default_height: 720, default_duration_secs: 5, min_duration_secs: adapter.min_duration_secs ?? 1, max_duration_secs: adapter.limits.max_duration_secs ?? 60, default_fps: 24, supported_durations: [] } };
 }
 
 export function ProviderDirectory({ catalog, onClose, onChanged }: { catalog: ModelProviderCatalog; onClose: () => void; onChanged: () => void }) {
@@ -74,7 +75,7 @@ function ProviderEditor({ provider, adapters, onClose, onSaved }: { provider?: M
           const next = adapters.find((adapter) => adapter.id === id);
           if (next) update(index, { ...newService(next, service.id), name: service.name, enabled: service.enabled });
         }}>{adapters.map((adapter) => <option key={adapter.id} value={adapter.id}>{t(`modelAccess.${adapter.modality}`)} / {adapter.display_name}</option>)}</ThemedSelect></FormField>
-        {adapter?.modality !== "embedding" && <details className="border-t border-book-border/40 pt-3">
+        {adapter && <details className="border-t border-book-border/40 pt-3">
           <summary className="cursor-pointer text-sm font-semibold">{t("modelAccess.presets")}</summary>
           <div className="mt-3 space-y-3">{service.model_presets.map((preset, presetIndex) => <div key={presetIndex} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
             <BookInput required placeholder={t("modelAccess.model")} value={preset.model} onChange={(event) => update(index, { ...service, model_presets: service.model_presets.map((item, itemIndex) => itemIndex === presetIndex ? { ...item, model: event.target.value } : item) })} />

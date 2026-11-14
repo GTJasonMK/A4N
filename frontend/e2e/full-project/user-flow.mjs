@@ -451,10 +451,10 @@ async function configureAccountModels() {
   let activeProvider;
   const configured = [];
   const configurations = [
-    { kind: "文本", provider: "OpenAI", model: "a4n-creation-journey", fields: { "并发数": 2, "超时（秒）": 180, "上下文上限（token）": 128000, "输出上限（token）": 8192 } },
-    { kind: "图片", provider: "自定义兼容接入", service: "image-edit", model: "a4n-virtual-image", fields: { "并发数": 2, "支持的尺寸": "1024x1024, 1920x1080" } },
-    { kind: "视频", provider: "自定义兼容接入", service: "video", model: "a4n-virtual-video", fields: { "并发数": 2, "默认宽度": 1280, "默认高度": 720, "默认时长（秒）": 6, "最短时长（秒）": 1, "最长时长（秒）": 10, "帧率": 24 } },
-    { kind: "Embedding", provider: "自定义兼容接入", service: "embedding", model: "a4n-virtual-embedding", fields: { "向量维度": process.env.A4N_E2E_EMBEDDING_DIMENSION ?? "32", "批量大小": 32 } },
+    { kind: "文本", provider: "OpenAI / ChatGPT", preset: "GPT-6.1 Sol", model: "a4n-creation-journey", fields: { "并发数": 2, "超时（秒）": 180, "上下文上限（token）": 128000, "输出上限（token）": 8192 } },
+    { kind: "图片", provider: "OpenAI / ChatGPT", preset: "GPT Image 2.6 Flare", model: "gpt-image-2.6-flare", fields: { "并发数": 2, "支持的尺寸": "1024x1024, 1920x1080" } },
+    { kind: "Embedding", provider: "OpenAI / ChatGPT", preset: "text-embedding-3-small", model: "text-embedding-3-small", fields: { "向量维度": process.env.A4N_E2E_EMBEDDING_DIMENSION ?? "32", "批量大小": 32 } },
+    { kind: "视频", provider: "xAI / Grok", preset: "grok-imagine-video-1.5-lite", model: "grok-imagine-video-1.5-lite", fields: { "并发数": 2, "默认宽度": 1280, "默认高度": 720, "默认时长（秒）": 6, "最短时长（秒）": 1, "最长时长（秒）": 10, "帧率": 24 } },
   ];
   for (const config of configurations) {
     if (config.provider !== activeProvider) {
@@ -472,13 +472,9 @@ async function configureAccountModels() {
     }
     const types = await $('[role="group"][aria-label="模型配置"]');
     await clickButton(config.kind, types);
-    await clickButton("添加模型");
-    if (config.service) {
-      await (await fieldByLabel("接入服务", 'button[role="combobox"]')).click();
-      const option = await $(`[role="option"]=${config.service}`);
-      await option.waitForClickable({ timeout: 30_000 });
-      await option.click();
-    }
+    const preset = await $(`article[aria-label=${JSON.stringify(config.preset)}]`);
+    await preset.waitForDisplayed({ timeout: 30_000 });
+    await clickButton("配置", preset);
     const name = `Chromium E2E ${config.kind} ${runId}`;
     await setField("名称", name);
     await setField("模型 ID", config.model);

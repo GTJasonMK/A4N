@@ -15,7 +15,7 @@ import { testEmbeddingConfig } from "../../../api/config/embedding";
 import { type ModelSummary } from "./modelForm";
 import { listModelProviderCatalog, listProviderConnections, deleteProviderConnection, selectSystemModel } from "../../../api/providerAccess";
 import { listModelConfigs, deleteModelConfig, selectModelConfig, testModelConfig, previewModelTest } from "../../../api/modelConfigs";
-import type { ConfigScope, ModelModality, ModelProviderCatalog, ProviderConnectionSummary } from "../../../api/generated/config";
+import type { ConfigScope, ModelModality, ModelProviderCatalog, ProviderConnectionSummary, ProviderModelPreset } from "../../../api/generated/config";
 import type { ModelRequestPreview } from "../../../api/requestPreview";
 import { extractErrorMessage } from "../../../api";
 import { useAuthStore } from "../../../store/auth";
@@ -28,7 +28,7 @@ interface Data {
   connections: ProviderConnectionSummary[];
   models: Record<ModelModality, ModelSummary[]>;
 }
-type Dialog = { type: "connection"; connection?: ProviderConnectionSummary } | { type: "model"; model?: ModelSummary } | { type: "template" } | { type: "directory" };
+type Dialog = { type: "connection"; connection?: ProviderConnectionSummary } | { type: "model"; model?: ModelSummary; preset?: ProviderModelPreset; serviceId?: string } | { type: "template" } | { type: "directory" };
 
 export function ProviderSettingsPanel({ scope = "personal" }: { scope?: ConfigScope }) {
   const userId = useAuthStore((state) => state.user?.id);
@@ -79,6 +79,17 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
   const models = data?.models[activeKind].filter((model) => model.binding.provider_id === provider?.id
     && (model.binding.connection_id === (currentConnection?.id ?? null) || model.id === -1 && model.binding.connection_id === null)) ?? [];
   const canAddModel = provider?.enabled && provider.services.some((service) => service.enabled && data?.catalog.adapters.some((adapter) => adapter.id === service.adapter && adapter.modality === activeKind && (Boolean(currentConnection) || !adapter.requires_connection)));
+  const availableModels: { preset: ProviderModelPreset; serviceId: string }[] = [];
+  const listedModels = new Set(models.map((model) => model.model));
+  for (const service of provider?.services ?? []) {
+    if (!service.enabled || !data?.catalog.adapters.some((adapter) => adapter.id === service.adapter && adapter.modality === activeKind)) continue;
+    for (const preset of service.model_presets) {
+      if ([preset.model, ...preset.aliases].some((model) => listedModels.has(model))) continue;
+      listedModels.add(preset.model);
+      availableModels.push({ preset, serviceId: service.id });
+    }
+  }
+  const hasPresets = provider?.services.some((service) => service.enabled && service.model_presets.some((preset) => preset.parameters.modality === activeKind));
   const saved = () => { setDialog(null); void refresh(); };
   const perform = async (operation: () => Promise<unknown>) => {
     setBusy(true); setError(null);
@@ -119,9 +130,9 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
         </div> : !local && <p className="text-sm text-book-text-muted">{t("modelAccess.noConnections")}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div role="group" aria-label={t("modelAccess.models")} className="flex flex-wrap gap-1">{supportedKinds.map((item) => <BookButton key={item} aria-pressed={item === activeKind} variant={item === activeKind ? "secondary" : "ghost"} onClick={() => setKind(item)}>{t(`modelAccess.${item}`)}</BookButton>)}</div>
-          <BookButton disabled={!canAddModel || busy} onClick={() => setDialog({ type: "model" })}>{t("modelAccess.addModel")}</BookButton>
+          {!hasPresets && <BookButton disabled={!canAddModel || busy} onClick={() => setDialog({ type: "model" })}>{t("modelAccess.addModel")}</BookButton>}
         </div>
-        <div className="divide-y divide-book-border/40">{!models.length && <p className="py-6 text-sm text-book-text-muted">{t("modelAccess.noModels")}</p>}{models.map((model) => <div key={model.id} className="flex flex-col items-start justify-between gap-3 py-4 sm:flex-row">
+        <div className="divide-y divide-book-border/40">{!models.length && !availableModels.length && <p className="py-6 text-sm text-book-text-muted">{t("modelAccess.noModels")}</p>}{models.map((model) => <div key={model.id} className="flex flex-col items-start justify-between gap-3 py-4 sm:flex-row">
           <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="break-words text-sm font-semibold">{model.id === -1 ? t("modelAccess.systemTemplate") : model.name}</span>{model.is_default && <span className="text-xs text-success">{t("modelAccess.default")}</span>}{!model.available && <span className="text-xs text-warning">{t("modelAccess.unavailable")}</span>}</div><p className="mt-1 break-all text-xs text-book-text-sub">{model.model}</p><p className="mt-1 text-xs text-book-text-muted">{provider.services.find((service) => service.id === model.binding.service_id)?.name ?? model.binding.service_id}</p>{activeKind === "embedding" && "dimension" in model && model.backend === "fastembed" && <EmbeddingTools model={model} scope={scope} />}</div>
           <div className="flex flex-wrap gap-1">
             {model.id === -1 ? <BookButton size="sm" variant="secondary" disabled={!connections.length || busy || !provider.enabled} onClick={() => setDialog({ type: "template" })}>{t("modelAccess.bindTemplate")}</BookButton> : <>
@@ -136,10 +147,13 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
               finally { setPreviewLoading(false); }
             }}>{t("modelAccess.preview")}</BookButton>}
           </div>
-        </div>)}</div>
+        </div>)}{availableModels.map(({ preset, serviceId }) => <article key={preset.model} aria-label={preset.name} className="flex flex-wrap items-center justify-between gap-3 py-4">
+          <div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{preset.name}</p><p className="mt-1 break-all text-xs text-book-text-sub">{preset.model}</p></div>
+          <BookButton size="sm" variant="secondary" disabled={!canAddModel || busy} onClick={() => setDialog({ type: "model", preset, serviceId })}>{t("modelAccess.configureModel")}</BookButton>
+        </article>)}</div>
       </section>
       {dialog?.type === "connection" && <ConnectionEditor provider={provider} connection={dialog.connection} modality={activeKind} scope={scope} onClose={() => setDialog(null)} onSaved={(connection) => { setConnectionId(String(connection.id)); saved(); }} />}
-      {dialog?.type === "model" && <ModelEditor kind={activeKind} model={dialog.model} provider={provider} connections={connections} adapters={data.catalog.adapters} connectionId={currentConnection?.id.toString() ?? ""} scope={scope} onClose={() => setDialog(null)} onSaved={saved} />}
+      {dialog?.type === "model" && <ModelEditor kind={activeKind} model={dialog.model} preset={dialog.preset} serviceId={dialog.serviceId} provider={provider} connections={connections} adapters={data.catalog.adapters} connectionId={currentConnection?.id.toString() ?? ""} scope={scope} onClose={() => setDialog(null)} onSaved={saved} />}
       {dialog?.type === "template" && <TemplateConnection kind={activeKind} connections={connections} initialId={currentConnection?.id.toString() ?? ""} onClose={() => setDialog(null)} onSaved={saved} />}
       {dialog?.type === "directory" && <ProviderDirectory catalog={data.catalog} onClose={() => setDialog(null)} onChanged={() => { void refresh(); }} />}
     </div>}

@@ -1,6 +1,6 @@
 use a4n_config::provider_credentials::CredentialCipher;
 use a4n_db::config::provider_access::{self as records, ConnectionWrite};
-use a4n_domain::provider_access::{ModelModality, builtin_providers, legacy_provider_service};
+use a4n_domain::provider_access::{ModelModality, bootstrap_providers, legacy_provider_service};
 use sea_orm::{DbBackend, Statement};
 use sea_orm_migration::prelude::*;
 
@@ -12,7 +12,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         db.execute_unprepared(SCHEMA).await?;
-        for provider in builtin_providers() {
+        for provider in bootstrap_providers() {
             records::insert_provider(db, &provider)
                 .await
                 .map_err(migration_error)?;

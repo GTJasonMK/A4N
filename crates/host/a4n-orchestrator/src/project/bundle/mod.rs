@@ -588,7 +588,7 @@ mod tests {
         use a4n_domain::provider_access::{ModelRecordAccess, builtin_providers};
         let provider = builtin_providers()
             .into_iter()
-            .find(|provider| provider.id == "custom")
+            .find(|provider| provider.id == "openai")
             .unwrap();
         let service = provider.service("image").unwrap().clone();
         let base_url = Some("https://models.example.test/v1".to_string());

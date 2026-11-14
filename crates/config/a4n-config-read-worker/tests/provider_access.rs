@@ -26,7 +26,7 @@ async fn user(db: &a4n_db::DatabaseConnection, name: &str, role: &str) -> i64 {
 fn model(name: &str, connection_id: i64) -> CreateLlmInput {
     CreateLlmInput {
         name: name.into(),
-        model: "test-model".into(),
+        model: "gpt-6-luna".into(),
         binding: ModelConfigBinding {
             provider_id: "openai".into(),
             service_id: "chat".into(),
@@ -61,6 +61,29 @@ async fn worker_enforces_account_ownership_revisions_defaults_and_provider_disab
         axum::serve(listener, worker.router()).await.unwrap();
     });
     let client = ConfigReadWorkerClient::new(format!("http://{address}"), Some(token));
+
+    let catalog = client.provider_catalog(first).await.unwrap();
+    assert!(
+        catalog
+            .providers
+            .iter()
+            .all(|provider| a4n_domain::provider_access::is_model_manufacturer(&provider.id))
+    );
+    assert!(
+        client
+            .create_provider_connection(
+                first,
+                CreateProviderConnection {
+                    provider_id: "cliproxy".into(),
+                    name: "not a manufacturer".into(),
+                    base_url: "https://proxy.example.test/v1".into(),
+                    api_key: Some("synthetic-key".into()),
+                    scope: ConfigScope::Personal,
+                }
+            )
+            .await
+            .is_err()
+    );
 
     let mut provider = client
         .provider_catalog(first)
@@ -327,7 +350,7 @@ async fn bootstrap_modalities_share_a_provider_without_colliding_connections() {
                 service_id: "image".into(),
                 ..binding
             },
-            model: "image-model".into(),
+            model: "gpt-image-2.6-sunburst".into(),
             max_concurrent: 1,
             supported_sizes: vec![ImageSize {
                 width: 1024,
@@ -361,6 +384,8 @@ async fn bootstrap_modalities_share_a_provider_without_colliding_connections() {
     let llm = client.list_llm(admin, ConfigScope::System).await.unwrap();
     let image = client.list_image(admin, ConfigScope::System).await.unwrap();
     assert_ne!(llm[0].binding.connection_id, image[0].binding.connection_id);
+    assert_eq!(llm[0].binding.provider_id, "openai");
+    assert_eq!(image[0].binding.provider_id, "openai");
     assert!(llm[0].is_default && image[0].is_default);
     let unbound = client
         .list_image(admin, ConfigScope::Personal)
@@ -618,7 +643,7 @@ async fn assert_video_execution_is_pinned(
         .create_provider_connection(
             owner,
             CreateProviderConnection {
-                provider_id: "custom".into(),
+                provider_id: "grok".into(),
                 name: "视频原连接".into(),
                 base_url: "https://original-video.example.test/v1".into(),
                 api_key: Some("original-video-key".into()),
@@ -630,7 +655,7 @@ async fn assert_video_execution_is_pinned(
     let input = VideoConfigInput {
         name: "固定身份视频模型".into(),
         binding: ModelConfigBinding {
-            provider_id: "custom".into(),
+            provider_id: "grok".into(),
             service_id: "video".into(),
             connection_id: Some(connection.id),
             scope: ConfigScope::Personal,
@@ -877,7 +902,7 @@ async fn assert_video_admission_is_atomic_and_account_scoped(
         .create_provider_connection(
             admin,
             CreateProviderConnection {
-                provider_id: "custom".into(),
+                provider_id: "grok".into(),
                 name: "系统视频模板连接".into(),
                 base_url: "https://system-template.example.test/v1".into(),
                 api_key: Some("system-video-template-key".into()),
@@ -908,7 +933,7 @@ async fn assert_video_admission_is_atomic_and_account_scoped(
         .create_provider_connection(
             second,
             CreateProviderConnection {
-                provider_id: "custom".into(),
+                provider_id: "grok".into(),
                 name: "第二账号视频连接".into(),
                 base_url: "https://second-video.example.test/v1".into(),
                 api_key: Some("second-video-key".into()),

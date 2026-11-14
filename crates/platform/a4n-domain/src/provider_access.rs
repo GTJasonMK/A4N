@@ -3,7 +3,10 @@ use std::collections::HashSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod manufacturers;
+mod model_catalog;
 mod presets;
+pub use manufacturers::{is_model_manufacturer, manufacturer_for_model, service_for_adapter};
 pub use presets::{ProviderModelPreset, ProviderModelPresetParameters};
 
 pub use a4n_provider_access_contract::{
@@ -73,8 +76,10 @@ impl ProviderService {
         }
         for preset in &self.model_presets {
             preset.validate(self.adapter.modality())?;
-            if !models.insert(&preset.model) {
-                return Err(format!("模型预设重复：{}", preset.model));
+            for model in std::iter::once(&preset.model).chain(&preset.aliases) {
+                if !models.insert(model) {
+                    return Err(format!("模型预设重复：{model}"));
+                }
             }
         }
         if self.name.trim().is_empty() || self.name.len() > 256 {
@@ -288,6 +293,14 @@ impl ModelRecordAccess {
 }
 
 pub fn builtin_providers() -> Vec<ModelProvider> {
+    bootstrap_providers()
+        .into_iter()
+        .filter(|provider| is_model_manufacturer(&provider.id))
+        .collect()
+}
+
+/// Includes the definitions needed to read/import historical protocol bindings.
+pub fn bootstrap_providers() -> Vec<ModelProvider> {
     let mut providers: Vec<ModelProvider> = Vec::new();
     for preset in crate::llm::LLM_PROVIDER_CAPABILITIES {
         let (provider_id, service_id) = legacy_provider_service(ModelModality::Llm, preset.id)
@@ -502,6 +515,7 @@ pub fn builtin_providers() -> Vec<ModelProvider> {
             },
         );
     }
+    manufacturers::organize(&mut providers);
     presets::configure_builtin_presets(&mut providers);
     providers
 }
@@ -630,7 +644,7 @@ mod tests {
 
     #[test]
     fn builtins_are_valid_and_legacy_protocols_have_exact_mappings() {
-        let providers = builtin_providers();
+        let providers = bootstrap_providers();
         let mut ids = HashSet::new();
         let mut adapters = HashSet::new();
         for provider in &providers {

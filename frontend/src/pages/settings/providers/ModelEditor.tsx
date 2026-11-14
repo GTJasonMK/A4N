@@ -9,7 +9,7 @@ import { applyModelPreset, modelForm, modelInput, type ModelSummary } from "./mo
 import { createModelConfig, updateModelConfig, discoverConnectionModels, listModelConfigs } from "../../../api/modelConfigs";
 import { rebaseDraft } from "./rebaseDraft";
 import { confirmDialog } from "../../../components/feedback/ConfirmDialog";
-import type { ConfigScope, ModelAdapterDescriptor, ModelModality, ModelProvider, ProviderConnectionSummary } from "../../../api/generated/config";
+import type { ConfigScope, ModelAdapterDescriptor, ModelModality, ModelProvider, ProviderConnectionSummary, ProviderModelPreset } from "../../../api/generated/config";
 import { extractErrorMessage } from "../../../api";
 import { useI18n, type MessageKey } from "../../../i18n";
 
@@ -20,16 +20,17 @@ const fields: Record<ModelModality, readonly (readonly [string, MessageKey])[]> 
   embedding: [["dimension", "modelAccess.dimension"], ["batch_size", "modelAccess.batchSize"]],
 };
 
-export function ModelEditor({ kind, model, provider, connections, adapters, connectionId, scope, onClose, onSaved }: {
-  kind: ModelModality; model?: ModelSummary; provider: ModelProvider; connections: ProviderConnectionSummary[];
+export function ModelEditor({ kind, model, preset, serviceId, provider, connections, adapters, connectionId, scope, onClose, onSaved }: {
+  kind: ModelModality; model?: ModelSummary; preset?: ProviderModelPreset; serviceId?: string; provider: ModelProvider; connections: ProviderConnectionSummary[];
   adapters: ModelAdapterDescriptor[]; connectionId: string; scope: ConfigScope; onClose: () => void; onSaved: () => void;
 }) {
   const { t } = useI18n();
   const services = provider.services.filter((service) => adapters.find((adapter) => adapter.id === service.adapter)?.modality === kind);
   const preferredService = services.find((service) => service.enabled && service.model_presets.length) ?? services.find((service) => service.enabled);
-  const initial = modelForm(model, preferredService?.id ?? "", connectionId);
+  const initial = modelForm(model, serviceId ?? preferredService?.id ?? "", connectionId);
+  if (!model && preset) { initial.model = preset.model; initial.name = preset.name; }
   const initialService = services.find((service) => service.id === initial.serviceId);
-  const initialPreset = initialService?.model_presets.find((preset) => preset.model === initial.model) ?? (!model ? initialService?.model_presets[0] : undefined);
+  const initialPreset = initialService?.model_presets.find((preset) => preset.model === initial.model || preset.aliases.includes(initial.model)) ?? (!model ? initialService?.model_presets[0] : undefined);
   if (!model) {
     const selected = services.find((service) => service.id === initial.serviceId);
     const descriptor = adapters.find((adapter) => adapter.id === selected?.adapter);
@@ -57,11 +58,12 @@ export function ModelEditor({ kind, model, provider, connections, adapters, conn
     const descriptor = adapters.find((adapter) => adapter.id === next?.adapter);
     const min = descriptor?.min_duration_secs ?? 1;
     const max = next?.limits.max_duration_secs ?? descriptor?.limits.max_duration_secs ?? 60;
-    const nextForm = { ...form, serviceId, model: next?.adapter === "local-hash" ? "local-sha256-hash" : "", options: "",
+    const nextForm = { ...form, serviceId, model: next?.adapter === "local-hash" ? "local-sha256-hash" : form.model, options: "",
       numbers: kind === "video" ? { ...form.numbers, min_duration_secs: min, max_duration_secs: max, default_duration_secs: Math.min(Math.max(5, min), max) } : form.numbers,
     };
-    const preset = next?.model_presets[0];
-    setForm(preset ? applyModelPreset(nextForm, preset, kind) : nextForm);
+    const preset = next?.model_presets.find((preset) => preset.model === form.model || preset.aliases.includes(form.model)) ?? (!form.model ? next?.model_presets[0] : undefined);
+    const updated = preset ? applyModelPreset(nextForm, preset, kind) : nextForm;
+    setForm(form.model && next?.adapter !== "local-hash" ? { ...updated, model: form.model } : updated);
     setSelectedPreset(preset?.model ?? "");
     setDiscovered([]);
     setDiscoveryError(null);
@@ -101,11 +103,12 @@ export function ModelEditor({ kind, model, provider, connections, adapters, conn
     {service?.model_presets.length ? <FormField label={t("modelAccess.preset")}><ThemedSelect value={selectedPreset} onChange={(value) => {
       setSelectedPreset(value);
       const preset = service.model_presets.find((item) => item.model === value);
-      if (preset) setForm(applyModelPreset(form, preset, kind));
-    }}><option value="">{t("modelAccess.manualModel")}</option>{service.model_presets.map((preset) => <option key={preset.model} value={preset.model}>{preset.name} · {preset.model}</option>)}</ThemedSelect></FormField> : null}
+      const previous = service.model_presets.find((item) => item.model === form.model);
+      if (preset) setForm(applyModelPreset(form.name === previous?.name ? { ...form, name: "" } : form, preset, kind));
+    }}>{!selectedPreset && <option value="" disabled>{form.model || t("modelAccess.model")}</option>}{service.model_presets.map((preset) => <option key={preset.model} value={preset.model}>{preset.name} · {preset.model}</option>)}</ThemedSelect></FormField> : null}
     <div className="flex flex-wrap items-end gap-2">
       <div className="min-w-0 flex-1"><FormField label={t("modelAccess.model")} required><BookInput list={listId} required spellCheck={false} value={form.model} onChange={(event) => { setSelectedPreset(""); setForm({ ...form, model: event.target.value }); }} /></FormField></div>
-      {kind !== "embedding" && adapter?.supports_model_discovery && <BookButton variant="secondary" disabled={discovering || !binding.connection_id || !service?.enabled} onClick={async () => {
+      {kind !== "embedding" && !service?.model_presets.length && adapter?.supports_model_discovery && <BookButton variant="secondary" disabled={discovering || !binding.connection_id || !service?.enabled} onClick={async () => {
         setDiscovering(true); setDiscoveryError(null);
         try { const result = await discoverConnectionModels(kind, { binding }); setDiscovered(result.models.map((model) => model.id)); if (!result.models.length) setDiscoveryError(t("modelAccess.discoverEmpty")); }
         catch (error) { setDiscoveryError(extractErrorMessage(error, t("modelAccess.loadFailed"))); }

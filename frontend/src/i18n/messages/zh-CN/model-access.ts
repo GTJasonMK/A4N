@@ -1,4 +1,5 @@
 export const modelAccess = {
+  configureModel: "配置",
   title: "模型服务", providers: "模型厂家", connections: "API 连接", models: "模型配置",
   addConnection: "添加连接", editConnection: "编辑连接", addModel: "添加模型", editModel: "编辑模型",
   noProviders: "尚未配置模型厂家", noConnections: "先为这个厂家添加 API 连接。", noModels: "还没有模型配置。",

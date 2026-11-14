@@ -36,6 +36,20 @@ fn ark_frames_keep_the_input_ratio() {
 }
 
 #[test]
+fn seedance_one_does_not_receive_unsupported_audio_parameters() {
+    let mut input = request();
+    input.model = "doubao-seedance-1-0-pro-250528".into();
+    assert!(
+        ark_request_body(&input)
+            .unwrap()
+            .get("generate_audio")
+            .is_none()
+    );
+    input.model = "doubao-seedance-2-5-260628".into();
+    assert_eq!(ark_request_body(&input).unwrap()["generate_audio"], true);
+}
+
+#[test]
 fn vertex_pending_operations_may_omit_done() {
     let value = json!({"name":"projects/p/locations/l/publishers/google/models/veo-3.1-generate-001/operations/job"});
     assert!(matches!(

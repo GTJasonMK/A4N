@@ -21,9 +21,18 @@ it("applies a server preset without changing the connection binding", () => {
   const next = applyModelPreset(form, {
     model: "gpt-test",
     name: "GPT test",
+    aliases: [],
     parameters: { modality: "llm", max_context_tokens: 128000, max_output_tokens: 8192 },
   }, "llm");
   expect(next.model).toBe("gpt-test");
   expect(next.numbers.max_context_tokens).toBe(128000);
   expect(next.connectionId).toBe("9");
+});
+it("applies embedding presets without changing the request model owner or connection", () => {
+  const form = modelForm(undefined, "embedding", "7");
+  const next = applyModelPreset(form, { model: "text-embedding-3-small", name: "OpenAI embedding", aliases: [], parameters: { modality: "embedding", dimension: 1536, batch_size: 32 } }, "embedding");
+  expect(next.numbers.dimension).toBe(1536);
+  expect(next.numbers.batch_size).toBe(32);
+  expect(next.connectionId).toBe("7");
+  expect(next.serviceId).toBe("embedding");
 });

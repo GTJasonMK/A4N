@@ -833,16 +833,40 @@ def configure_mock_models(cli: Cli, fixture_path: Path) -> tuple[Any, dict[str, 
         return checked(cli, ["call", command, "--args", "-"], command, json.dumps(args, ensure_ascii=False))[0]["data"]
     catalog = call("list_model_provider_catalog", {})
     providers = {provider["id"]: provider for provider in catalog["providers"]}
-    text = {"openai": ("openai", "chat"), "openai-responses": ("openai", "responses"),
-            "anthropic": ("anthropic", "text"), "gemini": ("gemini", "text"),
-            "custom-chat-completions": ("custom", "chat"), "custom-responses": ("custom", "responses"),
-            "custom-anthropic": ("custom", "anthropic"), "custom-gemini": ("custom", "gemini")}
-    other = {"openai-compatible-image": ("custom", "image"), "openai-compatible-image-edit": ("custom", "image-edit"),
-             "openai-chat-image": ("custom", "image-chat"), "cliproxy-image": ("cliproxy", "image"),
-             "openai-compatible-video": ("custom", "video"), "openai-chat-video": ("custom", "video-chat"),
-             "newapi-video": ("newapi", "video"), "gemini-veo-video": ("gemini", "video"),
-             "seedance2-video": ("seedance", "video"), "cliproxy-openai-video": ("cliproxy", "video"),
-             "api": ("custom", "embedding"), "fastembed": ("fastembed", "embedding"), "local_hash": ("local-hash", "embedding")}
+    fixture_provider = providers.get("a4n-fixture", {"id": "a4n-fixture", "name": "A4N Mock Models", "enabled": True, "revision": 1, "services": []})
+    fixture_service_ids = {}
+    native_text = {"openai": "llm-chat-completions", "custom-chat-completions": "llm-chat-completions", "openai-responses": "llm-responses", "custom-responses": "llm-responses", "anthropic": "llm-anthropic", "custom-anthropic": "llm-anthropic", "gemini": "llm-gemini", "custom-gemini": "llm-gemini"}
+    for kind in ("llm", "image", "video", "embedding"):
+        raw = settings.get(kind)
+        if not raw:
+            continue
+        backend = raw.get("provider", raw.get("backend"))
+        service_id = f"{kind}-{backend}"
+        adapter_id = native_text.get(backend, "llm-chat-completions") if kind == "llm" else {"api": "embedding-api", "local_hash": "local-hash"}.get(backend, backend)
+        declared = ("openai" if backend == "openai-responses" else backend) if kind == "llm" else None
+        if declared in providers:
+            service = next(row for row in providers[declared]["services"] if row["adapter"] == adapter_id)
+            fixture_service_ids[kind] = (declared, service["id"])
+            continue
+        registered = next(((provider["id"], service["id"]) for provider in providers.values() if provider["id"] != "a4n-fixture" for service in provider["services"] if service["adapter"] == adapter_id and any(preset["model"] == raw["model"] for preset in service["model_presets"])), None)
+        if registered:
+            fixture_service_ids[kind] = registered
+            continue
+        fixture_service_ids[kind] = ("a4n-fixture", service_id)
+        adapter = next(row for row in catalog["adapters"] if row["id"] == adapter_id)
+        service = next((row for row in fixture_provider["services"] if row["id"] == service_id), None)
+        if service is None:
+            service = {"id": service_id, "name": kind, "adapter": adapter_id, "enabled": True, "api_key_required": adapter["requires_api_key"] or kind == "video", "default_base_url": raw.get("base_url"), "trusted_internal_origin": bool(raw.get("base_url")), "limits": {"max_reference_images": None, "max_duration_secs": None, "tools": None, "vision": None, "last_frame": None}, "text_options": {"reasoning_replay": backend == "deepseek", "prompt_cache_options": adapter_id in {"llm-chat-completions", "llm-responses"}, "native_json_schema": kind == "llm"}, "model_presets": []}
+            fixture_provider["services"].append(service)
+        if kind == "llm": parameters = {"modality": kind, "max_context_tokens": raw["max_context_tokens"], "max_output_tokens": raw["max_output_tokens"]}
+        elif kind == "image": parameters = {"modality": kind, "supported_sizes": raw["supported_sizes"]}
+        elif kind == "video": parameters = {"modality": kind, **{key: raw[key] for key in ("default_width", "default_height", "default_duration_secs", "min_duration_secs", "max_duration_secs", "default_fps")}, "supported_durations": raw.get("supported_durations_json") or []}
+        else: parameters = {"modality": kind, "dimension": raw["dimension"], "batch_size": raw["batch_size"]}
+        if not any(row["model"] == raw["model"] for row in service["model_presets"]):
+            service["model_presets"].append({"model": raw["model"], "name": raw["name"], "aliases": [], "parameters": parameters})
+    if fixture_provider["services"]:
+        fixture_provider = call("admin_update_model_provider" if "a4n-fixture" in providers else "admin_create_model_provider", {"input": fixture_provider})
+        providers[fixture_provider["id"]] = fixture_provider
     commands = {
         "llm": ("list_llm_config", "create_llm_config", "update_llm_config", "set_default_llm_config"),
         "image": ("list_image_configs", "add_image_config", "update_image_config", "set_default_image_config"),
@@ -863,7 +887,7 @@ def configure_mock_models(cli: Cli, fixture_path: Path) -> tuple[Any, dict[str, 
                 call("update_provider_connection", {"input": {"connection_id": connection["id"], "scope": "personal", "name": connection["name"], "base_url": connection["base_url"], "expected_revision": connection["revision"], "credential": {"action": "clear"}}})
             continue
         backend = raw.get("provider", raw.get("backend"))
-        provider_id, service_id = (text.get(backend, (backend, "text")) if kind == "llm" else other[backend])
+        provider_id, service_id = fixture_service_ids[kind]
         provider = providers[provider_id]
         service = next(service for service in provider["services"] if service["id"] == service_id)
         descriptor = next(adapter for adapter in catalog["adapters"] if adapter["id"] == service["adapter"])

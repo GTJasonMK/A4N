@@ -130,6 +130,11 @@ def main():
             report["checks"].append("text_image_and_embedding_make_actual_mock_provider_requests")
 
             directory = call(admin, "list_model_provider_catalog", {})
+            retired = {"custom", "cliproxy", "newapi", "seedance", "siliconflow", "ollama", "comfyui", "stable-diffusion", "fastembed", "local-hash", "google-vertex"}
+            assert not retired.intersection(row["id"] for row in directory["providers"]), "transport platforms leaked into the manufacturer catalog"
+            secure_json(args.report.parent / "manufacturer-catalog.json", directory)
+            report["manufacturers"] = [{"id": row["id"], "name": row["name"]} for row in directory["providers"] if row["id"] != "a4n-fixture"]
+            report["catalog_model_count"] = len({(row["id"], preset["parameters"]["modality"], preset["model"]) for row in directory["providers"] if row["id"] != "a4n-fixture" for service in row["services"] for preset in service["model_presets"]})
             provider = next(row for row in directory["providers"] if row["id"] == "openai")
             provider = {**provider, "id": "fixture-" + uuid.uuid4().hex[:12], "name": "新增兼容厂家", "revision": 1, "services": [next(service for service in provider["services"] if service["id"] == "chat")]}
             provider = call(admin, "admin_create_model_provider", {"input": provider})
@@ -162,8 +167,9 @@ def main():
                 ("llm", "deepseek", "text"), ("llm", "qwen", "text"),
                 ("llm", "moonshot", "text"), ("llm", "zhipu", "text"),
                 ("image", "openai", "image"), ("image", "doubao", "image"),
-                ("image", "qwen", "image"), ("video", "doubao", "video"),
-                ("video", "qwen", "video"), ("video", "google-vertex", "video"),
+                ("image", "qwen", "image"), ("image", "grok", "image"),
+                ("video", "grok", "video"), ("video", "doubao", "video"),
+                ("video", "qwen", "video"), ("video", "gemini", "video-vertex"),
             ]:
                 catalog = call(admin, "list_model_provider_catalog", {})
                 provider = next(row for row in catalog["providers"] if row["id"] == provider_id)

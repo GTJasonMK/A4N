@@ -13,7 +13,7 @@ fn execution(
 ) {
     use a4n_domain::provider_access::*;
     let (provider_id, service_id) = legacy_provider_service(kind, backend).unwrap();
-    let provider = builtin_providers()
+    let provider = bootstrap_providers()
         .into_iter()
         .find(|provider| provider.id == provider_id)
         .unwrap();
@@ -134,7 +134,7 @@ fn service_limits_only_reduce_adapter_capabilities() {
     use a4n_domain::provider_access::*;
     let mut provider = builtin_providers()
         .into_iter()
-        .find(|provider| provider.id == "custom")
+        .find(|provider| provider.id == "grok")
         .unwrap();
     let service = provider
         .services

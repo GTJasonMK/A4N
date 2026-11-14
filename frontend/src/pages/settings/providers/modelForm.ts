@@ -24,6 +24,8 @@ export function applyModelPreset(form: ModelForm, preset: ProviderModelPreset, k
     next.options = preset.parameters.extra_body_json ? JSON.stringify(preset.parameters.extra_body_json, null, 2) : "";
   } else if (preset.parameters.modality === "image" && kind === "image") {
     next.sizes = preset.parameters.supported_sizes.map((size) => size.width + "x" + size.height).join(", ");
+  } else if (preset.parameters.modality === "embedding" && kind === "embedding") {
+    next.numbers = { ...next.numbers, dimension: preset.parameters.dimension, batch_size: preset.parameters.batch_size };
   } else if (preset.parameters.modality === "video" && kind === "video") {
     const parameters = preset.parameters;
     next.numbers = { ...next.numbers, default_width: parameters.default_width, default_height: parameters.default_height, default_duration_secs: parameters.default_duration_secs, min_duration_secs: parameters.min_duration_secs, max_duration_secs: parameters.max_duration_secs, default_fps: parameters.default_fps };

@@ -81,12 +81,15 @@ impl WorkerState {
                 connection_id: None,
                 scope: ConfigScope::Personal,
             };
+            let model_id = model.parameters.get("model").and_then(Value::as_str)
+                .ok_or_else(|| WorkerFailure::invalid_request("迁移模型缺少模型 ID"))?;
+            binding = a4n_config_read_core::provider_access::manufacturer_binding_for_import(&transaction, &binding, model_id).await.map_err(app_error)?;
             let name = model
                 .parameters
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or_else(|| WorkerFailure::invalid_request("迁移模型缺少名称"))?;
-            let connection_fingerprint = a4n_db::generation::canonical_json_sha256(&serde_json::json!({"provider": provider_id, "base_url": model.base_url, "api_key": model.api_key})).map_err(|error| WorkerFailure::invalid_request(error.to_string()))?;
+            let connection_fingerprint = a4n_db::generation::canonical_json_sha256(&serde_json::json!({"provider": binding.provider_id, "base_url": model.base_url, "api_key": model.api_key})).map_err(|error| WorkerFailure::invalid_request(error.to_string()))?;
             match connections.get(&connection_fingerprint) {
                 Some(id) => binding.connection_id = *id,
                 None => {

@@ -193,6 +193,7 @@ impl MigratorTrait for Migrator {
             Box::new(crate::migrations::novel_chapter_targets_retirement::Migration),
             Box::new(crate::migrations::model_provider_access::Migration),
             Box::new(crate::migrations::provider_model_presets::Migration),
+            Box::new(crate::migrations::model_manufacturer_catalog::Migration),
         ]
     }
 }

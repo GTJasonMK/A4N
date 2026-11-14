@@ -509,9 +509,9 @@ def main() -> int:
             "A4N_PUBLIC_LLM_NAME": "Creation E2E LLM", "A4N_PUBLIC_LLM_PROVIDER": "openai", "A4N_PUBLIC_LLM_BASE_URL": provider_url,
             "A4N_PUBLIC_LLM_API_KEY": "a4n-e2e-provider-key", "A4N_PUBLIC_LLM_MODEL": "a4n-creation-journey", "A4N_PUBLIC_LLM_MAX_CONTEXT_TOKENS": "128000", "A4N_PUBLIC_LLM_MAX_OUTPUT_TOKENS": "8192",
             "A4N_PUBLIC_IMAGE_NAME": "Creation E2E Image", "A4N_PUBLIC_IMAGE_BACKEND": "openai-compatible-image-edit", "A4N_PUBLIC_IMAGE_BASE_URL": provider_url,
-            "A4N_PUBLIC_IMAGE_API_KEY": "a4n-e2e-provider-key", "A4N_PUBLIC_IMAGE_MODEL": "a4n-virtual-image",
+            "A4N_PUBLIC_IMAGE_API_KEY": "a4n-e2e-provider-key", "A4N_PUBLIC_IMAGE_MODEL": "gpt-image-2.6-sunburst",
             "A4N_PUBLIC_VIDEO_NAME": "Creation E2E Video", "A4N_PUBLIC_VIDEO_BACKEND": "openai-compatible-video", "A4N_PUBLIC_VIDEO_BASE_URL": provider_url,
-            "A4N_PUBLIC_VIDEO_API_KEY": "a4n-e2e-provider-key", "A4N_PUBLIC_VIDEO_MODEL": "a4n-virtual-video", "A4N_PUBLIC_VIDEO_DEFAULT_DURATION_SECS": "6",
+            "A4N_PUBLIC_VIDEO_API_KEY": "a4n-e2e-provider-key", "A4N_PUBLIC_VIDEO_MODEL": "grok-imagine-video-1.5", "A4N_PUBLIC_VIDEO_DEFAULT_DURATION_SECS": "6",
             "RUST_LOG": "warn",
         })
         for name in ("cache", "tmp", "logs", "downloads"):

@@ -1,4 +1,5 @@
 export const modelAccess = {
+  configureModel: "Configure",
   title: "Model services", providers: "Providers", connections: "API connections", models: "Models",
   addConnection: "Add connection", editConnection: "Edit connection", addModel: "Add model", editModel: "Edit model",
   noProviders: "No model providers configured", noConnections: "Add an API connection for this provider first.", noModels: "No models configured.",

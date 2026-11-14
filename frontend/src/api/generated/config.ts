@@ -367,12 +367,13 @@ export interface ModelProvider {
 }
 
 export interface ProviderModelPreset {
+  aliases: string[];
   model: string;
   name: string;
   parameters: ProviderModelPresetParameters;
 }
 
-export type ProviderModelPresetParameters = { extra_body_json?: unknown; max_context_tokens: number; max_output_tokens: number; modality: "llm" } | { modality: "image"; supported_sizes: ImageSize[] } | { default_duration_secs: number; default_fps: number; default_height: number; default_width: number; max_duration_secs: number; min_duration_secs: number; modality: "video"; supported_durations: number[] };
+export type ProviderModelPresetParameters = { extra_body_json?: unknown; max_context_tokens: number; max_output_tokens: number; modality: "llm" } | { modality: "image"; supported_sizes: ImageSize[] } | { batch_size: number; dimension: number; modality: "embedding" } | { default_duration_secs: number; default_fps: number; default_height: number; default_width: number; max_duration_secs: number; min_duration_secs: number; modality: "video"; supported_durations: number[] };
 
 export interface ProviderService {
   adapter: ModelAdapter;

@@ -436,15 +436,18 @@ fn ark_request_body(req: &VideoGenerationRequest) -> Result<Value, AppError> {
             );
         }
     }
-    Ok(json!({
+    let mut body = json!({
         "model": req.model,
         "content": content,
         "resolution": ark_resolution(req.width, req.height),
         "ratio": if req.media.first_frame().is_some() { "adaptive" } else { ratio(req.width, req.height) },
         "duration": req.duration_secs,
-        "generate_audio": true,
         "watermark": false,
-    }))
+    });
+    if !req.model.starts_with("doubao-seedance-1-") {
+        body["generate_audio"] = json!(true);
+    }
+    Ok(body)
 }
 
 fn ark_media(kind: &str, value: &str, role: Option<&str>) -> Value {
