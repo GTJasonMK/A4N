@@ -18,6 +18,54 @@ try {
   const setField = async (text, value) => (await field(text)).setValue(value);
   const choose = async (text, value) => { await browser.$(`//div[@role='dialog']//label[span[contains(., '${text}')]]//button[@role='combobox']`).click(); await browser.$(`[role="option"]=${value}`).click(); };
   const closed = () => browser.waitUntil(async () => (await browser.$$('[role="dialog"]')).length === 0);
+  const wheel = async (region, deltaY) => {
+    const point = await region.execute((element) => { const box = element.getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round((Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2) }; });
+    await browser.performActions([{ type: "wheel", id: "provider-wheel", actions: [{ type: "scroll", origin: "viewport", ...point, deltaX: 0, deltaY, duration: 200 }] }]);
+    await browser.releaseActions();
+  };
+  const reached = async (element) => element.execute((node) => { const box = node.getBoundingClientRect(); const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2); return Boolean(hit && node.contains(hit)); });
+  const swipe = async (region) => {
+    const touch = await region.execute((node) => { const box = node.getBoundingClientRect(); const top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom); return { x: Math.round(box.left + box.width / 2), y: Math.round(top + (bottom - top) * .75) }; });
+    await browser.performActions([{ type: "pointer", id: "provider-touch", parameters: { pointerType: "touch" }, actions: [
+      { type: "pointerMove", duration: 0, ...touch }, { type: "pointerDown", button: 0 }, { type: "pause", duration: 80 },
+      { type: "pointerMove", duration: 250, x: touch.x, y: touch.y - 160 }, { type: "pointerUp", button: 0 },
+    ] }]);
+    await browser.releaseActions();
+    await browser.waitUntil(async () => (await region.getProperty("scrollTop")) > 0, { timeout: 2500, timeoutMsg: "触屏滑动未移动列表" });
+  };
+  for (const width of [1440, 1024, 800, 390]) {
+    await browser.setWindowSize(width, 640);
+    await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/?overflow=1`);
+    await waitText("写作模型");
+    if (width === 1440) await browser.execute(() => document.documentElement.classList.add("dark"));
+    const providerNav = await browser.$('nav[aria-label="模型厂家"]');
+    const lastProvider = await providerNav.$("button=滚动测试厂家 24");
+    const lastModel = await browser.$("span=滚动测试模型 24");
+    const region = await browser.$(width >= 1024 ? 'nav[aria-label="模型厂家"] + section' : width >= 768 ? ".a4n-settings-content > div > div" : ".a4n-settings-content");
+    if (width >= 1024) {
+      await wheel(providerNav, 100000);
+      await browser.waitUntil(() => reached(lastProvider), { timeout: 2500, timeoutMsg: "厂家列表无法通过滚轮滚到底部" });
+      assert.equal(await region.getProperty("scrollTop"), 0, "厂家滚动不应移动模型区域");
+      await wheel(providerNav, -100000);
+      await browser.waitUntil(async () => (await providerNav.getProperty("scrollTop")) === 0);
+      await swipe(providerNav);
+    } else await swipe(region);
+    const navOffset = await providerNav.getProperty("scrollTop");
+    await wheel(region, 100000);
+    await browser.waitUntil(() => reached(lastModel), { timeout: 2500, timeoutMsg: `模型列表底部在 ${width}px 不可达` });
+    if (width >= 1024) assert.equal(await providerNav.getProperty("scrollTop"), navOffset, "模型滚动不应移动厂家区域");
+    assert.equal(await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+    await browser.saveScreenshot(`${output}/scroll-${width}.png`);
+    await wheel(width >= 1024 ? providerNav : region, -100000);
+    await providerNav.$("button=示例厂家").click();
+    for (let index = 1; index < 26; index++) await browser.keys("Tab");
+    assert.equal(await browser.execute(() => document.activeElement.textContent), "滚动测试厂家 24");
+    assert(await reached(lastProvider), "键盘焦点应将末尾厂家滚入可见区域");
+    await browser.keys("Enter");
+    await browser.waitUntil(async () => await lastProvider.getAttribute("aria-current") === "true");
+    await browser.saveScreenshot(`${output}/providers-end-${width}.png`);
+    checks.push(`long_provider_and_model_lists_are_reachable_${width}`);
+  }
   await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/`);
   await waitText("写作模型");
   assert.equal(await browser.$("button=管理厂家").isExisting(), false);
@@ -68,7 +116,7 @@ try {
   await browser.saveScreenshot(`${output}/directory-390.png`); checks.push("admin_provider_create_same_adapter");
   const calls = await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.calls.map(({ command }) => command));
   await writeFile(`${output}/report.json`, JSON.stringify({ success: true, checks, calls }, null, 2));
-  console.log(`Provider settings browser passed ${checks.length} workflows at 1440/1024/390px.`);
+  console.log(`Provider settings browser passed ${checks.length} workflows at 1440/1024/800/390px.`);
 } catch (error) {
   if (browser) { await browser.saveScreenshot(`${output}/failure.png`); await writeFile(`${output}/failure.txt`, await browser.$("body").getText()); }
   throw error;

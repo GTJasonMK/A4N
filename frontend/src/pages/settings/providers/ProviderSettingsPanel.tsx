@@ -86,8 +86,8 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
     catch (reason) { setError(extractErrorMessage(reason, t("modelAccess.saveFailed"))); }
     finally { setBusy(false); }
   };
-  return <div className="flex min-h-0 flex-1 flex-col gap-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
+  return <div className="custom-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto md:h-full lg:overflow-hidden">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
       <h2 className="text-base font-semibold text-book-text-main">{t("modelAccess.title")}</h2>
       <div className="flex flex-wrap gap-2">
         {scope === "system" && <BookButton variant="secondary" disabled={!data || busy} onClick={() => setDialog({ type: "directory" })}>{t("modelAccess.manageProviders")}</BookButton>}
@@ -96,13 +96,13 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
     </div>
     {migrationError && scope === "personal" && <div role="alert" className="space-y-2 border-l-2 border-warning pl-3 text-sm"><p>{t("modelAccess.migrationFailed")}</p><p className="break-words text-book-text-sub">{migrationError}</p><BookButton size="sm" variant="secondary" onClick={async () => { await retryMigration(); await refresh(); }}>{t("common.retry")}</BookButton></div>}
     {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
-    {loading && !data ? <div role="status" className="flex items-center gap-2 py-8 text-sm text-book-text-muted"><LoadingSpinner size="sm" />{t("common.loading")}</div> : !provider || !data ? <p className="py-8 text-sm text-book-text-muted">{t("modelAccess.noProviders")}</p> : <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[11rem_minmax(0,1fr)]">
-      <nav aria-label={t("modelAccess.providers")} className="flex flex-wrap content-start gap-1 border-b border-book-border/50 pb-3 lg:flex-col lg:border-b-0 lg:border-r lg:pb-0 lg:pr-3">
-        {data.catalog.providers.map((item) => <button type="button" key={item.id} aria-current={item.id === provider.id ? "true" : undefined} onClick={() => { setProviderId(item.id); setConnectionId(""); }} className={`min-h-9 min-w-0 rounded-md px-3 py-2 text-left text-sm ${item.id === provider.id ? "bg-book-primary/10 font-semibold text-book-primary" : "text-book-text-sub hover:bg-book-bg-paper"}`}>
+    {loading && !data ? <div role="status" className="flex items-center gap-2 py-8 text-sm text-book-text-muted"><LoadingSpinner size="sm" />{t("common.loading")}</div> : !provider || !data ? <p className="py-8 text-sm text-book-text-muted">{t("modelAccess.noProviders")}</p> : <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[11rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
+      <nav aria-label={t("modelAccess.providers")} className="custom-scrollbar flex flex-wrap content-start gap-1 border-b border-book-border/50 pb-3 lg:min-h-0 lg:flex-col lg:flex-nowrap lg:overflow-y-auto lg:border-b-0 lg:border-r lg:pb-0 lg:pr-3">
+        {data.catalog.providers.map((item) => <button type="button" key={item.id} aria-current={item.id === provider.id ? "true" : undefined} onClick={() => { setProviderId(item.id); setConnectionId(""); }} className={`min-h-9 min-w-0 shrink-0 rounded-md px-3 py-2 text-left text-sm ${item.id === provider.id ? "bg-book-primary/10 font-semibold text-book-primary" : "text-book-text-sub hover:bg-book-bg-paper"}`}>
           <span className="break-words">{item.name}</span>{!item.enabled && <span className="ml-1 text-xs text-book-text-muted">{t("modelAccess.disabled")}</span>}
         </button>)}
       </nav>
-      <section className="min-w-0 space-y-5">
+      <section className="custom-scrollbar min-w-0 space-y-5 lg:min-h-0 lg:overflow-y-auto lg:pr-2">
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1"><FormField label={`${provider.name} · ${t("modelAccess.connections")}`}><ThemedSelect value={activeConnectionId} disabled={!connections.length && !local} onChange={setConnectionId}>
             {!connections.length && !local && <option value="local">{t("modelAccess.selectConnection")}</option>}
