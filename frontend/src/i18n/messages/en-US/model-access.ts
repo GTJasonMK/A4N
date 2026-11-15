@@ -23,6 +23,7 @@ export const modelAccess = {
   saveDevicePath: "Save local path", pathSaved: "Local path saved", refresh: "Reload",
   inheritCapability: "Use adapter capability",
   unavailable: "Unavailable: check service and connection",
+  templateUnbound: "Personal connection not bound",
   draftRebased: "Latest configuration loaded and draft preserved. Review before saving.",
   overwriteConflict: "Some fields changed elsewhere. Keep your draft edits on the latest configuration?",
   overwriteCredential: "The connection changed and saved keys are never returned. Keep the draft key replacement or removal?",

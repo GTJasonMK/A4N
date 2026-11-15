@@ -9,7 +9,8 @@ import { ConfirmDialogHost } from "../../src/components/feedback/ConfirmDialog";
 import { installTauriEventMock } from "../tauriEventMock.js";
 import "../../src/index.css";
 
-const scope = new URLSearchParams(location.search).get("scope") ?? "personal";
+const parameters = new URLSearchParams(location.search);
+const scope = parameters.get("scope") ?? "personal";
 const limits = { max_reference_images: null, max_duration_secs: null, tools: null, vision: null, last_frame: null };
 const textOptions = { reasoning_replay: false, prompt_cache_options: false, native_json_schema: true };
 const adapters = [
@@ -36,7 +37,7 @@ function summary(config, kind, id) {
 const first = summary({ name: "写作模型", binding: { provider_id: "example", service_id: "service-0", connection_id: 1, scope }, model: "writing-model", max_concurrent: 2, timeout_secs: 120, max_context_tokens: 262144, max_output_tokens: 8192, agent_protocol: "native_tool_calling", extra_body_json: { seed: 4 }, pricing: {} }, "llm", 1);
 state.models.llm.push(first);
 if (scope === "personal") state.models.llm.push({ ...first, id: -1, name: "系统默认模板", binding: { ...first.binding, connection_id: null }, is_default: false, available: false, has_api_key: false });
-if (new URLSearchParams(location.search).has("overflow")) {
+if (parameters.has("overflow")) {
   state.catalog.providers.push(...Array.from({ length: 24 }, (_, index) => ({ id: `scroll-provider-${index}`, name: `滚动测试厂家 ${index + 1}`, enabled: true, revision: 1, services })));
   state.models.llm.push(...Array.from({ length: 24 }, (_, index) => summary({ ...first, name: `滚动测试模型 ${index + 1}` }, "llm", 100 + index)));
 }
@@ -73,7 +74,7 @@ window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
   if (command === "admin_create_model_provider") { state.catalog.providers.push(args.input); return args.input; }
   if (command === "admin_update_model_provider") { state.catalog.providers = state.catalog.providers.map((item) => item.id === args.input.id ? { ...args.input, revision: item.revision + 1 } : item); return args.input; }
   if (command.startsWith("detect_")) return { models: [{ id: "discovered-model", name: "Discovered model", owned_by: null }] };
-  if (command === "select_system_model") { state.models.llm.forEach((item) => { item.is_default = item.id === -1; if (item.id === -1) { item.binding.connection_id = args.input.connection_id; item.available = true; } }); return; }
+  if (command === "select_system_model") { state.models[args.input.modality].forEach((item) => { item.is_default = item.id === -1; if (item.id === -1) { item.binding.connection_id = args.input.connection_id; item.available = true; } }); return; }
   const defaultKind = { set_default_llm_config: "llm", set_default_image_config: "image", set_default_video_config: "video", set_default_embedding_config: "embedding" }[command];
   if (defaultKind) { state.models[defaultKind].forEach((model) => { model.is_default = model.id === args.configId; }); return; }
   throw new Error(`Unexpected test command: ${command}`);
@@ -81,4 +82,4 @@ window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
 installTauriEventMock(window.__TAURI_INTERNALS__);
 await initializePortableStorage();
 useAuthStore.setState({ initialized: true, user: { id: 1, role: scope === "system" ? "admin" : "user" }, modelMigrationError: null });
-createRoot(document.getElementById("root")).render(<I18nProvider initialLocale="zh-CN"><main className="flex h-dvh min-h-0 flex-col"><section className="a4n-settings-content content-wide min-w-0 flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden a4n-page-container md:overflow-hidden"><div className="min-h-0 flex-1 overflow-visible md:flex md:flex-col md:overflow-hidden"><ProviderSettingsPanel scope={scope} /></div></section></main><ToastContainer /><ConfirmDialogHost /></I18nProvider>);
+createRoot(document.getElementById("root")).render(<I18nProvider initialLocale={parameters.get("locale") ?? "zh-CN"}><main className="flex h-dvh min-h-0 flex-col"><section className="a4n-settings-content content-wide min-w-0 flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden a4n-page-container md:overflow-hidden"><div className="min-h-0 flex-1 overflow-visible md:flex md:flex-col md:overflow-hidden"><ProviderSettingsPanel scope={scope} /></div></section></main><ToastContainer /><ConfirmDialogHost /></I18nProvider>);

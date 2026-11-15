@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
 import { startVite, stopProcess } from "../process.mjs";
 
-const output = fileURLToPath(new URL("../../../data/provider-settings-browser/", import.meta.url));
+const output = process.env.A4N_PROVIDER_SETTINGS_OUTPUT ?? fileURLToPath(new URL("../../../data/provider-settings-browser/", import.meta.url));
 const port = process.env.VITE_PORT ?? "4197";
 const vite = await startVite(port, "/e2e/llm-presets/", { VITE_A4N_API_TRANSPORT: "tauri", VITE_A4N_API_BASE_URL: "http://127.0.0.1:19997/api", A4N_WEB_ADDR: "127.0.0.1:19997", A4N_DISABLE_VITE_HMR: "1" });
 let browser;
@@ -33,6 +33,65 @@ try {
     await browser.releaseActions();
     await browser.waitUntil(async () => (await region.getProperty("scrollTop")) > 0, { timeout: 2500, timeoutMsg: "触屏滑动未移动列表" });
   };
+  const templateRow = (title = "系统默认模板") => browser.$(`//span[normalize-space(.)='${title}']/ancestor::div[div/button][1]`);
+  for (const [kind, label, serviceId] of [["llm", "文本", "service-0"], ["image", "图片", "service-2"], ["video", "视频", "service-3"]]) {
+    await browser.setWindowSize(1440, 900);
+    await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/`);
+    await waitText("写作模型");
+    if (kind === "llm") {
+      await browser.execute(() => document.documentElement.classList.add("dark"));
+      const personal = await browser.$("//span[normalize-space(.)='写作模型']/ancestor::div[div/button][1]");
+      assert((await personal.getText()).includes("默认"));
+      assert(!(await personal.getText()).includes("不可用，请检查服务与连接"));
+      assert.equal(await personal.$("button=预览测试请求").isEnabled(), true);
+    }
+    if (kind !== "llm") {
+      await browser.execute((modality, service) => {
+        const state = window.__PROVIDER_ACCESS_E2E__;
+        state.models[modality] = [{ id: -1, name: "系统默认模板", model: `${modality}-model`, binding: { provider_id: "example", service_id: service, connection_id: null, scope: "personal" }, is_default: false, available: false, has_api_key: false }];
+      }, kind, serviceId);
+      await click("重新读取"); await click(label);
+    }
+    const row = await templateRow();
+    assert((await row.getText()).includes("未绑定个人连接"), `${label}模板应提示尚未绑定，不能误报服务故障`);
+    assert(!(await row.getText()).includes("不可用，请检查服务与连接"));
+    if (kind !== "video") assert.equal(await row.$("button=预览测试请求").isEnabled(), false);
+    for (const width of [1440, 1024, 390]) {
+      await browser.setWindowSize(width, 900);
+      assert.equal(await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+      await browser.saveScreenshot(`${output}/template-unbound-${kind}-${width}.png`);
+    }
+    await click("绑定连接并使用");
+    await browser.keys("Escape"); await closed();
+    assert.equal(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.calls.filter(({ command }) => command === "select_system_model").length), 0, "取消绑定不得更改默认模型");
+    await click("绑定连接并使用"); await click("保存", '[role="dialog"]'); await closed();
+    await browser.waitUntil(async () => !(await (await templateRow()).getText()).includes("未绑定个人连接"));
+    const binding = await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.calls.findLast(({ command }) => command === "select_system_model").args.input);
+    assert.deepEqual(binding, { modality: kind, connection_id: 1 });
+    assert.equal(await browser.execute((modality) => window.__PROVIDER_ACCESS_E2E__.models[modality].find((model) => model.id === -1).is_default, kind), true);
+    if (kind !== "video") assert.equal(await (await templateRow()).$("button=预览测试请求").isEnabled(), true);
+    checks.push(`unbound_template_status_and_binding_${kind}`);
+  }
+  for (const fault of ["provider", "service", "connection"]) {
+    await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/`); await waitText("写作模型");
+    await browser.execute((failure) => {
+      const state = window.__PROVIDER_ACCESS_E2E__, template = state.models.llm.find((model) => model.id === -1);
+      if (failure === "provider") state.catalog.providers[0].enabled = false;
+      if (failure === "service") state.catalog.providers[0].services[0].enabled = false;
+      if (failure === "connection") { template.binding.connection_id = 1; state.connections[0].has_api_key = false; }
+      state.models.llm[0].available = false;
+    }, fault);
+    await click("重新读取");
+    const row = await templateRow();
+    assert((await row.getText()).includes("不可用，请检查服务与连接"), `${fault} 故障必须保留不可用提示`);
+    assert(!(await row.getText()).includes("未绑定个人连接"));
+    await browser.saveScreenshot(`${output}/template-unavailable-${fault}.png`);
+    checks.push(`template_unavailable_${fault}`);
+  }
+  await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/?locale=en-US`); await waitText("System default template");
+  assert((await (await templateRow("System default template")).getText()).includes("Personal connection not bound"));
+  await browser.saveScreenshot(`${output}/template-unbound-en-390.png`);
+  checks.push("template_unbound_english");
   for (const width of [1440, 1024, 800, 390]) {
     await browser.setWindowSize(width, 640);
     await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/?overflow=1`);

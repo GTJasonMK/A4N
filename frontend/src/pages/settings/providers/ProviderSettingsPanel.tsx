@@ -132,8 +132,11 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
           <div role="group" aria-label={t("modelAccess.models")} className="flex flex-wrap gap-1">{supportedKinds.map((item) => <BookButton key={item} aria-pressed={item === activeKind} variant={item === activeKind ? "secondary" : "ghost"} onClick={() => setKind(item)}>{t(`modelAccess.${item}`)}</BookButton>)}</div>
           {!hasPresets && <BookButton disabled={!canAddModel || busy} onClick={() => setDialog({ type: "model" })}>{t("modelAccess.addModel")}</BookButton>}
         </div>
-        <div className="divide-y divide-book-border/40">{!models.length && !availableModels.length && <p className="py-6 text-sm text-book-text-muted">{t("modelAccess.noModels")}</p>}{models.map((model) => <div key={model.id} className="flex flex-col items-start justify-between gap-3 py-4 sm:flex-row">
-          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="break-words text-sm font-semibold">{model.id === -1 ? t("modelAccess.systemTemplate") : model.name}</span>{model.is_default && <span className="text-xs text-success">{t("modelAccess.default")}</span>}{!model.available && <span className="text-xs text-warning">{t("modelAccess.unavailable")}</span>}</div><p className="mt-1 break-all text-xs text-book-text-sub">{model.model}</p><p className="mt-1 text-xs text-book-text-muted">{provider.services.find((service) => service.id === model.binding.service_id)?.name ?? model.binding.service_id}</p>{activeKind === "embedding" && "dimension" in model && model.backend === "fastembed" && <EmbeddingTools model={model} scope={scope} />}</div>
+        <div className="divide-y divide-book-border/40">{!models.length && !availableModels.length && <p className="py-6 text-sm text-book-text-muted">{t("modelAccess.noModels")}</p>}{models.map((model) => {
+          const service = provider.services.find((service) => service.id === model.binding.service_id);
+          const templateUnbound = model.id === -1 && model.binding.connection_id === null && provider.enabled && service?.enabled;
+          return <div key={model.id} className="flex flex-col items-start justify-between gap-3 py-4 sm:flex-row">
+          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="break-words text-sm font-semibold">{model.id === -1 ? t("modelAccess.systemTemplate") : model.name}</span>{model.is_default && <span className="text-xs text-success">{t("modelAccess.default")}</span>}{!model.available && <span className={`text-xs ${templateUnbound ? "text-book-text-sub" : "text-warning"}`}>{t(templateUnbound ? "modelAccess.templateUnbound" : "modelAccess.unavailable")}</span>}</div><p className="mt-1 break-all text-xs text-book-text-sub">{model.model}</p><p className="mt-1 text-xs text-book-text-muted">{service?.name ?? model.binding.service_id}</p>{activeKind === "embedding" && "dimension" in model && model.backend === "fastembed" && <EmbeddingTools model={model} scope={scope} />}</div>
           <div className="flex flex-wrap gap-1">
             {model.id === -1 ? <BookButton size="sm" variant="secondary" disabled={!connections.length || busy || !provider.enabled} onClick={() => setDialog({ type: "template" })}>{t("modelAccess.bindTemplate")}</BookButton> : <>
               <BookButton size="sm" variant="ghost" disabled={model.is_default || busy || !model.available} onClick={() => { void perform(() => selectModelConfig(activeKind, model.id, scope)); }}>{t("modelAccess.selectDefault")}</BookButton>
@@ -147,7 +150,8 @@ function ProviderSettingsContent({ scope }: { scope: ConfigScope }) {
               finally { setPreviewLoading(false); }
             }}>{t("modelAccess.preview")}</BookButton>}
           </div>
-        </div>)}{availableModels.map(({ preset, serviceId }) => <article key={preset.model} aria-label={preset.name} className="flex flex-wrap items-center justify-between gap-3 py-4">
+        </div>;
+        })}{availableModels.map(({ preset, serviceId }) => <article key={preset.model} aria-label={preset.name} className="flex flex-wrap items-center justify-between gap-3 py-4">
           <div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{preset.name}</p><p className="mt-1 break-all text-xs text-book-text-sub">{preset.model}</p></div>
           <BookButton size="sm" variant="secondary" disabled={!canAddModel || busy} onClick={() => setDialog({ type: "model", preset, serviceId })}>{t("modelAccess.configureModel")}</BookButton>
         </article>)}</div>

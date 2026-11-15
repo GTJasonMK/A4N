@@ -23,6 +23,7 @@ export const modelAccess = {
   saveDevicePath: "保存本机路径", pathSaved: "本机路径已保存", refresh: "重新读取",
   inheritCapability: "使用适配器能力",
   unavailable: "不可用，请检查服务与连接",
+  templateUnbound: "未绑定个人连接",
   draftRebased: "已读取最新配置并保留草稿，请核对后保存。",
   overwriteConflict: "部分字段已被其他操作修改。是否在最新配置上保留当前草稿中的修改？",
   overwriteCredential: "连接版本已变化，服务器不会回传已有密钥。是否保留草稿中的密钥替换或清除操作？",
