@@ -108,6 +108,7 @@ async fn video_provider_preview_uses_typed_capability_request() {
         Some(client.clone()),
         &video_config(),
         video_request(),
+        7,
         Some(42),
         Some(3),
     )
@@ -141,6 +142,7 @@ async fn video_provider_preview_accepts_redacted_config_without_secret() {
         Some(client.clone()),
         &redacted_video_config(),
         video_request(),
+        7,
         Some(42),
         Some(3),
     )
@@ -152,6 +154,60 @@ async fn video_provider_preview_accepts_redacted_config_without_secret() {
         .expect("recorded preview request");
     assert_eq!(request.payload.api_key, "");
     assert!(request.secret_policy.is_secret_free());
+}
+
+#[tokio::test]
+async fn video_artifact_preview_carries_caller_without_forwarding_credentials() {
+    use a4n_service_protocol::{
+        ArtifactLocation, ArtifactOwnership, ArtifactRef, SecretMaterialScope,
+    };
+    use a4n_video_sidecar_contract::{VideoMediaInput, VideoMediaSource};
+
+    let client = Arc::new(
+        RecordingVideoClient::new().with_preview_response(successful_video_preview_response()),
+    );
+    let mut input = video_request();
+    input.media = VideoMediaInput::Frames {
+        first: VideoMediaSource::Artifact {
+            artifact: ArtifactRef {
+                artifact_id: "generated-image-22".into(),
+                artifact_kind: "generated_image".into(),
+                owner_user_id: Some(7),
+                project_id: Some(42),
+                content_type: "image/png".into(),
+                sha256: "a".repeat(64),
+                byte_size: 16,
+                location: ArtifactLocation::LocalPath("projects/42/images/22.png".into()),
+                expires_at: None,
+                ownership: ArtifactOwnership::Host,
+            },
+        },
+        last: None,
+        references: Vec::new(),
+    };
+    preview_video_provider_request(
+        Some(client.clone()),
+        &redacted_video_config(),
+        input,
+        7,
+        Some(42),
+        Some(3),
+    )
+    .await
+    .unwrap();
+    let request = client.last_preview_request().unwrap();
+    assert_eq!(request.user_id, Some(7));
+    assert_eq!(request.project_id, Some(42));
+    assert_eq!(request.root_project_id, Some(3));
+    assert_eq!(
+        request.secret_policy.scope,
+        SecretMaterialScope::LocalSidecarOnly
+    );
+    assert!(!request.secret_policy.allow_user_secret);
+    assert!(!request.secret_policy.allow_system_secret);
+    assert!(request.payload.api_key.is_empty());
+    assert_eq!(request.payload.request.media.artifacts().count(), 1);
+    assert_eq!(client.generate_call_count(), 0);
 }
 
 #[tokio::test]
@@ -226,10 +282,16 @@ async fn video_generation_maps_workflow_run_to_service_trace() {
 
 #[tokio::test]
 async fn video_provider_preview_missing_capability_has_no_embedded_fallback() {
-    let error =
-        preview_video_provider_request(None, &video_config(), video_request(), Some(42), Some(3))
-            .await
-            .expect_err("missing video preview capability must fail");
+    let error = preview_video_provider_request(
+        None,
+        &video_config(),
+        video_request(),
+        7,
+        Some(42),
+        Some(3),
+    )
+    .await
+    .expect_err("missing video preview capability must fail");
 
     assert!(error.contains("video sidecar capability 未配置"));
 }

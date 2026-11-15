@@ -26,6 +26,7 @@ pub(super) async fn provider_request_body(
             state.capabilities().video.clone(),
             &input.config,
             input.request,
+            input.user_id,
             Some(input.project_id),
             root_project_id,
         )

@@ -7,8 +7,9 @@ use serde_json::Value;
 
 use super::super::super::{
     SidecarRequestContext, SidecarWorkflowScope, missing_sidecar_capability_message,
-    response_payload, service_error_string, sidecar_context_for_workflow_operation_with_root,
-    typed_response_payload, typed_service_request_with_context_provider_secret_policy,
+    response_payload, service_error_string, service_request_with_typed_context,
+    sidecar_context_for_workflow_operation_with_root, typed_response_payload,
+    typed_service_request_with_context_provider_secret_policy,
 };
 use super::super::contracts::{
     VideoDeleteOutput, VideoJobOutput, VideoPollPayload, VideoStatusOutput, video_config_params,
@@ -19,14 +20,29 @@ pub(crate) async fn preview_video_provider_request(
     client: Option<Arc<dyn VideoClient>>,
     config: &VideoProviderConfig,
     request: VideoGenerationRequest,
+    user_id: i64,
     project_id: Option<i64>,
     root_project_id: Option<i64>,
 ) -> Result<Value, String> {
     let client = client.ok_or_else(|| missing_sidecar_capability_message("video"))?;
+    let mut policy = a4n_service_protocol::SecretForwardingPolicy::deny_all();
+    if request.media.artifacts().next().is_some() {
+        let (_, url) =
+            crate::sidecar_clients::service_manager::sidecar_service_and_url_for_capability(
+                a4n_service_protocol::VIDEO_PROVIDER_CAPABILITY_VERSION,
+            )?;
+        if !a4n_service_manager::is_loopback_http_url(&url) {
+            return Err("本地视频图片引用只能发送给本地 sidecar".into());
+        }
+        policy.scope = a4n_service_protocol::SecretMaterialScope::LocalSidecarOnly;
+    }
     let payload = video_provider_preview_payload(config, request, project_id)?;
     let response = client
-        .preview_request(typed_service_request_with_context_provider_secret_policy(
-            SidecarRequestContext::current_global().with_project_scope(project_id, root_project_id),
+        .preview_request(service_request_with_typed_context(
+            SidecarRequestContext::current_global()
+                .with_user_id(Some(user_id))
+                .with_project_scope(project_id, root_project_id)
+                .with_secret_policy(policy),
             a4n_service_protocol::VIDEO_PROVIDER_CAPABILITY_VERSION,
             payload,
         )?)

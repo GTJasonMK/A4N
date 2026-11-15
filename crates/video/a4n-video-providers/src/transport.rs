@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::{error::Error, time::Instant};
 
 use a4n_domain::ProviderError as AppError;
 
@@ -84,7 +85,15 @@ pub(crate) async fn post_json_with_headers(
         request = request.header(*name, *value);
     }
     let request = with_provider_idempotency_key(request, provider_idempotency_key_sha256)?;
-    let response = send(request, label).await?;
+    let response = send(request, label).await.map_err(|error| match error {
+        AppError::Internal(message) => AppError::Internal(format!(
+            "{message}；实际 JSON 请求体 {request_body_bytes} 字节"
+        )),
+        AppError::Timeout(message) => AppError::Timeout(format!(
+            "{message}；实际 JSON 请求体 {request_body_bytes} 字节"
+        )),
+        error => error,
+    })?;
     parse_json_response(response, label)
         .await
         .map_err(|error| append_request_body_size(error, request_body_bytes))
@@ -149,10 +158,33 @@ async fn send(
     request: reqwest::RequestBuilder,
     label: &str,
 ) -> Result<reqwest::Response, AppError> {
-    request
-        .send()
-        .await
-        .map_err(|error| AppError::Internal(format!("{label}请求失败：{error}")))
+    let started = Instant::now();
+    request.send().await.map_err(|error| {
+        let timeout = error.is_timeout();
+        let kind = match (timeout, error.is_connect()) {
+            (true, true) => "连接超时",
+            (true, false) => "等待响应超时",
+            (false, true) => "连接失败",
+            (false, false) => "发送失败",
+        };
+        let error = error.without_url();
+        let mut details = vec![error.to_string()];
+        let mut cause = error.source();
+        while let Some(error) = cause {
+            details.push(error.to_string());
+            cause = error.source();
+        }
+        let message = format!(
+            "{label}请求{kind}（耗时 {:.1} 秒）：{}",
+            started.elapsed().as_secs_f64(),
+            details.join("；原因：")
+        );
+        if timeout {
+            AppError::Timeout(message)
+        } else {
+            AppError::Internal(message)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -160,6 +192,64 @@ mod tests {
     use reqwest::header::AUTHORIZATION;
 
     use super::*;
+
+    #[tokio::test]
+    async fn connection_failure_keeps_cause_and_size_without_url_or_credentials() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let identity = a4n_test_support::provider_http::provider_identity("seedance2-video", &base);
+        let client =
+            a4n_provider_http::ProviderHttpClient::new(&identity, &base, 1, 1, false).unwrap();
+        let error = post_json(
+            &client,
+            "private-key",
+            ApiKeyAuth::TrimmedBearer,
+            &format!("{base}/videos?token=private-token"),
+            &serde_json::json!({"model":"wan3.0-video"}),
+            None,
+            "Seedance",
+        )
+        .await
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("连接失败"));
+        assert!(message.contains("原因："));
+        assert!(message.contains("实际 JSON 请求体"));
+        for secret in [&base, "private-key", "private-token"] {
+            assert!(!message.contains(secret));
+        }
+    }
+
+    #[tokio::test]
+    async fn response_timeout_is_reported_as_timeout() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 4096];
+            socket.read(&mut buffer).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        });
+        let identity = a4n_test_support::provider_http::provider_identity("seedance2-video", &base);
+        let client =
+            a4n_provider_http::ProviderHttpClient::new(&identity, &base, 1, 1, false).unwrap();
+        let result = post_json(
+            &client,
+            "key",
+            ApiKeyAuth::Bearer,
+            &base,
+            &serde_json::json!({"model":"wan3.0-video"}),
+            None,
+            "Seedance",
+        )
+        .await;
+        server.abort();
+        assert!(
+            matches!(result, Err(AppError::Timeout(message)) if message.contains("等待响应超时") && message.contains("实际 JSON 请求体"))
+        );
+    }
 
     #[test]
     fn preserves_each_api_key_auth_policy() {

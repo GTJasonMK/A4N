@@ -38,7 +38,7 @@ fn local_image_artifacts_require_matching_scope_and_bounded_content() {
         ArtifactLocation, ArtifactOwnership, ArtifactRef, SecretForwardingPolicy,
     };
     use a4n_video_sidecar_contract::{MAX_VIDEO_IMAGE_BYTES, VideoMediaInput, VideoMediaSource};
-    let mut request = provider_request(video_payload(""), true);
+    let mut request = provider_request(video_payload(""), false);
     request.user_id = Some(7);
     request.project_id = Some(11);
     request.root_project_id = Some(3);
