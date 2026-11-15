@@ -11,7 +11,8 @@ use super::super::{
     ChapterVideoPromptOptions, ChapterVideoPromptStageInput, ChapterVideoSourceContext,
     FramePromptChainInput, FramePromptGenerationSpec, OrchestratorContext, VideoFramePrompt,
     VideoSegmentPlan, VideoUnitPlan, ensure_video_reference_ids_known, frame_prompts_from_rows,
-    validate_frame_prompts_for_video_prompt_inputs, video_units_for_segment_plan,
+    validate_frame_prompts_for_video_prompt_inputs, video_unit_for_target_segment,
+    video_units_for_segment_plan,
 };
 
 pub(super) fn select_boundary_video_prompt_inputs(
@@ -44,7 +45,20 @@ pub(super) fn select_boundary_video_prompt_inputs(
         })
         .collect::<Result<HashMap<_, _>, AppError>>()?;
 
-    let mut units = video_units_for_segment_plan(segment_plan, duration_secs)?;
+    let mut units = if let Some(target) = target_segment_number {
+        if segment_plan.len() != 1 {
+            return Err(AppError::InvalidArgument(
+                "片段卡片首尾帧只能绑定一个目标视频单元".into(),
+            ));
+        }
+        vec![video_unit_for_target_segment(
+            segment_plan,
+            duration_secs,
+            target,
+        )?]
+    } else {
+        video_units_for_segment_plan(segment_plan, duration_secs)?
+    };
     let target_end_frame_number = target_segment_number
         .map(|target| {
             target.checked_add(1).ok_or_else(|| {
@@ -53,11 +67,6 @@ pub(super) fn select_boundary_video_prompt_inputs(
         })
         .transpose()?;
     if let Some(target_segment_number) = target_segment_number {
-        if units.len() != 1 {
-            return Err(AppError::InvalidArgument(
-                "片段卡片首尾帧只能绑定一个目标视频单元".to_string(),
-            ));
-        }
         units[0].unit_number = target_segment_number;
         units[0].prompt_segment.segment_number = target_segment_number;
         units[0].start_frame_number = Some(1);
@@ -234,7 +243,7 @@ mod tests {
         let (frames, units) = select_boundary_video_prompt_inputs(
             rows,
             std::slice::from_ref(&target_segment),
-            target_segment.duration_secs,
+            10,
             &HashSet::new(),
             "边界帧提示词",
             Some(2),
@@ -252,6 +261,8 @@ mod tests {
         assert_eq!(units[0].unit_number, 2);
         assert_eq!(units[0].prompt_segment.segment_number, 2);
         assert_eq!(units[0].source_segment_numbers(), [2]);
+        assert_eq!(units[0].duration_secs, 10);
+        assert_eq!(units[0].prompt_segment.duration_secs, 10);
         assert_eq!(units[0].start_frame_number, Some(2));
         assert_eq!(units[0].end_frame_number, Some(3));
     }

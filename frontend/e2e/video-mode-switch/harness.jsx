@@ -46,6 +46,7 @@ const referenceMediaScenario =
 const segmentSelectionScenario = scenario === "segment-selection";
 const storyboardAssetsScenario = scenario === "storyboard-assets";
 const framePromptScopeScenario = scenario === "frame-prompt-scope";
+const segmentDurationScenario = scenario.startsWith("segment-duration");
 const content = "真实浏览器模式切换测试正文";
 const shootingScript = {
   schema_version: "chapter_shooting_script_v2",
@@ -824,6 +825,13 @@ const invoke = async (command, args = {}) => {
       };
     }
     case "list_video_configs":
+      return segmentDurationScenario ? [{
+        id: 91, name: "浏览器时长测试", model: "browser-video", is_default: true, available: true,
+        duration_mode: scenario === "segment-duration-fixed" ? "fixed" : "range",
+        default_duration_secs: 6, min_duration_secs: 4, max_duration_secs: 30,
+        supported_durations_json: scenario === "segment-duration-fixed" ? [6, 10] : null,
+        effective_limits: { max_duration_secs: null },
+      }] : [];
     case "list_image_configs":
     case "list_active_generation_tasks":
       return [];
@@ -1024,13 +1032,18 @@ const invoke = async (command, args = {}) => {
       return null;
     }
     case "start_video_generation": {
-      if (framePromptScopeScenario && args.input?.operation?.kind === "prompt_frames") {
+      if ((framePromptScopeScenario || segmentDurationScenario) && args.input?.operation?.kind === "prompt_frames") {
         const options = args.input.operation.options;
         if (options.target_segment?.source_shot_id !== "unit_1_shot_1" || options.regenerate_existing) {
           throw new Error("unexpected scoped frame prompt options");
         }
         for (let index = 0; index < options.prompt_batch_size && generatedFramePrompts.length < 2; index++) {
-          generatedFramePrompts.push(makeBoundaryFramePrompt(generatedFramePrompts.length + 1));
+          const prompt = makeBoundaryFramePrompt(generatedFramePrompts.length + 1);
+          prompt.duration_secs = options.duration_secs;
+          prompt.metadata_json.video_execution_identity.segment_recipe_fingerprint = await sha256Hex(
+            videoSegmentRecipeFrameFingerprintJson(plan.metadata_json.segment_recipes[0]),
+          );
+          generatedFramePrompts.push(prompt);
         }
         generationNumber++;
         const handle = handleFor(generationNumber);
@@ -1163,6 +1176,9 @@ const invoke = async (command, args = {}) => {
       const nextRecipe = args.recipe;
       if (args.promptId !== planId || !nextRecipe) {
         throw new Error("unexpected update_chapter_video_segment_recipe input");
+      }
+      if (scenario === "segment-duration-save-failure" && nextRecipe.duration_secs === 10) {
+        throw new Error("视频时长保存失败测试");
       }
       if (
         referenceMediaSaveFailureScenario &&

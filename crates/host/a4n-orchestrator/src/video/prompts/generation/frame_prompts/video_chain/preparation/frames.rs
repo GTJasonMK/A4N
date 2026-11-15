@@ -54,7 +54,6 @@ pub(super) async fn select_video_chain_frames(
     let frame_validation_segment_plan = targeted_boundary_segment_plan
         .as_deref()
         .unwrap_or(segment_plan);
-    let all_video_units = video_units_for_segment_plan(segment_plan, duration_secs)?;
     let prompt_video_units = if let Some(target) = target_shot_number {
         vec![video_unit_for_target_segment(
             segment_plan,
@@ -62,13 +61,9 @@ pub(super) async fn select_video_chain_frames(
             target,
         )?]
     } else {
-        all_video_units.clone()
+        video_units_for_segment_plan(segment_plan, duration_secs)?
     };
-    let operation_video_units = if target_shot_number.is_some() {
-        prompt_video_units.clone()
-    } else {
-        all_video_units.clone()
-    };
+    let operation_video_units = prompt_video_units.clone();
     // Director keyframes already provide the images and timing; they do not need
     // another system-frame prompt. Storyboards still require a real multi-panel board.
     let director_uses_bound_images = !include_system_frame_images

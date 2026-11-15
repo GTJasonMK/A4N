@@ -15,15 +15,19 @@ import {
 } from "../../../api/video";
 import { Dropdown } from "../../../components/ui/Dropdown";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
+import { ThemedSelect } from "../../../components/ui/ThemedSelect";
 import { getOperationStatusLabel } from "../../../utils/workflowPresentation";
 import { EmptyHint } from "../shared";
 import { useI18n } from "../../../i18n";
 import { promptOutputLanguageOfPrompt } from "./videoImageUtils";
 import {
+  GENERIC_VIDEO_DURATION_LIMITS,
   promptOutputLanguageLabel,
   videoGuidanceConfigurationError,
   videoWorkflowModeLabel,
+  type VideoDurationLimits,
 } from "./videoTabConstants";
+import { durationChoicesForLimits } from "./videoOptionUtils";
 import { type VideoSegmentCardPlan } from "./videoSegmentPlan";
 import { promptTitle } from "./videoGenerationDisplay";
 import {
@@ -39,9 +43,11 @@ interface VideoPromptSetupPanelProps {
   selectedSegmentNumber: number | null;
   planningDraftVisible: boolean;
   selectedPromptId: number | null;
+  durationLimits: VideoDurationLimits;
   loading: boolean;
   acting: string | null;
   savingRecipeSegments: Set<number>;
+  recipeSaveErrors: Map<number, string>;
   finalPromptBlockedReasons: Map<number, string>;
   timeline: VideoTimelineSummary | null;
   layout: "index" | "selected";
@@ -51,6 +57,10 @@ interface VideoPromptSetupPanelProps {
   onWorkflowModeChange: (
     mode: VideoSegmentWorkflowMode,
     shotNumber: number,
+  ) => void | Promise<void>;
+  onDurationChange: (
+    durationSecs: number,
+    segmentNumber: number,
   ) => void | Promise<void>;
   onDeletePrompt: (prompt: ChapterVideoPrompt) => void | Promise<void>;
   onInsertSegment: (gap: InsertedSegmentGap) => void;
@@ -64,9 +74,11 @@ export const VideoPromptSetupPanel: React.FC<VideoPromptSetupPanelProps> = ({
   selectedSegmentNumber,
   planningDraftVisible,
   selectedPromptId,
+  durationLimits,
   loading,
   acting,
   savingRecipeSegments,
+  recipeSaveErrors,
   finalPromptBlockedReasons,
   timeline,
   layout,
@@ -74,6 +86,7 @@ export const VideoPromptSetupPanel: React.FC<VideoPromptSetupPanelProps> = ({
   onSelectPrompt,
   onSelectSegment,
   onWorkflowModeChange,
+  onDurationChange,
   onDeletePrompt,
   onInsertSegment,
   onOpenInsertedSegment,
@@ -209,6 +222,21 @@ export const VideoPromptSetupPanel: React.FC<VideoPromptSetupPanelProps> = ({
       );
     }
 
+    const minDuration = Math.max(GENERIC_VIDEO_DURATION_LIMITS.minDurationSecs, durationLimits.minDurationSecs);
+    const maxDuration = Math.min(GENERIC_VIDEO_DURATION_LIMITS.maxDurationSecs, durationLimits.maxDurationSecs);
+    const durationChoices = durationLimits.durationMode === "fixed"
+      ? durationChoicesForLimits(durationLimits).filter((duration) => duration >= minDuration && duration <= maxDuration)
+      : Array.from(
+          { length: Math.max(0, maxDuration - minDuration + 1) },
+          (_, index) => minDuration + index,
+        );
+    const durationInvalid = durationLimits.configError != null || !durationChoices.includes(recipe.duration_secs);
+    const recipeSaveError = recipeSaveErrors.get(shotNumber);
+    const durationError = recipeSaveError ?? (durationInvalid
+      ? durationLimits.configError ?? t("video.chapter.invalidDuration")
+      : null);
+    const durationErrorId = `video-segment-${shotNumber}-duration-error`;
+
     return (
       <section aria-label={t("video.chapter.currentSegmentConfig")} className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
@@ -252,6 +280,29 @@ export const VideoPromptSetupPanel: React.FC<VideoPromptSetupPanelProps> = ({
               },
             ]}
           />
+          <label className="flex shrink-0 items-center gap-2 text-caption text-book-text-muted">
+            {t("video.chapter.videoDuration")}
+            <ThemedSelect
+              aria-label={t("video.chapter.videoDuration")}
+              value={recipe.duration_secs}
+              onChange={(value) => void onDurationChange(Number(value), shotNumber)}
+              disabled={loading || busy || variants.some((prompt) => prompt.status === "running") || durationLimits.configError != null}
+              aria-invalid={durationInvalid || Boolean(recipeSaveError)}
+              aria-describedby={durationError ? durationErrorId : undefined}
+              className="book-control h-9 w-28 px-2 text-xs"
+            >
+              {durationInvalid ? (
+                <option value={recipe.duration_secs} disabled>
+                  {t("video.chapter.seconds", { count: recipe.duration_secs })}
+                </option>
+              ) : null}
+              {durationChoices.map((duration) => (
+                <option key={duration} value={duration}>
+                  {t("video.chapter.seconds", { count: duration })}
+                </option>
+              ))}
+            </ThemedSelect>
+          </label>
           <div className="flex min-w-[12rem] flex-1 items-center gap-2 text-caption">
             {savingRecipe ? (
               <span className="inline-flex items-center gap-1 text-book-text-muted">
@@ -276,6 +327,11 @@ export const VideoPromptSetupPanel: React.FC<VideoPromptSetupPanelProps> = ({
           </div>
           {refreshButton}
         </div>
+        {durationError ? (
+          <div id={durationErrorId} role="alert" className="mt-2 text-caption text-error">
+            {durationError}
+          </div>
+        ) : null}
 
         {variants.length > 0 ? (
           <details className="mt-2">
@@ -380,7 +436,7 @@ export const VideoPromptSetupPanel: React.FC<VideoPromptSetupPanelProps> = ({
                   </span>
                 ) : null}
                 <span className="text-caption text-book-text-muted">
-                  {card.durationSecs}s · {card.aspectRatio}
+                  {recipe?.duration_secs ?? card.durationSecs}s · {card.aspectRatio}
                 </span>
               </div>
               <div className="mt-0.5 truncate text-xs font-medium text-book-text-main">

@@ -260,6 +260,108 @@ describe("video segment mode switching in Chromium", () => {
     await browser.reloadSession();
   });
 
+  it("saves segment duration before final prompts and sends it to generation", async () => {
+    const artifacts = "../data/segment-duration-validation/browser";
+    mkdirSync(artifacts, { recursive: true });
+    for (const width of [1440, 1024, 390]) {
+      await browser.setWindowSize(width, 1000);
+      await browser.url("/e2e/video-mode-switch/?scenario=segment-duration");
+      const { dialog } = await openSegmentConfig(1);
+      const duration = await dialog.$('button[role="combobox"][aria-label="视频时长"]');
+      await duration.waitForClickable();
+      assert.match(await duration.getText(), /6 秒/);
+      await browser.saveScreenshot(`${artifacts}/before-${width}.png`);
+      await duration.click();
+      await $('[role="listbox"] [role="option"]').waitForDisplayed();
+      const options = await $$('[role="listbox"] [role="option"]');
+      assert.deepEqual(await options.map((option) => option.getText()),
+        Array.from({ length: 27 }, (_, index) => `${index + 4} 秒`));
+      await $('//*[@role="option" and normalize-space()="10 秒"]').click();
+      await browser.waitUntil(async () => (await recipeUpdates()).length === 1 && await duration.isEnabled());
+      assert.equal((await recipeUpdates())[0].duration_secs, 10);
+      assert.deepEqual((await recipeUpdates())[0].duration_secs_options, [10]);
+      assert.match(await duration.getText(), /10 秒/);
+      await browser.saveScreenshot(`${artifacts}/saved-${width}.png`);
+      assert.equal(await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+      await closeSegmentConfig(1);
+      const second = await openSegmentConfig(2);
+      assert.match(await second.dialog.$('button[aria-label="视频时长"]').getText(), /6 秒/);
+      await closeSegmentConfig(2);
+      const reopened = await openSegmentConfig(1);
+      assert.match(await reopened.dialog.$('button[aria-label="视频时长"]').getText(), /10 秒/);
+      await reopened.dialog.$('button[aria-label="配置首帧"]').click();
+      const frameDialog = await $('//div[@role="dialog" and .//h3[normalize-space()="首帧配置"]]');
+      await frameDialog.$('.//button[normalize-space()="准备首帧提示词"]').click();
+      await browser.waitUntil(async () => await browser.execute(() => window.__A4N_VIDEO_MODE_E2E__.framePrompts().length === 1));
+      const generation = await browser.execute(() => window.__A4N_VIDEO_MODE_E2E__.calls.find((call) => call.command === "start_video_generation"));
+      assert.equal(generation.args.input.operation.options.duration_secs, 10);
+      assert.deepEqual(generation.args.input.operation.options.duration_secs_options, [10]);
+    }
+  });
+
+  it("limits fixed segment duration choices and supports keyboard selection", async () => {
+    await browser.url("/e2e/video-mode-switch/?scenario=segment-duration-fixed");
+    const { dialog } = await openSegmentConfig(1);
+    const duration = await dialog.$('button[role="combobox"][aria-label="视频时长"]');
+    await duration.click();
+    await $('[role="listbox"] [role="option"]').waitForDisplayed();
+    assert.deepEqual(await $$('[role="listbox"] [role="option"]').map((option) => option.getText()), ["6 秒", "10 秒"]);
+    await browser.keys(["ArrowDown", "Enter"]);
+    await browser.waitUntil(async () => (await recipeUpdates()).length === 1 && await duration.isEnabled());
+    assert.equal((await recipeUpdates())[0].duration_secs, 10);
+    assert.match(await duration.getText(), /10 秒/);
+    assert.equal(await duration.isFocused(), true);
+  });
+
+  it("reports segment duration save failure and keeps it out of generation", async () => {
+    await browser.url("/e2e/video-mode-switch/?scenario=segment-duration-save-failure");
+    const { dialog } = await openSegmentConfig(1);
+    const duration = await dialog.$('button[role="combobox"][aria-label="视频时长"]');
+    await duration.click();
+    await $('//*[@role="option" and normalize-space()="10 秒"]').click();
+    await browser.waitUntil(async () => (await $('body').getText()).includes("视频时长保存失败测试"));
+    assert.match(await duration.getText(), /10 秒/);
+    assert.equal((await recipeUpdates()).length, 1);
+    const inlineError = await dialog.$('[role="alert"]');
+    await inlineError.waitForDisplayed();
+    assert.match(await inlineError.getText(), /视频时长保存失败测试/);
+    await $('.a4n-toast').waitForExist({ reverse: true });
+    assert.equal(await inlineError.isDisplayed(), true);
+    mkdirSync("../data/segment-duration-validation/browser", { recursive: true });
+    await browser.saveScreenshot("../data/segment-duration-validation/browser/save-error.png");
+    await browser.setWindowSize(390, 1000);
+    await browser.saveScreenshot("../data/segment-duration-validation/browser/save-error-390.png");
+    assert.equal(await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+    assert.equal(await browser.execute(() => window.__A4N_VIDEO_MODE_E2E__.calls.some((call) => call.command === "start_video_generation")), false);
+    await duration.click();
+    await $('//*[@role="option" and normalize-space()="15 秒"]').click();
+    await browser.waitUntil(async () => (await recipeUpdates()).length === 2 && await duration.isEnabled());
+    assert.match(await duration.getText(), /15 秒/);
+    assert.equal(await inlineError.isExisting(), false);
+    assert.equal((await recipeUpdates())[1].duration_secs, 15);
+  });
+
+  it("confirms segment duration changes after final prompts without deleting history", async () => {
+    await browser.url("/e2e/video-mode-switch/?scenario=stale-plan-adoption");
+    const { dialog } = await openSegmentConfig(1);
+    const duration = await dialog.$('button[role="combobox"][aria-label="视频时长"]');
+    await duration.click();
+    await $('//*[@role="option" and normalize-space()="10 秒"]').click();
+    let confirmation = await $('//div[@role="dialog" and .//h3[normalize-space()="视频时长"]]');
+    await confirmation.waitForDisplayed();
+    await confirmation.$('.//button[normalize-space()="取消"]').click();
+    assert.equal((await recipeUpdates()).length, 0);
+    assert.match(await duration.getText(), /6 秒/);
+    await duration.click();
+    await $('//*[@role="option" and normalize-space()="10 秒"]').click();
+    confirmation = await $('//div[@role="dialog" and .//h3[normalize-space()="视频时长"]]');
+    await confirmation.waitForDisplayed();
+    await confirmation.$('.//button[normalize-space()="继续"]').click();
+    await browser.waitUntil(async () => (await recipeUpdates()).length === 1 && await duration.isEnabled());
+    assert.match(await duration.getText(), /10 秒/);
+    assert.equal(await browser.execute(() => window.__A4N_VIDEO_MODE_E2E__.calls.some((call) => call.command.startsWith("delete_"))), false);
+  });
+
   it("generates only the selected boundary frame prompt", async () => {
     const artifacts = process.env.A4N_FIRST_FRAME_SCOPE_ARTIFACTS ?? "../data/first-frame-prompt-scope-validation/browser";
     mkdirSync(artifacts, { recursive: true });
@@ -1301,6 +1403,7 @@ describe("video segment mode switching in Chromium", () => {
     );
     await prompt.waitForExist();
     assert.equal(await prompt.isEnabled(), false);
+    assert.equal(await dialog.$('button[role="combobox"][aria-label="视频时长"]').isEnabled(), false);
     assert.equal(await prompt.getValue(), "最终提示词");
   });
 

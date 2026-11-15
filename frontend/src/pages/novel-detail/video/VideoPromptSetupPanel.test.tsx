@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { VideoSegmentExecutionRecipe } from "../../../api/video";
 import { VideoPromptSetupPanel } from "./VideoPromptSetupPanel";
 import { I18nProvider } from "../../../i18n";
+import { GENERIC_VIDEO_DURATION_LIMITS } from "./videoTabConstants";
 
 const recipe = (
   segmentNumber: number,
@@ -66,9 +67,11 @@ describe("VideoPromptSetupPanel", () => {
           selectedSegmentNumber={selectedSegmentNumber}
           planningDraftVisible={false}
           selectedPromptId={null}
+          durationLimits={GENERIC_VIDEO_DURATION_LIMITS}
           loading={false}
           acting={acting}
           savingRecipeSegments={new Set()}
+          recipeSaveErrors={new Map()}
           finalPromptBlockedReasons={new Map()}
           timeline={null}
           layout="selected"
@@ -76,6 +79,7 @@ describe("VideoPromptSetupPanel", () => {
           onSelectPrompt={() => undefined}
           onSelectSegment={() => undefined}
           onWorkflowModeChange={() => undefined}
+          onDurationChange={() => undefined}
           onDeletePrompt={() => undefined}
           onInsertSegment={() => undefined}
           onOpenInsertedSegment={() => undefined}
@@ -142,9 +146,11 @@ describe("VideoPromptSetupPanel", () => {
         selectedSegmentNumber={1}
         planningDraftVisible={false}
         selectedPromptId={null}
+        durationLimits={GENERIC_VIDEO_DURATION_LIMITS}
         loading={false}
         acting={null}
         savingRecipeSegments={new Set()}
+        recipeSaveErrors={new Map()}
         finalPromptBlockedReasons={new Map()}
         timeline={null}
         layout="index"
@@ -152,6 +158,7 @@ describe("VideoPromptSetupPanel", () => {
         onSelectPrompt={() => undefined}
         onSelectSegment={() => undefined}
         onWorkflowModeChange={() => undefined}
+        onDurationChange={() => undefined}
         onDeletePrompt={() => undefined}
         onInsertSegment={() => undefined}
         onOpenInsertedSegment={() => undefined}

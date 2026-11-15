@@ -1,7 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use a4n_error::AppError;
-
 use crate::video::prompts::json::{VideoFramePrompt, VideoSegmentPlan};
 use crate::video::prompts::store::PromptWorkflowMode;
 
@@ -13,11 +11,11 @@ pub(in crate::video::prompts::generation::frame_prompts) fn video_prompt_unit_se
     frame_by_number: &HashMap<i32, VideoFramePrompt>,
     frame_image_ids_by_number: &HashMap<i32, i64>,
     generation_reference_ids: &[i64],
-) -> Result<Vec<VideoSegmentPlan>, AppError> {
+) -> Vec<VideoSegmentPlan> {
     units
         .iter()
         .map(|unit| {
-            let mut segment = video_unit_as_prompt_segment(unit)?;
+            let mut segment = unit.prompt_segment.clone();
             segment.reference_image_ids = video_prompt_reference_ids_for_unit(
                 workflow_mode,
                 unit,
@@ -25,68 +23,9 @@ pub(in crate::video::prompts::generation::frame_prompts) fn video_prompt_unit_se
                 frame_image_ids_by_number,
                 generation_reference_ids,
             );
-            Ok(segment)
+            segment
         })
         .collect()
-}
-
-fn video_unit_as_prompt_segment(unit: &VideoUnitPlan) -> Result<VideoSegmentPlan, AppError> {
-    let mut segment = unit.prompt_segment.clone();
-    retime_segment_performance_time_blocks(&mut segment, unit.duration_secs)?;
-    segment.duration_secs = unit.duration_secs;
-    Ok(segment)
-}
-
-fn retime_segment_performance_time_blocks(
-    segment: &mut VideoSegmentPlan,
-    duration_secs: i32,
-) -> Result<(), AppError> {
-    let blocks = &mut segment.performance_plan.time_blocks;
-    if blocks.is_empty() {
-        return Ok(());
-    }
-
-    let source_end_sec = blocks
-        .last()
-        .map(|block| block.end_sec)
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .ok_or_else(|| {
-            AppError::InvalidArgument(format!(
-                "视频单元 #{} 无法从 performance_plan.time_blocks 推导原始时长",
-                segment.segment_number
-            ))
-        })?;
-    let scale = f64::from(duration_secs) / source_end_sec;
-    let last_index = blocks.len() - 1;
-    let mut next_start_sec = 0.0_f64;
-
-    for (index, block) in blocks.iter_mut().enumerate() {
-        let field = format!(
-            "视频单元 #{} time_blocks[{}]",
-            segment.segment_number,
-            index + 1
-        );
-        let source_end = block.end_sec;
-        if !source_end.is_finite() {
-            return Err(AppError::InvalidArgument(format!(
-                "{field}.end_sec 必须是有限数字"
-            )));
-        }
-        let end_sec = if index == last_index {
-            f64::from(duration_secs)
-        } else {
-            (source_end * scale * 100.0).round() / 100.0
-        };
-        if end_sec <= next_start_sec {
-            return Err(AppError::InvalidArgument(format!(
-                "{field}.end_sec 重定时后必须大于 start_sec"
-            )));
-        }
-        block.start_sec = next_start_sec;
-        block.end_sec = end_sec;
-        next_start_sec = end_sec;
-    }
-    Ok(())
 }
 
 pub(in crate::video::prompts::generation::frame_prompts) fn video_prompt_reference_ids_for_unit(

@@ -102,6 +102,8 @@ The desktop uses a local Server by default. With `A4N_WEB_ADDR` unset, it prefer
 
 Continue into image, comic, video or interactive narrative workspaces from the project or its derivation actions. Configure the required services and preserve source relationships. Generate chapter-derived video through the derived project's chapter workflow. Freeform video canvases arrange assets separately; canvas generation nodes currently require a freeform video project. See [Headless CLI](configuration.en.md#headless-cli) and the [contribution guide](../../CONTRIBUTING.md) for development commands.
 
+In the chapter video's segment generation workspace, open a segment's settings and set its video duration before preparing frame assets and the final prompt. The duration saves automatically for that segment, with choices limited by the current model. Changing it after outputs exist requires confirmation. History is preserved; regenerate the segment for the new duration.
+
 ## Troubleshooting
 
 | Symptom | Check first |

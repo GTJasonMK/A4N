@@ -452,6 +452,35 @@ export function useVideoTabActions(context: VideoTabActionInput) {
     }
   };
 
+  const handleSegmentDurationChange = async (
+    durationSecs: number,
+    segmentNumber: number,
+  ) => {
+    if (!ensureVideoActionAvailable()) return;
+    const current = effectiveRecipeBySegmentRef.current.get(segmentNumber);
+    if (!current || current.duration_secs === durationSecs) return;
+    if (!isDurationAllowed(durationSecs, effectiveDurationLimits)) {
+      addToast(currentT()("video.chapter.invalidDuration"), "error");
+      return;
+    }
+    if (!(await confirmSegmentRecipeChange(
+      segmentNumber,
+      currentT()("video.chapter.videoDuration"),
+    ))) return;
+    if (!ensureVideoActionAvailable()) return;
+    try {
+      await updateSegmentRecipe(segmentNumber, (recipe) => ({
+        ...recipe,
+        duration_secs: durationSecs,
+        duration_secs_options: [durationSecs],
+        adopted_video_id: null,
+      }));
+      await loadAll({ showLoading: false });
+    } catch {
+      // persistSegmentRecipe 保留未保存的方案并显示错误。
+    }
+  };
+
   const handleFirstFrameSourceChange = async (
     segmentNumber: number,
     guidanceMode: Extract<
@@ -1179,6 +1208,7 @@ export function useVideoTabActions(context: VideoTabActionInput) {
     handleGenerateVideoPrompts,
     handleAdoptSegmentVideo,
     handleSegmentWorkflowModeChange,
+    handleSegmentDurationChange,
     handleFirstFrameSourceChange,
     handleContinuitySourceChange,
     handleGenerateInsertedSegment,

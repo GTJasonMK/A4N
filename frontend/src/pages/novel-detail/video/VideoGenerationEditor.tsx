@@ -1,5 +1,4 @@
-import { ThemedSelect } from "../../../components/ui/ThemedSelect";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -29,10 +28,7 @@ import { BookButton } from "../../../components/ui/BookButton";
 import { Dropdown as MenuDropdown } from "../../../components/ui/Dropdown";
 import { EmptyHint } from "../shared";
 import { getOperationStatusLabel } from "../../../utils/workflowPresentation";
-import { isSafeInteger } from "../../../utils/numberRange";
 import {
-  durationChoicesForLimits,
-  durationLimitsLabel,
   isDurationAllowed,
   promptByteCount,
   promptCharCount,
@@ -144,11 +140,6 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
   const { locale, t } = useI18n();
   const updateDraft = (patch: Partial<PromptDraft>) =>
     onDraftChange({ ...draft, ...patch });
-  const [durationText, setDurationText] = useState(String(draft.duration_secs));
-  const durationFocused = useRef(false);
-  useEffect(() => {
-    if (!durationFocused.current) setDurationText(String(draft.duration_secs));
-  }, [draft.duration_secs]);
 
   const frameInputStateForPrompt = (
     prompt: ChapterVideoPrompt,
@@ -477,15 +468,7 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
     usesContinuity,
   } = frameInputStateForPrompt(selectedPrompt, segmentRecipe);
   const selectedPromptHasVideo = selectedPrompt.generated_video_id != null;
-  const durationTextInvalid = durationLimits.durationMode === "range"
-    && (!durationText.trim()
-      || !Number.isSafeInteger(Number(durationText))
-      || !isDurationAllowed(Number(durationText), durationLimits));
-  const durationInvalid = !isDurationAllowed(draft.duration_secs, durationLimits)
-    || durationTextInvalid;
-  const durationInvalidMessage = durationInvalid && !durationLimits.configError
-    ? t("video.chapter.invalidDuration")
-    : null;
+  const durationInvalid = !isDurationAllowed(draft.duration_secs, durationLimits);
   const selectedPromptLockedReason = selectedPromptRunning
     ? t("video.chapter.promptRunningCannot", {
         operation: `${t("common.edit")} / ${t("common.save")}`,
@@ -902,69 +885,6 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
 
         </div>
         <div className="grid min-w-0 content-start gap-3">
-          <label className="flex min-w-0 flex-col gap-1">
-            <span className="text-xs text-book-text-muted">{t("video.chapter.videoDuration")}</span>
-            {durationLimits.durationMode === "fixed" ? (
-              <ThemedSelect
-                value={draft.duration_secs}
-                onChange={(selectedValue) =>
-                  updateDraft({ duration_secs: Number(selectedValue) })
-                }
-                disabled={selectedPromptRunning}
-                className="book-control h-9 px-2 text-xs"
-              >
-                {!isDurationAllowed(draft.duration_secs, durationLimits) && (
-                  <option value={draft.duration_secs} disabled>
-                    {t("video.chapter.durationNotSupported", {
-                      count: draft.duration_secs,
-                    })}
-                  </option>
-                )}
-                {durationChoicesForLimits(durationLimits).map((duration) => (
-                  <option key={duration} value={duration}>
-                    {t("video.chapter.seconds", { count: duration })}
-                  </option>
-                ))}
-              </ThemedSelect>
-            ) : (
-              <input
-                type="number"
-                min={durationLimits.minDurationSecs}
-                max={durationLimits.maxDurationSecs}
-                step={1}
-                required
-                value={durationText}
-                aria-invalid={durationInvalid}
-                onFocus={() => { durationFocused.current = true; }}
-                onChange={(event) => {
-                  const nextText = event.currentTarget.value;
-                  setDurationText(nextText);
-                  if (nextText.trim() && isSafeInteger(Number(nextText))) {
-                    updateDraft({ duration_secs: Number(nextText) });
-                  }
-                }}
-                onBlur={(event) => {
-                  durationFocused.current = false;
-                  const nextText = event.currentTarget.value;
-                  const nextValue = Number(nextText);
-                  if (nextText.trim() && isSafeInteger(nextValue)) {
-                    updateDraft({ duration_secs: nextValue });
-                    setDurationText(String(nextValue));
-                  } else {
-                    setDurationText(String(draft.duration_secs));
-                  }
-                }}
-                disabled={selectedPromptRunning}
-                className="book-control h-9 px-2 text-xs"
-              />
-            )}
-            {durationInvalidMessage ? <span role="alert" className="text-caption text-error">{durationInvalidMessage}</span> : null}
-            <span className="text-caption text-book-text-muted">
-              {t("video.chapter.modelSupports", {
-                value: durationLimitsLabel(durationLimits, t),
-              })}
-            </span>
-          </label>
           <label className="flex min-w-0 flex-col gap-1">
             <span className="text-xs text-book-text-muted">
               {chatVideoMode

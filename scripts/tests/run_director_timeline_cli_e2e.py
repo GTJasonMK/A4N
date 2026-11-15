@@ -517,6 +517,45 @@ def main():
             assert finished["script"]["scenes"][0] == without_second["scenes"][0]
             assert call("get_chapter_shooting_script", deletion_resource)["script"] == finished["script"]
             report["checks"].append("deleted completed scenes stay deleted on next-unit completion and the generation cursor remains accurate")
+
+            duration_plan = next(row for row in call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True) if row["id"] == updated_plan["id"])
+            duration_recipe = copy.deepcopy(duration_plan["metadata_json"]["segment_recipes"][1])
+            original_segments = copy.deepcopy(duration_plan["metadata_json"]["segments"])
+            assert duration_recipe["duration_secs"] == original_segments[1]["duration_secs"] == 4
+            duration_recipe.update(duration_secs=61, duration_secs_options=[61], adopted_video_id=None)
+            call("update_chapter_video_segment_recipe", {"promptId": duration_plan["id"], "recipe": duration_recipe}, raw=True, failure="生成时长必须在 1 到 60 秒之间")
+            duration_recipe.update(duration_secs=6, duration_secs_options=[6])
+            saved_recipes = call("update_chapter_video_segment_recipe", {"promptId": duration_plan["id"], "recipe": duration_recipe}, raw=True)
+            assert saved_recipes[1]["duration_secs"] == 6 and saved_recipes[1]["duration_secs_options"] == [6]
+            duration_plan = next(row for row in call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True) if row["id"] == duration_plan["id"])
+            assert duration_plan["metadata_json"]["segments"] == original_segments
+            before_duration = len(provider_log_entries(args.provider_log))
+            complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
+                "kind": "prompt_videos", "chapter_id": chapter_id, "options": {**video_options,
+                    "segment_plan_prompt_id": duration_plan["id"], "duration_secs": 4, "duration_secs_options": [4],
+                    "target_segment": {"source_shot_id": "shot-2", "segment_index_in_shot": 1}}}}))
+            duration_requests = [row["body"] for row in provider_log_entries(args.provider_log)[before_duration:] if row["path"].endswith("/chat/completions")]
+            assert len(duration_requests) == 1, duration_requests
+            _, combined, _ = fixture_prompt_parts(duration_requests[0]["messages"])
+            duration_payload = json_task_payload(combined)
+            assert duration_payload["constraints"]["selected_duration_secs"] == 6
+            assert duration_payload["current_segment"]["duration_secs"] == 6
+            rows = call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
+            duration_prompt = next(row for row in rows if row["prompt_type"] == "video_prompt" and row["shot_number"] == 2 and row["duration_secs"] == 6)
+            complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
+                "kind": "chapter", "chapter_id": chapter_id, "prompt_id": duration_prompt["id"], "config_id": cli.model_config_ids["video"]}}))
+            duration_video = next(row for row in call("list_videos_by_chapter", {"projectId": project_id, "chapterId": chapter_id}, raw=True) if row["id"] != video["id"])
+            video_deadline = time.monotonic() + 60
+            while time.monotonic() < video_deadline:
+                duration_video = call("poll_video_job", {"videoId": duration_video["id"]}, raw=True)
+                if duration_video["status"] == "completed":
+                    break
+                assert duration_video["status"] not in ("failed", "cancelled"), duration_video
+                time.sleep(0.2)
+            assert duration_video["status"] == "completed" and duration_video["duration_secs"] == 6
+            video_requests = [row["body"] for row in provider_log_entries(args.provider_log)[before_duration:] if row["path"].endswith("/videos/generations")]
+            assert len(video_requests) == 1 and video_requests[0]["duration_secs"] == 6, video_requests
+            report["checks"].append("duration saved before prompts overrides stale request options, preserves the director plan and reaches the final prompt and actual video request")
             report["success"] = True
     except (RunnerError, OSError, ValueError, TypeError, KeyError, AssertionError, StopIteration, subprocess.SubprocessError) as error:
         report["error"] = f"{type(error).__name__}: {error}"

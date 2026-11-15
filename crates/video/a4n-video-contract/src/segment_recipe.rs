@@ -282,8 +282,6 @@ pub fn carry_forward_video_segment_recipes(
         recipe.segment_number = next.segment_number;
         recipe.style = style.trim().to_string();
         recipe.prompt_output_language = prompt_output_language.to_string();
-        recipe.duration_secs = next.duration_secs;
-        recipe.duration_secs_options = vec![next.duration_secs];
         recipe.aspect_ratio.clone_from(&next.aspect_ratio);
         if matches!(
             recipe.workflow_mode,
@@ -458,7 +456,9 @@ pub fn update_video_segment_recipe_metadata(
         .position(|existing| existing.segment_number == recipe.segment_number)
         .ok_or_else(|| format!("当前片段规划不存在片段 {}", recipe.segment_number))?;
     let existing = recipes[index].clone();
-    if recipe.adopted_video_id.is_none() {
+    if recipe.duration_secs != existing.duration_secs {
+        recipe.adopted_video_id = None;
+    } else if recipe.adopted_video_id.is_none() {
         recipe.adopted_video_id = existing.adopted_video_id;
     }
     if let Some(source_video_id) = recipe.continuity_source_video_id
@@ -617,13 +617,24 @@ mod tests {
                 .unwrap_err()
                 .contains("风格属于共享片段规划")
         );
-        let mut wrong_duration = recipe(2);
-        wrong_duration.duration_secs = 10;
-        wrong_duration.duration_secs_options = vec![10];
+        let mut retimed = recipe(2);
+        retimed.duration_secs = 10;
+        retimed.duration_secs_options = vec![10];
+        let (retimed_metadata, retimed_recipes) =
+            update_video_segment_recipe_metadata(Some(&metadata), "cinematic", retimed.clone())
+                .unwrap();
+        assert_eq!(retimed_recipes[1].duration_secs, 10);
+        assert_eq!(retimed_recipes[1].adopted_video_id, None);
+        assert_eq!(retimed_metadata["segments"], metadata["segments"]);
+        assert_ne!(
+            retimed.generation_fingerprint().unwrap(),
+            recipe(2).generation_fingerprint().unwrap()
+        );
+        retimed.duration_secs_options = vec![6, 10];
         assert!(
-            update_video_segment_recipe_metadata(Some(&metadata), "cinematic", wrong_duration)
+            update_video_segment_recipe_metadata(Some(&metadata), "cinematic", retimed)
                 .unwrap_err()
-                .contains("时长属于共享片段规划")
+                .contains("候选时长只能包含选定时长")
         );
         let mut wrong_aspect_ratio = recipe(2);
         wrong_aspect_ratio.aspect_ratio = "9:16".to_string();
@@ -632,6 +643,45 @@ mod tests {
                 .unwrap_err()
                 .contains("画幅属于共享片段规划")
         );
+    }
+
+    #[test]
+    fn changing_duration_invalidates_adoption_and_dependent_continuity() {
+        let mut recipes = (1..=4).map(recipe).collect::<Vec<_>>();
+        for (index, recipe) in recipes.iter_mut().enumerate() {
+            recipe.adopted_video_id = Some((index as i64 + 1) * 11);
+            if index == 1 || index == 2 {
+                recipe.workflow_mode = VideoSegmentWorkflowModeV1::FirstFrameChain;
+                recipe.guidance_mode = VideoSegmentGuidanceModeV1::Continuity;
+                recipe.continuity_source_video_id = Some(index as i64 * 11);
+            }
+        }
+        let metadata = serde_json::json!({
+            "segments": (1..=4).map(|number| {
+                let mut segment = segment(number);
+                segment.source_shot_id = format!("shot-{number}");
+                segment.segment_index_in_shot = 1;
+                segment.shot_segment_count = 1;
+                segment
+            }).collect::<Vec<_>>(),
+            "segment_recipes": recipes,
+        });
+        let mut changed = recipes[0].clone();
+        changed.duration_secs = 10;
+        changed.duration_secs_options = vec![10];
+        let (_, updated) =
+            update_video_segment_recipe_metadata(Some(&metadata), "cinematic", changed).unwrap();
+        assert!(
+            updated[..3]
+                .iter()
+                .all(|recipe| recipe.adopted_video_id.is_none())
+        );
+        assert!(
+            updated[1..3]
+                .iter()
+                .all(|recipe| recipe.continuity_source_video_id.is_none())
+        );
+        assert_eq!(updated[3], recipes[3]);
     }
 
     #[test]
@@ -652,6 +702,8 @@ mod tests {
         renumbered_segment.segment_number = 2;
 
         let mut previous_recipe = recipe(1);
+        previous_recipe.duration_secs = 10;
+        previous_recipe.duration_secs_options = vec![10];
         previous_recipe.adopted_video_id = Some(9);
         let carried = carry_forward_video_segment_recipes(
             std::slice::from_ref(&previous_segment),
@@ -671,6 +723,7 @@ mod tests {
             video_segment_content_fingerprint(&renumbered_segment).unwrap()
         );
         assert_eq!(carried[0].adopted_video_id, Some(9));
+        assert_eq!(carried[0].duration_secs, 10);
 
         renumbered_segment.title = "内容已经变化".to_string();
         let changed = carry_forward_video_segment_recipes(

@@ -214,11 +214,11 @@ impl VideoSegmentExecutionRecipeV1 {
                 self.segment_number
             ));
         }
-        if self.duration_secs != segment.duration_secs
-            || self.duration_secs_options.as_slice() != [segment.duration_secs]
+        if !(1..=60).contains(&self.duration_secs)
+            || self.duration_secs_options.as_slice() != [self.duration_secs]
         {
             return Err(format!(
-                "片段 {} 的时长属于共享片段规划；修改时长后请重新生成片段规划",
+                "片段 {} 的生成时长必须在 1 到 60 秒之间，且候选时长只能包含选定时长",
                 self.segment_number
             ));
         }

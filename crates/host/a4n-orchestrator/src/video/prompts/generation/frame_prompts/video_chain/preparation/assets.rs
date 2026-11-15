@@ -37,7 +37,7 @@ pub(super) async fn finalize_video_chain_assets(
         &frame_by_number,
         &selected_frames.frame_image_ids_by_number,
         &reference_image_ids,
-    )?;
+    );
     let reference_image_ids = video_prompt_workflow_reference_ids(&video_segment_plan);
     let reference_ids = json!(reference_image_ids.clone());
     let available_assets = service

@@ -29,6 +29,7 @@ import {
   VIDEO_FIRST_FRAME_PROMPT_TYPE,
   VIDEO_FRAME_PROMPT_TYPE,
   VIDEO_STORYBOARD_PROMPT_TYPE,
+  isVideoFramePromptType,
   videoGuidanceConfigurationError,
 } from "./videoTabConstants";
 import {
@@ -38,7 +39,11 @@ import {
   videoExecutionIdentityOfPrompt,
   videoExecutionSegmentNumberInPlanByLineage,
 } from "./videoExecutionIdentity";
-import { finalVideoExecutionIdentityIsComplete, videoSegmentRecipeGenerationFingerprintJson } from "./videoSegmentPlan";
+import {
+  finalVideoExecutionIdentityIsComplete,
+  videoSegmentRecipeFrameFingerprintJson,
+  videoSegmentRecipeGenerationFingerprintJson,
+} from "./videoSegmentPlan";
 import { latestVideoFrameImageForPrompt } from "./videoFramePromptUtils";
 import { videoOptionsValidationError } from "./videoOptionUtils";
 import { isSafeInteger } from "../../../utils/numberRange";
@@ -409,21 +414,24 @@ export function useVideoTabViewState({
   const confirmSegmentRecipeChange = useCallback(
     async (segmentNumber: number, operation: string): Promise<boolean> => {
       const recipe = effectiveRecipeBySegmentRef.current.get(segmentNumber);
-      const fingerprint = recipe
-        ? await sha256Hex(videoSegmentRecipeGenerationFingerprintJson(recipe))
-        : null;
-      if (recipe && !fingerprint) {
+      const [fingerprint, frameFingerprint] = recipe
+        ? await Promise.all([
+            sha256Hex(videoSegmentRecipeGenerationFingerprintJson(recipe)),
+            sha256Hex(videoSegmentRecipeFrameFingerprintJson(recipe)),
+          ])
+        : [null, null];
+      if (recipe && (!fingerprint || !frameFingerprint)) {
         addToast(t("video.chapter.executionIdentityUnavailable"), "error");
         return false;
       }
       const hasCurrentPrompt = prompts.some(
         (prompt) =>
-          prompt.prompt_type === VIDEO_FINAL_PROMPT_TYPE &&
+          (prompt.prompt_type === VIDEO_FINAL_PROMPT_TYPE || isVideoFramePromptType(prompt.prompt_type)) &&
           videoExecutionSegmentIdentityMatchesPrompt(
             prompt,
             frameSegmentPlanPromptForCards,
             segmentNumber,
-            fingerprint,
+            isVideoFramePromptType(prompt.prompt_type) ? frameFingerprint : fingerprint,
             frameSegmentIdentityIndex,
           ),
       );

@@ -3,7 +3,8 @@ use a4n_error::AppError;
 use serde_json::json;
 
 use crate::video::prompts::generation::frame_prompts::{
-    PreparedVideoPromptInputs, load_shared_segment_plan_for_execution, report_video_prompt_progress,
+    PreparedVideoPromptInputs, load_shared_segment_plan_for_execution,
+    report_video_prompt_progress, video_unit_for_target_segment,
 };
 use crate::video::{VideoPromptChunk, VideoPromptProgress};
 
@@ -82,7 +83,10 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_chapt
         segment.source_shot_id.clone(),
         segment.segment_index_in_shot,
     );
-    let segment_plan = vec![segment];
+    let segment_plan = vec![
+        video_unit_for_target_segment(&[segment], duration_secs, target_shot_number)?
+            .prompt_segment,
+    ];
     let segment_json = json!({ "segments": &segment_plan });
     let segment_draft = None;
     let execution_identity = super::super::video_segment_frame_execution_identity(

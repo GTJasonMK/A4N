@@ -60,6 +60,7 @@ interface VideoGenerationWorkspaceProps {
   acting: string | null;
   chapterContentReady: boolean;
   savingRecipeSegments: Set<number>;
+  recipeSaveErrors: Map<number, string>;
   draft: PromptDraft;
   selectedPromptRunning: boolean;
   selectedPromptDirty: boolean;
@@ -87,6 +88,10 @@ interface VideoGenerationWorkspaceProps {
   onWorkflowModeChange: (
     mode: VideoSegmentWorkflowMode,
     shotNumber: number,
+  ) => void | Promise<void>;
+  onDurationChange: (
+    durationSecs: number,
+    segmentNumber: number,
   ) => void | Promise<void>;
   onFirstFrameSourceChange: (
     segmentNumber: number,
@@ -150,6 +155,7 @@ export const VideoGenerationWorkspace: React.FC<
   acting,
   chapterContentReady,
   savingRecipeSegments,
+  recipeSaveErrors,
   draft,
   selectedPromptRunning,
   selectedPromptDirty,
@@ -175,6 +181,7 @@ export const VideoGenerationWorkspace: React.FC<
   onInsertSegment,
   onOpenInsertedSegment,
   onWorkflowModeChange,
+  onDurationChange,
   onFirstFrameSourceChange,
   onContinuitySourceChange,
   onGenerateFramePrompts,
@@ -526,9 +533,11 @@ export const VideoGenerationWorkspace: React.FC<
             selectedSegmentNumber={selectedSegmentNumber}
             planningDraftVisible={planningDraftVisible}
             selectedPromptId={selectedPromptId}
+            durationLimits={durationLimits}
             acting={acting}
             loading={loading}
             savingRecipeSegments={savingRecipeSegments}
+            recipeSaveErrors={recipeSaveErrors}
             finalPromptBlockedReasons={finalPromptBlockedReasons}
             timeline={timeline}
             layout="index"
@@ -536,6 +545,7 @@ export const VideoGenerationWorkspace: React.FC<
             onSelectPrompt={onSelectPrompt}
             onSelectSegment={onActivateSegment}
             onWorkflowModeChange={onWorkflowModeChange}
+            onDurationChange={onDurationChange}
             onDeletePrompt={onDeletePrompt}
             onInsertSegment={onInsertSegment}
             onOpenInsertedSegment={onOpenInsertedSegment}
@@ -602,9 +612,11 @@ export const VideoGenerationWorkspace: React.FC<
                   selectedSegmentNumber={selectedSegmentNumber}
                   planningDraftVisible={planningDraftVisible}
                   selectedPromptId={selectedPromptId}
+                  durationLimits={durationLimits}
                   acting={acting}
                   loading={loading}
                   savingRecipeSegments={savingRecipeSegments}
+                  recipeSaveErrors={recipeSaveErrors}
                   finalPromptBlockedReasons={finalPromptBlockedReasons}
                   timeline={timeline}
                   layout="selected"
@@ -612,6 +624,7 @@ export const VideoGenerationWorkspace: React.FC<
                   onSelectPrompt={onSelectPrompt}
                   onSelectSegment={onActivateSegment}
                   onWorkflowModeChange={onWorkflowModeChange}
+                  onDurationChange={onDurationChange}
                   onDeletePrompt={onDeletePrompt}
                   onInsertSegment={onInsertSegment}
                   onOpenInsertedSegment={onOpenInsertedSegment}

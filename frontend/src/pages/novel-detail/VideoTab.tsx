@@ -556,6 +556,7 @@ export const VideoTab: React.FC<VideoTabProps> = ({
     handleGenerateVideoPrompts,
     handleAdoptSegmentVideo,
     handleSegmentWorkflowModeChange,
+    handleSegmentDurationChange,
     handleFirstFrameSourceChange,
     handleContinuitySourceChange,
     handleGenerateInsertedSegment,
@@ -850,6 +851,7 @@ export const VideoTab: React.FC<VideoTabProps> = ({
               acting={acting}
               chapterContentReady={chapterContentReady}
               savingRecipeSegments={savingRecipeSegments}
+              recipeSaveErrors={videoTabState.recipeSaveErrors}
               draft={draft}
               selectedPromptRunning={selectedPromptRunning}
               selectedPromptDirty={selectedPromptDirty}
@@ -879,6 +881,7 @@ export const VideoTab: React.FC<VideoTabProps> = ({
                 insertedSegmentPanelRef.current?.openEdit(timelineItemId)
               }
               onWorkflowModeChange={handleSegmentWorkflowModeChange}
+              onDurationChange={handleSegmentDurationChange}
               onFirstFrameSourceChange={handleFirstFrameSourceChange}
               onContinuitySourceChange={handleContinuitySourceChange}
               onGenerateFramePrompts={handleGenerateFramePrompts}

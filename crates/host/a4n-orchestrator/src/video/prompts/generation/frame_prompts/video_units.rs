@@ -61,13 +61,8 @@ pub(in crate::video) fn video_unit_for_target_segment(
         .ok_or_else(|| {
             AppError::InvalidArgument(format!("片段规划中不存在目标片段 {target_segment_number}"))
         })?;
-    if segment.director_constraints.is_none() && segment.duration_secs != duration_secs {
-        return Err(AppError::InvalidArgument(format!(
-            "目标片段 {target_segment_number} 时长与当前视频单元时长不一致"
-        )));
-    }
     let mut units = Vec::with_capacity(1);
-    push_content_unit(&mut units, segment, segment.duration_secs)?;
+    push_content_unit(&mut units, segment, duration_secs)?;
     let mut unit = units.pop().expect("target content unit was just pushed");
     let end_frame_number = target_segment_number
         .checked_add(1)
@@ -96,7 +91,7 @@ fn push_content_unit(
     let unit_number = next_unit_number(units.len())?;
     let mut prompt_segment = segment.clone();
     prompt_segment.segment_number = unit_number;
-    prompt_segment.duration_secs = duration_secs;
+    retime_segment_for_execution(&mut prompt_segment, duration_secs)?;
     prompt_segment.transition_to_next = None;
     units.push(VideoExecutionUnitV2 {
         schema_version: VIDEO_EXECUTION_UNIT_V2.to_string(),
@@ -118,6 +113,85 @@ fn push_content_unit(
         }),
         prompt_segment,
     });
+    Ok(())
+}
+
+fn retime_segment_for_execution(
+    segment: &mut VideoSegmentPlan,
+    duration_secs: i32,
+) -> Result<(), AppError> {
+    if !(1..=60).contains(&duration_secs) {
+        return Err(AppError::InvalidArgument(
+            "视频生成时长必须在 1 到 60 秒之间".into(),
+        ));
+    }
+    // 仅伸缩执行副本中的时间，保留共享规划及导演编排的内容身份。
+    if let Some(director) = &mut segment.director_constraints {
+        let source_ms = u64::try_from(
+            director
+                .video_duration_secs()
+                .map_err(AppError::InvalidArgument)?,
+        )
+        .map_err(|_| AppError::InvalidArgument("导演镜头时长无效".into()))?
+            * 1000;
+        let target_ms = duration_secs as u64 * 1000;
+        if source_ms != target_ms {
+            for point in director
+                .keyframes
+                .iter_mut()
+                .chain(director.end_frame.iter_mut())
+            {
+                point.at_ms = ((u128::from(point.at_ms) * u128::from(target_ms)
+                    + u128::from(source_ms / 2))
+                    / u128::from(source_ms)) as u64;
+            }
+            director.start_ms = 0;
+            director.end_ms = target_ms;
+        }
+    }
+    segment.duration_secs = duration_secs;
+    let blocks = &mut segment.performance_plan.time_blocks;
+    if blocks.is_empty() {
+        return Ok(());
+    }
+    let source_end_sec = blocks
+        .last()
+        .map(|block| block.end_sec)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .ok_or_else(|| {
+            AppError::InvalidArgument(format!(
+                "视频单元 #{} 无法从 performance_plan.time_blocks 推导原始时长",
+                segment.segment_number
+            ))
+        })?;
+    let scale = f64::from(duration_secs) / source_end_sec;
+    let last_index = blocks.len() - 1;
+    let mut next_start_sec = 0.0_f64;
+    for (index, block) in blocks.iter_mut().enumerate() {
+        let source_end = block.end_sec;
+        if !source_end.is_finite() {
+            return Err(AppError::InvalidArgument(format!(
+                "视频单元 #{} time_blocks[{}].end_sec 必须是有限数字",
+                segment.segment_number,
+                index + 1
+            )));
+        }
+        let end_sec = if index == last_index {
+            f64::from(duration_secs)
+        } else {
+            (source_end * scale * 100.0).round() / 100.0
+        };
+        if end_sec <= next_start_sec {
+            return Err(AppError::InvalidArgument(format!(
+                "视频单元 #{} time_blocks[{}].end_sec 重定时后必须大于 start_sec",
+                segment.segment_number,
+                index + 1
+            )));
+        }
+        block.start_sec = next_start_sec;
+        block.end_sec = end_sec;
+        next_start_sec = end_sec;
+    }
     Ok(())
 }
 
