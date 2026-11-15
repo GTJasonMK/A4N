@@ -1,13 +1,17 @@
 use std::collections::HashMap;
 
+use a4n_domain::image::{
+    IMAGE_GENERATION_SOURCE_VIDEO_FIRST_FRAME_PROMPT,
+    IMAGE_GENERATION_SOURCE_VIDEO_STORYBOARD_PROMPT,
+};
 use a4n_error::AppError;
 
 use super::super::super::{
     FIRST_FRAME_CHAIN_INITIAL_FRAME_COUNT, PromptWorkflowMode, available_video_image_ids,
     boundary_frame_image_ids_by_number, complete_reusable_rows, expected_boundary_frame_count,
     expected_video_unit_count, first_frame_prompts_from_rows, frame_prompts_from_rows,
-    initial_first_frame_rows, reusable_frame_rows_for_video_prompt_inputs,
-    storyboard_frame_image_ids_by_number, storyboard_prompts_from_rows,
+    initial_first_frame_rows, prompt_frame_image_ids_by_number,
+    reusable_frame_rows_for_video_prompt_inputs, storyboard_prompts_from_rows,
     validate_first_frame_prompts, validate_frame_prompts,
     validate_frame_prompts_for_video_prompt_inputs, validate_storyboard_prompt_for_unit,
     validate_storyboard_prompts, video_unit_for_target_segment, video_units_for_segment_plan,
@@ -35,6 +39,7 @@ pub(super) async fn select_video_chain_frames(
     let mut allowed_reference_ids =
         available_video_image_ids(available_assets, reference_image_ids)?;
     let targeted_boundary_segment_plan = if spec.workflow_mode == PromptWorkflowMode::BoundaryFrames
+        || spec.is_first_frame_chain()
     {
         target_shot_number
             .map(|target| {
@@ -72,7 +77,7 @@ pub(super) async fn select_video_chain_frames(
             .iter()
             .all(|unit| unit.prompt_segment.director_constraints.is_some());
     if director_uses_bound_images
-        || skips_system_frame_prompt_inputs(spec.workflow_mode, target_shot_number)
+        || skips_system_frame_prompt_inputs(spec.workflow_mode, include_system_frame_images)
     {
         return Ok(SelectedVideoChainFrames {
             frame_prompts: Vec::new(),
@@ -112,11 +117,25 @@ pub(super) async fn select_video_chain_frames(
         HashMap::new()
     } else if spec.workflow_mode == PromptWorkflowMode::BoundaryFrames {
         boundary_frame_image_ids_by_number(service, project_id, chapter_id, &frame_rows).await?
-    } else if spec.workflow_mode == PromptWorkflowMode::Storyboard {
-        storyboard_frame_image_ids_by_number(service, project_id, chapter_id, &frame_rows).await?
+    } else if spec.is_storyboard() || spec.is_first_frame_chain() {
+        let source = if spec.is_first_frame_chain() {
+            IMAGE_GENERATION_SOURCE_VIDEO_FIRST_FRAME_PROMPT
+        } else {
+            IMAGE_GENERATION_SOURCE_VIDEO_STORYBOARD_PROMPT
+        };
+        prompt_frame_image_ids_by_number(service, project_id, chapter_id, &frame_rows, source)
+            .await?
     } else {
         HashMap::new()
     };
+    if spec.is_first_frame_chain()
+        && let Some(target) = target_shot_number
+    {
+        frame_image_ids_by_number = frame_image_ids_by_number
+            .remove(&1)
+            .map(|id| HashMap::from([(target, id)]))
+            .unwrap_or_default();
+    }
     if spec.workflow_mode == PromptWorkflowMode::BoundaryFrames && target_shot_number.is_some() {
         let unit = &prompt_video_units[0];
         let start = unit
@@ -167,7 +186,15 @@ pub(super) async fn select_video_chain_frames(
             &allowed_reference_ids,
             spec.incomplete_frame_label,
         )?;
-        validate_first_frame_prompts(&prompts, segment_plan, &allowed_reference_ids)?;
+        validate_first_frame_prompts(
+            &prompts,
+            frame_validation_segment_plan,
+            &allowed_reference_ids,
+        )?;
+        let mut prompts = prompts;
+        if let Some(target) = target_shot_number {
+            prompts[0].frame_number = target;
+        }
         (prompts, prompt_video_units.clone())
     } else if spec.workflow_mode == PromptWorkflowMode::BoundaryFrames {
         let (prompts, units) = select_boundary_video_prompt_inputs(
@@ -252,11 +279,10 @@ pub(super) async fn select_video_chain_frames(
 
 fn skips_system_frame_prompt_inputs(
     workflow_mode: PromptWorkflowMode,
-    target_shot_number: Option<i32>,
+    include_system_frame_images: bool,
 ) -> bool {
     workflow_mode == PromptWorkflowMode::ChatVideo
-        || (workflow_mode == PromptWorkflowMode::FirstFrameChain
-            && target_shot_number.is_some_and(|target| target > 1))
+        || (workflow_mode == PromptWorkflowMode::FirstFrameChain && !include_system_frame_images)
 }
 
 fn targeted_storyboard_rows_are_complete(
@@ -289,15 +315,23 @@ mod tests {
     fn chat_video_never_requires_system_frame_prompt_inputs() {
         assert!(skips_system_frame_prompt_inputs(
             PromptWorkflowMode::ChatVideo,
-            None
+            false
         ));
         assert!(skips_system_frame_prompt_inputs(
             PromptWorkflowMode::ChatVideo,
-            Some(3)
+            true
         ));
         assert!(!skips_system_frame_prompt_inputs(
             PromptWorkflowMode::BoundaryFrames,
-            Some(1)
+            true
+        ));
+        assert!(!skips_system_frame_prompt_inputs(
+            PromptWorkflowMode::FirstFrameChain,
+            true
+        ));
+        assert!(skips_system_frame_prompt_inputs(
+            PromptWorkflowMode::FirstFrameChain,
+            false
         ));
     }
 

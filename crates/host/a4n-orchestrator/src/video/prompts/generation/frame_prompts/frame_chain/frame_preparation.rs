@@ -69,14 +69,7 @@ pub(super) async fn prepare_frame_workflow<'a, 'progress>(
 
     let expected_frame_count = match (input.spec.layout, input.target_shot_number) {
         (FramePromptLayout::BoundaryFrames, Some(_)) => 2,
-        (FramePromptLayout::InitialFirstFrame, Some(1) | None) => {
-            FIRST_FRAME_CHAIN_INITIAL_FRAME_COUNT
-        }
-        (FramePromptLayout::InitialFirstFrame, Some(target)) => {
-            return Err(AppError::InvalidArgument(format!(
-                "首帧续接片段 {target} 不生成新的首帧提示词；请在续接首帧槽位选择更早片段已采用的视频"
-            )));
-        }
+        (FramePromptLayout::InitialFirstFrame, _) => FIRST_FRAME_CHAIN_INITIAL_FRAME_COUNT,
         (FramePromptLayout::PerSegmentStoryboard, Some(_)) => 1,
         (FramePromptLayout::BoundaryFrames, None) => {
             expected_boundary_frame_count(input.segment_plan)

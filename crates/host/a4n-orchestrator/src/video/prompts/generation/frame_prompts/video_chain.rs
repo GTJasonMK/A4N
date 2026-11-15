@@ -131,6 +131,7 @@ async fn generate_chapter_video_prompt_chain(
         generated_this_run,
     } = generate_video_prompt_units(
         VideoPromptUnitWorkflowInput {
+            execution_identity: &execution_identity,
             service,
             spec,
             project_id,

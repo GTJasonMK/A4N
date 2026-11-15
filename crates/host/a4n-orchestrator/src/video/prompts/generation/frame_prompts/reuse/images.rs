@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 
 use a4n_domain::image::{
     IMAGE_GENERATION_SOURCE_VIDEO_BOUNDARY_FRAME_PROMPT,
-    IMAGE_GENERATION_SOURCE_VIDEO_STORYBOARD_PROMPT,
     IMAGE_GENERATION_SOURCE_VIDEO_TAIL_FRAME_CAPTURE, image_generation_prompt_id,
     image_generation_shot_number, image_generation_source, image_generation_source_hash,
 };
@@ -137,11 +136,12 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn ensure_no_orph
     Ok(())
 }
 
-pub(in crate::video) async fn storyboard_frame_image_ids_by_number(
+pub(in crate::video) async fn prompt_frame_image_ids_by_number(
     service: &OrchestratorContext,
     project_id: i64,
     chapter_id: i64,
     frame_rows: &[ChapterVideoPromptRecord],
+    generation_source: &str,
 ) -> Result<HashMap<i32, i64>, AppError> {
     let prompt_id_by_frame_number = frame_rows
         .iter()
@@ -163,9 +163,7 @@ pub(in crate::video) async fn storyboard_frame_image_ids_by_number(
     let mut image_id_by_frame_number = HashMap::new();
     for image in images {
         let metadata = image.metadata_json.as_ref();
-        if image_generation_source(metadata)
-            != Some(IMAGE_GENERATION_SOURCE_VIDEO_STORYBOARD_PROMPT)
-        {
+        if image_generation_source(metadata) != Some(generation_source) {
             continue;
         }
         let Some(prompt_id) = image_generation_prompt_id(metadata) else {

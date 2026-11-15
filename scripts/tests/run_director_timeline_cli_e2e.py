@@ -293,7 +293,6 @@ def main():
             rows = call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
             final_prompt = next(row for row in rows if row["workflow_mode"] == recipe["workflow_mode"] and row["prompt_type"] == "video_prompt")
             assert final_prompt["metadata_json"]["start_first_frame"] is None
-            assert final_prompt["metadata_json"]["first_frame_chain"]["previous_video_shot_number"] is None
             assert final_prompt["metadata_json"]["segment"]["director_constraints"]["end_frame"] is None
             complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
                 "kind": "chapter", "chapter_id": chapter_id, "prompt_id": final_prompt["id"], "config_id": cli.model_config_ids["video"],
@@ -321,6 +320,17 @@ def main():
             continuity_recipe.update(workflow_mode="first_frame_chain", guidance_mode="continuity",
                 guidance_reference_image_ids=[], continuity_source_video_id=video["id"])
             call("update_chapter_video_segment_recipe", {"promptId": shared["id"], "recipe": continuity_recipe}, raw=True)
+            before_continuity_frame = len(provider_log_entries(args.provider_log))
+            try:
+                complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
+                    "kind": "prompt_frames", "chapter_id": chapter_id, "options": {**video_options,
+                        "target_segment": {"source_shot_id": "shot-2", "segment_index_in_shot": 1}}}}))
+            except RunnerError as error:
+                assert "首帧来源切换为独立生成" in str(error), error
+            else:
+                raise AssertionError("continuity must not generate an independent system frame")
+            assert len(provider_log_entries(args.provider_log)) == before_continuity_frame
+            report["checks"].append("continuity rejects system-frame generation before Provider I/O and directs the caller to independent mode")
             before_continuity = len(provider_log_entries(args.provider_log))
             complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
                 "kind": "prompt_videos", "chapter_id": chapter_id, "options": {**video_options,
@@ -556,6 +566,79 @@ def main():
             video_requests = [row["body"] for row in provider_log_entries(args.provider_log)[before_duration:] if row["path"].endswith("/videos/generations")]
             assert len(video_requests) == 1 and video_requests[0]["duration_secs"] == 6, video_requests
             report["checks"].append("duration saved before prompts overrides stale request options, preserves the director plan and reaches the final prompt and actual video request")
+
+            independent_frames = {}
+            independent_images = {}
+            independent_videos = {}
+            for number in (1, 2):
+                current_plan = next(row for row in call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True) if row["id"] == duration_plan["id"])
+                independent = copy.deepcopy(current_plan["metadata_json"]["segment_recipes"][number - 1])
+                independent.update(workflow_mode="first_frame_chain", guidance_mode="system_frames", guidance_reference_image_ids=[],
+                    continuity_source_video_id=None, reference_image_ids=[], video_library_image_ids=[], adopted_video_id=None)
+                call("update_chapter_video_segment_recipe", {"promptId": current_plan["id"], "recipe": independent}, raw=True)
+                own_options = {**video_options, "workflow_mode": "first_frame_chain", "segment_plan_prompt_id": current_plan["id"],
+                    "target_segment": {"source_shot_id": f"shot-{number}", "segment_index_in_shot": 1}, "prompt_batch_size": 1}
+                before_own = len(provider_log_entries(args.provider_log))
+                complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
+                    "kind": "prompt_frames", "chapter_id": chapter_id, "options": own_options}}))
+                own_requests = [row["body"] for row in provider_log_entries(args.provider_log)[before_own:] if row["path"].endswith("/chat/completions")]
+                assert len(own_requests) == 1
+                _, combined, _ = fixture_prompt_parts(own_requests[0]["messages"])
+                assert json_task_payload(combined)["previous_steps"]["chapter_video_segment_plan"]["segments"][0]["source_shot_id"] == f"shot-{number}"
+                own_rows = call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
+                own_frame = max((row for row in own_rows if row["prompt_type"] == "first_frame_prompt"
+                    and row["metadata_json"]["video_execution_identity"]["source_shot_id"] == f"shot-{number}"), key=lambda row: row["id"])
+                assert own_frame["shot_number"] == 1 and own_frame["metadata_json"]["first_frame"]["segment_numbers"] == [number]
+                independent_frames[number] = own_frame
+                frame_request = {"prompt": own_frame["visual_prompt"], "negative_prompt": own_frame["negative_prompt"],
+                    "image_type": "video_start_frame", "chapter_id": chapter_id, "aspect_ratio": own_frame["aspect_ratio"],
+                    "config_id": cli.model_config_ids["image"], "reference_image_ids": [],
+                    "metadata_json": {"generation_context": {"source": "video_first_frame_prompt", "prompt_id": own_frame["id"],
+                        "shot_number": 1, "source_content_sha256": own_frame["metadata_json"]["source"]["content_sha256"]},
+                        "prompt_snapshot": {"visual_prompt": own_frame["visual_prompt"], "motion_prompt": own_frame["motion_prompt"],
+                            "negative_prompt": own_frame["negative_prompt"], "duration_secs": own_frame["duration_secs"],
+                            "aspect_ratio": own_frame["aspect_ratio"], "reference_image_ids": []}}}
+                complete(call("start_image_generation", {"project_id": project_id, "meta": meta(), "operation": {"kind": "batch", "requests": [frame_request]}}))
+                own_image = next(row for row in call("list_images_by_project", {"project_id": project_id})
+                    if (row.get("metadata_json") or {}).get("generation_context", {}).get("prompt_id") == own_frame["id"])
+                independent_images[number] = own_image["id"]
+                before_final = len(provider_log_entries(args.provider_log))
+                complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
+                    "kind": "prompt_videos", "chapter_id": chapter_id, "options": own_options}}))
+                final_requests = [row["body"] for row in provider_log_entries(args.provider_log)[before_final:] if row["path"].endswith("/chat/completions")]
+                assert len(final_requests) == 1
+                _, combined, _ = fixture_prompt_parts(final_requests[0]["messages"])
+                own_payload = json_task_payload(combined)
+                assert own_payload["input_frames"]["start_frame"]["segment_numbers"] == [number]
+                assert own_payload["constraints"]["input_frame_usage"]["opening_source"] == "input_frames.start_frame"
+                assert own_payload["previous_steps"]["previous_completed_shot"] is None
+                own_final = max((row for row in call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
+                    if row["prompt_type"] == "video_prompt" and row["workflow_mode"] == "first_frame_chain" and row["shot_number"] == number), key=lambda row: row["id"])
+                assert own_final["metadata_json"]["start_first_frame"]["segment_numbers"] == [number]
+                complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
+                    "kind": "chapter", "chapter_id": chapter_id, "prompt_id": own_final["id"], "config_id": cli.model_config_ids["video"]}}))
+                own_video = next(row for row in call("list_videos_by_chapter", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
+                    if (row.get("metadata_json") or {}).get("prompt_id") == own_final["id"])
+                assert own_video["metadata_json"]["start_frame_image_id"] == own_image["id"]
+                video_deadline = time.monotonic() + 60
+                while time.monotonic() < video_deadline:
+                    own_video = call("poll_video_job", {"videoId": own_video["id"]}, raw=True)
+                    if own_video["status"] == "completed":
+                        break
+                    assert own_video["status"] not in ("failed", "cancelled"), own_video
+                    time.sleep(0.2)
+                assert own_video["status"] == "completed"
+                independent_videos[number] = own_video["id"]
+                wire_videos = [row["body"] for row in provider_log_entries(args.provider_log)[before_final:] if row["path"].endswith("/videos/generations")]
+                assert len(wire_videos) == 1 and wire_videos[0]["image"]["url"]
+                call("select_segment_video", {"projectId": project_id, "chapterId": chapter_id, "videoId": own_video["id"],
+                    "input": {"segment_plan_prompt_id": current_plan["id"], "target_segment": own_options["target_segment"]}}, raw=True, destructive=True)
+            preserved_rows = call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
+            assert next(row for row in preserved_rows if row["id"] == independent_frames[1]["id"]) == independent_frames[1]
+            preserved_plan = next(row for row in preserved_rows if row["id"] == duration_plan["id"])
+            assert preserved_plan["metadata_json"]["segment_recipes"][0]["adopted_video_id"] == independent_videos[1]
+            assert independent_images[1] != independent_images[2]
+            report["checks"].append("segment 2 independently generates its own first prompt, image, final prompt and video after segment 1 is adopted; no previous tail is required or rebound and earlier work is preserved")
             report["success"] = True
     except (RunnerError, OSError, ValueError, TypeError, KeyError, AssertionError, StopIteration, subprocess.SubprocessError) as error:
         report["error"] = f"{type(error).__name__}: {error}"

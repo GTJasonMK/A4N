@@ -104,6 +104,8 @@ Continue into image, comic, video or interactive narrative workspaces from the p
 
 In the chapter video's segment generation workspace, open a segment's settings and set its video duration before preparing frame assets and the final prompt. The duration saves automatically for that segment, with choices limited by the current model. Changing it after outputs exist requires confirmation. History is preserved; regenerate the segment for the new duration.
 
+In the first-frame workflow, every segment can use independently generated first-frame prompts and images, including segment 2 and later segments. An adopted video from an earlier segment is required only when you choose tail-frame continuity as the first-frame source.
+
 ## Troubleshooting
 
 | Symptom | Check first |

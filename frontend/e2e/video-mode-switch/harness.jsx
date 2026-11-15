@@ -1032,17 +1032,27 @@ const invoke = async (command, args = {}) => {
       return null;
     }
     case "start_video_generation": {
-      if ((framePromptScopeScenario || segmentDurationScenario) && args.input?.operation?.kind === "prompt_frames") {
+      if ((framePromptScopeScenario || segmentDurationScenario || crossModeContinuityScenario) && args.input?.operation?.kind === "prompt_frames") {
         const options = args.input.operation.options;
-        if (options.target_segment?.source_shot_id !== "unit_1_shot_1" || options.regenerate_existing) {
+        const segmentNumber = crossModeContinuityScenario ? 2 : 1;
+        if (options.target_segment?.source_shot_id !== `unit_${segmentNumber}_shot_1` || options.regenerate_existing) {
           throw new Error("unexpected scoped frame prompt options");
         }
         for (let index = 0; index < options.prompt_batch_size && generatedFramePrompts.length < 2; index++) {
           const prompt = makeBoundaryFramePrompt(generatedFramePrompts.length + 1);
           prompt.duration_secs = options.duration_secs;
           prompt.metadata_json.video_execution_identity.segment_recipe_fingerprint = await sha256Hex(
-            videoSegmentRecipeFrameFingerprintJson(plan.metadata_json.segment_recipes[0]),
+            videoSegmentRecipeFrameFingerprintJson(plan.metadata_json.segment_recipes[segmentNumber - 1]),
           );
+          if (crossModeContinuityScenario) {
+            prompt.prompt_type = "first_frame_prompt";
+            prompt.workflow_mode = "first_frame_chain";
+            prompt.visual_prompt = "片段 2 独立首帧提示词";
+            prompt.metadata_json.contract_version = "first_frame_chain_execution_v4";
+            Object.assign(prompt.metadata_json.video_execution_identity, planIdentity.segment_identities[1], { segment_number: 2 });
+            prompt.metadata_json.first_frame = { frame_number: 1, segment_numbers: [2], frame_prompt: prompt.visual_prompt,
+              duration_secs: options.duration_secs, aspect_ratio: "16:9", reference_image_ids: [] };
+          }
           generatedFramePrompts.push(prompt);
         }
         generationNumber++;

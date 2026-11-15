@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use a4n_error::AppError;
+use a4n_video_contract::VideoSegmentGuidanceModeV1;
 use serde_json::{Value, json};
 
 use super::super::super::super::super::FIRST_FRAME_CHAIN_CONTRACT_VERSION;
@@ -14,6 +15,7 @@ use super::rules::compact_shot_metadata;
 
 pub(in crate::video) struct FirstFrameVideoPromptDraftsInput<'a> {
     pub common: VideoPromptDraftCommonInput<'a>,
+    pub guidance_mode: VideoSegmentGuidanceModeV1,
     pub source_prompt_type: &'a str,
     pub segment_by_number: &'a HashMap<i32, &'a VideoSegmentPlan>,
     pub video_unit_by_number: &'a HashMap<i32, VideoUnitPlan>,
@@ -26,6 +28,7 @@ pub(in crate::video) fn first_frame_video_prompt_drafts(
 ) -> Result<Vec<NewChapterVideoPrompt>, AppError> {
     let FirstFrameVideoPromptDraftsInput {
         common,
+        guidance_mode,
         source_prompt_type,
         segment_by_number,
         video_unit_by_number,
@@ -49,11 +52,15 @@ pub(in crate::video) fn first_frame_video_prompt_drafts(
                         prompt.shot_number
                     ))
                 })?;
-            let start_first_frame = if prompt.shot_number == 1 {
-                match first_frame_by_number.get(&1) {
+            let start_first_frame = if guidance_mode == VideoSegmentGuidanceModeV1::SystemFrames {
+                match first_frame_by_number.get(&prompt.shot_number) {
                     Some(frame) => json!(frame),
-                    None if segment.director_constraints.is_some() => Value::Null,
-                    None => return Err(AppError::InvalidArgument("首帧串联视频提示词缺少初始首帧 #1".to_string())),
+                    None => {
+                        return Err(AppError::InvalidArgument(format!(
+                            "视频提示词缺少片段 {} 的独立首帧提示词",
+                            prompt.shot_number
+                        )));
+                    }
                 }
             } else {
                 Value::Null
@@ -85,25 +92,6 @@ pub(in crate::video) fn first_frame_video_prompt_drafts(
                         "reference_binding": prompt.reference_binding.clone(),
                         "continuity_check": prompt.continuity_check.clone(),
                         "source_prompt_type": source_prompt_type,
-                        "first_frame_chain": {
-                            "start_source": if segment.director_constraints.is_some() {
-                                "director_timeline"
-                            } else if prompt.shot_number == 1 {
-                                "generated_first_frame"
-                            } else {
-                                "previous_video_tail_frame"
-                            },
-                            "first_frame_prompt_number": if prompt.shot_number == 1 && segment.director_constraints.is_none() {
-                                Value::from(1)
-                            } else {
-                                Value::Null
-                            },
-                            "previous_video_shot_number": if prompt.shot_number > 1 && segment.director_constraints.is_none() {
-                                Value::from(prompt.shot_number - 1)
-                            } else {
-                                Value::Null
-                            }
-                        },
                         "source": common.source_metadata.clone()
                     }),
                     common.prompt_output_language,

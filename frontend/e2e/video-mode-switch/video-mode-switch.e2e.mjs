@@ -1227,6 +1227,36 @@ describe("video segment mode switching in Chromium", () => {
     await close.click();
   });
 
+  it("generates a later segment first frame independently after saving its source", async () => {
+    await browser.url("/e2e/video-mode-switch/?scenario=cross-mode-continuity");
+    const { dialog, group } = await openSegmentConfig(2);
+    await group.$('.//button[normalize-space()="首帧续接"]').click();
+    await browser.waitUntil(async () => (await recipeUpdates()).length === 1);
+    await dialog.$('.//*[@aria-label="首帧来源"]//button[normalize-space()="独立生成"]').click();
+    await browser.waitUntil(async () => (await recipeUpdates()).length === 2);
+    await dialog.$('button[aria-label="配置首帧"]').click();
+    const firstFrame = await $('//div[@role="dialog" and .//h3[normalize-space()="首帧配置"]]');
+    await firstFrame.$('.//button[normalize-space()="准备首帧提示词"]').click();
+    await browser.waitUntil(async () => browser.execute(() => window.__A4N_VIDEO_MODE_E2E__.framePrompts().length === 1));
+    const progress = await $('//div[@role="dialog" and .//h3[normalize-space()="生成首帧提示词"]]');
+    await progress.$('.//button[normalize-space()="关闭"]').click();
+    await progress.waitForDisplayed({ reverse: true });
+    const state = await browser.execute(() => ({
+      prompts: window.__A4N_VIDEO_MODE_E2E__.framePrompts(),
+      saves: window.__A4N_VIDEO_MODE_E2E__.calls.filter((call) => call.command === "update_chapter_video_segment_recipe"),
+      requests: window.__A4N_VIDEO_MODE_E2E__.calls.filter((call) => call.command === "start_video_generation"),
+    }));
+    assert.equal(state.saves.at(-1).args.recipe.guidance_mode, "system_frames");
+    assert.equal(state.saves.at(-1).args.recipe.continuity_source_video_id, null);
+    assert.deepEqual(state.requests[0].args.input.operation.options.target_segment, { source_shot_id: "unit_2_shot_1", segment_index_in_shot: 1 });
+    assert.equal(state.prompts[0].shot_number, 1);
+    assert.equal(state.prompts[0].metadata_json.video_execution_identity.segment_number, 2);
+    await dialog.$('button[aria-label="配置首帧"]').click();
+    const savedFirstFrame = await $('//div[@role="dialog" and .//h3[normalize-space()="首帧配置"]]');
+    await savedFirstFrame.waitForDisplayed();
+    assert.equal(await savedFirstFrame.$("textarea").getValue(), "片段 2 独立首帧提示词");
+  });
+
   it("continues a boundary-frame segment with a later first-frame-chain segment", async () => {
     await browser.url("/e2e/video-mode-switch/?scenario=cross-mode-continuity");
     await openVideoWorkspace();

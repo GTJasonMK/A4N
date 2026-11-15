@@ -21,7 +21,7 @@ pub(super) use self::gates::*;
 pub(super) use self::generated_prompts::*;
 pub(super) use self::images::*;
 pub(in crate::video) use self::images::{
-    boundary_frame_image_ids_by_number, storyboard_frame_image_ids_by_number,
+    boundary_frame_image_ids_by_number, prompt_frame_image_ids_by_number,
 };
 pub(super) use self::references::*;
 #[cfg(test)]

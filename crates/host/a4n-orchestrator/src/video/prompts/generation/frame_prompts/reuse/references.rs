@@ -59,19 +59,17 @@ pub(in crate::video::prompts::generation::frame_prompts) fn video_prompt_referen
             }
         }
         PromptWorkflowMode::FirstFrameChain => {
-            if unit.unit_number == 1
-                && let Some(image_id) = frame_image_ids_by_number.get(&1)
-            {
-                extend_unique_reference_ids_with_seen(&mut refs, &mut seen, &[*image_id]);
-            }
-            if unit.unit_number == 1
-                && let Some(frame) = frame_by_number.get(&1)
-            {
-                extend_unique_reference_ids_with_seen(
-                    &mut refs,
-                    &mut seen,
-                    &frame.reference_image_ids,
-                );
+            if let Some(number) = unit.start_frame_number {
+                if let Some(image_id) = frame_image_ids_by_number.get(&number) {
+                    extend_unique_reference_ids_with_seen(&mut refs, &mut seen, &[*image_id]);
+                }
+                if let Some(frame) = frame_by_number.get(&number) {
+                    extend_unique_reference_ids_with_seen(
+                        &mut refs,
+                        &mut seen,
+                        &frame.reference_image_ids,
+                    );
+                }
             }
         }
         PromptWorkflowMode::Storyboard => {

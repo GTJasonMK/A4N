@@ -274,6 +274,7 @@ fn first_frame_video_prompt_drafts_reject_missing_initial_first_frame() {
     let generation_asset_fingerprint = json!({"schema_version": 1});
     let message = expect_invalid_argument(first_frame_video_prompt_drafts(
         FirstFrameVideoPromptDraftsInput {
+            guidance_mode: a4n_video_contract::VideoSegmentGuidanceModeV1::SystemFrames,
             common: test_common_input(
                 &source_metadata,
                 &available_assets,
@@ -287,7 +288,7 @@ fn first_frame_video_prompt_drafts_reject_missing_initial_first_frame() {
         },
     ));
 
-    assert!(message.contains("缺少初始首帧 #1"));
+    assert!(message.contains("缺少片段 1 的独立首帧提示词"));
 }
 
 #[test]
@@ -310,6 +311,7 @@ fn first_frame_video_prompt_drafts_allow_later_target_without_initial_first_fram
     let available_assets = json!({});
     let generation_asset_fingerprint = json!({"schema_version": 1});
     let drafts = first_frame_video_prompt_drafts(FirstFrameVideoPromptDraftsInput {
+        guidance_mode: a4n_video_contract::VideoSegmentGuidanceModeV1::Continuity,
         common: test_common_input(
             &source_metadata,
             &available_assets,
@@ -329,6 +331,52 @@ fn first_frame_video_prompt_drafts_allow_later_target_without_initial_first_fram
         "video_prompt",
         2,
     ));
+}
+
+#[test]
+fn later_independent_segment_requires_and_binds_its_own_first_frame() {
+    use a4n_video_contract::VideoSegmentGuidanceModeV1;
+    let segment = segment(2);
+    let segments = HashMap::from([(2, &segment)]);
+    let unit =
+        super::super::video_unit_for_target_segment(std::slice::from_ref(&segment), 6, 2).unwrap();
+    let units = HashMap::from([(2, unit.clone())]);
+    let source = test_metadata();
+    let assets = json!({});
+    let fingerprint = json!({"schema_version": 1});
+    let build = |frames| {
+        first_frame_video_prompt_drafts(FirstFrameVideoPromptDraftsInput {
+            common: test_common_input(&source, &assets, &fingerprint),
+            guidance_mode: VideoSegmentGuidanceModeV1::SystemFrames,
+            source_prompt_type: "frame_segment_plan",
+            segment_by_number: &segments,
+            video_unit_by_number: &units,
+            first_frame_by_number: frames,
+            video_prompts: &[shot(2)],
+        })
+    };
+    let previous_frames = HashMap::from([(1, frame(1))]);
+    assert!(
+        build(&previous_frames)
+            .unwrap_err()
+            .to_string()
+            .contains("缺少片段 2 的独立首帧提示词")
+    );
+    let frames = HashMap::from([(1, frame(1)), (2, frame(2))]);
+    let drafts = build(&frames).unwrap();
+    assert!(drafts[0].matches_identity(
+        crate::video::prompts::store::PromptWorkflowMode::FirstFrameChain,
+        "video_prompt",
+        2
+    ));
+    let references = super::super::video_prompt_reference_ids_for_unit(
+        crate::video::prompts::store::PromptWorkflowMode::FirstFrameChain,
+        &unit,
+        &frames,
+        &HashMap::from([(1, 101), (2, 202)]),
+        &[],
+    );
+    assert_eq!(references, vec![202]);
 }
 
 #[test]
@@ -364,6 +412,7 @@ fn director_bound_frames_generate_without_system_frame_prompts() {
             })
         } else {
             first_frame_video_prompt_drafts(FirstFrameVideoPromptDraftsInput {
+                guidance_mode: a4n_video_contract::VideoSegmentGuidanceModeV1::Keyframes,
                 common,
                 source_prompt_type: "frame_segment_plan",
                 segment_by_number: &segments,

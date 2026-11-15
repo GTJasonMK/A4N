@@ -89,6 +89,7 @@ pub(super) async fn finalize_video_prompt_chain(
     }
     let video_drafts = video_prompt_drafts_for_spec(VideoPromptDraftsForSpecInput {
         spec,
+        guidance_mode: segment_recipe.guidance_mode,
         project_id,
         chapter_id,
         style,

@@ -806,7 +806,7 @@ impl OrchestratorContext {
                 .await?;
             if start.is_none() {
                 return Err(invalid_argument(
-                    super::first_frame_chain_missing_start_image_message(prompt),
+                    super::first_frame_chain_missing_start_image_message(prompt, recipe.guidance_mode),
                 ));
             }
             (
@@ -952,7 +952,7 @@ impl OrchestratorContext {
         prompt: &ChapterVideoPromptRecord,
         recipe: &VideoSegmentExecutionRecipeV1,
     ) -> Result<Option<i64>, AppError> {
-        if prompt.timeline_item_id.is_none() && prompt.shot_number <= 1 {
+        if recipe.guidance_mode == VideoSegmentGuidanceModeV1::SystemFrames {
             let candidates = self
                 .chapter_video_first_frame_prompt_candidates(project_id, chapter_id)
                 .await?;
@@ -990,7 +990,7 @@ impl OrchestratorContext {
                 .map(|image| image.id));
         }
         Err(invalid_argument(
-            "首帧续接的后续片段必须显式冻结 continuity 来源视频",
+            "首帧输入必须使用本片段独立首帧或显式选择的续接来源视频",
         ))
     }
 

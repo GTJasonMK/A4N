@@ -29,6 +29,7 @@ pub(in crate::video::prompts::generation::frame_prompts::video_chain) async fn e
         segment_by_number,
         video_segment_json,
         frame_json,
+        execution_identity,
         previous_completed_shot,
         available_assets,
         style,
@@ -53,6 +54,7 @@ pub(in crate::video::prompts::generation::frame_prompts::video_chain) async fn e
         shot_number,
         spec.video_prompt_label,
         prompt_output_language,
+        execution_identity,
     )
     .await?;
     let current_segment_json = json!(segment);

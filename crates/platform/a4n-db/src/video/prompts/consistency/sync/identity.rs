@@ -100,9 +100,16 @@ pub(super) fn should_keep_unmatched_prompt(
     row: &chapter_video_prompt::Model,
     draft_scopes: &BTreeSet<PromptScope>,
 ) -> bool {
-    // 只有同一稳定片段的语言变体需要并存；不同片段仍应按当前草稿清理。
+    let row_scope = prompt_scope_for_sync_row(row);
+    if super::preservation::is_sync_frame_prompt_type(&row.prompt_type)
+        && row_scope.3.is_some()
+        && !draft_scopes
+            .iter()
+            .any(|scope| scope.0 == row_scope.0 && scope.1 == row_scope.1 && scope.3 == row_scope.3)
+    {
+        return true;
+    }
     if a4n_domain::prompt_language::prompt_type_uses_prompt_output_language(&row.prompt_type) && {
-        let row_scope = prompt_scope_for_sync_row(row);
         draft_scopes.iter().any(|scope| {
             scope.0 == row_scope.0
                 && scope.1 == row_scope.1
@@ -177,10 +184,11 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_boundary_frame_is_preserved_only_for_another_language() {
+    fn unmatched_frame_cleanup_is_limited_to_its_execution_scope() {
         let metadata = json!({
             "prompt_output_language": "zh_cn",
             "video_execution_identity": {
+                "segment_plan_prompt_id": 10,
                 "source_shot_id": "shot-1",
                 "segment_index_in_shot": 1,
                 "segment_sha256": "segment-1",
@@ -210,5 +218,20 @@ mod tests {
             Some(&draft_metadata),
         )]);
         assert!(should_keep_unmatched_prompt(&row, &scopes));
+
+        draft_metadata["prompt_output_language"] = json!("zh_cn");
+        for (field, value) in [
+            ("source_shot_id", "shot-2"),
+            ("segment_recipe_fingerprint", "recipe-2"),
+        ] {
+            let mut other = draft_metadata.clone();
+            other["video_execution_identity"][field] = json!(value);
+            let scopes = BTreeSet::from([prompt_sync_scope(
+                "boundary_frames",
+                "frame_prompt",
+                Some(&other),
+            )]);
+            assert!(should_keep_unmatched_prompt(&row, &scopes));
+        }
     }
 }

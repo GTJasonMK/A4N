@@ -108,7 +108,7 @@ use self::render_restore::*;
 use self::reuse::*;
 pub(in crate::video) use self::reuse::{
     FrameImageLookupContext, FrameImageLookupRowsQuery, boundary_frame_image_ids_by_number,
-    boundary_frame_rows_for_image_lookup, storyboard_frame_image_ids_by_number,
+    boundary_frame_rows_for_image_lookup, prompt_frame_image_ids_by_number,
 };
 pub(in crate::video) use self::shooting_script_projection::video_projection_from_shooting_script;
 use self::staged_segment_plan::{

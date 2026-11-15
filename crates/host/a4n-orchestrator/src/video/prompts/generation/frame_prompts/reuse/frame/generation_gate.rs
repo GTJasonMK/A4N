@@ -13,6 +13,7 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn ensure_video_p
     shot_number: i32,
     label: &str,
     prompt_output_language: PromptOutputLanguage,
+    execution_identity: &serde_json::Value,
 ) -> Result<(), AppError> {
     let rows = a4n_db::video::chapter_video_prompt_workflow_shot_records(
         service.database.executor(),
@@ -28,6 +29,9 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn ensure_video_p
         if !metadata_matches_prompt_output_language(
             row.metadata_json.as_ref(),
             prompt_output_language,
+        ) || !crate::video::prompts::records::video_execution_segment_lineage_matches(
+            row.metadata_json.as_ref(),
+            execution_identity,
         ) {
             continue;
         }

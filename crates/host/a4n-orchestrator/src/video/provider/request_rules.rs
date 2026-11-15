@@ -115,14 +115,19 @@ fn provider_generation_workflow_for_guidance(
     }
 }
 
-pub fn first_frame_chain_missing_start_image_message(prompt: &ChapterVideoPromptRecord) -> String {
-    if prompt.shot_number <= 1 {
-        "首帧串联第 1 个视频单元缺少首帧图片，请先生成首帧提示词对应的首帧图片".to_string()
+pub fn first_frame_chain_missing_start_image_message(
+    prompt: &ChapterVideoPromptRecord,
+    guidance_mode: a4n_video_contract::VideoSegmentGuidanceModeV1,
+) -> String {
+    if guidance_mode == a4n_video_contract::VideoSegmentGuidanceModeV1::SystemFrames {
+        format!(
+            "片段 {} 缺少独立首帧图片，请先生成当前片段首帧提示词对应的图片",
+            prompt.shot_number
+        )
     } else {
         format!(
-            "首帧串联第 {} 个视频单元缺少上一视频单元尾帧图片，请先生成并完成第 {} 个视频单元，让系统采集尾帧后再继续",
+            "片段 {} 缺少所选续接来源视频的尾帧图片，请检查来源视频是否已完成并采集尾帧",
             prompt.shot_number,
-            prompt.shot_number - 1
         )
     }
 }

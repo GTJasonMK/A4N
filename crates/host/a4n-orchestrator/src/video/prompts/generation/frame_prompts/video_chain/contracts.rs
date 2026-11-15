@@ -14,6 +14,7 @@ use super::super::{
 
 pub(super) struct VideoPromptDraftsForSpecInput<'a> {
     pub spec: &'a FramePromptGenerationSpec,
+    pub guidance_mode: a4n_video_contract::VideoSegmentGuidanceModeV1,
     pub project_id: i64,
     pub chapter_id: i64,
     pub style: &'a str,
@@ -35,6 +36,7 @@ pub(super) fn video_prompt_drafts_for_spec(
 ) -> Result<Vec<NewChapterVideoPrompt>, AppError> {
     let VideoPromptDraftsForSpecInput {
         spec,
+        guidance_mode,
         project_id,
         chapter_id,
         style,
@@ -79,6 +81,7 @@ pub(super) fn video_prompt_drafts_for_spec(
         PromptWorkflowMode::FirstFrameChain => {
             first_frame_video_prompt_drafts(FirstFrameVideoPromptDraftsInput {
                 common,
+                guidance_mode,
                 source_prompt_type: spec.frame_source_prompt_type(),
                 segment_by_number,
                 video_unit_by_number,

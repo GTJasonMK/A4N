@@ -109,6 +109,7 @@ pub(super) async fn generate_first_frame_workflow(
             spec.workflow_mode,
             spec.frame_prompt_type,
             prompt_output_language,
+            frame_draft_common.execution_identity,
         )
         .await?;
     }

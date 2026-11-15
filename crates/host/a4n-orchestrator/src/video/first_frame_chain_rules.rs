@@ -75,6 +75,24 @@ mod tests {
     }
 
     #[test]
+    fn later_independent_frame_matches_only_its_segment() {
+        let mut video = prompt(18, chapter_video_prompt::PROMPT_TYPE_VIDEO, 6);
+        video.shot_number = 2;
+        let mut frame = prompt(16, chapter_video_prompt::PROMPT_TYPE_FIRST_FRAME, 6);
+        for row in [&mut video, &mut frame] {
+            let identity = &mut row.metadata_json.as_mut().unwrap()["video_execution_identity"];
+            identity["segment_number"] = json!(2);
+            identity["source_shot_id"] = json!("shot-2");
+            identity["segment_sha256"] = json!("segment-2");
+        }
+        assert!(first_frame_prompt_matches_video_prompt(&video, &frame));
+        assert!(!first_frame_prompt_matches_video_prompt(
+            &video,
+            &prompt(14, chapter_video_prompt::PROMPT_TYPE_FIRST_FRAME, 6)
+        ));
+    }
+
+    #[test]
     fn initial_frame_image_survives_duration_only_video_change() {
         let video_prompt = prompt(15, chapter_video_prompt::PROMPT_TYPE_VIDEO, 7);
         let first_frame_prompt = prompt(14, chapter_video_prompt::PROMPT_TYPE_FIRST_FRAME, 6);

@@ -250,6 +250,14 @@ impl OrchestratorContext {
                 .validate_generation_ready()
                 .map_err(AppError::InvalidArgument)?;
         }
+        if matches!(stage, PromptGenerationStage::Frame)
+            && recipe.guidance_mode == a4n_video_contract::VideoSegmentGuidanceModeV1::Continuity
+        {
+            return Err(AppError::InvalidArgument(
+                "当前片段使用尾帧续接；如需生成本片段的首帧提示词，请先将首帧来源切换为独立生成"
+                    .into(),
+            ));
+        }
         options.workflow_mode = Some(recipe.workflow_mode.as_str().to_string());
         options.style.clone_from(&recipe.style);
         options

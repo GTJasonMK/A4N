@@ -13,6 +13,7 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn ensure_existin
     workflow_mode: PromptWorkflowMode,
     prompt_type: &str,
     prompt_output_language: PromptOutputLanguage,
+    execution_identity: &serde_json::Value,
 ) -> Result<(), AppError> {
     let rows = a4n_db::video::read_models::chapter_video_prompt_workflow_records(
         service.database.executor(),
@@ -30,6 +31,9 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn ensure_existin
             metadata_matches_prompt_output_language(
                 row.metadata_json.as_ref(),
                 prompt_output_language,
+            ) && crate::video::prompts::records::video_execution_segment_lineage_matches(
+                row.metadata_json.as_ref(),
+                execution_identity,
             )
         })
         .collect::<Vec<_>>();
