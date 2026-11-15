@@ -161,7 +161,7 @@ pub const VIDEO_PROVIDER_CAPABILITIES: &[VideoProviderCapabilities] = &[
     },
     VideoProviderCapabilities {
         reference_video_audio: true,
-        ..async_video_provider(SEEDANCE2_VIDEO_BACKEND, "Seedance 2.0 视频", 4, 15)
+        ..async_video_provider(SEEDANCE2_VIDEO_BACKEND, "Seedance 兼容视频", 1, 60)
     },
     VideoProviderCapabilities {
         delete: true,
@@ -319,8 +319,8 @@ mod tests {
             assert!(!capabilities.delete);
         }
         let seedance = video_provider_capabilities(SEEDANCE2_VIDEO_BACKEND).unwrap();
-        assert_eq!(seedance.min_duration_secs, 4);
-        assert_eq!(seedance.max_duration_secs, 15);
+        assert_eq!(seedance.min_duration_secs, 1);
+        assert_eq!(seedance.max_duration_secs, 60);
         let openai = video_provider_capabilities(CLIPROXY_OPENAI_VIDEO_BACKEND).unwrap();
         assert!(openai.asynchronous);
         assert!(openai.status_query);
@@ -335,13 +335,14 @@ mod tests {
 
     #[test]
     fn provider_duration_uses_registry_bounds() {
-        assert!(validate_video_provider_duration(SEEDANCE2_VIDEO_BACKEND, 4).is_ok());
-        assert!(validate_video_provider_duration(SEEDANCE2_VIDEO_BACKEND, 15).is_ok());
-        assert!(
-            validate_video_provider_duration(SEEDANCE2_VIDEO_BACKEND, 3)
-                .unwrap_err()
-                .contains("4-15 秒")
-        );
+        for duration in [1, 15, 30, 60] {
+            assert!(validate_video_provider_duration(SEEDANCE2_VIDEO_BACKEND, duration).is_ok());
+        }
+        for duration in [0, 61] {
+            assert!(validate_video_provider_duration(SEEDANCE2_VIDEO_BACKEND, duration).is_err());
+        }
+        assert!(validate_video_provider_duration(ARK_VIDEO_BACKEND, 15).is_ok());
+        assert!(validate_video_provider_duration(ARK_VIDEO_BACKEND, 16).is_err());
     }
 
     #[test]

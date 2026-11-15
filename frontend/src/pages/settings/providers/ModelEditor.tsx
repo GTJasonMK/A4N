@@ -5,7 +5,7 @@ import { ThemedSelect } from "../../../components/ui/ThemedSelect";
 import { FormField } from "../config-list/FormField";
 import { PricingPlanFields } from "../config-list/PricingPlanFields";
 import { ConfigurationDialog } from "./ConfigurationDialog";
-import { applyModelPreset, modelForm, modelInput, type ModelSummary } from "./modelForm";
+import { applyModelPreset, modelForm, modelInput, videoDurationRange, type ModelSummary } from "./modelForm";
 import { createModelConfig, updateModelConfig, discoverConnectionModels, listModelConfigs } from "../../../api/modelConfigs";
 import { rebaseDraft } from "./rebaseDraft";
 import { confirmDialog } from "../../../components/feedback/ConfirmDialog";
@@ -36,8 +36,7 @@ export function ModelEditor({ kind, model, preset, serviceId, provider, connecti
     const descriptor = adapters.find((adapter) => adapter.id === selected?.adapter);
     if (selected?.adapter === "local-hash") initial.model = "local-sha256-hash";
     if (kind === "video") {
-      const min = descriptor?.min_duration_secs ?? 1;
-      const max = selected?.limits.max_duration_secs ?? descriptor?.limits.max_duration_secs ?? 60;
+      const { min, max } = videoDurationRange(descriptor, selected);
       initial.numbers = { ...initial.numbers, min_duration_secs: min, max_duration_secs: max, default_duration_secs: Math.min(Math.max(5, min), max) };
     }
   }
@@ -52,12 +51,12 @@ export function ModelEditor({ kind, model, preset, serviceId, provider, connecti
   const listId = useId();
   const service = services.find((service) => service.id === form.serviceId);
   const adapter = adapters.find((adapter) => adapter.id === service?.adapter);
+  const durationRange = videoDurationRange(adapter, service);
   const binding = { provider_id: provider.id, service_id: form.serviceId, connection_id: adapter?.requires_connection ? Number(form.connectionId) || null : null, scope };
   const chooseService = (serviceId: string) => {
     const next = services.find((service) => service.id === serviceId);
     const descriptor = adapters.find((adapter) => adapter.id === next?.adapter);
-    const min = descriptor?.min_duration_secs ?? 1;
-    const max = next?.limits.max_duration_secs ?? descriptor?.limits.max_duration_secs ?? 60;
+    const { min, max } = videoDurationRange(descriptor, next);
     const nextForm = { ...form, serviceId, model: next?.adapter === "local-hash" ? "local-sha256-hash" : form.model, options: "",
       numbers: kind === "video" ? { ...form.numbers, min_duration_secs: min, max_duration_secs: max, default_duration_secs: Math.min(Math.max(5, min), max) } : form.numbers,
     };
@@ -117,7 +116,7 @@ export function ModelEditor({ kind, model, preset, serviceId, provider, connecti
     </div>
     <datalist id={listId}>{discovered.map((model) => <option key={model} value={model} />)}</datalist>
     {discoveryError && <p role="alert" className="break-words text-sm text-danger">{discoveryError}</p>}
-    <div className="grid gap-4 sm:grid-cols-2">{fields[kind].map(([key, label]) => <FormField key={key} label={t(label)} required><BookInput type="number" min={1} step={1} required value={form.numbers[key]} onChange={(event) => setForm({ ...form, numbers: { ...form.numbers, [key]: event.target.valueAsNumber } })} /></FormField>)}</div>
+    <div className="grid gap-4 sm:grid-cols-2">{fields[kind].map(([key, label]) => <FormField key={key} label={t(label)} required><BookInput type="number" min={kind === "video" && key.endsWith("duration_secs") ? durationRange.min : 1} max={kind === "video" && key.endsWith("duration_secs") ? durationRange.max : undefined} step={1} required value={form.numbers[key]} onChange={(event) => setForm({ ...form, numbers: { ...form.numbers, [key]: event.target.valueAsNumber } })} /></FormField>)}</div>
     {kind === "image" && <FormField label={t("modelAccess.sizes")} required><BookInput required value={form.sizes} placeholder={t("modelAccess.sizesPlaceholder")} onChange={(event) => setForm({ ...form, sizes: event.target.value })} /></FormField>}
     {kind === "video" && <div className="grid gap-4 sm:grid-cols-2"><FormField label={t("modelAccess.durationMode")}><ThemedSelect value={form.durationMode} onChange={(durationMode) => setForm({ ...form, durationMode: durationMode === "fixed" ? "fixed" : "range" })}><option value="range">{t("modelAccess.range")}</option><option value="fixed">{t("modelAccess.fixed")}</option></ThemedSelect></FormField>
       {form.durationMode === "fixed" && <FormField label={t("modelAccess.fixedDurations")} required><BookInput required value={form.durations} onChange={(event) => setForm({ ...form, durations: event.target.value })} /></FormField>}

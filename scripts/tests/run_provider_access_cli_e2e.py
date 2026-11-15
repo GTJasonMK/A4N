@@ -214,6 +214,33 @@ def main():
                     call(first, f"test_{kind}_config", {"configId": saved_model["id"], "scope": "personal"})
                     report["checks"].append("builtin preset makes a real Mock request: " + label)
 
+            catalog = call(admin, "list_model_provider_catalog", {})
+            qwen = next(row for row in catalog["providers"] if row["id"] == "qwen")
+            service = next(row for row in qwen["services"] if row["id"] == "video-seedance2-video")
+            service.update(default_base_url=args.provider_url, trusted_internal_origin=True)
+            call(admin, "admin_update_model_provider", {"input": qwen})
+            connection = call(first, "create_provider_connection", {"input": {
+                "provider_id": "qwen", "name": "Wan gateway", "scope": "personal",
+                "base_url": args.provider_url, "api_key": "a4n-e2e-provider-key",
+            }})
+            wan_input = {"name": "Wan gateway 30 seconds", "model": "wan3.0-video",
+                "binding": {"provider_id": "qwen", "service_id": service["id"], "connection_id": connection["id"], "scope": "personal"},
+                "max_concurrent": 1, "default_width": 1280, "default_height": 720, "default_fps": 24,
+                "default_duration_secs": 5, "min_duration_secs": 4, "max_duration_secs": 15,
+                "duration_mode": "range", "supported_durations_json": None}
+            wan = call(first, "add_video_config", {"input": wan_input})
+            wan = call(first, "update_video_config", {"configId": wan["id"], "input": {
+                "expected_revision": wan["revision"], "config": {**wan_input, "max_duration_secs": 30, "default_duration_secs": 30},
+            }})
+            saved = next(row for row in call(first, "list_video_configs", {"scope": "personal"}) if row["id"] == wan["id"])
+            assert saved == wan and saved["max_duration_secs"] == 30 and saved["default_duration_secs"] == 30
+            start = len(provider_log_entries(args.provider_log))
+            verify_video_config(call, first, wan, report)
+            requests = provider_log_entries(args.provider_log)[start:]
+            assert any(row["path"].endswith("/videos") and row["body"].get("model") == "wan3.0-video"
+                       and row["body"].get("seconds") == "30" for row in requests), requests
+            report["checks"].append("Wan compatibility config updates from 15 to 30 seconds and submits seconds=30 without clamping")
+
             for video_config in video_configs:
                 verify_video_config(call, first, video_config, report)
             report["owner_user_id"] = first_user["id"]

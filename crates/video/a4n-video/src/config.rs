@@ -388,6 +388,25 @@ mod tests {
     }
 
     #[test]
+    fn seedance_protocol_keeps_each_models_configured_duration_range() {
+        let mut params = valid_params();
+        params.backend = crate::SEEDANCE2_VIDEO_BACKEND.into();
+        params.model = "wan3.0-video".into();
+        params.min_duration_secs = 4;
+        params.max_duration_secs = 30;
+        let params = validate_video_config_params(params).expect("30-second gateway model");
+        assert!(validate_video_duration_for_params_secs(&params, 30).is_ok());
+        assert!(validate_video_duration_for_params_secs(&params, 31).is_err());
+
+        let mut seedance = params.clone();
+        seedance.model = "doubao-Seedance-2.0-mini".into();
+        seedance.max_duration_secs = 15;
+        let seedance = validate_video_config_params(seedance).unwrap();
+        assert!(validate_video_duration_for_params_secs(&seedance, 15).is_ok());
+        assert!(validate_video_duration_for_params_secs(&seedance, 16).is_err());
+    }
+
+    #[test]
     fn video_configs_reject_invalid_and_credential_leaking_endpoints() {
         let mut params = valid_params();
         params.base_url = "not-a-url".to_string();

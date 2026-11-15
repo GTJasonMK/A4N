@@ -34,6 +34,37 @@ try {
     await browser.waitUntil(async () => (await region.getProperty("scrollTop")) > 0, { timeout: 2500, timeoutMsg: "触屏滑动未移动列表" });
   };
   const templateRow = (title = "系统默认模板") => browser.$(`//span[normalize-space(.)='${title}']/ancestor::div[div/button][1]`);
+  await browser.setWindowSize(1024, 900);
+  await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/`); await waitText("写作模型");
+  await click("视频"); await click("添加模型"); await choose("接入服务", "Seedance JSON");
+  await setField("名称", "Wan 3.0 网关"); await setField("模型 ID", "wan3.0-video");
+  const maximum = await field("最长时长");
+  assert.equal(await maximum.getAttribute("min"), "1");
+  assert.equal(await maximum.getAttribute("max"), "60");
+  await maximum.setValue("61"); await click("保存", '[role="dialog"]');
+  assert.equal(await maximum.execute((input) => input.validity.rangeOverflow), true);
+  assert.equal(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.calls.some(({ command }) => command === "add_video_config")), false);
+  await maximum.setValue("30"); await click("保存", '[role="dialog"]'); await closed();
+  assert.equal(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.models.video.at(-1).max_duration_secs), 30);
+  await (await browser.$$("button=编辑")).at(-1).click();
+  assert.equal(await (await field("最长时长")).getValue(), "30");
+  for (const width of [1440, 1024, 390]) {
+    await browser.setWindowSize(width, 900);
+    assert.equal(await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+    await browser.saveScreenshot(`${output}/video-duration-${width}.png`);
+    await (await field("最长时长")).scrollIntoView({ block: "center" });
+    await browser.saveScreenshot(`${output}/video-duration-field-${width}.png`);
+  }
+  await click("保存", '[role="dialog"]'); await closed();
+  assert.equal(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.calls.findLast(({ command }) => command === "update_video_config").args.input.config.max_duration_secs), 30);
+  await browser.execute(() => { window.__PROVIDER_ACCESS_E2E__.catalog.providers[0].services.find(({ id }) => id === "service-5").limits.max_duration_secs = 15; });
+  await click("重新读取"); await (await browser.$$("button=编辑")).at(-1).click();
+  assert.equal(await (await field("最长时长")).getAttribute("max"), "15");
+  const countBeforeRejectedSave = await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.calls.filter(({ command }) => command === "update_video_config").length);
+  await click("保存", '[role="dialog"]');
+  assert.equal(await browser.execute(() => window.__PROVIDER_ACCESS_E2E__.calls.filter(({ command }) => command === "update_video_config").length), countBeforeRejectedSave);
+  await (await field("最长时长")).setValue("15"); await click("保存", '[role="dialog"]'); await closed();
+  checks.push("video_duration_30_seconds_save_edit_and_service_protocol_bounds");
   for (const [kind, label, serviceId] of [["llm", "文本", "service-0"], ["image", "图片", "service-2"], ["video", "视频", "service-3"]]) {
     await browser.setWindowSize(1440, 900);
     await browser.url(`http://127.0.0.1:${port}/e2e/llm-presets/`);

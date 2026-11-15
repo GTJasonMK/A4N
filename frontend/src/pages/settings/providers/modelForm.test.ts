@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
-import { applyModelPreset, modelForm, modelInput, parseImageSizes } from "./modelForm";
+import { applyModelPreset, modelForm, modelInput, parseImageSizes, videoDurationRange } from "./modelForm";
 const binding = { provider_id: "vendor", service_id: "image", connection_id: 4, scope: "personal" as const };
+it("intersects service and protocol duration limits without imposing a model preset", () => {
+  const limits = { max_duration_secs: 60, max_reference_images: null, tools: null, vision: null, last_frame: null };
+  const adapter = { min_duration_secs: 1, limits };
+  expect(videoDurationRange(adapter, undefined)).toEqual({ min: 1, max: 60 });
+  expect(videoDurationRange(adapter, { limits: { ...limits, max_duration_secs: 15 } })).toEqual({ min: 1, max: 15 });
+  expect(videoDurationRange(adapter, { limits: { ...limits, max_duration_secs: 90 } })).toEqual({ min: 1, max: 60 });
+});
 it("parses supported image sizes without accepting empty or malformed dimensions", () => {
   expect(parseImageSizes("1024x1024, 1536 × 1024")).toEqual([{ width: 1024, height: 1024 }, { width: 1536, height: 1024 }]);
   for (const value of ["", "0x1024", "1024", "1024x1024,", "1x9007199254740992"]) expect(() => parseImageSizes(value)).toThrow();

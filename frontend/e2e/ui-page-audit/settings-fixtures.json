@@ -81,7 +81,7 @@
         { "id": "openai-compatible-video", "display_name": "OpenAI 兼容视频", "min_duration_secs": 1, "max_duration_secs": 60 },
         { "id": "newapi-video", "display_name": "New API 视频", "min_duration_secs": 1, "max_duration_secs": 60 },
         { "id": "gemini-veo-video", "display_name": "Gemini Veo 视频", "min_duration_secs": 1, "max_duration_secs": 60 },
-        { "id": "seedance2-video", "display_name": "Seedance 2.0 视频", "min_duration_secs": 4, "max_duration_secs": 15 },
+        { "id": "seedance2-video", "display_name": "Seedance 兼容视频", "min_duration_secs": 1, "max_duration_secs": 60 },
         { "id": "cliproxy-openai-video", "display_name": "CLIProxy / Grok 视频", "min_duration_secs": 1, "max_duration_secs": 15 },
         { "id": "openai-chat-video", "display_name": "Chat Completions 视频", "min_duration_secs": 1, "max_duration_secs": 60 }
       ],

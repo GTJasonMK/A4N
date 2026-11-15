@@ -16,7 +16,8 @@ const textOptions = { reasoning_replay: false, prompt_cache_options: false, nati
 const adapters = [
   ["llm-chat-completions", "Chat Completions", "llm"], ["llm-responses", "Responses", "llm"],
   ["openai-compatible-image", "Images", "image"], ["openai-compatible-video", "Video Jobs", "video"], ["embedding-api", "Embeddings", "embedding"],
-].map(([id, display_name, modality]) => ({ id, display_name, modality, requires_connection: true, requires_api_key: true, supports_model_discovery: true, limits, min_duration_secs: modality === "video" ? 1 : null }));
+  ["seedance2-video", "Seedance JSON", "video"],
+].map(([id, display_name, modality]) => ({ id, display_name, modality, requires_connection: true, requires_api_key: true, supports_model_discovery: true, limits: modality === "video" ? { ...limits, max_duration_secs: 60 } : limits, min_duration_secs: modality === "video" ? 1 : null }));
 const services = adapters.map((adapter, index) => ({ id: `service-${index}`, name: adapter.display_name, adapter: adapter.id, enabled: true, api_key_required: true, default_base_url: "https://example.invalid/v1", trusted_internal_origin: false, limits, model_presets: index === 0 ? [
   { model: "writing-model", name: "写作模型预设", aliases: ["proxy-writing"], parameters: { modality: "llm", max_context_tokens: 32768, max_output_tokens: 4096, extra_body_json: null } },
   { model: "second-model", name: "另一个预设", aliases: [], parameters: { modality: "llm", max_context_tokens: 131072, max_output_tokens: 16384, extra_body_json: { seed: 7 } } },
@@ -65,8 +66,9 @@ window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
   }
   const createKind = { create_llm_config: "llm", add_image_config: "image", add_video_config: "video", create_embedding_config: "embedding" }[command];
   if (createKind) { const saved = summary(args.input, createKind, 10 + state.models[createKind].length); state.models[createKind].push(saved); return saved; }
-  if (command === "update_llm_config") {
-    const current = state.models.llm.find((item) => item.id === args.configId);
+  const updateKind = { update_llm_config: "llm", update_image_config: "image", update_video_config: "video", update_embedding_config: "embedding" }[command];
+  if (updateKind) {
+    const current = state.models[updateKind].find((item) => item.id === args.configId);
     if (current.revision !== args.input.expected_revision) throw new Error("测试：版本已变化，请重新读取");
     Object.assign(current, args.input.config, { revision: current.revision + 1 });
     return structuredClone(current);

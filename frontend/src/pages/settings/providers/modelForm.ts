@@ -1,5 +1,5 @@
 import type { ModelInputs, ModelSummaries } from "../../../api/modelConfigs";
-import type { ModelConfigBinding, ModelModality, PricingPlan, ProviderModelPreset } from "../../../api/generated/config";
+import type { ModelAdapterDescriptor, ModelConfigBinding, ModelModality, PricingPlan, ProviderModelPreset, ProviderService } from "../../../api/generated/config";
 import { clonePricingPlan } from "../config-list/pricing";
 
 export type ModelSummary = ModelSummaries[ModelModality];
@@ -15,6 +15,13 @@ export interface ModelForm {
   agentProtocol: string;
   options: string;
   pricing: PricingPlan;
+}
+
+export function videoDurationRange(adapter: Pick<ModelAdapterDescriptor, "min_duration_secs" | "limits"> | undefined, service: Pick<ProviderService, "limits"> | undefined) {
+  return {
+    min: adapter?.min_duration_secs ?? 1,
+    max: Math.min(adapter?.limits.max_duration_secs ?? 60, service?.limits.max_duration_secs ?? 60),
+  };
 }
 
 export function applyModelPreset(form: ModelForm, preset: ProviderModelPreset, kind: ModelModality): ModelForm {

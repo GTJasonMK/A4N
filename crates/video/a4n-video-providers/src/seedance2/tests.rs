@@ -108,14 +108,24 @@ fn rejects_empty_reference_media() {
 }
 
 #[test]
-fn rejects_duration_outside_seedance_range_without_clamping() {
+fn gateway_model_duration_is_encoded_without_a_seedance_model_limit() {
     let mut req = request(VideoMediaInput::None);
-    req.duration_secs = 16;
+    req.model = "wan3.0-video".into();
+    req.duration_secs = 30;
+    let body = Seedance2VideoProvider::request_body(&req).unwrap();
+    assert_eq!(body["model"], "wan3.0-video");
+    assert_eq!(body["seconds"], "30");
+}
+
+#[test]
+fn rejects_duration_outside_protocol_range_without_clamping() {
+    let mut req = request(VideoMediaInput::None);
+    req.duration_secs = 61;
 
     let err = Seedance2VideoProvider::request_body(&req).expect_err("duration must fail");
 
-    assert!(err.to_string().contains("4-15 秒"));
-    assert!(err.to_string().contains("16 秒"));
+    assert!(err.to_string().contains("1-60 秒"));
+    assert!(err.to_string().contains("61 秒"));
 }
 
 #[test]
