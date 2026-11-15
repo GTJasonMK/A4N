@@ -62,10 +62,14 @@ def alignment_request(evidence, candidates, task, requirements):
 def validate_alignment(evidence, candidates, result):
     require(isinstance(result, dict) and set(result) == {"ratings"}, "相关性评审形状无效")
     rows = result["ratings"]
-    require(isinstance(rows, list) and [row.get("id") for row in rows] == [row["id"] for row in candidates], "候选相关性标注缺失或重排")
+    by_id = {row["id"]: row for row in candidates}
+    require(isinstance(rows, list) and len(rows) == len(by_id)
+            and all(isinstance(row, dict) and isinstance(row.get("id"), str) for row in rows)
+            and {row["id"] for row in rows} == set(by_id), "候选相关性标注缺失、重复或未知")
     source_ids = {row["id"] for row in evidence}
     output = {}
-    for row, candidate in zip(rows, candidates, strict=True):
+    for row in rows:
+        candidate = by_id[row["id"]]
         require(set(row) == {"id", "supports", "quote", "reason"}, "相关性字段无效")
         require(isinstance(row["supports"], list) and len(row["supports"]) == len(set(row["supports"]))
                 and set(row["supports"]) <= source_ids, "相关性引用越界")

@@ -251,17 +251,28 @@ class Experiment:
             evidence = [{"id": row["id"], "text": row["text"]} for row in rows if row["id"] in allowed]
             candidates = [*pool.values(), *contexts.values()]
             supports = {}
-            for start in range(0, len(candidates), 6):
-                batch = candidates[start:start + 6]
+            pending = []
+            for row in candidates:
+                exact = [source["id"] for source in evidence if source["text"] in row["text"]]
+                if all(set(exact).intersection(group) for group in case["evidence"]):
+                    supports[row["id"]] = exact
+                else:
+                    pending.append(row)
+            for start in range(0, len(pending), 6):
+                batch = pending[start:start + 6]
                 aliases = {"candidate-" + fingerprint({"id": row["id"], "text": row["text"]})[:16]: row["id"] for row in batch}
                 blind = [{"id": alias, "text": next(row["text"] for row in batch if row["id"] == original)} for alias, original in aliases.items()]
                 response = self.chat(f"alignment/{case['id']}/{start}",
                     alignment_request(evidence, blind, case["query"], case["checks"] if case["type"] == "writing" else case["answers"]), judge=True)
                 labels = validate_alignment(evidence, blind, decode_json(response["response"]["message"]["content"]))
                 supports.update({aliases[key]: value for key, value in labels.items()})
+                # A verbatim complete source is observable evidence, even if the semantic judge misses it.
+                for row in batch:
+                    supports[row["id"]] = sorted(set(supports[row["id"]]) | {
+                        source["id"] for source in evidence if source["text"] in row["text"]})
             return {"supports": supports, "relevant_pool_count": sum(bool(supports[key]) for key in pool),
                     "unavailable_methods": unavailable,
-                    "qrels_scope": "union of executed methods' top-10 candidates; model-assisted, audit required"}
+                    "qrels_scope": "union of executed methods' top-10 candidates; complete verbatim evidence or model-assisted labels, audit required"}
         return self.store.stage("qrels/" + case["id"], {"case": case, "rule": "pooled-top10-v1"}, align)
 
     def run(self, progress=None):
@@ -333,7 +344,8 @@ def relayed_models(models, store, *, max_calls, max_output_tokens, timeout_secon
             config = result[role]
             store.register_secrets(config.get("api_key"))
             proxy = stack.enter_context(BudgetedLlmProxy(config["base_url"], config["api_key"], max_calls=max_calls,
-                max_output_tokens=max_output_tokens, timeout_seconds=timeout_seconds, allow_local_http=allow_local_http,
+                max_output_tokens=max_output_tokens, timeout_seconds=timeout_seconds, request_timeout_seconds=config["timeout_secs"],
+                allow_local_http=allow_local_http,
                 admit_call=lambda: store.admit_call(max_calls, deadline)))
             config.update(base_url=proxy.base_url, api_key=proxy.token, max_output_tokens=min(max_output_tokens, config["max_output_tokens"]))
             store.register_secrets(proxy.token)

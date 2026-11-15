@@ -6,13 +6,13 @@ from unittest.mock import patch
 from pathlib import Path
 
 from novel_eval.dataset import EvaluationError, decode_json, load_dataset, public_task, read_json, select_cases, story_source_hash, visible_sources
-from novel_eval.evidence import RunStore, save_json
+from novel_eval.evidence import RunStore, failure_category, save_json
 from novel_eval.judge import pair_consensus, validate_alignment, validate_answer_semantics, validate_writing
 from novel_eval.metrics import grade_answer, holm, normalized, paired_comparison, retrieval_metrics
 from novel_eval.production import Production, raw_context, require_isolated_database
 from novel_eval.environment import evaluation_build_paths, isolated_ports
 from novel_eval.report import report
-from novel_eval.runner import Experiment, estimate, matrix
+from novel_eval.runner import Experiment, estimate, matrix, relayed_models
 from novel_eval.materialize import assemble_sections, import_validated, materialize, validate_chapter
 from novel_eval.rollout import rollout_plan
 
@@ -194,6 +194,17 @@ class NovelDatasetTest(unittest.TestCase):
         with self.assertRaises(EvaluationError):
             validate_alignment(source, candidates, result)
 
+    def test_semantic_qrels_match_candidate_ids_and_reject_missing_duplicate_or_fake_evidence(self):
+        sources = [{"id": "s", "text": "甲持钥匙"}]
+        candidates = [{"id": "a", "text": "甲拿着钥匙，乙守在门口。"}, {"id": "b", "text": "乙守在门口。"}]
+        ratings = [{"id": "b", "supports": [], "quote": "", "reason": "没有交代钥匙"},
+                   {"id": "a", "supports": ["s"], "quote": "甲拿着钥匙", "reason": "明确持有人"}]
+        self.assertEqual(validate_alignment(sources, candidates, {"ratings": ratings}), {"a": ["s"], "b": []})
+        for invalid in (ratings[:1], [ratings[0], ratings[0]], [ratings[0], {**ratings[1], "id": "unknown"}],
+                        [ratings[0], {**ratings[1], "quote": "甲拿着钥匙乙守在门口"}]):
+            with self.subTest(ratings=invalid), self.assertRaises(EvaluationError):
+                validate_alignment(sources, candidates, {"ratings": invalid})
+
     def test_semantic_answer_review_keeps_exact_score_and_enforces_real_citations(self):
         case = {"answers": {"原因": ["停电"]}, "answerable": True}
         sources = [{"id": "s", "text": "断电以后灯箱无法使用。"}]
@@ -282,6 +293,48 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(result["supports"]["context/B2"], [source])
         self.assertGreater(result["relevant_pool_count"], 0)
 
+    def test_complete_original_evidence_is_counted_even_when_semantic_judge_misses_it(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_short:02"]
+        source = self.data["sources"][case["evidence"][0][0]]
+        experiment = Experiment(self.data, [case], store, None, mode="live", repeats=1, context_bytes=48000)
+        experiment.context = lambda *_: {"rows": [source], "context_ids": [source["id"]], "text": source["text"],
+            "trace": {"ranked": [{"id": "chunk", "content": source["text"]}]}}
+        calls = []
+        def judge(key, request, **_):
+            calls.append(key)
+            payload = json.loads(request["messages"][1]["content"])
+            ratings = [{"id": row["id"], "supports": [], "quote": "", "reason": "未找到支持"}
+                       for row in payload["candidates"]]
+            return {"response": {"message": {"content": json.dumps({"ratings": ratings})}}}
+        experiment.chat = judge
+        metrics = experiment.execute({"case_id": case["id"], "method": "B2"})["metrics"]
+        self.assertEqual(metrics["context_coverage"], 1)
+        self.assertEqual(metrics["recall_at_10"], 1)
+        self.assertEqual(metrics["ndcg_at_10"], 1)
+        self.assertEqual(calls, [])
+
+    def test_partial_original_evidence_still_requires_alignment_for_missing_facts(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_short:16"]
+        self.assertGreater(len(case["evidence"]), 1)
+        source = self.data["sources"][case["evidence"][0][0]]
+        experiment = Experiment(self.data, [case], store, None, mode="live", repeats=1, context_bytes=48000)
+        experiment.context = lambda *_: {"text": source["text"], "trace": {"ranked": [{"id": "chunk", "content": source["text"]}]}}
+        calls = []
+        def judge(key, request, **_):
+            calls.append(key)
+            payload = json.loads(request["messages"][1]["content"])
+            ratings = [{"id": row["id"], "supports": [], "quote": "", "reason": "未找到支持"}
+                       for row in payload["candidates"]]
+            return {"response": {"message": {"content": json.dumps({"ratings": ratings})}}}
+        experiment.chat = judge
+        labels = experiment.alignment(case)
+        self.assertTrue(calls)
+        self.assertEqual(labels["supports"]["context/M"], [source["id"]])
+
     def test_failed_and_unrun_cases_are_in_task_success_denominator(self):
         case = select_cases(self.data, "smoke")[6]
         rows = matrix([case], 1)
@@ -297,6 +350,18 @@ class NovelReceiptsTest(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(exist_ok=True)
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="novel-eval-unit-", dir=SCRATCH)))
+
+    def test_relays_keep_model_request_timeouts_separate_from_the_run_budget(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        models = {role: {"base_url": "https://example.com/v1", "api_key": "fixture-key", "timeout_secs": timeout,
+                         "max_output_tokens": 2048, "identity": {}}
+                  for role, timeout in (("writer", 300), ("judge", 120))}
+        stack, _, proxies = relayed_models(models, store, max_calls=10, max_output_tokens=2048, timeout_seconds=7200)
+        with stack:
+            self.assertEqual(proxies["writer"].request_timeout_seconds, 300)
+            self.assertEqual(proxies["judge"].request_timeout_seconds, 120)
+            self.assertEqual(store.state["dispatched_calls"], 0)
 
     def test_resume_reuses_complete_stage_and_rejects_changed_input(self):
         calls = []
@@ -324,6 +389,39 @@ class NovelReceiptsTest(unittest.TestCase):
         resumed = store.stage("revision/analyze", {"content": "钥匙归乙"}, lambda: self.fail("completed revision must be reused"))
         self.assertEqual([first["revision"], edited["revision"], resumed["revision"]], [1, 2, 2])
         self.assertEqual(len(calls), 2)
+
+    def test_revision_reads_the_scoped_chapter_and_preserves_its_edit_revision(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        updates = []
+        calls = []
+        class ScopedCli:
+            def run(self, parts, stdin=None):
+                result = {}
+                if parts[0] == "call":
+                    calls.append(parts[1])
+                    value = json.loads(stdin)["input"]
+                    if parts[1] == "get_chapter":
+                        if value != {"project_id": 42, "chapter_id": 7}:
+                            raise ValueError("chapter must be scoped to its project")
+                        result = {"id": 7, "edit_revision": "saved-revision", "title": "原始标题"}
+                    elif parts[1] == "update_chapter_content":
+                        updates.append(value)
+                        result = {"id": 7}
+                    elif parts[1] == "generate_chapter_analysis":
+                        result = {"warnings": [], "chapter": {"analysis_sync_can_resume": False}}
+                    else:
+                        raise AssertionError("unexpected command: " + parts[1])
+                return {"exit_code": 0, "stdout_documents": [{"ok": True, "data": result}]}
+        production = Production(ScopedCli(), None, store, 1, {})
+        production.project = lambda *args, **kwargs: (42, {1: 7})
+        case = {"id": "revision", "cutoff": 1, "mutation": {"source_id": "s"}}
+        original = [{"id": "s", "chapter": 1, "text": "旧限载八人"}]
+        revised = [{"id": "s", "chapter": 1, "text": "新限载五人"}]
+        self.assertEqual(production.revise({}, case, original, revised), 42)
+        self.assertEqual(production.revise({}, case, original, revised), 42)
+        self.assertEqual(updates, [{"chapter_id": 7, "expected_revision": "saved-revision", "title": "原始标题", "content": "新限载五人"}])
+        self.assertEqual(calls, ["get_chapter", "update_chapter_content", "generate_chapter_analysis"])
 
     def test_concurrent_run_unknown_dispatch_and_tampered_evidence_fail(self):
         store = RunStore(self.root, {"version": "v1"})
@@ -369,6 +467,20 @@ class NovelReceiptsTest(unittest.TestCase):
             with self.assertRaises(EvaluationError):
                 store.stage(key, {}, lambda: store.stage("read-source", {}, failing_read))
             self.assertEqual(store.first_failure(key)["stage"], "read-source")
+
+    def test_caught_optional_failure_does_not_replace_the_actual_failure_cause(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        def judge():
+            try:
+                store.stage("project/optional/analysis/1", {}, lambda: (_ for _ in ()).throw(EvaluationError("optional analysis failed")))
+            except EvaluationError:
+                pass
+            raise EvaluationError("candidate labels are missing")
+        with self.assertRaises(EvaluationError):
+            store.stage("result/case", {}, lambda: store.stage("qrels/case", {}, judge))
+        self.assertEqual(store.first_failure("result/case")["stage"], "qrels/case")
+        self.assertEqual(failure_category(store.first_failure("result/case")), "evaluation_judge")
 
     def test_provider_errors_are_redacted_before_receipts_are_saved(self):
         store = RunStore(self.root, {})

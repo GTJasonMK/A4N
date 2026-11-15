@@ -54,10 +54,10 @@ class Production:
     def __init__(self, cli, driver: RustDriver, store, user_id: int, embedding: dict):
         self.cli, self.driver, self.store, self.user_id, self.embedding = cli, driver, store, user_id, embedding
 
-    def command(self, name: str, value, *, raw=False):
+    def command(self, name: str, value):
         checked(self.cli, ["capabilities", "describe", name], name + " contract")
         return checked(self.cli, ["call", name, "--args", "-"], name,
-                       canonical(value if raw else {"input": value}))[0]["data"]
+                       canonical({"input": value}))[0]["data"]
 
     def project(self, story: dict, cutoff: int, rows: list[dict], *, label: str, analyze=True):
         snapshot = fingerprint(rows)
@@ -109,7 +109,7 @@ class Production:
         content = "\n\n".join(row["text"] for row in revised_rows if row["chapter"] == number)
 
         def update():
-            current = self.command("get_chapter", {"chapterId": chapter_id}, raw=True)
+            current = self.command("get_chapter", {"project_id": project_id, "chapter_id": chapter_id})
             return self.command("update_chapter_content", {"chapter_id": chapter_id, "expected_revision": current["edit_revision"],
                 "title": current["title"], "content": content})
 

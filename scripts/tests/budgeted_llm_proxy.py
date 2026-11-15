@@ -23,7 +23,7 @@ class SameOriginRedirect(HTTPRedirectHandler):
 
 
 class BudgetedLlmProxy:
-    def __init__(self, upstream, api_key, *, max_calls, max_output_tokens, timeout_seconds, allow_local_http=False, admit_call=None):
+    def __init__(self, upstream, api_key, *, max_calls, max_output_tokens, timeout_seconds, request_timeout_seconds, allow_local_http=False, admit_call=None):
         target = urlsplit(upstream)
         if target.username or target.password or target.query or target.fragment or not target.hostname:
             raise ValueError("模型地址必须为无凭证、查询参数或片段的 URL")
@@ -31,7 +31,7 @@ class BudgetedLlmProxy:
             raise ValueError("模型地址端口无效")
         if target.scheme != "https" and not (allow_local_http and target.scheme == "http" and target.hostname in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("真实模型地址必须使用 HTTPS；本地测试需显式允许 loopback HTTP")
-        if not api_key or type(max_calls) is not int or max_calls <= 0 or type(max_output_tokens) is not int or max_output_tokens <= 0 or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        if not api_key or type(max_calls) is not int or max_calls <= 0 or type(max_output_tokens) is not int or max_output_tokens <= 0 or any(not math.isfinite(value) or value <= 0 for value in (timeout_seconds, request_timeout_seconds)):
             raise ValueError("凭证和正数调用/token/时间预算必须明确提供")
         self.origin = f"{target.scheme}://{target.netloc}"
         self.prefix = target.path.rstrip("/")
@@ -39,6 +39,7 @@ class BudgetedLlmProxy:
         self.token = secrets.token_urlsafe(32)
         self.max_calls = max_calls
         self.max_output_tokens = max_output_tokens
+        self.request_timeout_seconds = request_timeout_seconds
         self.deadline = time.monotonic() + timeout_seconds
         self.lock = threading.Lock()
         self.calls = []
@@ -101,7 +102,7 @@ class BudgetedLlmProxy:
                 try:
                     request = Request(proxy.origin + self.path, json.dumps(body).encode(), headers)
                     try:
-                        remote = proxy.opener.open(request, timeout=min(90, remaining))
+                        remote = proxy.opener.open(request, timeout=min(proxy.request_timeout_seconds, remaining))
                     except HTTPError as error:
                         remote = error
                     with proxy.lock:

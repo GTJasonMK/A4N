@@ -89,7 +89,9 @@ class RunStore:
                     value = read_json(path)
                     require(fingerprint(value) == previous["sha256"], f"阶段证据被修改：{key}")
                     return value
-                raise EvaluationError(f"阶段 {key} 为 {previous['status']}；请核对已有任务/Provider 记录，不自动重发")
+                error = EvaluationError(f"阶段 {key} 为 {previous['status']}；请核对已有任务/Provider 记录，不自动重发")
+                error.novel_eval_failure_stage = previous.get("failure_origin", key)
+                raise error
             record = {"fingerprint": stage_id, "status": "in_flight", "started_at": time.time()}
             self.state["stages"][key] = record
             save_json(self.directory / "run.json", self.state)
@@ -103,37 +105,29 @@ class RunStore:
                 save_json(self.directory / "run.json", self.state)
             return result
         except BaseException as error:
+            origin = getattr(error, "novel_eval_failure_stage", key)
+            error.novel_eval_failure_stage = origin
             with self.guard:
                 record.update(status="failed" if isinstance(error, EvaluationError) else "uncertain",
-                              error_type=type(error).__name__, error=self.redact(error), finished_at=time.time())
+                              error_type=type(error).__name__, error=self.redact(error), failure_origin=origin, finished_at=time.time())
                 save_json(self.directory / "run.json", self.state)
             raise
         finally:
             self.local.stack = stack
 
     def first_failure(self, key: str):
-        visited, failures = set(), []
-        def walk(stage):
-            if stage in visited:
-                return
-            visited.add(stage)
-            record = self.state["stages"].get(stage, {})
-            if record.get("status") in ("failed", "uncertain"):
-                failures.append((record.get("finished_at", float("inf")), stage, record.get("error_type")))
-            for dependency in record.get("dependencies", []):
-                walk(dependency)
-        walk(key)
-        if not failures:
+        record = self.state["stages"].get(key, {})
+        if record.get("status") not in ("failed", "uncertain"):
             return None
-        _, stage, error_type = min(failures)
-        return {"stage": stage, "error_type": error_type}
+        origin = record.get("failure_origin", key)
+        return {"stage": origin, "error_type": self.state["stages"].get(origin, record).get("error_type")}
 
 
 def failure_category(first):
     stage = first.get("stage", "") if first else ""
     if "analysis" in stage:
         return "analysis_or_material_sync"
-    if stage.startswith(("alignment/", "writing-judge/", "pair/")):
+    if stage.startswith(("qrels/", "alignment/", "answer-review/", "writing-judge/", "pair/")):
         return "evaluation_judge"
     if stage.startswith(("search/", "embeddings/")):
         return "retrieval"

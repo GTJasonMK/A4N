@@ -46,7 +46,9 @@ class LiveModelEvalTest(unittest.TestCase):
     def proxy(self, **options):
         return BudgetedLlmProxy(f"http://127.0.0.1:{self.upstream.server_address[1]}/v1", "upstream-secret",
                                 max_calls=options.get("max_calls", 1), max_output_tokens=8,
-                                timeout_seconds=options.get("timeout_seconds", 5), allow_local_http=True)
+                                timeout_seconds=options.get("timeout_seconds", 5),
+                                request_timeout_seconds=options.get("request_timeout_seconds", options.get("timeout_seconds", 5)),
+                                allow_local_http=True)
 
     def send(self, proxy, path="/chat/completions", token=None, model="fixture"):
         request = Request(proxy.base_url + path, json.dumps({"model":model,"messages":[],"max_tokens":100}).encode(),
@@ -98,13 +100,23 @@ class LiveModelEvalTest(unittest.TestCase):
             return True
         address = f"http://127.0.0.1:{self.upstream.server_address[1]}/v1"
         with BudgetedLlmProxy(address, "key", max_calls=5, max_output_tokens=8,
-                              timeout_seconds=5, allow_local_http=True, admit_call=admit) as proxy:
+                              timeout_seconds=5, request_timeout_seconds=5, allow_local_http=True, admit_call=admit) as proxy:
             self.send(proxy)
             with self.assertRaises(HTTPError) as error:
                 self.send(proxy)
             self.assertEqual(error.exception.code, 429)
             error.exception.close()
             self.assertEqual(len(self.received), 1)
+
+    def test_relay_uses_the_explicit_time_budget_without_an_earlier_hidden_cap(self):
+        for run_budget, request_budget in ((5, 180), (180, 180), (180, 10)):
+            budget = min(run_budget, request_budget)
+            with self.subTest(run=run_budget, request=request_budget), self.proxy(timeout_seconds=run_budget, request_timeout_seconds=request_budget) as proxy:
+                with patch.object(proxy.opener, "open", wraps=proxy.opener.open) as opened:
+                    self.assertIn(b"total_tokens", self.send(proxy))
+                timeout = opened.call_args.kwargs["timeout"]
+                self.assertGreater(timeout, budget - 2)
+                self.assertLessEqual(timeout, budget)
 
     def test_upstream_authentication_errors_do_not_echo_provider_credentials(self):
         with self.proxy() as proxy:
@@ -129,10 +141,12 @@ class LiveModelEvalTest(unittest.TestCase):
     def test_nonlocal_http_and_credentials_in_urls_are_rejected(self):
         for address in ("http://example.com/v1", "https://key@example.com/v1", "https://example.com/v1?key=secret"):
             with self.assertRaises(ValueError):
-                BudgetedLlmProxy(address, "key", max_calls=1, max_output_tokens=1, timeout_seconds=1)
+                BudgetedLlmProxy(address, "key", max_calls=1, max_output_tokens=1, timeout_seconds=1, request_timeout_seconds=1)
         for budget in (0, -1, math.nan, math.inf):
             with self.assertRaises(ValueError):
                 self.proxy(timeout_seconds=budget)
+            with self.assertRaises(ValueError):
+                self.proxy(request_timeout_seconds=budget)
 
     def test_redirect_cannot_send_model_credentials_to_another_origin(self):
         request = Request("https://example.com/v1/responses", data=b"{}", headers={"Authorization": "Bearer secret"})
