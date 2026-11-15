@@ -55,7 +55,7 @@ where
             entry.result
         })
         .collect::<Vec<_>>();
-    results.sort_by(|a, b| b.score.total_cmp(&a.score));
+    results.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
     results
 }
 
@@ -115,5 +115,22 @@ mod tests {
     #[test]
     fn empty_batches_produce_empty_results() {
         assert!(fuse_weighted_rag_results(Vec::new(), |_| 1.0).is_empty());
+    }
+
+    #[test]
+    fn equal_scores_have_stable_source_order() {
+        for _ in 0..8 {
+            let fused = fuse_weighted_rag_results(
+                vec![
+                    (1.0, vec![result("b", 1.0, None)]),
+                    (1.0, vec![result("a", 1.0, None)]),
+                ],
+                |_| 1.0,
+            );
+            assert_eq!(
+                fused.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                ["a", "b"]
+            );
+        }
     }
 }

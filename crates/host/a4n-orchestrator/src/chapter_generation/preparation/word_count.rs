@@ -9,6 +9,7 @@ const WORD_COUNT_TARGET_MAX_RATIO_NUMERATOR: i32 = 11;
 const WORD_COUNT_TARGET_MAX_RATIO_DENOMINATOR: i32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct ChapterGenerationWordCountRange {
     pub min: i32,
     pub max: i32,

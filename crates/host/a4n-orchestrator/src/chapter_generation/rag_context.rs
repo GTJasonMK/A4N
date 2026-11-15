@@ -17,3 +17,6 @@ pub(crate) use rules::{
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "novel-evaluation"))]
+pub(crate) mod novel_evaluation;

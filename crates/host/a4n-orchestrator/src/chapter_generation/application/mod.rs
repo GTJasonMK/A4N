@@ -69,6 +69,7 @@ struct PreparedChapterGeneration {
     rag_embedding_identity: Option<EmbeddingModelIdentity>,
 }
 
+#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
 struct PreparedChapterGenerationSources {
     chapter_title: String,
     source_outline: Option<ChapterOutlineRecord>,
@@ -172,3 +173,33 @@ mod cancellation_tests {
 
 include!("generation.rs");
 include!("contracts.rs");
+
+#[cfg(all(test, feature = "novel-evaluation"))]
+mod novel_evaluation;
+
+fn generation_prompt_parts(
+    sources: &PreparedChapterGenerationSources,
+    chapter_number: i32,
+    rag_context: Option<&str>,
+) -> (String, HashMap<String, Value>) {
+    let mut outline_text = sources.base_outline_text.clone();
+    for context in [sources.reference_context.as_deref(), rag_context]
+        .into_iter()
+        .flatten()
+    {
+        outline_text.push_str("\n\n");
+        outline_text.push_str(context);
+    }
+    let mut variables = HashMap::new();
+    upsert_chapter_generation_variables(
+        &mut variables,
+        chapter_number,
+        &sources.chapter_title,
+        &outline_text,
+        sources.writing_instruction.as_deref(),
+        sources.reference_context.as_deref(),
+        rag_context,
+        sources.word_count_range,
+    );
+    (outline_text, variables)
+}

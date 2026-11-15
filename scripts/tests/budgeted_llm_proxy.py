@@ -11,11 +11,19 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+
+class SameOriginRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        before, after = urlsplit(request.full_url), urlsplit(new_url)
+        if (before.scheme, before.hostname, before.port) != (after.scheme, after.hostname, after.port):
+            raise HTTPError(request.full_url, code, "model relay cannot redirect credentials to another origin", headers, response)
+        return super().redirect_request(request, response, code, message, headers, new_url)
 
 
 class BudgetedLlmProxy:
-    def __init__(self, upstream, api_key, *, max_calls, max_output_tokens, timeout_seconds, allow_local_http=False):
+    def __init__(self, upstream, api_key, *, max_calls, max_output_tokens, timeout_seconds, allow_local_http=False, admit_call=None):
         target = urlsplit(upstream)
         if target.username or target.password or target.query or target.fragment or not target.hostname:
             raise ValueError("模型地址必须为无凭证、查询参数或片段的 URL")
@@ -35,7 +43,11 @@ class BudgetedLlmProxy:
         self.lock = threading.Lock()
         self.calls = []
         self.active = set()
+        self.stopping = threading.Event()
         self.forwarded_calls = 0
+        # Production model clients explicitly bypass environment proxies.
+        self.opener = build_opener(ProxyHandler({}), SameOriginRedirect())
+        self.opener.addheaders = []
         proxy = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -71,8 +83,14 @@ class BudgetedLlmProxy:
                         row.update(status=429, error="evaluation budget exhausted", duration_ms=0)
                         self.send_error(429, "evaluation budget exhausted")
                         return
+                    if admit_call is not None and not admit_call():
+                        row.update(status=429, error="shared evaluation budget exhausted", duration_ms=0)
+                        self.send_error(429, "shared evaluation budget exhausted")
+                        return
                     proxy.forwarded_calls += 1
-                headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+                headers = {"Content-Type": "application/json", "Accept": self.headers.get("Accept", "text/event-stream")}
+                if self.headers.get("User-Agent"):
+                    headers["User-Agent"] = self.headers["User-Agent"]
                 if path.endswith("/messages"):
                     headers.update({"x-api-key": proxy.api_key, "anthropic-version": self.headers.get("anthropic-version", "2023-06-01")})
                 elif path.endswith(":streamGenerateContent"):
@@ -83,7 +101,7 @@ class BudgetedLlmProxy:
                 try:
                     request = Request(proxy.origin + self.path, json.dumps(body).encode(), headers)
                     try:
-                        remote = urlopen(request, timeout=min(90, remaining))
+                        remote = proxy.opener.open(request, timeout=min(90, remaining))
                     except HTTPError as error:
                         remote = error
                     with proxy.lock:
@@ -92,6 +110,14 @@ class BudgetedLlmProxy:
                     self.send_response(remote.status)
                     self.send_header("Content-Type", remote.headers.get("Content-Type", "application/json"))
                     self.end_headers()
+                    if remote.status >= 400:
+                        error_body = remote.read(262145)
+                        if len(error_body) > 262144:
+                            raise OSError("upstream error response exceeds evaluation budget")
+                        self.wfile.write(error_body.replace(proxy.api_key.encode(), b"[redacted]"))
+                        self.wfile.flush()
+                        row["stream_completed"] = True
+                        return
                     pending = b""
                     while chunk := remote.read1(65536):
                         if time.monotonic() >= proxy.deadline:
@@ -107,8 +133,11 @@ class BudgetedLlmProxy:
                                 if usage is not None:
                                     row["usage"] = {**(row["usage"] or {}), **usage}
                     row["stream_completed"] = True
-                except (OSError, URLError, TimeoutError) as error:
-                    row["error"] = type(error).__name__
+                except (OSError, URLError, TimeoutError, AttributeError) as error:
+                    # urllib may clear response.fp while another thread cancels its stream.
+                    if isinstance(error, AttributeError) and not proxy.stopping.is_set():
+                        raise
+                    row["error"] = "evaluation_cancelled" if proxy.stopping.is_set() else type(error).__name__
                     if row["status"] is None:
                         row["status"] = 502
                         self.send_error(502, "upstream model transport failed")
@@ -129,6 +158,7 @@ class BudgetedLlmProxy:
         return self
 
     def __exit__(self, *_):
+        self.stopping.set()
         self.server.shutdown()
         with self.lock:
             active = list(self.active)

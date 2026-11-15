@@ -797,28 +797,8 @@ impl OrchestratorContext {
             .await
             .map_err(|error| format!("准备生成请求期间前文状态发生变化：{error}"))?;
 
-        let mut outline_text = sources.base_outline_text.clone();
-        for context in [
-            sources.reference_context.as_deref(),
-            rag_context.text.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            outline_text.push_str("\n\n");
-            outline_text.push_str(context);
-        }
-        let mut variables = HashMap::new();
-        upsert_chapter_generation_variables(
-            &mut variables,
-            input.chapter_number,
-            &sources.chapter_title,
-            &outline_text,
-            sources.writing_instruction.as_deref(),
-            sources.reference_context.as_deref(),
-            rag_context.text.as_deref(),
-            sources.word_count_range,
-        );
+        let (outline_text, variables) =
+            generation_prompt_parts(&sources, input.chapter_number, rag_context.text.as_deref());
         Ok(PreparedChapterGeneration {
             chapter_title: sources.chapter_title,
             source_outline: sources.source_outline,

@@ -1,0 +1,406 @@
+import copy
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+from novel_eval.dataset import EvaluationError, decode_json, load_dataset, public_task, read_json, select_cases, story_source_hash, visible_sources
+from novel_eval.evidence import RunStore, save_json
+from novel_eval.judge import pair_consensus, validate_alignment, validate_answer_semantics, validate_writing
+from novel_eval.metrics import grade_answer, holm, normalized, paired_comparison, retrieval_metrics
+from novel_eval.production import Production, raw_context, require_isolated_database
+from novel_eval.environment import evaluation_build_paths, isolated_ports
+from novel_eval.report import report
+from novel_eval.runner import Experiment, estimate, matrix
+from novel_eval.materialize import assemble_sections, import_validated, materialize, validate_chapter
+from novel_eval.rollout import rollout_plan
+
+
+DATASET = Path(__file__).parent / "fixtures/novel_eval/v1"
+SCRATCH = Path(__file__).resolve().parents[2] / "data"
+
+
+class NovelDatasetTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = load_dataset(DATASET)
+
+    def scratch(self):
+        SCRATCH.mkdir(exist_ok=True)
+        return Path(self.enterContext(tempfile.TemporaryDirectory(prefix="novel-eval-unit-", dir=SCRATCH)))
+
+    def test_authored_worlds_have_independent_splits_and_complete_task_types(self):
+        self.assertEqual(len(self.data["stories"]), 10)
+        self.assertEqual(len(self.data["cases"]), 400)
+        self.assertEqual(len(select_cases(self.data, "smoke")), 40)
+        self.assertEqual(len(select_cases(self.data, "full")), 320)
+        for story_id, story in self.data["stories"].items():
+            self.assertEqual(len(story["chapters"]), 6 if story["length_class"] == "short" else 40)
+            cases = [row for row in self.data["cases"].values() if row["story_id"] == story_id]
+            self.assertEqual({kind: sum(row["type"] == kind for row in cases) for kind in ("retrieval", "reasoning", "writing", "revision")},
+                             {"retrieval": 12, "reasoning": 12, "writing": 8, "revision": 8})
+        dev = {row["story_id"] for row in select_cases(self.data, "smoke")}
+        test = {row["story_id"] for row in select_cases(self.data, "full")}
+        self.assertFalse(dev & test)
+
+    def test_question_only_edits_do_not_invalidate_authored_prose(self):
+        story = copy.deepcopy(self.data["stories"]["urban_short"])
+        expected = story_source_hash(story)
+        story["case_table"][0][2] = "修改问题措辞"
+        self.assertEqual(story_source_hash(story), expected)
+        story["chapters"][0]["paragraphs"][0] += "发生了新的钥匙交接。"
+        self.assertNotEqual(story_source_hash(story), expected)
+
+    def test_visible_prefix_and_revision_preserve_other_sources(self):
+        case = self.data["cases"]["urban_short:33"]
+        original = visible_sources(self.data, case)
+        revised = visible_sources(self.data, case, revised=True)
+        changed = [a["id"] for a, b in zip(original, revised, strict=True) if a != b]
+        self.assertEqual(changed, [case["mutation"]["source_id"]])
+        self.assertTrue(all(row["chapter"] <= 2 for row in revised))
+        self.assertIn("交给许澄", revised[3]["text"])
+        self.assertNotEqual(original[3]["revision"], revised[3]["revision"])
+
+    def test_gold_and_mutation_are_not_in_public_task(self):
+        case = copy.deepcopy(self.data["cases"]["urban_short:33"])
+        case["answers"]["持有人"] = ["GOLD_CANARY_571"]
+        case["checks"] = ["RUBRIC_CANARY_882"]
+        case["mutation"]["after"] = "MUTATION_CANARY_273"
+        value = json.dumps(public_task(case), ensure_ascii=False)
+        self.assertNotIn("CANARY", value)
+        self.assertNotIn("evidence", value)
+        self.assertNotIn("mutation", value)
+
+    def test_unknown_tasks_do_not_leak_abstention_through_empty_response_fields(self):
+        for case in self.data["cases"].values():
+            if case["type"] == "writing":
+                continue
+            public = public_task(case)
+            self.assertTrue(public["answer_fields"])
+            self.assertNotIn("answerable", public)
+            self.assertNotIn("unanswerable", json.dumps(public))
+
+    def test_future_and_cross_world_gold_are_rejected(self):
+        root = self.scratch()
+        seed = copy.deepcopy(self.data["stories"]["urban_short"])
+        manifest = {"schema_version": 1, "version": "test", "stories": [{"file": "story.json"}]}
+        save_json(root / "manifest.json", manifest)
+        seed["case_table"][0][1] = 1
+        save_json(root / "story.json", seed)
+        with self.assertRaisesRegex(EvaluationError, "未来章节"):
+            load_dataset(root)
+        seed["case_table"][0][1] = 6
+        seed["case_table"][0][4] = [["99.1"]]
+        save_json(root / "story.json", seed)
+        with self.assertRaisesRegex(EvaluationError, "未知/跨故事"):
+            load_dataset(root)
+
+    def test_duplicate_json_and_path_escape_are_rejected(self):
+        root = self.scratch()
+        (root / "bad.json").write_text('{"a": 1, "a": 2}')
+        with self.assertRaises(EvaluationError):
+            read_json(root / "bad.json")
+        for response in ('{"answerable":false,"answerable":true}', '{"score":NaN}', '{"value":Infinity}'):
+            with self.assertRaises(EvaluationError):
+                decode_json(response)
+        save_json(root / "manifest.json", {"schema_version": 1, "version": "test", "stories": [{"file": "../escape.json"}]})
+        with self.assertRaisesRegex(EvaluationError, "路径"):
+            load_dataset(root)
+
+    def test_common_budget_keeps_recent_text_but_ranked_context_keeps_best_first(self):
+        rows = [{"id": str(index), "text": "正文" + str(index)} for index in range(3)]
+        recent, ids = raw_context(rows, 20)
+        self.assertEqual(ids, ["2"])
+        ranked, ids = raw_context(rows, 20, recent=False)
+        self.assertEqual(ids, ["0"])
+        with self.assertRaisesRegex(EvaluationError, "完整前文超出"):
+            raw_context(rows, 20, complete=True)
+
+    def test_isolation_marker_in_password_cannot_authorize_a_production_database(self):
+        require_isolated_database("postgres://user:password@localhost/novel_eval_run")
+        for value in ("postgres://novel_eval:password@localhost/production", "postgres://user:novel_eval@localhost/production", "postgres://u:p@localhost/production?application_name=novel_eval"):
+            with self.assertRaises(EvaluationError):
+                require_isolated_database(value)
+
+    def test_isolated_stack_allocates_distinct_ports_even_when_os_reuses_a_free_port(self):
+        with patch("novel_eval.environment.free_port", side_effect=[32001, 32001, 32002, 32003]):
+            self.assertEqual(isolated_ports(3), [32001, 32002, 32003])
+
+    def test_evaluation_builds_preserve_the_callers_target_and_lock(self):
+        expected = (Path("/caller/target"), Path("/caller/build.lock"))
+        with patch.dict("os.environ", {"CARGO_TARGET_DIR": str(expected[0])}), patch("novel_eval.environment.build_cache_paths", return_value=expected):
+            self.assertEqual(evaluation_build_paths(), expected)
+
+    def test_multi_hop_recall_counts_chunks_not_expanded_source_ids(self):
+        groups = [["a"], ["b", "b2"]]
+        ranked = [["a", "irrelevant"], [], [], [], [], ["b2"]]
+        result = retrieval_metrics(groups, ranked, ["a"], relevant_pool_count=2)
+        self.assertEqual(result["recall_at_5"], .5)
+        self.assertEqual(result["recall_at_10"], 1)
+        self.assertEqual(result["context_coverage"], .5)
+        self.assertLess(result["ndcg_at_10"], 1)
+        self.assertIsNone(retrieval_metrics([], [], [])["recall_at_10"])
+
+    def test_old_state_wrong_citation_and_citation_spam_fail(self):
+        case = self.data["cases"]["urban_short:01"]
+        source = case["evidence"][0][0]
+        visible = {row["id"] for row in visible_sources(self.data, case)}
+        answer = {"answerable": True, "answers": {"地点": "社区二楼资料室"}, "citations": [source]}
+        self.assertTrue(grade_answer(case, answer, visible)["hard_pass"])
+        answer["answers"]["地点"] = "三号抽屉"
+        self.assertFalse(grade_answer(case, answer, visible)["hard_pass"])
+        answer["answers"]["地点"] = "社区二楼资料室"
+        answer["citations"] = ["future:ch999:p01"]
+        self.assertFalse(grade_answer(case, answer, visible)["hard_pass"])
+        answer["citations"] = sorted(visible)
+        self.assertFalse(grade_answer(case, answer, visible)["hard_pass"])
+
+    def test_unknown_questions_require_abstention_without_claims_or_citations(self):
+        case = self.data["cases"]["urban_short:06"]
+        self.assertTrue(grade_answer(case, {"answerable": False, "answers": {}, "citations": []}, set())["hard_pass"])
+        self.assertFalse(grade_answer(case, {"answerable": False, "answers": {"号码": "00"}, "citations": []}, set())["hard_pass"])
+
+    def test_written_numbers_and_clock_formats_do_not_fake_logic_failures(self):
+        self.assertEqual(normalized("二十五石"), normalized("25石"))
+        self.assertEqual(normalized("十四时四十分"), normalized("14:40"))
+        self.assertEqual(normalized("十时零七分"), normalized("10:07"))
+        self.assertEqual(normalized("三千帕"), normalized("3000帕"))
+        self.assertNotEqual(normalized("四十分钟"), normalized("十四分钟"))
+
+    def test_blind_judge_quotes_and_bounds_are_verified(self):
+        case = {"checks": ["保管人是甲"]}
+        sources = [{"id": "s", "text": "钥匙归甲"}]
+        result = {"checks": [{"criterion": "保管人是甲", "passed": True, "quote": "甲收好钥匙", "source_ids": ["s"], "reason": "与原文一致"}],
+                  "scores": {key: 3 for key in ("causality", "character_voice", "outline_fulfillment", "pacing", "language")}}
+        self.assertTrue(validate_writing(case, "甲收好钥匙。", sources, result)["semantic_hard_pass"])
+        result["checks"][0]["quote"] = "乙拿走钥匙"
+        with self.assertRaises(EvaluationError):
+            validate_writing(case, "甲收好钥匙。", sources, result)
+        result["checks"][0]["quote"] = ""
+        result["scores"]["language"] = 6
+        with self.assertRaises(EvaluationError):
+            validate_writing(case, "甲收好钥匙。", sources, result)
+
+    def test_reversed_pair_disagreement_requires_audit(self):
+        self.assertEqual(pair_consensus({"winner": "A", "reason": "依据"}, {"winner": "B", "reason": "依据"})["winner"], "A")
+        self.assertTrue(pair_consensus({"winner": "A", "reason": "依据"}, {"winner": "A", "reason": "依据"})["needs_audit"])
+
+    def test_semantic_qrels_cannot_invent_source_or_candidate_quotes(self):
+        source, candidates = [{"id": "s", "text": "甲持钥匙"}], [{"id": "c", "text": "钥匙由甲保管"}]
+        result = {"ratings": [{"id": "c", "supports": ["s"], "quote": "钥匙由甲保管", "reason": "事实相同"}]}
+        self.assertEqual(validate_alignment(source, candidates, result), {"c": ["s"]})
+        result["ratings"][0]["supports"] = ["future"]
+        with self.assertRaises(EvaluationError):
+            validate_alignment(source, candidates, result)
+
+    def test_semantic_answer_review_keeps_exact_score_and_enforces_real_citations(self):
+        case = {"answers": {"原因": ["停电"]}, "answerable": True}
+        sources = [{"id": "s", "text": "断电以后灯箱无法使用。"}]
+        response = {"answerable": True, "answers": {"原因": "断电"}, "citations": ["s"]}
+        review = {"answer_correct": True, "citations_sufficient": True, "citation_precision": 1, "reason": "断电与停电在此处表示同一原因"}
+        self.assertTrue(validate_answer_semantics(case, response, sources, review)["semantic_hard_pass"])
+        response["citations"] = []
+        self.assertFalse(validate_answer_semantics(case, response, sources, review)["semantic_hard_pass"])
+        response["citations"] = ["future"]
+        with self.assertRaises(EvaluationError):
+            validate_answer_semantics(case, response, sources, review)
+
+    def test_repeated_generations_do_not_inflate_independent_story_count(self):
+        rows = []
+        for story in range(3):
+            for repeat in range(4):
+                for method, score in (("M", 1), ("B2", 0)):
+                    rows.append({"case_id": f"{story}:01", "story_id": str(story), "method": method,
+                                 "repeat": repeat, "status": "completed", "metrics": {"hard_pass": score}})
+        result = paired_comparison(rows, "hard_pass", draws=200)
+        self.assertEqual(result["story_count"], 3)
+        self.assertEqual(result["delta"], 1)
+        self.assertEqual(result["ci95"], [1, 1])
+        values = holm([{"p_value": .01}, {"p_value": .03}])
+        self.assertEqual([row["p_holm"] for row in values], [.02, .03])
+
+    def test_paired_metrics_match_repeat_and_count_pipeline_failure_as_task_failure(self):
+        rows = [
+            {"case_id": "s:1", "story_id": "s", "method": "M", "repeat": 1, "status": "failed"},
+            {"case_id": "s:1", "story_id": "s", "method": "B2", "repeat": 1, "status": "completed", "metrics": {"hard_pass": True}},
+            {"case_id": "s:1", "story_id": "s", "method": "M", "repeat": 2, "status": "completed", "metrics": {"hard_pass": True}},
+        ]
+        result = paired_comparison(rows, "hard_pass")
+        self.assertEqual(result["delta"], -1)
+        self.assertEqual(result["paired_repetitions"], 1)
+
+    def test_matrix_and_report_keep_unrun_samples_and_mock_scope(self):
+        cases = select_cases(self.data, "smoke")
+        rows = matrix(cases, 3)
+        self.assertGreater(len(rows), len(cases))
+        self.assertEqual(len({row["key"] for row in rows}), len(rows))
+        value = report(rows, {"mode": "mock", "dataset_sha256": "fixture"})
+        self.assertFalse(value["execution_complete"])
+        self.assertFalse(value["live_provider_tested"])
+        self.assertEqual(value["primary_comparisons"], [])
+        self.assertEqual(estimate(self.data, cases, 3)["matrix_rows"], len(rows))
+
+    def test_expansion_cannot_drop_anchors_repeat_paragraphs_or_fake_length(self):
+        chapter = {"paragraphs": ["钥匙仍归甲。", "乙尚未获知密码。"]}
+        value = {"paragraphs": ["甲站在门口。", *chapter["paragraphs"], "雨落在石阶上。"]}
+        self.assertGreater(validate_chapter(chapter, value, (10, 100))["chars"], 10)
+        for paragraphs in (["乙已经拿到钥匙。"], [*chapter["paragraphs"], *chapter["paragraphs"]], list(reversed(chapter["paragraphs"]))):
+            with self.assertRaises(EvaluationError):
+                validate_chapter(chapter, {"paragraphs": paragraphs}, (1, 100))
+        with self.assertRaisesRegex(EvaluationError, "字数"):
+            validate_chapter(chapter, value, (1000, 2000))
+
+    def test_rollouts_keep_independent_branches_and_five_saved_chapters(self):
+        rows = rollout_plan(self.data, 3)
+        self.assertEqual(len(rows), 120)
+        branches = {(row["story_id"], row["method"], row["repeat"]) for row in rows}
+        self.assertEqual(len(branches), 24)
+        for story, method, repeat in branches:
+            self.assertEqual([row["chapter"] for row in rows if (row["story_id"], row["method"], row["repeat"]) == (story, method, repeat)], list(range(31, 36)))
+
+    def test_failed_structured_pipeline_does_not_block_raw_baseline_grading(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_short:02"]
+        experiment = Experiment(self.data, [case], store, None, mode="live", repeats=1, context_bytes=48000)
+        source = case["evidence"][0][0]
+        def context(task, method):
+            if method in ("M", "A_single", "A_time"):
+                raise RuntimeError("analysis CLI timed out; state uncertain")
+            return {"trace": {"ranked": [{"id": method, "content": "杜闻保管钥匙"}]}, "text": "杜闻保管钥匙"}
+        experiment.context = context
+        def judge(key, request, **_):
+            payload = json.loads(request["messages"][1]["content"])
+            self.assertTrue(all(row["id"].startswith("candidate-") for row in payload["candidates"]))
+            result = {"ratings": [{"id": row["id"], "supports": [source], "quote": "杜闻保管钥匙", "reason": "符合交接事实"}
+                                  for row in payload["candidates"]]}
+            return {"response": {"message": {"content": json.dumps(result, ensure_ascii=False)}}}
+        experiment.chat = judge
+        result = experiment.alignment(case)
+        self.assertIn("M", result["unavailable_methods"])
+        self.assertEqual(result["supports"]["context/B2"], [source])
+        self.assertGreater(result["relevant_pool_count"], 0)
+
+    def test_failed_and_unrun_cases_are_in_task_success_denominator(self):
+        case = select_cases(self.data, "smoke")[6]
+        rows = matrix([case], 1)
+        for row in rows:
+            row.update(status="completed", metrics={"hard_pass": True})
+        rows[0].update(status="failed", metrics={})
+        value = report(rows, {"mode": "mock"})
+        self.assertLess(value["summary"]["task_pass_over_planned"], 1)
+        self.assertFalse(value["execution_complete"])
+
+
+class NovelReceiptsTest(unittest.TestCase):
+    def setUp(self):
+        SCRATCH.mkdir(exist_ok=True)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="novel-eval-unit-", dir=SCRATCH)))
+
+    def test_resume_reuses_complete_stage_and_rejects_changed_input(self):
+        calls = []
+        store = RunStore(self.root, {"version": "v1"})
+        result = store.stage("generate", {"input": 1}, lambda: calls.append(1) or {"content": "成果"})
+        store.close()
+        resumed = RunStore(self.root, {"version": "v1"}, resume=True)
+        self.addCleanup(resumed.close)
+        self.assertEqual(resumed.stage("generate", {"input": 1}, lambda: self.fail("must not call twice")), result)
+        self.assertEqual(calls, [1])
+        with self.assertRaises(EvaluationError):
+            resumed.stage("generate", {"input": 2}, lambda: {})
+
+    def test_revision_analysis_uses_new_content_and_completed_revision_is_not_redispatched(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        production = Production(None, None, store, 1, {})
+        calls = []
+        def analyze(name, args):
+            calls.append((name, args))
+            return {"warnings": [], "chapter": {"analysis_sync_can_resume": False}, "revision": len(calls)}
+        production.command = analyze
+        first = store.stage("original/analysis", {"content": "钥匙归甲"}, lambda: production.analyze(7))
+        edited = store.stage("revision/analyze", {"content": "钥匙归乙"}, lambda: production.analyze(7))
+        resumed = store.stage("revision/analyze", {"content": "钥匙归乙"}, lambda: self.fail("completed revision must be reused"))
+        self.assertEqual([first["revision"], edited["revision"], resumed["revision"]], [1, 2, 2])
+        self.assertEqual(len(calls), 2)
+
+    def test_concurrent_run_unknown_dispatch_and_tampered_evidence_fail(self):
+        store = RunStore(self.root, {"version": "v1"})
+        self.addCleanup(store.close)
+        with self.assertRaisesRegex(EvaluationError, "已有运行进程"):
+            RunStore(self.root, {"version": "v1"}, resume=True)
+        with self.assertRaises(RuntimeError):
+            store.stage("ambiguous", {}, lambda: (_ for _ in ()).throw(RuntimeError("connection lost")))
+        with self.assertRaisesRegex(EvaluationError, "uncertain"):
+            store.stage("ambiguous", {}, lambda: self.fail("cannot blindly retry"))
+        store.stage("complete", {}, lambda: {"answer": 1})
+        artifact = self.root / store.state["stages"]["complete"]["artifact"]
+        save_json(artifact, {"answer": 2})
+        with self.assertRaisesRegex(EvaluationError, "证据被修改"):
+            store.stage("complete", {}, lambda: {})
+
+    def test_global_call_budget_is_persisted_across_resume(self):
+        import time
+        store = RunStore(self.root, {})
+        self.assertTrue(store.admit_call(1, time.monotonic() + 60))
+        self.assertFalse(store.admit_call(1, time.monotonic() + 60))
+        store.close()
+        resumed = RunStore(self.root, {}, resume=True)
+        self.addCleanup(resumed.close)
+        self.assertFalse(resumed.admit_call(1, time.monotonic() + 60))
+
+    def test_concurrent_admission_does_not_lose_receipts_or_exceed_cap(self):
+        import concurrent.futures
+        import time
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            accepted = list(pool.map(lambda _: store.admit_call(12, time.monotonic() + 60), range(40)))
+        self.assertEqual(sum(accepted), 12)
+        self.assertEqual(read_json(self.root / "run.json")["dispatched_calls"], 12)
+
+    def test_reused_failure_keeps_original_upstream_cause(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        def failing_read():
+            raise EvaluationError("source unavailable")
+        for key in ("first-case", "second-case"):
+            with self.assertRaises(EvaluationError):
+                store.stage(key, {}, lambda: store.stage("read-source", {}, failing_read))
+            self.assertEqual(store.first_failure(key)["stage"], "read-source")
+
+    def test_provider_errors_are_redacted_before_receipts_are_saved(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        store.register_secrets("private-provider-credential")
+        with self.assertRaises(EvaluationError):
+            store.stage("call", {}, lambda: (_ for _ in ()).throw(EvaluationError("403: private-provider-credential")))
+        state = (self.root / "run.json").read_text()
+        self.assertNotIn("private-provider-credential", state)
+        self.assertIn("[redacted]", state)
+
+    def test_authoring_repairs_are_bounded_and_verified_chapters_import_without_calls(self):
+        identity = {"action": "materialize", "dataset_sha256": "seed", "models_sha256": "models", "driver_sha256": "binary"}
+        old = RunStore(self.root / "old", identity)
+        dataset = {"sha256": "seed", "manifest": {"target": {"short_chapter_chars": [8, 15]}}}
+        story = {"id": "one", "title": "故事", "genre": "都市", "premise": "开门", "length_class": "short",
+                 "chapters": [{"number": 1, "title": "门口", "paragraphs": ["锚点"]}]}
+        keys = []
+        def call(key, request):
+            keys.append(key)
+            value = {"paragraphs": ["有意义的补充"]} if key.endswith("length-completion") else {"sections": [["前"], ["后"]]}
+            return {"response": {"message": {"content": json.dumps(value, ensure_ascii=False)}}}
+        result = materialize(dataset, [story], old, call)
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(result[0]["chars"], 10)
+        old.close()
+        imported = import_validated(self.root / "old", identity)
+        new = RunStore(self.root / "new", identity)
+        self.addCleanup(new.close)
+        recovered = materialize(dataset, [story], new, lambda *_: self.fail("must not resubmit paid generation"), imported=imported)
+        self.assertEqual(recovered[0]["paragraphs"], result[0]["paragraphs"])
+
+
+if __name__ == "__main__":
+    unittest.main()

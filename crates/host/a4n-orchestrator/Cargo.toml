@@ -4,7 +4,14 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 
+[features]
+novel-evaluation = ["dep:a4n-rag-index", "dep:a4n-llm-http", "dep:a4n-embedding-providers", "dep:a4n-embedding-fastembed"]
+
 [dependencies]
+a4n-rag-index = { workspace = true, optional = true }
+a4n-llm-http = { workspace = true, optional = true }
+a4n-embedding-providers = { workspace = true, optional = true }
+a4n-embedding-fastembed = { workspace = true, optional = true }
 a4n-auth-application = { workspace = true }
 a4n-agent-application = { workspace = true }
 a4n-agent-runtime-contract = { workspace = true }

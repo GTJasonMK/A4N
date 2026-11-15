@@ -771,6 +771,14 @@
     {
       "callee": "embed_with_identity",
       "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/chapter_generation/application/novel_evaluation.rs",
+      "function": "execute",
+      "ordinal": 1,
+      "receiver": "provider"
+    },
+    {
+      "callee": "embed_with_identity",
+      "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/rag/search/execution.rs",
       "function": "embed_queries_in_batch",
       "ordinal": 1,
@@ -1013,6 +1021,14 @@
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/import_reverse/execution.rs",
       "function": "reverse_engineer_request",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "execute_llm_chat_response_with_publisher",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/chapter_generation/application/novel_evaluation.rs",
+      "function": "execute",
       "ordinal": 1,
       "receiver": null
     },

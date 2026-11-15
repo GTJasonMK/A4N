@@ -8,6 +8,7 @@ use a4n_domain::text_location::extract_scene_location;
 const GENERATION_RAG_MAX_QUERIES: usize = 7;
 const GENERATION_RAG_QUERY_CHAR_LIMIT: usize = 1_800;
 
+#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
 pub(crate) struct GenerationRagQuery {
     pub(crate) text: String,
     pub(crate) weight: f32,
