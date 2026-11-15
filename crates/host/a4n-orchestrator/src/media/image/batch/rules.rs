@@ -287,6 +287,47 @@ mod tests {
     }
 
     #[test]
+    fn qwen_image_presets_support_landscape_and_portrait_video_frames() {
+        use a4n_domain::provider_access::{
+            ModelModality, ProviderModelPresetParameters, builtin_providers,
+        };
+
+        let qwen = builtin_providers()
+            .into_iter()
+            .find(|provider| provider.id == "qwen")
+            .unwrap();
+        for service in qwen
+            .services
+            .iter()
+            .filter(|service| service.adapter.modality() == ModelModality::Image)
+        {
+            let presets = service
+                .model_presets
+                .iter()
+                .filter(|preset| preset.model.starts_with("qwen-image-"))
+                .collect::<Vec<_>>();
+            assert!(!presets.is_empty(), "{}", service.id);
+            for preset in presets {
+                let ProviderModelPresetParameters::Image { supported_sizes } = &preset.parameters
+                else {
+                    panic!("{} must have image parameters", preset.model);
+                };
+                for (ratio, expected) in [
+                    ("16:9", ImageSize::new(2048, 1152)),
+                    ("9:16", ImageSize::new(1152, 2048)),
+                ] {
+                    let size =
+                        image_size_for_batch_item(supported_sizes, &json!({"aspect_ratio": ratio}))
+                            .unwrap_or_else(|error| {
+                                panic!("{} / {}: {error}", service.id, preset.model)
+                            });
+                    assert_eq!(size, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn aspect_ratio_dimensions_and_backend() {
         let sizes = [
             ImageSize::new(1024, 1024),

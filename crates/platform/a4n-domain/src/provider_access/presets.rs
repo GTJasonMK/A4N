@@ -260,57 +260,31 @@ pub(super) fn configure_builtin_presets(providers: &mut [ModelProvider]) {
                 })
                 .into(),
                 ("qwen", "image") => [
-                    image(
-                        "qwen-image-3.0",
-                        "Qwen Image 3.0",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-2.1-pro",
-                        "Qwen Image 2.1 Pro",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-2.1-turbo",
-                        "Qwen Image 2.1 Turbo",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-2.0-pro-2026-06-22",
-                        "Qwen Image 2.0 Pro 260622",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-2.0-pro-2026-04-22",
-                        "Qwen Image 2.0 Pro 260422",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-2.0-pro-2026-03-03",
-                        "Qwen Image 2.0 Pro 260303",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-2.0-2026-03-03",
-                        "Qwen Image 2.0 260303",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-3.0-pro",
-                        "Qwen Image 3.0 Pro",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-2.0-pro",
-                        "Qwen Image 2.0 Pro",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
-                    image(
-                        "qwen-image-2.0",
-                        "Qwen Image 2.0",
-                        &[(1024, 1024), (2048, 2048), (1536, 1024), (1024, 1536)],
-                    ),
+                    ("qwen-image-3.0", "Qwen Image 3.0"),
+                    ("qwen-image-2.1-pro", "Qwen Image 2.1 Pro"),
+                    ("qwen-image-2.1-turbo", "Qwen Image 2.1 Turbo"),
+                    ("qwen-image-2.0-pro-2026-06-22", "Qwen Image 2.0 Pro 260622"),
+                    ("qwen-image-2.0-pro-2026-04-22", "Qwen Image 2.0 Pro 260422"),
+                    ("qwen-image-2.0-pro-2026-03-03", "Qwen Image 2.0 Pro 260303"),
+                    ("qwen-image-2.0-2026-03-03", "Qwen Image 2.0 260303"),
+                    ("qwen-image-3.0-pro", "Qwen Image 3.0 Pro"),
+                    ("qwen-image-2.0-pro", "Qwen Image 2.0 Pro"),
+                    ("qwen-image-2.0", "Qwen Image 2.0"),
                 ]
+                .map(|(model, name)| {
+                    image(
+                        model,
+                        name,
+                        &[
+                            (1024, 1024),
+                            (2048, 2048),
+                            (1536, 1024),
+                            (1024, 1536),
+                            (2048, 1152),
+                            (1152, 2048),
+                        ],
+                    )
+                })
                 .into(),
                 ("doubao", "video") => [
                     video("doubao-seedance-2-5-260628", "Seedance 2.5", 4, 15, 5, &[]),
