@@ -1,7 +1,10 @@
 import copy
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
+from collections import Counter
 from unittest.mock import patch
 from pathlib import Path
 
@@ -17,7 +20,8 @@ from novel_eval.materialize import assemble_sections, import_validated, material
 from novel_eval.rollout import rollout_plan
 
 
-DATASET = Path(__file__).parent / "fixtures/novel_eval/v1"
+DATASET = Path(__file__).parent / "fixtures/novel_eval/v2"
+ENTRYPOINT = Path(__file__).parent / "run_novel_eval.py"
 SCRATCH = Path(__file__).resolve().parents[2] / "data"
 
 
@@ -33,21 +37,58 @@ class NovelDatasetTest(unittest.TestCase):
     def test_authored_worlds_have_independent_splits_and_complete_task_types(self):
         self.assertEqual(len(self.data["stories"]), 10)
         self.assertEqual(len(self.data["cases"]), 400)
-        self.assertEqual(len(select_cases(self.data, "smoke")), 40)
-        self.assertEqual(len(select_cases(self.data, "full")), 320)
+        self.assertEqual(self.data["manifest"]["version"], "novel-eval-v2")
+        self.assertEqual(len(select_cases(self.data, "smoke")), 48)
+        self.assertEqual(len(select_cases(self.data, "dev")), 240)
+        self.assertEqual(len(select_cases(self.data, "full")), 160)
         for story_id, story in self.data["stories"].items():
             self.assertEqual(len(story["chapters"]), 6 if story["length_class"] == "short" else 40)
             cases = [row for row in self.data["cases"].values() if row["story_id"] == story_id]
             self.assertEqual({kind: sum(row["type"] == kind for row in cases) for kind in ("retrieval", "reasoning", "writing", "revision")},
                              {"retrieval": 12, "reasoning": 12, "writing": 8, "revision": 8})
-        dev = {row["story_id"] for row in select_cases(self.data, "smoke")}
+        dev = {row["story_id"] for row in select_cases(self.data, "dev")}
         test = {row["story_id"] for row in select_cases(self.data, "full")}
+        self.assertEqual(dev, {"urban_short", "urban_long", "mystery_short", "fantasy_long", "scifi_short", "history_long"})
+        self.assertEqual(test, {"mystery_long", "fantasy_short", "scifi_long", "history_short"})
         self.assertFalse(dev & test)
+        self.assertEqual({self.data["stories"][key]["genre"] for key in dev}, {"都市", "悬疑", "奇幻", "科幻", "历史"})
+        self.assertEqual(Counter(self.data["stories"][key]["length_class"] for key in dev), {"short": 3, "long": 3})
+        self.assertEqual(Counter(self.data["stories"][key]["length_class"] for key in test), {"short": 2, "long": 2})
 
-    def test_question_only_edits_do_not_invalidate_authored_prose(self):
+    def test_smoke_is_a_fixed_balanced_subset_of_all_development_worlds(self):
+        smoke = select_cases(self.data, "smoke")
+        self.assertEqual(smoke, select_cases(self.data, "smoke"))
+        self.assertTrue({row["id"] for row in smoke} <= {row["id"] for row in select_cases(self.data, "dev")})
+        for story in (story for story in self.data["stories"].values() if story["split"] == "dev"):
+            rows = [row for row in smoke if row["story_id"] == story["id"]]
+            self.assertEqual(Counter(row["type"] for row in rows), {"retrieval": 2, "reasoning": 2, "writing": 2, "revision": 2})
+            for kind in ("retrieval", "reasoning"):
+                self.assertEqual({row["answerable"] for row in rows if row["type"] == kind}, {True, False})
+        with self.assertRaisesRegex(EvaluationError, "profile"):
+            select_cases(self.data, "unknown")
+
+    def test_cli_profiles_plan_their_actual_scope_and_reject_cross_split_cases(self):
+        for profile, cases, units in (("smoke", 48, 672), ("dev", 240, 3456), ("full", 160, 2304)):
+            result = subprocess.run([sys.executable, str(ENTRYPOINT), "plan", "--profile", profile],
+                cwd=SCRATCH.parent, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            value = json.loads(result.stdout)
+            self.assertEqual(value["experiment"]["tasks"], cases)
+            self.assertEqual(value["experiment"]["matrix_rows"], units)
+            self.assertEqual(value["dataset"]["splits"]["dev"]["cases"], 240)
+            self.assertEqual(value["dataset"]["splits"]["test"]["cases"], 160)
+        for profile, case in (("dev", "mystery_long:01"), ("full", "mystery_short:01")):
+            result = subprocess.run([sys.executable, str(ENTRYPOINT), "plan", "--profile", profile, "--case", case],
+                cwd=SCRATCH.parent, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("隔离", result.stderr)
+
+    def test_question_and_split_only_edits_do_not_invalidate_authored_prose(self):
         story = copy.deepcopy(self.data["stories"]["urban_short"])
         expected = story_source_hash(story)
         story["case_table"][0][2] = "修改问题措辞"
+        self.assertEqual(story_source_hash(story), expected)
+        story["split"] = "test"
         self.assertEqual(story_source_hash(story), expected)
         story["chapters"][0]["paragraphs"][0] += "发生了新的钥匙交接。"
         self.assertNotEqual(story_source_hash(story), expected)
@@ -231,6 +272,20 @@ class NovelDatasetTest(unittest.TestCase):
         values = holm([{"p_value": .01}, {"p_value": .03}])
         self.assertEqual([row["p_holm"] for row in values], [.02, .03])
 
+    def test_four_held_out_stories_keep_the_exact_test_resolution(self):
+        rows = []
+        cases = [row for row in select_cases(self.data, "full") if row["type"] in ("reasoning", "revision")]
+        for case in cases:
+            for repeat in range(1, 4):
+                for method, value in (("M", True), ("B2", False)):
+                    rows.append({"case_id": case["id"], "story_id": case["story_id"], "method": method,
+                        "repeat": repeat, "status": "completed", "metrics": {"semantic_hard_pass": value}})
+        result = paired_comparison(rows, "semantic_hard_pass", draws=100)
+        self.assertEqual(result["story_count"], 4)
+        self.assertEqual(result["paired_cases"], 80)
+        self.assertEqual(result["paired_repetitions"], 240)
+        self.assertEqual(result["p_value"], 0.125)
+
     def test_paired_metrics_match_repeat_and_count_pipeline_failure_as_task_failure(self):
         rows = [
             {"case_id": "s:1", "story_id": "s", "method": "M", "repeat": 1, "status": "failed"},
@@ -264,9 +319,10 @@ class NovelDatasetTest(unittest.TestCase):
 
     def test_rollouts_keep_independent_branches_and_five_saved_chapters(self):
         rows = rollout_plan(self.data, 3)
-        self.assertEqual(len(rows), 120)
+        self.assertEqual(len(rows), 60)
+        self.assertEqual({row["story_id"] for row in rows}, {"mystery_long", "scifi_long"})
         branches = {(row["story_id"], row["method"], row["repeat"]) for row in rows}
-        self.assertEqual(len(branches), 24)
+        self.assertEqual(len(branches), 12)
         for story, method, repeat in branches:
             self.assertEqual([row["chapter"] for row in rows if (row["story_id"], row["method"], row["repeat"]) == (story, method, repeat)], list(range(31, 36)))
 
@@ -357,7 +413,7 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(labels["supports"]["context/M"], [source["id"]])
 
     def test_failed_and_unrun_cases_are_in_task_success_denominator(self):
-        case = select_cases(self.data, "smoke")[6]
+        case = next(row for row in select_cases(self.data, "smoke") if row["type"] == "reasoning")
         rows = matrix([case], 1)
         for row in rows:
             row.update(status="completed", metrics={"hard_pass": True})
@@ -533,6 +589,66 @@ class NovelReceiptsTest(unittest.TestCase):
         self.addCleanup(new.close)
         recovered = materialize(dataset, [story], new, lambda *_: self.fail("must not resubmit paid generation"), imported=imported)
         self.assertEqual(recovered[0]["paragraphs"], result[0]["paragraphs"])
+
+    def test_repartition_reuses_verified_prose_without_changing_the_old_run(self):
+        identity = {"action": "materialize", "dataset_sha256": "old", "models_sha256": "models", "driver_sha256": "binary"}
+        story = {"id": "one", "title": "故事", "genre": "都市", "premise": "开门", "length_class": "short", "split": "test",
+                 "chapters": [{"number": 1, "title": "门口", "paragraphs": ["锚点"]}]}
+        dataset = {"sha256": "old", "stories": {"one": story},
+                   "manifest": {"target": {"short_chapter_chars": [8, 15]}}}
+        old = RunStore(self.root / "old", identity)
+        old.stage("dataset-snapshot", {}, lambda: dataset)
+        result = materialize(dataset, [story], old, lambda *_: {
+            "response": {"message": {"content": json.dumps({"sections": [["门前细雨"], ["有人敲门"]]}, ensure_ascii=False)}}})
+        old.close()
+        original = (self.root / "old/run.json").read_bytes()
+        current = copy.deepcopy(dataset)
+        current["sha256"] = "new"
+        current["stories"]["one"]["split"] = "dev"
+        current_identity = {**identity, "dataset_sha256": "new"}
+        imported = import_validated(self.root / "old", current_identity, current)
+        self.assertIn("expand/one/1/validated", imported)
+        new = RunStore(self.root / "new", current_identity)
+        self.addCleanup(new.close)
+        recovered = materialize(current, list(current["stories"].values()), new,
+            lambda *_: self.fail("repartition must not regenerate verified prose"), imported=imported)
+        self.assertEqual(recovered[0]["paragraphs"], result[0]["paragraphs"])
+        self.assertEqual((self.root / "old/run.json").read_bytes(), original)
+        current["stories"]["one"]["chapters"][0]["paragraphs"][0] = "改变了原始事实"
+        self.assertEqual(import_validated(self.root / "old", current_identity, current), {})
+
+    def test_historical_report_uses_its_frozen_split_without_loading_current_dataset(self):
+        frozen = copy.deepcopy(load_dataset(DATASET))
+        frozen["manifest"]["version"] = "novel-eval-v1"
+        for story in frozen["stories"].values():
+            story["split"] = "dev" if story["id"].startswith("urban_") else "test"
+        for case in frozen["cases"].values():
+            case["split"] = frozen["stories"][case["story_id"]]["split"]
+        identity = {"mode": "mock", "profile": "smoke", "dataset_sha256": "historical",
+                    "corpus_stage": "authored_scenes"}
+        store = RunStore(self.root, identity)
+        store.stage("dataset-snapshot", {}, lambda: frozen)
+        rows = matrix([frozen["cases"]["urban_short:13"]], 1)
+        store.stage("experiment-matrix", {}, lambda: rows)
+        with self.assertRaises(RuntimeError):
+            store.stage("result/" + rows[0]["key"], {}, lambda: (_ for _ in ()).throw(RuntimeError("unfinished historical request")))
+        for row in rows[1:]:
+            store.stage("result/" + row["key"], {}, lambda: {"metrics": {"hard_pass": False}})
+        store.close()
+        original = (self.root / "run.json").read_bytes()
+        result = subprocess.run([sys.executable, str(ENTRYPOINT), "report", "--report-dir", str(self.root),
+            "--dataset", str(self.root / "missing-historical-dataset")], cwd=SCRATCH.parent,
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        value = read_json(self.root / "report.json")
+        self.assertEqual(value["dataset"]["version"], "novel-eval-v1")
+        self.assertEqual(value["dataset"]["splits"]["dev"]["cases"], 80)
+        self.assertEqual(value["dataset"]["splits"]["test"]["cases"], 320)
+        self.assertEqual(value["identity"], identity)
+        self.assertEqual(value["summary"]["statuses"], {"completed": len(rows) - 1, "failed": 1})
+        self.assertEqual(read_json(self.root / "run.json")["stages"]["result/" + rows[0]["key"]]["status"], "uncertain")
+        self.assertEqual((self.root / "run.json").read_bytes(), original)
+        self.assertIn("开发集：2个故事、80题", (self.root / "report.md").read_text())
 
 
 if __name__ == "__main__":

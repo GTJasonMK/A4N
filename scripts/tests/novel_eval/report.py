@@ -36,7 +36,7 @@ def report(rows, identity, *, errors=(), corpus_stage="authored_scenes", dispatc
     reasoning_rows = [row for row in rows if row["type"] in ("reasoning", "revision")]
     comparisons = holm([paired_comparison(reasoning_rows, "semantic_hard_pass"), paired_comparison(rows, "context_coverage")]) if actual else []
     all_executed = bool(rows) and all(row["status"] in ("completed", "not_applicable") for row in rows)
-    return {"schema_version": 1, "identity": identity, "execution_complete": all_executed and not errors,
+    return {"schema_version": 1, "identity": identity, "dataset": identity.get("dataset"), "execution_complete": all_executed and not errors,
             "live_provider_tested": actual and dispatched_calls > 0, "dispatched_calls": dispatched_calls,
             "corpus_stage": corpus_stage, "literary_conclusion_verified": False,
             "summary": summarize(rows), "groups": {key: summarize(value) for key, value in sorted(groups.items())},
@@ -49,11 +49,19 @@ def report(rows, identity, *, errors=(), corpus_stage="authored_scenes", dispatc
 
 def markdown(value):
     lines = ["# 小说评测报告", "", f"模式：{value['identity']['mode']}；数据：{value['identity']['dataset_sha256']}", "",
-             f"执行完整：{value['execution_complete']}；已派发真实请求：{bool(value['live_provider_tested'])}", "",
-             "| 方法 | 计划 | 完成 | 结构化严格通过率 | 语义通过率 | 上下文证据覆盖率 |", "|---|---:|---:|---:|---:|---:|"]
+             f"执行完整：{value['execution_complete']}；已派发真实请求：{bool(value['live_provider_tested'])}", ""]
+    dataset = value.get("dataset")
+    if dataset is not None:
+        dev, test = dataset["splits"]["dev"], dataset["splits"]["test"]
+        lines.extend([f"数据版本：{dataset['version']}；开发集：{len(dev['story_ids'])}个故事、{dev['cases']}题；"
+                      f"测试集：{len(test['story_ids'])}个故事、{test['cases']}题。", ""])
+    if value["identity"].get("profile"):
+        lines.extend([f"运行范围：{value['identity']['profile']}；计划任务：{len({row['case_id'] for row in value['cases']})}题；"
+                      f"方法评测单元：{len(value['cases'])}个。", ""])
     models = value["identity"].get("models", {})
     if models:
-        lines[4:4] = ["；".join(f"{role}：{config['provider']}/{config['model']}" for role, config in models.items()), ""]
+        lines.extend(["；".join(f"{role}：{config['provider']}/{config['model']}" for role, config in models.items()), ""])
+    lines.extend(["| 方法 | 计划 | 完成 | 结构化严格通过率 | 语义通过率 | 上下文证据覆盖率 |", "|---|---:|---:|---:|---:|---:|"])
     for name, group in value["groups"].items():
         if not name.startswith("method:") or "/" in name:
             continue

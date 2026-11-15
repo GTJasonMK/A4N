@@ -18,7 +18,7 @@ from model_evidence import digest_file, input_snapshot
 from run_cli_contract_e2e import Cli, checked, configure_mock_models
 from run_browser_full_project_e2e import configure_onnxruntime
 
-from novel_eval.dataset import EvaluationError, canonical, load_dataset, read_json, require, select_cases
+from novel_eval.dataset import EvaluationError, canonical, dataset_summary, load_dataset, read_json, require, select_cases
 from novel_eval.evidence import RunStore, failure_category, save_json
 from novel_eval.production import Production, RustDriver, require_isolated_database
 from novel_eval.report import markdown, report
@@ -30,7 +30,7 @@ from novel_eval.audit import audit_dataset
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DATASET = ROOT / "scripts/tests/fixtures/novel_eval/v1"
+DEFAULT_DATASET = ROOT / "scripts/tests/fixtures/novel_eval/v2"
 
 
 def build_driver(directory):
@@ -83,7 +83,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("validate", "plan", "materialize", "audit", "run", "report"))
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
-    parser.add_argument("--profile", choices=("smoke", "full"), default="smoke")
+    parser.add_argument("--profile", choices=("smoke", "dev", "full"), default="smoke")
     parser.add_argument("--mode", choices=("mock", "live"), default="mock")
     parser.add_argument("--report-dir", type=Path)
     parser.add_argument("--config", type=Path, help="Private JSON with CLI/server/user and writer/judge/embedding provider configs")
@@ -122,7 +122,8 @@ def recover_rows(store):
             require(fingerprint(value) == stage["sha256"], "结果证据被改动")
             row.update(value, status="completed")
         elif stage:
-            row.update(status=stage["status"], error_type=stage.get("error_type"), error=stage.get("error", stage["status"]))
+            status = "failed" if stage["status"] == "uncertain" else stage["status"]
+            row.update(status=status, error_type=stage.get("error_type"), error=stage.get("error", stage["status"]))
             row["first_failure"] = store.first_failure("result/" + row["key"])
             row["failure_category"] = failure_category(row["first_failure"])
     return plan
@@ -153,6 +154,9 @@ def main():
             store = RunStore(args.report_dir, state["identity"], resume=True)
             value = report(recover_rows(store), state["identity"], corpus_stage=state["identity"]["corpus_stage"],
                 dispatched_calls=state["dispatched_calls"])
+            snapshot = terminal_artifact(store, "dataset-snapshot")
+            if snapshot is not None:
+                value["dataset"] = dataset_summary(snapshot)
             usage = args.report_dir / "provider-usage.json"
             if usage.exists():
                 value["provider_calls"] = read_json(usage)
@@ -185,7 +189,8 @@ def main():
             dataset = attach_corpus(dataset, args.corpus_dir, {row["story_id"] for row in cases})
         if args.action in ("validate", "plan"):
             result = {"valid": True, "stories": len(dataset["stories"]), "cases": len(dataset["cases"]),
-                      "sha256": dataset["sha256"], "corpus_stage": dataset["manifest"]["corpus_stage"]}
+                      "sha256": dataset["sha256"], "corpus_stage": dataset["manifest"]["corpus_stage"],
+                      "dataset": dataset_summary(dataset), "profile": args.profile}
             if args.action == "plan":
                 result["experiment"] = estimate(dataset, cases, args.repeats)
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -218,6 +223,7 @@ def main():
             managed_environment = managed.env
         source = input_snapshot()
         identity = {"dataset_sha256": dataset["sha256"], "dataset_snapshot": dataset["snapshot"], "source_sha256": source["sha256"],
+                    "dataset": dataset_summary(dataset),
                     "driver_sha256": digest_file(binary), "models_sha256": hashlib.sha256(canonical(config.get("models")).encode()).hexdigest(),
                     "models": {role: {"model": value["model"], "provider": value["identity"]["provider_id"],
                         "adapter": value["identity"]["adapter"], "pricing": value["pricing"]}

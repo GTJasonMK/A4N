@@ -76,7 +76,7 @@ def paragraphs(story: dict) -> list[dict]:
 def story_source_hash(story: dict, through=None):
     return fingerprint({key: ([chapter for chapter in value if through is None or chapter["number"] <= through]
                              if key == "chapters" else value)
-                        for key, value in story.items() if key != "case_table"})
+                        for key, value in story.items() if key not in ("case_table", "split")})
 
 
 def load_dataset(root: Path) -> dict:
@@ -206,6 +206,13 @@ def public_task(case: dict) -> dict:
     return result
 
 
+def dataset_summary(dataset: dict) -> dict:
+    return {"version": dataset["manifest"]["version"], "splits": {
+        split: {"story_ids": sorted(story["id"] for story in dataset["stories"].values() if story["split"] == split),
+                "cases": sum(case["split"] == split for case in dataset["cases"].values())}
+        for split in ("dev", "test")}}
+
+
 def select_cases(dataset: dict, profile: str) -> list[dict]:
     rows = list(dataset["cases"].values())
     if profile == "smoke":
@@ -213,13 +220,14 @@ def select_cases(dataset: dict, profile: str) -> list[dict]:
         for story_id, story in dataset["stories"].items():
             if story["split"] != "dev":
                 continue
-            for kind, count in (("retrieval", 6), ("reasoning", 6), ("writing", 4), ("revision", 4)):
+            for kind in ("retrieval", "reasoning", "writing", "revision"):
                 candidates = [row for row in rows if row["story_id"] == story_id and row["type"] == kind]
-                chosen = candidates[:count]
+                chosen = candidates[:2]
                 unknown = next((row for row in candidates if row.get("answerable") is False), None) if kind in ("retrieval", "reasoning") else None
                 if unknown and unknown not in chosen:
                     chosen[-1] = unknown
                 selected.extend(chosen)
         return selected
-    require(profile == "full", "profile 必须是 smoke 或 full")
-    return [row for row in rows if row["split"] == "test"]
+    require(profile in ("dev", "full"), "profile 必须是 smoke、dev 或 full")
+    split = "dev" if profile == "dev" else "test"
+    return [row for row in rows if row["split"] == split]
