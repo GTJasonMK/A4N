@@ -47,6 +47,14 @@ impl FactMaterialChange {
         if self.operation == FactChangeOperation::Remove && !self.after.is_null() {
             return Err("删除变更的 after 必须为 null".into());
         }
+        if matches!(
+            self.material_kind,
+            FactMaterialKind::CharacterVoice | FactMaterialKind::CharacterArcProgress
+        ) && !self.after.is_object()
+            && !self.after.is_null()
+        {
+            return Err("角色说话特征和弧线进展必须是对象".into());
+        }
         Ok(())
     }
 }

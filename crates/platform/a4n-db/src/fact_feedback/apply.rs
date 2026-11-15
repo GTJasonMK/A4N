@@ -331,11 +331,6 @@ async fn apply_character_change(
         .ok_or_else(|| FactFeedbackDbError::Invalid("角色不属于当前项目".into()))?;
     let kind = change.material_kind.as_str();
     let mut value = character_enrichment(&profile, kind)?;
-    if !change.after.is_object() && !change.after.is_null() {
-        return Err(FactFeedbackDbError::Invalid(
-            "角色说话特征和弧线进展必须是对象".into(),
-        ));
-    }
     let changed =
         apply_fact_json_change(&mut value, change).map_err(FactFeedbackDbError::Invalid)?;
     if !changed {

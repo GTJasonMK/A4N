@@ -110,6 +110,7 @@ pub struct FactMaterialChange {
     pub path: String,
     pub operation: FactChangeOperation,
     pub before: Value,
+    /// character_voice 和 character_arc_progress 必须为 JSON 对象或 null；不得输出字符串或数组。
     pub after: Value,
     pub reason: String,
     pub source_span_ids: Vec<String>,

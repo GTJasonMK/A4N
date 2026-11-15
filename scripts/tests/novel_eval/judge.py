@@ -13,6 +13,7 @@ def writing_request(case, body, evidence):
               "不要因篇幅长、辞藻多或与参考表述相似而加分。输出严格 JSON："
               '{"checks":[{"criterion":"原条件全文","passed":true,"quote":"候选中的原文或空串","source_ids":["来源ID"],"reason":"依据"}],'
               '"scores":{"causality":1,"character_voice":1,"outline_fulfillment":1,"pacing":1,"language":1}}。'
+              "quote 必须逐字复制候选中的一段连续原文，不得拼接不同位置、删除中间文字或改写；没有对应连续片段时使用空串。"
               "每个条件恰好一次；五项均为1到5的整数，1为明显失败，3为基本成立，5为有具体文本证据的良好实现。")
     return chat_request(system, canonical(rubric), output_tokens=4096)
 

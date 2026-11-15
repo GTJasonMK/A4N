@@ -35,6 +35,11 @@ pub(super) async fn run(
         output_contract(),
     )
     .await?;
+    request.max_tokens = Some(occurrence_output_budget(
+        scenes.len(),
+        request_context.text_anchors.len(),
+        context.state.llm_backend().capabilities().max_output_tokens,
+    ));
     let step_key = scene_profile_stage_step_key(request_context, "occurrences");
     let step_order = scene_profile_stage_step_order(context.chapter_index, 1)?;
     let stage_progress = scene_stage_progress_spec(
@@ -73,6 +78,27 @@ fn output_contract() -> Value {
         },
         "strict_rules":["只返回 occurrences 数组，不要输出 scenes、transitions 或 entity_states","scene_ref 必须来自 input.previous_stages.scenes[].scene_ref",SCENE_OCCURRENCE_COVERAGE_RULE,SCENE_OCCURRENCE_TIMELINE_RULE,SCENE_OCCURRENCE_STATE_RULE,"source_anchor_ids 必须选择 chapter.content 内 ⟦id⟧ 标记的 ID，不含括号"]
     })
+}
+
+fn occurrence_output_budget(scenes: usize, anchors: usize, model_limit: usize) -> usize {
+    // Small extracts need a bounded completion window; scale with evidence instead of the model maximum.
+    scenes
+        .saturating_mul(2048)
+        .saturating_add(anchors.saturating_mul(256))
+        .max(4096)
+        .min(model_limit)
+}
+
+#[cfg(test)]
+#[test]
+fn occurrence_budget_scales_with_evidence_and_respects_the_model_limit() {
+    assert_eq!(occurrence_output_budget(1, 5, 20000), 4096);
+    assert!(occurrence_output_budget(3, 20, 20000) > 4096);
+    assert_eq!(occurrence_output_budget(1, 5, 2048), 2048);
+    assert_eq!(
+        occurrence_output_budget(usize::MAX, usize::MAX, 20000),
+        20000
+    );
 }
 
 #[cfg(test)]

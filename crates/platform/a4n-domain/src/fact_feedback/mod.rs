@@ -66,4 +66,35 @@ mod tests {
         edited.analysis_hash = "facts-b".into();
         assert_eq!(pending_fact_sources(&[edited], &[source]).len(), 1);
     }
+
+    #[test]
+    fn character_feedback_rejects_non_object_values_before_persistence() {
+        for kind in [
+            FactMaterialKind::CharacterVoice,
+            FactMaterialKind::CharacterArcProgress,
+        ] {
+            let mut change = FactMaterialChange {
+                material_kind: kind,
+                target_id: Some(1),
+                path: String::new(),
+                operation: FactChangeOperation::Replace,
+                before: Value::Null,
+                after: json!({"stage":"开始反思"}),
+                reason: "本章明确行为".into(),
+                source_span_ids: vec!["ch5:s1:f1".into()],
+            };
+            change.validate().unwrap();
+            change.after = Value::Null;
+            change.validate().unwrap();
+            for invalid in [
+                json!("开始反思"),
+                json!(["开始反思"]),
+                json!(1),
+                json!(true),
+            ] {
+                change.after = invalid;
+                assert!(change.validate().is_err(), "{kind:?}: {}", change.after);
+            }
+        }
+    }
 }

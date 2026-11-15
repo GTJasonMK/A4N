@@ -1,6 +1,7 @@
 use a4n_error::AppError;
 use a4n_llm_provider_contract::{ChatChunk, ChatRequest, MessageRole, ToolCall, UsageInfo};
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 
 use super::{empty_chunk, function_definition, required_string};
 use crate::cache::{apply_openai_cache_options, openai_content_with_images};
@@ -126,38 +127,92 @@ pub(crate) fn request_body(
     Ok(Value::Object(body))
 }
 
-pub(super) fn parse_event(event: &Value) -> Result<Vec<ChatChunk>, AppError> {
-    let kind = required_string(&event["type"], "type")?;
-    let delta = || {
-        event["delta"]
-            .as_str()
-            .ok_or_else(|| AppError::LlmError("Responses delta 必须是字符串".into()))
-    };
-    let mut chunk = empty_chunk();
-    match kind {
-        "response.output_text.delta" => {
-            chunk.content = Some(delta()?.into());
+#[derive(Default)]
+pub(super) struct ResponsesStream {
+    commentary_indexes: HashSet<u64>,
+    emitted_text: String,
+}
+
+impl ResponsesStream {
+    pub(super) fn parse_event(&mut self, event: &Value) -> Result<Vec<ChatChunk>, AppError> {
+        let kind = required_string(&event["type"], "type")?;
+        let delta = || {
+            event["delta"]
+                .as_str()
+                .ok_or_else(|| AppError::LlmError("Responses delta 必须是字符串".into()))
+        };
+        let mut chunk = empty_chunk();
+        match kind {
+            "response.output_item.added" => {
+                if event["item"]["type"] == "message" && event["item"]["phase"] == "commentary" {
+                    self.commentary_indexes
+                        .insert(required_usize(&event["output_index"], "output_index")? as u64);
+                }
+                return Ok(Vec::new());
+            }
+            "response.output_text.delta" => {
+                if event["output_index"]
+                    .as_u64()
+                    .is_some_and(|index| self.commentary_indexes.contains(&index))
+                {
+                    return Ok(Vec::new());
+                }
+                let text = delta()?;
+                self.emitted_text.push_str(text);
+                chunk.content = Some(text.into());
+            }
+            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+                chunk.reasoning_content = Some(delta()?.into());
+            }
+            "response.completed" | "response.incomplete" => {
+                let response = &event["response"];
+                let mut chunks = terminal_chunks(response, kind)?;
+                let mut final_text = None::<String>;
+                for item in response["output"]
+                    .as_array()
+                    .expect("terminal output validated")
+                {
+                    if item["type"] != "message" || item["phase"] == "commentary" {
+                        continue;
+                    }
+                    let text = final_text.get_or_insert_with(String::new);
+                    let content = item["content"].as_array().ok_or_else(|| {
+                        AppError::LlmError("Responses 消息缺少 content 数组".into())
+                    })?;
+                    for part in content.iter().filter(|part| part["type"] == "output_text") {
+                        text.push_str(part["text"].as_str().ok_or_else(|| {
+                            AppError::LlmError("Responses output_text 必须是字符串".into())
+                        })?);
+                    }
+                }
+                if let Some(text) = final_text {
+                    // Complete-only responses and missing tail deltas use the authoritative final output.
+                    let tail = text.strip_prefix(&self.emitted_text).ok_or_else(|| {
+                        AppError::LlmError("Responses 终态文本与已输出增量不一致".into())
+                    })?;
+                    if !tail.is_empty() {
+                        let mut content = empty_chunk();
+                        content.content = Some(tail.to_owned());
+                        chunks.insert(0, content);
+                    }
+                }
+                return Ok(chunks);
+            }
+            "response.failed" | "response.cancelled" | "error" => {
+                return Err(AppError::LlmError(format!("Responses 请求失败: {event}")));
+            }
+            "response.refusal.delta" => {
+                return Err(AppError::LlmError(format!(
+                    "Responses 拒绝请求: {}",
+                    event["delta"]
+                )));
+            }
+            // Function arguments are emitted once from the authoritative completed
+            // output, together with encrypted reasoning needed for the next turn.
+            _ => return Ok(Vec::new()),
         }
-        "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-            chunk.reasoning_content = Some(delta()?.into());
-        }
-        "response.completed" | "response.incomplete" => {
-            return terminal_chunks(&event["response"], kind);
-        }
-        "response.failed" | "response.cancelled" | "error" => {
-            return Err(AppError::LlmError(format!("Responses 请求失败: {event}")));
-        }
-        "response.refusal.delta" => {
-            return Err(AppError::LlmError(format!(
-                "Responses 拒绝请求: {}",
-                event["delta"]
-            )));
-        }
-        // Function arguments are emitted once from the authoritative completed
-        // output, together with encrypted reasoning needed for the next turn.
-        _ => return Ok(Vec::new()),
+        Ok(vec![chunk])
     }
-    Ok(vec![chunk])
 }
 
 fn terminal_chunks(response: &Value, event_kind: &str) -> Result<Vec<ChatChunk>, AppError> {

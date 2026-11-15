@@ -10,6 +10,23 @@ use std::{collections::HashMap, sync::Arc};
 
 struct Template(bool);
 
+#[test]
+fn invalid_character_feedback_is_rejected_during_model_output_validation() {
+    let mut value = json!({"changes":[{
+        "material_kind":"character_arc_progress", "target_id":1, "path":"",
+        "operation":"replace", "before":null, "after":"开始反思",
+        "reason":"本章明确行为", "source_span_ids":["ch5:s1:f1"]
+    }]});
+    assert!(
+        parse_output(value.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("必须是对象")
+    );
+    value["changes"][0]["after"] = json!({"stage":"开始反思"});
+    assert_eq!(parse_output(value).unwrap().changes.len(), 1);
+}
+
 #[async_trait]
 impl PromptRenderer for Template {
     async fn render_prompt(

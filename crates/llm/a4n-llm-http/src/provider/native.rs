@@ -1,5 +1,5 @@
 use a4n_error::AppError;
-use a4n_llm_provider_contract::{ChatRequest, LlmProtocolKind};
+use a4n_llm_provider_contract::{ChatRequest, LlmProtocolKind, ModelCapabilities};
 use reqwest::{RequestBuilder, Url};
 use serde_json::{Map, Value};
 
@@ -15,6 +15,7 @@ impl HttpLlmProvider {
             self.protocol,
             &self.model,
             self.extra_body.clone().unwrap_or_default(),
+            &self.caps,
             request,
         )
     }
@@ -23,22 +24,30 @@ impl HttpLlmProvider {
         protocol: LlmProtocolKind,
         model: &str,
         extra_body: Option<Value>,
+        capabilities: ModelCapabilities,
         request: &ChatRequest,
     ) -> Result<Value, AppError> {
         let extra_body =
             a4n_llm_provider_contract::normalize_extra_body(extra_body)?.unwrap_or_default();
-        Self::native_request_body_with_config(protocol, model, extra_body, request)
+        Self::native_request_body_with_config(protocol, model, extra_body, &capabilities, request)
     }
 
     fn native_request_body_with_config(
         protocol: LlmProtocolKind,
         model: &str,
         extra_body: Map<String, Value>,
+        capabilities: &ModelCapabilities,
         request: &ChatRequest,
     ) -> Result<Value, AppError> {
+        let mut request = request.clone();
+        request
+            .max_tokens
+            .get_or_insert(capabilities.max_output_tokens);
         match protocol {
-            LlmProtocolKind::OpenAiResponses => responses::request_body(request, model, extra_body),
-            LlmProtocolKind::GeminiGenerateContent => gemini::request_body(request, extra_body),
+            LlmProtocolKind::OpenAiResponses => {
+                responses::request_body(&request, model, extra_body)
+            }
+            LlmProtocolKind::GeminiGenerateContent => gemini::request_body(&request, extra_body),
             _ => Err(AppError::ConfigError("不支持的原生 LLM 协议".into())),
         }
     }
@@ -87,6 +96,57 @@ impl HttpLlmProvider {
 mod tests {
     use super::*;
     use a4n_llm_provider_contract::ModelCapabilities;
+
+    #[test]
+    fn native_requests_and_previews_use_the_configured_output_budget() {
+        for (protocol, provider_kind) in [
+            (LlmProtocolKind::OpenAiResponses, "openai-responses"),
+            (LlmProtocolKind::GeminiGenerateContent, "gemini"),
+        ] {
+            for requested in [None, Some(8)] {
+                let capabilities = ModelCapabilities {
+                    max_context_tokens: 128,
+                    max_output_tokens: 32,
+                };
+                let identity = a4n_test_support::provider_http::provider_identity(
+                    provider_kind,
+                    "https://example.test",
+                );
+                let request = ChatRequest::system_user("system", "ping", None, requested);
+                let provider = HttpLlmProvider::new_with_timeout_options_and_capabilities(
+                    "https://example.test",
+                    "test",
+                    None,
+                    20,
+                    None,
+                    capabilities.clone(),
+                    a4n_test_support::provider_http::http_client(
+                        provider_kind,
+                        "https://example.test",
+                    )
+                    .into_inner(),
+                )
+                .unwrap()
+                .with_protocol(protocol);
+                let actual = provider
+                    .build_native_request(&request)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let actual: Value =
+                    serde_json::from_slice(actual.body().unwrap().as_bytes().unwrap()).unwrap();
+                let preview =
+                    crate::request_body_preview(&identity, "test", None, capabilities, &request)
+                        .unwrap();
+                assert_eq!(actual, preview);
+                let budget = match protocol {
+                    LlmProtocolKind::OpenAiResponses => &actual["max_output_tokens"],
+                    _ => &actual["generationConfig"]["maxOutputTokens"],
+                };
+                assert_eq!(budget, &serde_json::json!(requested.unwrap_or(32)));
+            }
+        }
+    }
 
     #[test]
     fn native_requests_use_protocol_paths_auth_and_streaming_headers() {

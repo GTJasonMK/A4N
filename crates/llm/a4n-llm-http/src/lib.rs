@@ -128,6 +128,7 @@ pub fn request_body_preview(
                     protocol,
                     model,
                     extra_body_json,
+                    capabilities,
                     &request,
                 )
             }

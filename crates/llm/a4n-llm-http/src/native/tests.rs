@@ -98,6 +98,46 @@ fn responses_preserves_text_usage_and_reasoning_for_tool_replay() {
 }
 
 #[test]
+fn responses_keeps_final_answer_separate_from_commentary() {
+    let commentary = json!({"id":"progress","type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"先核对本章来源标记。"}]});
+    let answer = json!({"id":"answer","type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"{\"source_anchor_ids\":[1]}"}]});
+    let response = collect(LlmProtocolKind::OpenAiResponses, &[
+        json!({"type":"response.output_item.added","output_index":0,"item":commentary}),
+        json!({"type":"response.output_text.delta","output_index":0,"item_id":"progress","delta":"先核对本章来源标记。"}),
+        json!({"type":"response.output_item.added","output_index":1,"item":answer}),
+        json!({"type":"response.output_text.delta","output_index":1,"item_id":"answer","delta":"{\"source_anchor_ids\":[1]}"}),
+        json!({"type":"response.completed","response":{"status":"completed","output":[commentary,answer],"usage":{"input_tokens":5,"output_tokens":9,"total_tokens":14}}}),
+    ]).unwrap();
+    assert_eq!(response.message.content, "{\"source_anchor_ids\":[1]}");
+    assert_eq!(response.usage.unwrap().completion_tokens, 9);
+}
+
+#[test]
+fn responses_preserves_final_text_when_it_arrives_only_in_completed_output() {
+    let response = collect(LlmProtocolKind::OpenAiResponses, &[
+        json!({"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"{\"source_anchor_ids\":[1]}"}]}]}}),
+    ]).unwrap();
+    assert_eq!(response.message.content, "{\"source_anchor_ids\":[1]}");
+}
+
+#[test]
+fn responses_rejects_a_final_snapshot_that_changes_emitted_text() {
+    let result = collect(
+        LlmProtocolKind::OpenAiResponses,
+        &[
+            json!({"type":"response.output_text.delta","delta":"old"}),
+            json!({"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"new"}]}]}}),
+        ],
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("终态文本与已输出增量不一致")
+    );
+}
+
+#[test]
 fn gemini_preserves_signature_parallel_calls_and_usage_after_finish() {
     let result = collect(LlmProtocolKind::GeminiGenerateContent, &[
         json!({"candidates": [{"content": {"parts": [{"text": "先查天气", "thought": true}]}}]}),

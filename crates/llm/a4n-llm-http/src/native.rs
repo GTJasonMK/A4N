@@ -53,6 +53,7 @@ struct NativeStream<S> {
     terminal: bool,
     protocol: LlmProtocolKind,
     gemini: gemini::GeminiStream,
+    responses: responses::ResponsesStream,
     received_bytes: usize,
     parsed_chunks: usize,
 }
@@ -82,7 +83,7 @@ impl<S> NativeStream<S> {
             )));
         }
         let chunks = match self.protocol {
-            LlmProtocolKind::OpenAiResponses => responses::parse_event(&value)?,
+            LlmProtocolKind::OpenAiResponses => self.responses.parse_event(&value)?,
             LlmProtocolKind::GeminiGenerateContent => self.gemini.parse_event(&value)?,
             _ => return Err(AppError::ConfigError("不支持的原生流协议".into())),
         };
@@ -152,6 +153,7 @@ where
         terminal: false,
         protocol,
         gemini: gemini::GeminiStream::default(),
+        responses: responses::ResponsesStream::default(),
         received_bytes: 0,
         parsed_chunks: 0,
     };
