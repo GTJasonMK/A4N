@@ -49,7 +49,8 @@ import {
   referenceLabelOrderError,
   shiftReferenceLabels,
 } from "./videoFramePromptUtils";
-import { completedSegmentPlanPreviewItems } from "./videoSegmentPlan";
+import { completedSegmentPlanPreviewItems, videoSegmentRecipeFrameFingerprintJson } from "./videoSegmentPlan";
+import { sha256Hex } from "../../../utils/contentHash";
 import {
   durationOptionsAllowed,
   isDurationAllowed,
@@ -59,7 +60,6 @@ import {
   promptHasVideoWorkflowContract,
   promptOutputLanguageOfPrompt,
   promptSourcePromptType,
-  readSavedReferenceImageIds,
   videoWorkflowModeOfPrompt,
   CHAT_VIDEO_DURATION_LIMITS,
 } from "./videoImageUtils";
@@ -67,7 +67,7 @@ import {
   videoExecutionIdentityOfPrompt,
   videoExecutionSegmentNumberInPlan,
   videoExecutionSegmentNumberInPlanByLineage,
-  videoExecutionIdentityMatches,
+  videoExecutionSegmentIdentityMatchesPrompt,
 } from "./videoExecutionIdentity";
 import {
   videoFrameImageContractForPromptType,
@@ -492,88 +492,11 @@ export function useVideoPromptGenerationActions({
     return null;
   };
 
-  const recordFromUnknown = (value: unknown): Record<string, unknown> | null =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-
-  const idsEqual = (actual: number[], expected: number[]): boolean =>
-    actual.length === expected.length && actual.every((id, index) => id === expected[index]);
-
-  const promptGenerationAssetIdsMatch = (
-    prompt: ChapterVideoPrompt,
-    expectedReferenceIds: number[],
-    expectedVideoLibraryIds: number[],
-  ): boolean => {
-    const metadata = recordFromUnknown(prompt.metadata_json);
-    const fingerprint = recordFromUnknown(metadata?.generation_asset_fingerprint);
-    if (!fingerprint) return false;
-    const savedReferenceIds = readSavedReferenceImageIds(
-      fingerprint.reference_image_ids,
-      t,
-      "generation_asset_fingerprint.reference_image_ids",
-    );
-    const savedVideoLibraryIds = readSavedReferenceImageIds(
-      fingerprint.video_library_image_ids,
-      t,
-      "generation_asset_fingerprint.video_library_image_ids",
-    );
-    if (savedReferenceIds.error || savedVideoLibraryIds.error) return false;
-    return (
-      idsEqual(savedReferenceIds.ids, expectedReferenceIds) &&
-      idsEqual(savedVideoLibraryIds.ids, expectedVideoLibraryIds)
-    );
-  };
-
-  const promptSourceContextMatches = (
-    prompt: ChapterVideoPrompt,
-    promptOptions: ValidatedPromptOptions,
-  ): boolean => {
-    const metadata = recordFromUnknown(prompt.metadata_json);
-    const source = recordFromUnknown(metadata?.source);
-    if (!source) return false;
-    if (currentContentHash && source.content_sha256 !== currentContentHash) {
-      return false;
-    }
-    const savedDurationOptions = readSavedReferenceImageIds(
-      source.duration_secs_options,
-      t,
-      "source.duration_secs_options",
-    );
-    if (savedDurationOptions.error) return false;
-    return idsEqual(
-      savedDurationOptions.ids,
-      promptOptions.durationOptions,
-    );
-  };
-
-  const framePromptMatchesCurrentGenerationContext = (
-    prompt: ChapterVideoPrompt,
-    promptType: string,
-    contractVersion: string,
-    promptOptions: ValidatedPromptOptions,
-  ): boolean => {
-    return (
-      prompt.prompt_type === promptType &&
-      videoWorkflowModeOfPrompt(prompt) === promptOptions.workflowMode &&
-      promptHasVideoWorkflowContract(prompt, contractVersion) &&
-      promptSourcePromptType(prompt) === VIDEO_FRAME_SEGMENT_PLAN_PROMPT_TYPE &&
-      videoExecutionIdentityMatches(prompt, segmentPlanPrompt) &&
-      promptOutputLanguageOfPrompt(prompt) === promptOptions.promptOutputLanguage &&
-      (prompt.style ?? "") === promptOptions.style &&
-      prompt.aspect_ratio === promptOptions.aspectRatio &&
-      promptSourceContextMatches(prompt, promptOptions) &&
-      promptGenerationAssetIdsMatch(
-        prompt,
-        promptOptions.referenceIds,
-        promptOptions.videoLibraryImageIds,
-      )
-    );
-  };
-
   const handleGenerateFramePrompts = async (
     recipe: VideoSegmentExecutionRecipe,
-    requestOptions: PromptGenerationRequestOptions = {},
+    requestOptions: Pick<PromptGenerationRequestOptions, "targetSegment"> & {
+      frameNumber: number;
+    },
   ) => {
     if (!chapter) return;
     const targetWorkflowMode = recipe.workflow_mode;
@@ -586,14 +509,15 @@ export function useVideoPromptGenerationActions({
       return;
     }
     const segmentNumber = recipe.segment_number;
+    const frameNumber = requestOptions.frameNumber;
     const firstFrameMode =
       targetWorkflowMode === VIDEO_WORKFLOW_MODE_FIRST_FRAME_CHAIN;
     const label =
       targetWorkflowMode === VIDEO_WORKFLOW_MODE_STORYBOARD
           ? t("video.actions.storyboardPromptLabel")
-        : firstFrameMode
+        : firstFrameMode || frameNumber === 1
           ? t("video.actions.firstFramePromptLabel")
-          : t("video.actions.boundaryPromptLabel");
+          : t("video.actions.lastFramePromptLabel");
     if (firstFrameMode && recipe.guidance_mode === "continuity") {
       addToast(
         t("video.actions.continuityFrameInfo"),
@@ -601,10 +525,7 @@ export function useVideoPromptGenerationActions({
       );
       return;
     }
-    const regenerateExisting = requestOptions.regenerateExisting ?? false;
-    const operationLabel = regenerateExisting
-      ? t("video.actions.regenerateTitle", { label })
-      : t("video.actions.generateTitle", { label });
+    const operationLabel = t("video.actions.generateTitle", { label });
     const runningFramePrompt = allFramePrompts.find(
       (prompt) =>
         prompt.status === "running" &&
@@ -626,8 +547,6 @@ export function useVideoPromptGenerationActions({
     }
     const promptOptions = validatedPromptOptions(label, recipe);
     if (!promptOptions) return;
-    const expectedFrameCount =
-      targetWorkflowMode === VIDEO_WORKFLOW_MODE_BOUNDARY_FRAMES ? 2 : 1;
     const framePromptType = framePromptTypeForWorkflow(targetWorkflowMode);
     const framePromptContract = framePromptContractForWorkflow(targetWorkflowMode);
     if (!segmentPlanPrompt) {
@@ -638,62 +557,58 @@ export function useVideoPromptGenerationActions({
       addToast(t("video.actions.frameContractMissing"), "error");
       return;
     }
-    const targetFrameNumbers =
+    const workflowFrameNumbers =
       targetWorkflowMode === VIDEO_WORKFLOW_MODE_BOUNDARY_FRAMES
         ? [1, 2]
         : targetWorkflowMode === VIDEO_WORKFLOW_MODE_FIRST_FRAME_CHAIN
           ? [1]
           : [segmentNumber];
+    if (!workflowFrameNumbers.includes(frameNumber)) {
+      addToast(t("video.actions.frameContractMissing"), "error");
+      return;
+    }
+    const recipeFingerprint = await sha256Hex(videoSegmentRecipeFrameFingerprintJson(recipe));
     const targetFramePrompts = allFramePrompts.filter(
       (prompt) =>
-        videoExecutionSegmentNumberInPlan(
-          videoExecutionIdentityOfPrompt(prompt),
-          segmentPlanPrompt,
-        ) === segmentNumber &&
-        framePromptMatchesCurrentGenerationContext(
+        prompt.prompt_type === framePromptType &&
+        videoWorkflowModeOfPrompt(prompt) === targetWorkflowMode &&
+        promptHasVideoWorkflowContract(prompt, framePromptContract) &&
+        promptSourcePromptType(prompt) === VIDEO_FRAME_SEGMENT_PLAN_PROMPT_TYPE &&
+        promptOutputLanguageOfPrompt(prompt) === promptOptions.promptOutputLanguage &&
+        (!currentContentHash || videoExecutionIdentityOfPrompt(prompt)?.source_content_sha256 === currentContentHash) &&
+        videoExecutionSegmentIdentityMatchesPrompt(
           prompt,
-          framePromptType,
-          framePromptContract,
-          promptOptions,
+          segmentPlanPrompt,
+          segmentNumber,
+          recipeFingerprint,
         ),
     );
     const completedFrameNumbers = new Set(targetFramePrompts.map((prompt) => prompt.shot_number));
-    const completedMatchingCount = targetFrameNumbers.filter(
-      (frameNumber) => completedFrameNumbers.has(frameNumber),
-    ).length;
-    if (!regenerateExisting && completedMatchingCount >= expectedFrameCount) {
+    if (completedFrameNumbers.has(frameNumber)) {
       addToast(
         t("video.actions.allFramesGenerated", { label }),
         "info",
       );
       return;
     }
+    if (
+      targetWorkflowMode === VIDEO_WORKFLOW_MODE_BOUNDARY_FRAMES &&
+      frameNumber === 2 &&
+      !completedFrameNumbers.has(1)
+    ) {
+      addToast(t("video.chapter.framePromptMissing", {
+        label: t("video.chapter.frameInputStart"),
+      }), "error");
+      return;
+    }
     const requestScope = actionScopeKey;
     const actionKey = "generate-frame-prompts";
     if (!beginAction(actionKey)) return;
-    if (regenerateExisting && targetFramePrompts.length > 0) {
-      const ok = await confirmDialog({
-        title: t("video.actions.regenerateTitle", { label }),
-        message: t("video.actions.regenerateFrameMessage", { label }),
-        confirmText: t("video.actions.regenerateConfirm"),
-      });
-      if (!ok) {
-        finishAction(actionKey);
-        return;
-      }
-      if (!isCurrentActionScope(requestScope)) {
-        finishAction(actionKey);
-        return;
-      }
-    }
     try {
       const handle = await startChapterVideoFramePrompts(
         projectId,
         chapter.id,
-        {
-          ...promptGenerationOptions(promptOptions, requestOptions),
-          prompt_batch_size: expectedFrameCount,
-        },
+        promptGenerationOptions(promptOptions, requestOptions),
       );
       await runVideoPromptGenerationTask(
         runProgressTask,

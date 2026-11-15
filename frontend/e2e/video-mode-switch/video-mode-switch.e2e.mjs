@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 
 const segmentHeaderText = async (segmentNumber) => {
   const button = await pageSegmentButton(segmentNumber);
@@ -257,6 +258,59 @@ describe("video segment mode switching in Chromium", () => {
     // across all scenarios eventually exhausts Chromium's renderer resources and
     // turns later navigations into blank tabs.
     await browser.reloadSession();
+  });
+
+  it("generates only the selected boundary frame prompt", async () => {
+    const artifacts = process.env.A4N_FIRST_FRAME_SCOPE_ARTIFACTS ?? "../data/first-frame-prompt-scope-validation/browser";
+    mkdirSync(artifacts, { recursive: true });
+    const checks = [];
+    const frames = () => browser.execute(() => window.__A4N_VIDEO_MODE_E2E__.framePrompts());
+    const generationCalls = () => browser.execute(() => window.__A4N_VIDEO_MODE_E2E__.calls.filter(
+      (call) => call.command === "start_video_generation" && call.args.input.operation.kind === "prompt_frames"));
+    for (const width of [1440, 1024, 390]) {
+      await browser.setWindowSize(width, 1000);
+      await browser.url("/e2e/video-mode-switch/?scenario=frame-prompt-scope");
+      const { dialog } = await openSegmentConfig(1);
+      const slot = (label) => dialog.$(`button[aria-label="配置${label}"]`);
+      const frameDialog = (label) => $(`//div[@role="dialog" and .//h3[normalize-space()="${label}配置"]]`);
+      await (await slot("尾帧")).click();
+      const blocked = await frameDialog("尾帧");
+      await blocked.waitForDisplayed();
+      assert.equal(await blocked.$('.//button[normalize-space()="准备尾帧提示词"]').isEnabled(), false);
+      assert.match(await blocked.getText(), /请先准备当前片段的首帧提示词/);
+      assert.equal((await generationCalls()).length, 0);
+      assert.equal(await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+      await browser.saveScreenshot(`${artifacts}/tail-blocked-${width}.png`);
+      await browser.keys("Escape");
+      await blocked.waitForDisplayed({ reverse: true });
+
+      for (const [label, expected] of [["首帧", 1], ["尾帧", 2]]) {
+        await (await slot(label)).waitForClickable();
+        await (await slot(label)).click();
+        const current = await frameDialog(label);
+        await current.waitForDisplayed();
+        const prepare = await current.$(`.//button[normalize-space()="准备${label}提示词"]`);
+        assert.equal(await prepare.isEnabled(), true);
+        await prepare.click();
+        await browser.waitUntil(async () => (await frames()).length === expected);
+        const progress = await $(`//div[@role="dialog" and .//h3[normalize-space()="生成${label}提示词"]]`);
+        const close = await progress.$('.//button[normalize-space()="关闭"]');
+        await close.waitForClickable();
+        await close.click();
+        await progress.waitForDisplayed({ reverse: true });
+        const calls = await generationCalls();
+        assert.equal(calls.length, expected);
+        assert.equal(calls.at(-1).args.input.operation.options.prompt_batch_size, 1);
+        assert.equal(calls.at(-1).args.input.operation.options.regenerate_existing, false);
+        const prompts = await frames();
+        assert.deepEqual(prompts.map((prompt) => prompt.shot_number), expected === 1 ? [1] : [1, 2]);
+        assert.equal(prompts[0].visual_prompt, "第 1 帧提示词");
+        assert.equal(await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+        await browser.saveScreenshot(`${artifacts}/${expected === 1 ? "first-only" : "both-ready"}-${width}.png`);
+      }
+      checks.push(`${width}px: tail prerequisite, first only, tail only, existing first preserved, zero overflow`);
+    }
+    writeFileSync(`${artifacts}/report.json`, JSON.stringify({ success: true, checks }, null, 2));
   });
 
   it("persists only the clicked segment recipe", async () => {

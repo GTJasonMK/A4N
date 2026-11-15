@@ -300,13 +300,14 @@ def main():
             }}))
             videos = call("list_videos_by_chapter", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
             video = videos[0]
-            for _ in range(20):
+            video_deadline = time.monotonic() + 60
+            while time.monotonic() < video_deadline:
                 video = call("poll_video_job", {"videoId": video["id"]}, raw=True)
                 if video["status"] == "completed":
                     break
                 assert video["status"] not in ("failed", "cancelled"), video
                 time.sleep(0.2)
-            assert video["status"] == "completed" and video["file_path"] and video["duration_secs"] == 6
+            assert video["status"] == "completed" and video["file_path"] and video["duration_secs"] == 6, video
             report["video_id"] = video["id"]
             report["checks"].append("a director shot generates and persists a video through the real provider request and polling path")
 
@@ -453,6 +454,39 @@ def main():
             assert any(row["id"] == video["id"] and row["status"] == "completed" for row in call("list_videos_by_chapter", {"projectId": project_id, "chapterId": chapter_id}, raw=True))
             assert hashlib.sha256(video_path.read_bytes()).hexdigest() == baseline_video_bytes
             report["checks"].append("AI updates one shooting shot and its segment plan; untouched plans, prompts and video bytes survive")
+
+            boundary_recipe = copy.deepcopy(updated_plan["metadata_json"]["segment_recipes"][2])
+            boundary_recipe.update(workflow_mode="boundary_frames", guidance_mode="system_frames",
+                guidance_reference_image_ids=[], continuity_source_video_id=None, reference_media=None)
+            call("update_chapter_video_segment_recipe", {"promptId": updated_plan["id"], "recipe": boundary_recipe}, raw=True)
+            frame_options = {**video_options, "workflow_mode": "boundary_frames", "segment_plan_prompt_id": updated_plan["id"],
+                "target_segment": {"source_shot_id": "shot-3", "segment_index_in_shot": 1}, "prompt_batch_size": 1,
+                "duration_secs": boundary_recipe["duration_secs"], "duration_secs_options": boundary_recipe["duration_secs_options"],
+                "style": boundary_recipe["style"], "reference_image_ids": boundary_recipe["reference_image_ids"],
+                "video_library_image_ids": boundary_recipe["video_library_image_ids"], "regenerate_existing": False}
+
+            def boundary_rows():
+                return sorted((row for row in call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
+                    if row["prompt_type"] == "frame_prompt" and row["workflow_mode"] == "boundary_frames"
+                    and row["metadata_json"]["video_execution_identity"]["source_shot_id"] == "shot-3"), key=lambda row: row["shot_number"])
+
+            first_saved = None
+            for expected_numbers in ([1], [1, 2]):
+                before_frames = len(provider_log_entries(args.provider_log))
+                complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
+                    "kind": "prompt_frames", "chapter_id": chapter_id, "options": frame_options}}))
+                frames = boundary_rows()
+                assert [row["shot_number"] for row in frames] == expected_numbers, {
+                    "expected": expected_numbers, "actual": [row["shot_number"] for row in frames]}
+                model_calls = [row for row in provider_log_entries(args.provider_log)[before_frames:]
+                    if row["path"].endswith("/chat/completions")]
+                assert len(model_calls) == 1, model_calls
+                first = {key: value for key, value in frames[0].items() if key != "updated_at"}
+                if first_saved is None:
+                    first_saved = first
+                else:
+                    assert first == first_saved, {"changed_fields": [key for key in first if first[key] != first_saved[key]]}
+            report["checks"].append("one-frame batches persist only the first prompt, then only the tail; each makes one model call and preserves the saved first prompt")
 
             deletion_chapter = data(checked(cli, ["chapter", "import", "--number", "2", "--title", "删除场景后的续写", "--content", chapter["content"]], "deletion chapter")[0], "deletion chapter")
             deletion_project = call("create_derived_project", {

@@ -5,6 +5,8 @@ import type { LoadedSegmentPlanDraft } from "./loadVideoTabData";
 import { translateMessage, type MessageTranslator } from "../../../i18n";
 import { DEFAULT_VIDEO_OPTIONS } from "./videoTabConstants";
 import { videoDurationLimitsFromConfig } from "./videoOptionUtils";
+import { videoSegmentRecipeFrameFingerprintJson } from "./videoSegmentPlan";
+import { sha256Hex } from "../../../utils/contentHash";
 
 const mocks = vi.hoisted(() => ({
   startChapterVideoFramePrompts: vi.fn(),
@@ -226,7 +228,7 @@ describe("video segment-plan generation actions", () => {
       adopted_video_id: null,
     });
     const chains = [
-      { recipe: recipe(2, "boundary_frames"), frameBatchSize: 2 },
+      { recipe: recipe(2, "boundary_frames"), frameBatchSize: 1 },
       { recipe: recipe(1, "first_frame_chain"), frameBatchSize: 1 },
       { recipe: recipe(2, "first_frame_chain"), frameBatchSize: 1 },
       { recipe: recipe(3, "storyboard"), frameBatchSize: 1 },
@@ -243,7 +245,10 @@ describe("video segment-plan generation actions", () => {
         segment_index_in_shot: 1,
       };
       if (chain.frameBatchSize != null) {
-        await actions.handleGenerateFramePrompts(chain.recipe, { targetSegment });
+        await actions.handleGenerateFramePrompts(chain.recipe, {
+          targetSegment,
+          frameNumber: chain.recipe.workflow_mode === "storyboard" ? chain.recipe.segment_number : 1,
+        });
       }
       await actions.handleGenerateVideoPrompts(chain.recipe, { targetSegment });
     }
@@ -254,6 +259,7 @@ describe("video segment-plan generation actions", () => {
         continuity_source_video_id: 99,
       },
       {
+        frameNumber: 1,
         targetSegment: {
           source_shot_id: "shot-2",
           segment_index_in_shot: 1,
@@ -261,6 +267,18 @@ describe("video segment-plan generation actions", () => {
       },
     );
 
+    expect(mocks.startChapterVideoFramePrompts).toHaveBeenCalledTimes(4);
+    await actions.handleGenerateFramePrompts(recipe(2, "boundary_frames"), {
+      frameNumber: 2,
+      targetSegment: { source_shot_id: "shot-2", segment_index_in_shot: 1 },
+    });
+    expect(mocks.startChapterVideoFramePrompts).toHaveBeenCalledTimes(4);
+    expect(commonParams.addToast).toHaveBeenCalledWith("请先准备当前片段的首帧提示词", "error");
+
+    await actions.handleGenerateFramePrompts(recipe(2, "boundary_frames"), {
+      frameNumber: 3,
+      targetSegment: { source_shot_id: "shot-2", segment_index_in_shot: 1 },
+    });
     expect(mocks.startChapterVideoFramePrompts).toHaveBeenCalledTimes(4);
     chains.filter((chain) => chain.frameBatchSize != null).forEach((chain, index) => {
       expect(mocks.startChapterVideoFramePrompts).toHaveBeenNthCalledWith(
@@ -306,5 +324,30 @@ describe("video segment-plan generation actions", () => {
         mocks.startChapterVideoPrompts.mock.calls[index]?.[2],
       ).not.toHaveProperty("target_shot_number");
     });
+
+    const segmentIdentity = { source_shot_id: "shot-2", segment_index_in_shot: 1, segment_sha256: "segment-2" };
+    const identity = { contract_epoch: 5, source_content_sha256: "source", style_sha256: "style", duration_secs: 6,
+      aspect_ratio: "16:9", segment_identities: [segmentIdentity] };
+    const firstFrame = {
+      id: 50, shot_number: 1, prompt_type: "frame_prompt", workflow_mode: "boundary_frames", style: "片段 2 风格", aspect_ratio: "16:9",
+      metadata_json: {
+        contract_version: "boundary_frame_segment_local_v4", source_prompt_type: "frame_segment_plan", prompt_output_language: "zh_cn",
+        source: {}, generation_asset_fingerprint: { reference_image_ids: [102], video_library_image_ids: [202] },
+        video_execution_identity: { ...identity, ...segmentIdentity, segment_number: 2, segment_plan_prompt_id: 44,
+          segment_recipe_fingerprint: await sha256Hex(videoSegmentRecipeFrameFingerprintJson(recipe(2, "boundary_frames"))) },
+      },
+    } as ChapterVideoPrompt;
+    const preparedActions = useVideoPromptGenerationActions({
+      ...commonParams,
+      segmentPlanPrompt: { id: 44, metadata_json: { video_execution_identity: identity, segments: [{ segment_number: 2, ...segmentIdentity }] } } as ChapterVideoPrompt,
+      allFramePrompts: [firstFrame],
+    });
+    const targetSegment = { source_shot_id: "shot-2", segment_index_in_shot: 1 };
+    await preparedActions.handleGenerateFramePrompts(recipe(2, "boundary_frames"), { frameNumber: 1, targetSegment });
+    expect(mocks.startChapterVideoFramePrompts).toHaveBeenCalledTimes(4);
+    await preparedActions.handleGenerateFramePrompts(recipe(2, "boundary_frames"), { frameNumber: 2, targetSegment });
+    expect(mocks.startChapterVideoFramePrompts).toHaveBeenCalledTimes(5);
+    expect(mocks.startChapterVideoFramePrompts).toHaveBeenLastCalledWith(19, 3,
+      expect.objectContaining({ prompt_batch_size: 1, regenerate_existing: false, target_segment: targetSegment }));
   });
 });

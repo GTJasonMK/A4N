@@ -82,6 +82,7 @@ type VideoTabActionInput = VideoTabStateValue &
     runGenerateFramePrompts: (
       recipe: VideoSegmentExecutionRecipe,
       input: {
+        frameNumber: number;
         targetSegment: {
           source_shot_id: string;
           segment_index_in_shot: number;
@@ -292,7 +293,7 @@ export function useVideoTabActions(context: VideoTabActionInput) {
     };
   };
 
-  const handleGenerateFramePrompts = async (segmentNumber: number) => {
+  const handleGenerateFramePrompts = async (segmentNumber: number, frameNumber: number) => {
     try {
       await awaitSegmentRecipeSaved(segmentNumber);
     } catch {
@@ -302,6 +303,7 @@ export function useVideoTabActions(context: VideoTabActionInput) {
     const targetSegment = targetForSegmentAction(segmentNumber);
     if (!recipe || !targetSegment) return;
     await runGenerateFramePrompts(recipe, {
+      frameNumber,
       targetSegment,
     });
   };

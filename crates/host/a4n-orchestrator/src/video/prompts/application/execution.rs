@@ -255,13 +255,6 @@ impl OrchestratorContext {
         options
             .prompt_output_language
             .clone_from(&recipe.prompt_output_language);
-        options.prompt_batch_size = if matches!(stage, PromptGenerationStage::Frame)
-            && recipe.workflow_mode.as_str() == chapter_video_prompt::WORKFLOW_MODE_BOUNDARY_FRAMES
-        {
-            2
-        } else {
-            1
-        };
         options.duration_secs = recipe.duration_secs;
         options
             .duration_secs_options

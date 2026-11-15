@@ -55,6 +55,7 @@ const MEDIA_SLOT_GRID_CLASS =
 
 type FrameSlotRenderer = (
   label: string,
+  frameNumber: number,
   prompt: ChapterVideoPrompt | null,
   image: GeneratedImage | null,
   emptyText?: string,
@@ -100,6 +101,7 @@ export type SegmentInputDialog =
   | {
       kind: "frame";
       label: string;
+      frameNumber: number;
       promptId: number | null;
       emptyText: string;
     }
@@ -398,11 +400,13 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
                   <>
                     {renderFrameSlot(
                       t("video.chapter.frameInputStart"),
+                      1,
                       startFramePrompt,
                       startFrameImage,
                     )}
                     {renderFrameSlot(
                       t("video.chapter.frameInputEnd"),
+                      2,
                       endFramePrompt,
                       endFrameImage,
                     )}
@@ -410,6 +414,7 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
                 ) : mode === VIDEO_WORKFLOW_MODE_STORYBOARD ? (
                   renderFrameSlot(
                     t("video.chapter.storyboardInput"),
+                    selectedSegmentNumber,
                     startFramePrompt,
                     startFrameImage,
                     t("video.chapter.waitingStoryboard"),
@@ -417,6 +422,7 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
                 ) : segmentRecipe.guidance_mode === "system_frames" ? (
                   renderFrameSlot(
                     t("video.chapter.frameInputStart"),
+                    1,
                     startFramePrompt,
                     startFrameImage,
                     t("video.chapter.waitingFrame"),
@@ -740,6 +746,7 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
                 ? renderContinuitySlot()
                 : renderFrameSlot(
                     t("video.chapter.frameInputStart"),
+                    1,
                     startFramePrompt,
                     actualStartFrameImage,
                     t("video.chapter.waitingFrame"),
@@ -765,6 +772,7 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
             <div className={MEDIA_SLOT_GRID_CLASS}>
               {renderFrameSlot(
                 t("video.chapter.storyboardInput"),
+                selectedPrompt.shot_number,
                 startFramePrompt,
                 generatedStartFrameImage,
                 t("video.chapter.waitingStoryboard"),
@@ -791,11 +799,13 @@ export const VideoGenerationEditor: React.FC<VideoGenerationEditorProps> = ({
             <div className={MEDIA_SLOT_GRID_CLASS}>
               {renderFrameSlot(
                 t("video.chapter.frameInputStart"),
+                1,
                 startFramePrompt,
                 generatedStartFrameImage,
               )}
               {renderFrameSlot(
                 t("video.chapter.frameInputEnd"),
+                2,
                 endFramePrompt,
                 endFrameImage,
               )}

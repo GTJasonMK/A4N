@@ -15,6 +15,7 @@ import {
 import { useI18n } from "../../../i18n";
 import type { GeneratedImage } from "../../../api/image";
 import {
+  VIDEO_WORKFLOW_MODE_BOUNDARY_FRAMES,
   VIDEO_WORKFLOW_MODE_FIRST_FRAME_CHAIN,
   VIDEO_WORKFLOW_MODE_REFERENCE_MEDIA,
   type ChapterVideoPrompt,
@@ -98,7 +99,7 @@ interface VideoGenerationWorkspaceProps {
     segmentNumber: number,
     continuitySourceVideoId: number | null,
   ) => void | Promise<void>;
-  onGenerateFramePrompts: (segmentNumber: number) => void | Promise<void>;
+  onGenerateFramePrompts: (segmentNumber: number, frameNumber: number) => void | Promise<void>;
   onPreviewFrameImage: (prompt: ChapterVideoPrompt) => void | Promise<void>;
   onGenerateFrameImage: (prompt: ChapterVideoPrompt) => void | Promise<void>;
   onImportFrameImage: (prompt: ChapterVideoPrompt) => void | Promise<void>;
@@ -242,6 +243,13 @@ export const VideoGenerationWorkspace: React.FC<
     for (const prompt of framePrompts) map.set(prompt.shot_number, prompt);
     return map;
   }, [framePrompts]);
+  const inputDialogFrameBlockedReason =
+    inputDialog?.kind === "frame" &&
+    workflowMode === VIDEO_WORKFLOW_MODE_BOUNDARY_FRAMES &&
+    inputDialog.frameNumber === 2 &&
+    !framePromptByNumber.has(1)
+      ? t("video.chapter.framePromptMissing", { label: t("video.chapter.frameInputStart") })
+      : null;
   const frameImageIndexes = useMemo(() => {
     return indexVideoFrameImages(framePrompts, frameImages);
   }, [frameImages, framePrompts]);
@@ -288,6 +296,7 @@ export const VideoGenerationWorkspace: React.FC<
 
   const renderFrameSlot = (
     label: string,
+    frameNumber: number,
     prompt: ChapterVideoPrompt | null,
     image: GeneratedImage | null,
     emptyText = t("video.chapter.waitingBoundary"),
@@ -305,6 +314,7 @@ export const VideoGenerationWorkspace: React.FC<
           setInputDialog({
             kind: "frame",
             label,
+            frameNumber,
             promptId: prompt?.id ?? null,
             emptyText,
           });
@@ -779,11 +789,13 @@ export const VideoGenerationWorkspace: React.FC<
                 size="sm"
                 disabled={
                   acting != null ||
+                  inputDialogFrameBlockedReason != null ||
                   savingRecipeSegments.has(selectedSegmentNumber)
                 }
+                title={inputDialogFrameBlockedReason ?? undefined}
                 onClick={() => {
                   setInputDialog(null);
-                  void onGenerateFramePrompts(selectedSegmentNumber);
+                  void onGenerateFramePrompts(selectedSegmentNumber, inputDialog.frameNumber);
                 }}
               >
                 <Wand2 size={12} />
@@ -851,7 +863,7 @@ export const VideoGenerationWorkspace: React.FC<
                   />
                 ) : (
                   <span className="mt-1 block text-small leading-relaxed text-book-text-muted">
-                    {t("video.chapter.preparePromptHint", { label: inputDialog.label })}
+                    {inputDialogFrameBlockedReason ?? t("video.chapter.preparePromptHint", { label: inputDialog.label })}
                   </span>
                 )}
               </label>

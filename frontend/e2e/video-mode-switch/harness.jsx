@@ -45,6 +45,7 @@ const referenceMediaScenario =
   referenceMediaLayoutScenario || referenceMediaSaveFailureScenario;
 const segmentSelectionScenario = scenario === "segment-selection";
 const storyboardAssetsScenario = scenario === "storyboard-assets";
+const framePromptScopeScenario = scenario === "frame-prompt-scope";
 const content = "真实浏览器模式切换测试正文";
 const shootingScript = {
   schema_version: "chapter_shooting_script_v2",
@@ -269,6 +270,44 @@ const secondRecipeFingerprint =
 const secondFrameRecipeFingerprint = storyboardAssetsScenario
   ? await sha256Hex(videoSegmentRecipeFrameFingerprintJson(secondRecipe))
   : null;
+const firstFrameRecipeFingerprint = framePromptScopeScenario
+  ? await sha256Hex(videoSegmentRecipeFrameFingerprintJson(firstRecipe))
+  : null;
+const generatedFramePrompts = [];
+const makeBoundaryFramePrompt = (frameNumber) => ({
+  id: 300 + frameNumber,
+  project_id: projectId,
+  chapter_id: chapterId,
+  style: "cinematic",
+  prompt_type: "frame_prompt",
+  workflow_mode: "boundary_frames",
+  shot_number: frameNumber,
+  title: frameNumber === 1 ? "首帧独立提示词" : "尾帧独立提示词",
+  scene_summary: "边界帧测试",
+  visual_prompt: `第 ${frameNumber} 帧提示词`,
+  motion_prompt: null,
+  negative_prompt: null,
+  duration_secs: 6,
+  aspect_ratio: "16:9",
+  reference_image_ids_json: [],
+  status: "pending",
+  generated_video_id: null,
+  metadata_json: {
+    contract_version: "boundary_frame_segment_local_v4",
+    source_prompt_type: "frame_segment_plan",
+    prompt_output_language: "zh_cn",
+    source: { content_sha256: contentHash },
+    generation_asset_fingerprint: { reference_image_ids: [], video_library_image_ids: [] },
+    video_execution_identity: {
+      ...planIdentity,
+      ...planIdentity.segment_identities[0],
+      segment_plan_prompt_id: planId,
+      segment_number: 1,
+      segment_recipe_fingerprint: firstFrameRecipeFingerprint,
+    },
+  },
+  updated_at: "2026-07-30T00:00:00Z",
+});
 
 let storyboardPrompt = storyboardAssetsScenario
   ? {
@@ -562,6 +601,7 @@ const chapterPrompts = () => {
   if (plan) rows.push(structuredClone(plan));
   if (finalPrompt) rows.push(structuredClone(finalPrompt));
   if (storyboardPrompt) rows.push(structuredClone(storyboardPrompt));
+  rows.push(...structuredClone(generatedFramePrompts));
   return rows;
 };
 
@@ -984,6 +1024,19 @@ const invoke = async (command, args = {}) => {
       return null;
     }
     case "start_video_generation": {
+      if (framePromptScopeScenario && args.input?.operation?.kind === "prompt_frames") {
+        const options = args.input.operation.options;
+        if (options.target_segment?.source_shot_id !== "unit_1_shot_1" || options.regenerate_existing) {
+          throw new Error("unexpected scoped frame prompt options");
+        }
+        for (let index = 0; index < options.prompt_batch_size && generatedFramePrompts.length < 2; index++) {
+          generatedFramePrompts.push(makeBoundaryFramePrompt(generatedFramePrompts.length + 1));
+        }
+        generationNumber++;
+        const handle = handleFor(generationNumber);
+        generationTasks.set(handle.task_id, { handle, sequence: 0, channel: null, generationNumber, framePrompts: true });
+        return handle;
+      }
       if (
         !segmentPlanGenerationScenario ||
         args.input?.operation?.kind !== "prompt_segment_plan"
@@ -1055,6 +1108,14 @@ const invoke = async (command, args = {}) => {
         throw new Error("unexpected subscribe_generation_task input");
       }
       task.channel = args.onEvent;
+      if (task.framePrompts) {
+        setTimeout(() => {
+          emit(task, "started", { ...startedData(task), task_kind: "video_prompt_frames" });
+          task.handle = { ...task.handle, status: "completed" };
+          emit(task, "completed", { final_text_hashes: [], summary: "所选帧提示词已生成" });
+        }, 0);
+        return { subscription_id: `frame-subscription-${task.generationNumber}` };
+      }
       setTimeout(() => {
         emit(task, "started", startedData(task));
         const shotIndex = planningContentRunningScenario
@@ -1227,6 +1288,7 @@ window.__TAURI_INTERNALS__ = {
 installTauriEventMock(window.__TAURI_INTERNALS__);
 window.__A4N_VIDEO_MODE_E2E__ = {
   calls,
+  framePrompts: () => structuredClone(generatedFramePrompts),
   releasePendingRecipeSave: () => {
     if (!releaseParallelFirstSave) throw new Error("recipe save is not pending");
     releaseParallelFirstSave();
