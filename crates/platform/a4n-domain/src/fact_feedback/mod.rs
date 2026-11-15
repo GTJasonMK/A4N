@@ -51,6 +51,42 @@ mod tests {
     }
 
     #[test]
+    fn absent_root_material_can_be_added_once_without_overwriting_existing_fields() {
+        for kind in [
+            FactMaterialKind::CharacterVoice,
+            FactMaterialKind::CharacterArcProgress,
+        ] {
+            let mut change = FactMaterialChange {
+                material_kind: kind,
+                target_id: Some(1),
+                path: String::new(),
+                operation: FactChangeOperation::Add,
+                before: Value::Null,
+                after: json!({"stage":"开始反思"}),
+                reason: "本章明确行为".into(),
+                source_span_ids: vec!["ch1:s1:f1".into()],
+            };
+            let mut document = Value::Null;
+            assert!(apply_fact_json_change(&mut document, &change).unwrap());
+            assert_eq!(document, change.after);
+            assert!(apply_fact_json_change(&mut document, &change).is_err());
+            assert_eq!(document, change.after);
+            document = Value::Null;
+            change.before = json!({"stage":"旧状态"});
+            assert!(apply_fact_json_change(&mut document, &change).is_err());
+            assert!(document.is_null());
+            change.before = Value::Null;
+            change.operation = FactChangeOperation::Replace;
+            assert!(apply_fact_json_change(&mut document, &change).unwrap());
+            change.operation = FactChangeOperation::Add;
+            change.path = "/existing".into();
+            document = json!({"existing":null});
+            assert!(apply_fact_json_change(&mut document, &change).is_err());
+            assert_eq!(document, json!({"existing":null}));
+        }
+    }
+
+    #[test]
     fn coverage_counts_changed_chapters_instead_of_analysis_attempts() {
         let source = FactSourceRevision {
             chapter_id: 7,

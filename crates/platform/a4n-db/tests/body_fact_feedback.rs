@@ -506,6 +506,8 @@ async fn field_removals_and_character_enrichment_retract_without_overwriting_man
             path: path.into(),
             operation: if after.is_null() {
                 FactChangeOperation::Remove
+            } else if before.is_null() {
+                FactChangeOperation::Add
             } else {
                 FactChangeOperation::Replace
             },

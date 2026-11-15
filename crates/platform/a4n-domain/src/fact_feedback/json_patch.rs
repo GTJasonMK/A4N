@@ -8,7 +8,10 @@ pub fn apply_fact_json_change(
     use FactChangeOperation::{Add, Remove, Replace};
     let current = document.pointer(&change.path);
     if change.operation == Add {
-        if current.is_some() || !change.before.is_null() {
+        // 空根节点表示尚未创建的可选资料。
+        if current.is_some_and(|value| !change.path.is_empty() || !value.is_null())
+            || !change.before.is_null()
+        {
             return Err(format!("新增字段已经存在或 before 非空: {}", change.path));
         }
     } else if current != Some(&change.before) {
