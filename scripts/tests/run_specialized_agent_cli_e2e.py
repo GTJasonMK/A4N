@@ -86,6 +86,11 @@ def main():
             other_chapter = data(checked(cli, ["chapter", "import", "--number", "2", "--title", "另一章节", "--content", "独立作用域"], "second chapter")[0], "second chapter")
             compose_chapter = data(checked(cli, ["chapter", "import", "--number", "3", "--title", "门后的机房", "--content", "林岚停在旧车站通道入口，观察挂钟后推开门，冷光从地下机房涌出。" * 300], "compose chapter")[0], "compose chapter")
             root_project = project
+            source_scenes = [call("create_scene_profile", {"project_id": root_project["id"], "profile": {
+                "name": name, "scene_type": "room", "importance": "primary", "base_description": name,
+                "visual_description": "旧车站的通道和门口", "spatial_layout": "通道通向机房",
+                "atmosphere": "安静", "first_seen_chapter": 1, "last_seen_chapter": 1, "image_prompt_seed": name,
+            }})["profile"] for name in ("原作快照通道", "原作快照机房")]
             project = call("create_derived_project", {
                 "root_project_id": root_project["id"], "derived_kind": "video",
                 "title": "导演 Agent 视频验证", "description": "原生时间线编辑与来源快照隔离验证",
@@ -114,9 +119,9 @@ def main():
             task = {"mode": "edit", "project_id": project["id"], "chapter_id": chapter["id"], "shot_id": "shot-1", "prompt": "门框遮挡，保留右侧视线空间。"}
             initial_task = MARKER + json.dumps(task, ensure_ascii=False)
 
-            def send(value, budget=None, source=None, execution_mode=None):
+            def send(value, budget=None, source=None, execution_mode=None, target_thread_id=None):
                 execution_mode = execution_mode or ("review_writes" if value.get("mode") == "edit" else "autonomous")
-                parts = ["agent", "chat", thread_id, MARKER + json.dumps(value, ensure_ascii=False), "--execution-mode", execution_mode]
+                parts = ["agent", "chat", target_thread_id or thread_id, MARKER + json.dumps(value, ensure_ascii=False), "--execution-mode", execution_mode]
                 if budget: parts += ["--budget", json.dumps(budget)]
                 if source: parts += ["--editor-source", json.dumps(source)]
                 return data(checked(cli, parts, "agent chat")[0], "agent chat")["run_id"]
@@ -132,10 +137,10 @@ def main():
                     time.sleep(0.1)
                 raise RunnerError(f"waiting({reason}) timed out: {run_id}")
 
-            def finish(run_id):
+            def finish(run_id, target_thread_id=None):
                 result = wait_for_run(cli, run_id, 60, 0.1)
                 assert result["status"] == "completed", result
-                snapshot = thread_snapshot(cli, thread_id)
+                snapshot = thread_snapshot(cli, target_thread_id or thread_id)
                 secure_json(args.report.parent / f"run-{run_id}.json", snapshot)
                 return snapshot
 
@@ -143,6 +148,28 @@ def main():
                 approval = next(row for row in snapshot["approvals"] if row["status"] == "pending")
                 checked(cli, ["agent", "approve", approval["id"], decision], "approval " + decision)
                 return approval
+
+            lookup_resource = {**resource, "project_id": sibling["id"]}
+            assert call("list_scene_profiles", {"project_id": sibling["id"]}) == []
+            before_lookup = call("get_chapter_visual_plan", lookup_resource)
+            choices = before_lookup["scene_choices"]
+            assert {row["id"] for row in choices} == {row["id"] for row in source_scenes}
+            lookup_run = send({"mode": "scene_lookup", "project_id": sibling["id"], "chapter_id": chapter["id"]}, target_thread_id=sibling_thread["id"])
+            lookup = finish(lookup_run, sibling_thread["id"])
+            reads = [row for row in lookup["executions"] if row["run_id"] == lookup_run and row["tool_name"] == "read_chapter_visual_plan"]
+            assert len(reads) == len(choices) and all(row["status"] == "succeeded" for row in reads)
+            calls = [item for row in lookup["messages"] if row["run_id"] == lookup_run
+                     for item in (row.get("metadata") or {}).get("tool_calls", [])
+                     if item["name"] == "read_chapter_visual_plan"]
+            assert len(calls) == len(choices)
+            for item in calls:
+                assert item["arguments"]["input"]["project_id"] == sibling["id"]
+                assert item["arguments"]["input"]["view"]["kind"] == "scenes"
+            final = next(row for row in lookup["messages"] if row["run_id"] == lookup_run and row["role"] == "assistant"
+                         and (row.get("metadata") or {}).get("completion_execution_id"))
+            assert all(choice["name"] in final["content"] for choice in choices)
+            assert call("get_chapter_visual_plan", lookup_resource)["draft"] == before_lookup["draft"]
+            report["checks"].append("scoped Director reads the same snapshot scenes as the GUI even when the video's local profiles are empty; no root-scope access or plan write")
 
             run_id = send(task)
             pending = wait_state(run_id, "approval")

@@ -109,6 +109,32 @@ def main():
             project_id = video_project["id"]
             resource = {"project_id": project_id, "source_chapter_id": chapter_id}
             report.update(root_project_id=root_project_id, project_id=project_id, chapter_id=chapter_id)
+            for owner, name in [(root_project_id, "快照创建后的原作场景"), (project_id, "视频自定义场景")]:
+                call("create_scene_profile", {"project_id": owner, "profile": {
+                    "name": name, "scene_type": "room", "importance": "primary", "base_description": name,
+                    "visual_description": "清晰的通道", "spatial_layout": "通道通向门口", "atmosphere": "安静",
+                    "first_seen_chapter": 1, "last_seen_chapter": 1, "image_prompt_seed": name,
+                }})
+            assert len(call("list_scene_profiles", {"project_id": project_id})) == 1
+            choices = call("get_chapter_visual_plan", resource)["scene_choices"]
+            assert {item["name"] for item in choices} == {"旧车站通道", "地下机房", "视频自定义场景"}
+            paged = []
+            offset = 0
+            while True:
+                page = call("read_chapter_visual_plan", {**resource, "view": {"kind": "scenes", "offset": offset, "limit": 1}})
+                assert page["resource"] is None and page["chapter_id"] == chapter_id
+                projection = page["projection"]
+                assert projection["kind"] == "scenes" and projection["total"] == len(choices)
+                paged.extend(projection["items"])
+                if projection["next_offset"] is None:
+                    break
+                assert projection["next_offset"] > offset
+                offset = projection["next_offset"]
+            assert paged == choices
+            empty = call("read_chapter_visual_plan", {**resource, "view": {"kind": "scenes", "offset": len(choices)}})["projection"]
+            assert empty["items"] == [] and empty["next_offset"] is None and empty["total"] == len(choices)
+            call("read_chapter_visual_plan", {**resource, "view": {"kind": "scenes", "offset": len(choices) + 1}}, failure="分页范围无效")
+            report["checks"].append("scene reads before any draft match the GUI: frozen source scenes plus local scenes, excluding post-snapshot additions; pages preserve IDs, bounds and totals")
             image = call("upload_image", {"project_id": project_id, "file_name": "director-reference.png", "mime_type": "image/png",
                 "data_base64": PNG_1X1_BASE64, "image_type": "chapter_reference", "prompt": "门口的分镜参考",
                 "chapter_id": chapter_id, "panel_id": None, "metadata_json": None})

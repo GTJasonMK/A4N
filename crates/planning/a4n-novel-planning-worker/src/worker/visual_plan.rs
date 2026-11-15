@@ -1,7 +1,9 @@
 use super::errors::{source_error, visual_plan_error};
 use super::helpers::*;
 use crate::*;
-use a4n_api_contract::chapter_visual_plan::VISUAL_PLAN_SOURCE_PAGE_MAX;
+use a4n_api_contract::chapter_visual_plan::{
+    ChapterVisualPlanSceneChoice, VISUAL_PLAN_SCENES_PAGE_MAX, VISUAL_PLAN_SOURCE_PAGE_MAX,
+};
 
 mod mutations;
 mod validation;
@@ -33,19 +35,7 @@ impl WorkerState {
         )
         .await
         .map_err(visual_plan_error)?;
-        let scene_choices =
-            a4n_db::project::authoring_scene_profiles(self.database.connection(), &source)
-                .await
-                .map_err(source_error)?
-                .into_iter()
-                .map(|profile| {
-                    a4n_api_contract::chapter_visual_plan::ChapterVisualPlanSceneChoice {
-                        id: profile.id,
-                        project_id: profile.project_id,
-                        name: profile.name,
-                    }
-                })
-                .collect();
+        let scene_choices = scene_choices(self.database.connection(), &source).await?;
         Ok(ChapterVisualPlanSetView {
             edit_cursor: a4n_db::chapter_visual_plan::visual_plan_edit_cursor(
                 self.database.connection(),
@@ -116,6 +106,17 @@ impl WorkerState {
         let resource = current.as_ref().map(visual_plan_resource);
         let starter_plan = a4n_domain::chapter_visual_plan::ChapterVisualPlanV3::starter();
         let projection = match &request.payload.view {
+            VisualPlanReadView::Scenes { offset, limit } => {
+                let choices = scene_choices(self.database.connection(), &source).await?;
+                let total = choices.len();
+                let (start, end) =
+                    page_range(*offset, *limit, total, 20, VISUAL_PLAN_SCENES_PAGE_MAX)?;
+                VisualPlanProjection::Scenes {
+                    items: choices.into_iter().skip(start).take(end - start).collect(),
+                    total,
+                    next_offset: next_offset(end, total)?,
+                }
+            }
             VisualPlanReadView::Edits { after_sequence } => {
                 let items = a4n_db::chapter_visual_plan::visual_plan_edits(
                     self.database.connection(),
@@ -178,6 +179,22 @@ impl WorkerState {
             projection,
         })
     }
+}
+
+async fn scene_choices(
+    db: &impl a4n_db::ConnectionTrait,
+    source: &a4n_domain::chapter::ResolvedChapterSource,
+) -> Result<Vec<ChapterVisualPlanSceneChoice>, WorkerFailure> {
+    Ok(a4n_db::project::authoring_scene_profiles(db, source)
+        .await
+        .map_err(source_error)?
+        .into_iter()
+        .map(|profile| ChapterVisualPlanSceneChoice {
+            id: profile.id,
+            project_id: profile.project_id,
+            name: profile.name,
+        })
+        .collect())
 }
 
 pub(super) fn visual_plan_view(

@@ -575,6 +575,37 @@ class MockOpenAIProviderTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed versions"):
             agent_chat_fixture({"messages": parent_messages})
 
+    def test_director_scene_lookup_pages_observed_ids_without_leaving_video_scope(self) -> None:
+        from specialized_agent_fixture import MARKER, director_fixture
+
+        messages = [{"role": "user", "content": MARKER + json.dumps({
+            "mode": "scene_lookup", "project_id": 20, "chapter_id": 9,
+        })}]
+        for offset, choice in enumerate([
+            {"id": 6, "project_id": 17, "name": "快照中的原作场景"},
+            {"id": 21, "project_id": 20, "name": "视频自定义场景"},
+        ]):
+            decision = director_fixture({}, messages)
+            call = decision["tool_call"]
+            self.assertEqual(call["name"], "read_chapter_visual_plan")
+            self.assertEqual(call["arguments"], {"input": {
+                "project_id": 20, "source_chapter_id": 9,
+                "view": {"kind": "scenes", "offset": offset, "limit": 1},
+            }})
+            messages.extend([
+                {"role": "assistant", "tool_calls": [{"id": call["id"], "function": {
+                    "name": call["name"], "arguments": json.dumps(call["arguments"]),
+                }}]},
+                {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(agent_observation({
+                    "projection": {"kind": "scenes", "items": [choice], "total": 2,
+                                   "next_offset": offset + 1 if offset == 0 else None},
+                }))},
+            ])
+        final = director_fixture({}, messages)
+        self.assertNotIn("tool_call", final)
+        self.assertIn("快照中的原作场景", final["content"])
+        self.assertIn("视频自定义场景", final["content"])
+
     def test_director_bootstrap_recovers_contract_and_reads_large_plan_by_pointer(self) -> None:
         from specialized_agent_fixture import MARKER, director_fixture
 

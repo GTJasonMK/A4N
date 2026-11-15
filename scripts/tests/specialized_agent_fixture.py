@@ -312,6 +312,27 @@ def director_fixture(body, messages):
 
     mode = task.get("mode", "edit")
     visible = {tool["function"]["name"] for tool in body.get("tools", [])}
+    if mode == "scene_lookup":
+        offset = 0
+        choices = []
+        while True:
+            key = f"scenes-{offset}"
+            if key not in observations:
+                return host(key, "read_chapter_visual_plan", {
+                    "project_id": task["project_id"], "source_chapter_id": task["chapter_id"],
+                    "view": {"kind": "scenes", "offset": offset, "limit": 1},
+                })
+            projection = observations[key]["projection"]
+            if projection["kind"] != "scenes":
+                raise ValueError("scene lookup did not return scene choices")
+            choices.extend(projection["items"])
+            if projection["next_offset"] is None:
+                if len(choices) != projection["total"]:
+                    raise ValueError("scene lookup stopped before reading all choices")
+                return {"content": "可绑定场景：" + json.dumps(choices, ensure_ascii=False)}
+            if projection["next_offset"] <= offset:
+                raise ValueError("scene lookup pagination did not advance")
+            offset = projection["next_offset"]
     if mode == "wait_generation":
         if "wait" not in observations:
             return call("wait", "wait_generation_task", {"taskId": task["task_id"], "attempt": task["attempt"]})

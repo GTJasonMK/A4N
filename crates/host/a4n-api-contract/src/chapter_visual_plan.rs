@@ -5,6 +5,7 @@ use a4n_domain::ImageSize;
 pub use a4n_domain::chapter_visual_plan::*;
 
 pub const VISUAL_PLAN_OUTLINE_PAGE_MAX: u32 = 100;
+pub const VISUAL_PLAN_SCENES_PAGE_MAX: u32 = 100;
 pub const VISUAL_PLAN_SOURCE_PAGE_MAX: u32 = 2_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -129,6 +130,13 @@ pub enum VisualPlanReadView {
     Edits {
         after_sequence: i64,
     },
+    Scenes {
+        #[serde(default)]
+        offset: u32,
+        #[serde(default)]
+        #[schemars(range(min = 1, max = VISUAL_PLAN_SCENES_PAGE_MAX))]
+        limit: Option<u32>,
+    },
     Outline {
         #[serde(default)]
         offset: u32,
@@ -169,6 +177,11 @@ pub enum VisualPlanProjection {
     Edits {
         items: Vec<ChapterVisualPlanView>,
         next_sequence: i64,
+    },
+    Scenes {
+        items: Vec<ChapterVisualPlanSceneChoice>,
+        total: usize,
+        next_offset: Option<u32>,
     },
     Outline {
         items: Vec<VisualPlanOutlineItem>,
@@ -300,11 +313,11 @@ pub fn project_visual_plan(
                 points,
             })
         }
-        VisualPlanReadView::Source { .. } | VisualPlanReadView::Edits { .. } => {
-            Err(VisualPlanProjectionError::InvalidRequest(
-                "原文和持久编辑回执由保存记录 owner 读取".into(),
-            ))
-        }
+        VisualPlanReadView::Source { .. }
+        | VisualPlanReadView::Scenes { .. }
+        | VisualPlanReadView::Edits { .. } => Err(VisualPlanProjectionError::InvalidRequest(
+            "原文、可绑定场景和持久编辑回执请通过 read_chapter_visual_plan 读取".into(),
+        )),
     }
 }
 
@@ -609,6 +622,16 @@ mod tests {
     #[test]
     fn shared_projection_keeps_read_bounds_and_missing_object_errors() {
         let plan = ChapterVisualPlanV3::starter();
+        assert!(matches!(
+            project_visual_plan(
+                &plan,
+                &VisualPlanReadView::Scenes {
+                    offset: 0,
+                    limit: None,
+                },
+            ),
+            Err(VisualPlanProjectionError::InvalidRequest(_))
+        ));
         assert!(
             project_visual_plan(
                 &plan,

@@ -6028,7 +6028,7 @@ export interface ReadChapterVisualPlanInput {
   view: VisualPlanReadView;
 }
 
-export type VisualPlanReadView = { after_sequence: number; kind: "edits" } | { kind: "outline"; limit?: number | null; offset?: number } | { kind: "point"; point_id: string } | { kind: "segment"; segment_id: string } | { expected_hash?: string | null; kind: "source"; limit?: number | null; offset?: number };
+export type VisualPlanReadView = { after_sequence: number; kind: "edits" } | { kind: "scenes"; limit?: number | null; offset?: number } | { kind: "outline"; limit?: number | null; offset?: number } | { kind: "point"; point_id: string } | { kind: "segment"; segment_id: string } | { expected_hash?: string | null; kind: "source"; limit?: number | null; offset?: number };
 
 export interface VisualPlanOutlineItem {
   end_ms: number;
@@ -6039,7 +6039,7 @@ export interface VisualPlanOutlineItem {
   title: string;
 }
 
-export type VisualPlanProjection = { items: ChapterVisualPlanView[]; kind: "edits"; next_sequence: number } | { items: VisualPlanOutlineItem[]; kind: "outline"; next_offset?: number | null; total: number } | { kind: "point"; point: VisualPointV3 } | { kind: "segment"; points: VisualPointV3[]; segment: VisualSegmentV3 } | { kind: "source"; next_offset?: number | null; offset: number; text: string; total_chars: number };
+export type VisualPlanProjection = { items: ChapterVisualPlanView[]; kind: "edits"; next_sequence: number } | { items: ChapterVisualPlanSceneChoice[]; kind: "scenes"; next_offset?: number | null; total: number } | { items: VisualPlanOutlineItem[]; kind: "outline"; next_offset?: number | null; total: number } | { kind: "point"; point: VisualPointV3 } | { kind: "segment"; points: VisualPointV3[]; segment: VisualSegmentV3 } | { kind: "source"; next_offset?: number | null; offset: number; text: string; total_chars: number };
 
 export interface ChapterVisualPlanReadResult {
   chapter_id: number;

@@ -136,13 +136,16 @@ fn director_creation_and_image_preview_contracts_reject_the_observed_misuse() {
 
 #[test]
 fn director_read_schema_exposes_the_same_page_bounds_as_execution() {
-    use crate::chapter_visual_plan::{VISUAL_PLAN_OUTLINE_PAGE_MAX, VISUAL_PLAN_SOURCE_PAGE_MAX};
+    use crate::chapter_visual_plan::{
+        VISUAL_PLAN_OUTLINE_PAGE_MAX, VISUAL_PLAN_SCENES_PAGE_MAX, VISUAL_PLAN_SOURCE_PAGE_MAX,
+    };
     use a4n_domain::json_contract::OutputSchemaValidator;
 
     let descriptor = agent_tool_descriptor("read_chapter_visual_plan").unwrap();
     let validator = OutputSchemaValidator::new(&descriptor.args_schema).unwrap();
     for (kind, max) in [
         ("outline", VISUAL_PLAN_OUTLINE_PAGE_MAX),
+        ("scenes", VISUAL_PLAN_SCENES_PAGE_MAX),
         ("source", VISUAL_PLAN_SOURCE_PAGE_MAX),
     ] {
         for limit in [json!(null), json!(1), json!(max)] {
