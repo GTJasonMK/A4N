@@ -83,6 +83,49 @@ class NovelDatasetTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("隔离", result.stderr)
 
+    def test_method_selection_freezes_only_applicable_units_and_counts_shared_work(self):
+        cases = [self.data["cases"][key] for key in ("urban_short:02", "urban_short:17", "urban_short:25", "urban_short:33",
+            "urban_long:09", "urban_long:16", "urban_long:31", "urban_long:34")]
+        rows = matrix(cases, 1, ["M", "B2"])
+        self.assertEqual(len(rows), 16)
+        self.assertEqual({row["method"] for row in rows}, {"B2", "M"})
+        self.assertEqual(Counter(row["case_id"] for row in rows), {case["id"]: 2 for case in cases})
+        self.assertEqual(rows, matrix(cases, 1, ["B2", "M"]))
+        value = estimate(self.data, cases, 1, ["M", "B2"])
+        self.assertEqual(value["generation_calls"], 12)
+        self.assertEqual(value["writing_judge_calls"], 4)
+        self.assertEqual(value["pair_judge_calls"], 4)
+        self.assertEqual(value["prefix_chapters_to_analyze"], 39)
+        baseline = estimate(self.data, cases, 1, ["B2"])
+        self.assertEqual(baseline["matrix_rows"], 8)
+        self.assertEqual(baseline["pair_judge_calls"], 0)
+        self.assertEqual(baseline["prefix_chapters_to_analyze"], 0)
+        for methods in ([], ["M", "M"], ["unknown"]):
+            with self.assertRaisesRegex(EvaluationError, "方法"):
+                matrix(cases, 1, methods)
+        self.assertEqual(matrix([self.data["cases"]["urban_short:02"]], 1, ["L"]), [])
+
+    def test_cli_method_selection_plans_the_same_matrix_and_rejects_invalid_scopes(self):
+        args = [sys.executable, str(ENTRYPOINT), "plan", "--profile", "dev", "--repeats", "1",
+                "--case", "urban_short:02", "--case", "urban_short:25"]
+        result = subprocess.run([*args, "--method", "M", "--method", "B2"],
+            cwd=SCRATCH.parent, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        value = json.loads(result.stdout)["experiment"]
+        self.assertEqual(value["methods"], ["B2", "M"])
+        self.assertEqual(value["matrix_rows"], 4)
+        self.assertEqual(value["pair_judge_calls"], 2)
+        for arguments in ([*args, "--method", "M", "--method", "M"],
+                          [sys.executable, str(ENTRYPOINT), "plan", "--profile", "dev", "--case", "urban_short:02", "--method", "L"],
+                          [sys.executable, str(ENTRYPOINT), "validate", "--method", "M"]):
+            rejected = subprocess.run(arguments, cwd=SCRATCH.parent, capture_output=True, text=True, timeout=10)
+            self.assertEqual(rejected.returncode, 1)
+
+    def test_rollouts_obey_selected_methods_without_extra_branches(self):
+        self.assertEqual({row["method"] for row in rollout_plan(self.data, 3, ["B2"])}, {"B2"})
+        self.assertEqual(len(rollout_plan(self.data, 3, ["M"])), 30)
+        self.assertEqual(rollout_plan(self.data, 3, ["O"]), [])
+
     def test_question_and_split_only_edits_do_not_invalidate_authored_prose(self):
         story = copy.deepcopy(self.data["stories"]["urban_short"])
         expected = story_source_hash(story)
@@ -376,8 +419,8 @@ class NovelDatasetTest(unittest.TestCase):
         self.addCleanup(store.close)
         case = self.data["cases"]["urban_short:02"]
         source = self.data["sources"][case["evidence"][0][0]]
-        experiment = Experiment(self.data, [case], store, None, mode="live", repeats=1, context_bytes=48000)
-        experiment.results = [row for row in experiment.results if row["method"] in ("B2", "M")]
+        experiment = Experiment(self.data, [case], store, None, mode="live", repeats=1, context_bytes=48000,
+            methods=["B2", "M"])
         calls = []
         def context(task, method):
             calls.append(method)

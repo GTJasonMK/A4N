@@ -42,6 +42,13 @@ python3 scripts/tests/run_novel_eval.py plan --profile full
 
 日常回归使用固定的`smoke`，召回和推理任务每故事各保留可回答及不可回答样本；阶段性检查运行`dev`，方案稳定后运行`full`。`smoke --repeats 1`为288个单元。任务变体和修订不会跨开发/测试故事，`--case`只能从当前profile中选题。报告保存数据版本、开发/测试故事清单和题数；历史报告从自己的冻结数据快照恢复这些信息，不读取当前默认数据来重划旧样本。
 
+`plan`和`run`可重复指定`--method`，只执行所选方法中适用于任务的单元；未指定时保持全部适用方法。方法集合进入运行身份和冻结矩阵，候选池标注及连续生成不会调用未选中的方法，正文盲评只比较同时存在的M和B2。没有适用单元或重复指定方法时，在构建与模型调用前明确拒绝。
+
+```bash
+python3 scripts/tests/run_novel_eval.py plan --profile dev --repeats 1 \
+  --case urban_short:02 --case urban_short:25 --method M --method B2
+```
+
 ## 方法与实验
 
 | 方法 | 输入与用途 |
@@ -120,7 +127,7 @@ python3 scripts/tests/run_novel_eval.py audit \
 
 ## 恢复与证据
 
-运行目录包含 `run.json`、冻结实验矩阵、每阶段内容哈希、驱动输入/输出、实际请求、响应、Provider 用量、评分证据和 JSON/Markdown 报告。驱动含凭证的临时输入完成后删除，失败时的正文片段另存私有 partial 文件；原始失败不伪装为完成。
+运行目录包含 `run.json`、冻结实验矩阵、源码文件哈希快照、每阶段内容哈希、驱动输入/输出、实际请求、响应、Provider 用量、评分证据和 JSON/Markdown 报告。源码快照通过`source-snapshot`阶段保存，恢复校验通过后才读取或创建，不在拒绝旧运行时覆盖原快照。驱动含凭证的临时输入完成后删除，失败时的正文片段另存私有 partial 文件；原始失败不伪装为完成。
 
 `--resume` 只复用数据、代码、模型和实验配置均一致的已完成阶段。输入变化、证据被改、已有另一运行、失败或状态未知时拒绝盲重发，先核对现有任务及 Provider 记录。`materialize --reuse-authoring-run PATH` 可显式导入相同数据和模型的已验证章节，保留原回执，不重复扣费。
 

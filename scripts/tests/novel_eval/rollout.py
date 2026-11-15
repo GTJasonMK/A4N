@@ -6,15 +6,16 @@ from .judge import validate_writing, writing_request
 from .production import raw_context
 
 
-def rollout_plan(dataset, repeats):
+def rollout_plan(dataset, repeats, methods=None):
     return [{"story_id": story["id"], "method": method, "repeat": repeat, "chapter": chapter, "status": "not_run"}
             for story in dataset["stories"].values() if story["split"] == "test" and story["length_class"] == "long"
-            for method in ("M", "B2") for repeat in range(1, repeats + 1) for chapter in range(31, 36)]
+            for method in ("M", "B2") if methods is None or method in methods
+            for repeat in range(1, repeats + 1) for chapter in range(31, 36)]
 
 
 def run_rollouts(experiment):
     require(experiment.mode == "live", "连续生成必须通过真实项目保存与分析")
-    plan = rollout_plan(experiment.dataset, experiment.repeats)
+    plan = rollout_plan(experiment.dataset, experiment.repeats, {row["method"] for row in experiment.results})
     failed = set()
     states = {}
     for row in plan:

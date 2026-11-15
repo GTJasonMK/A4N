@@ -19,17 +19,23 @@ from .evidence import failure_category
 
 MAIN = ("B0", "B1", "B2", "M", "O")
 ABLATIONS = ("A_single", "A_raw", "A_time")
+METHODS = (*MAIN, "L", *ABLATIONS)
 
 
-def matrix(cases, repeats):
+def matrix(cases, repeats, methods=None):
+    if methods is not None:
+        require(bool(methods) and len(methods) == len(set(methods)) and set(methods) <= set(METHODS),
+                "评测方法必须合法且不重复")
     result = []
     for case in cases:
-        methods = ("B2", "M") if case["type"] == "revision" else MAIN
+        eligible = ("B2", "M") if case["type"] == "revision" else MAIN
         if case["type"] in ("retrieval", "reasoning"):
-            methods += ABLATIONS
+            eligible += ABLATIONS
         if case["type"] == "writing":
-            methods += ("L",)
-        for method in methods:
+            eligible += ("L",)
+        for method in eligible:
+            if methods is not None and method not in methods:
+                continue
             for repeat in range(1, (1 if case["type"] == "retrieval" else repeats) + 1):
                 result.append({"key": f"{case['id']}/{method}/{repeat}", "case_id": case["id"],
                     "story_id": case["story_id"], "length_class": case["length_class"], "type": case["type"],
@@ -39,26 +45,32 @@ def matrix(cases, repeats):
     return result
 
 
-def estimate(dataset, cases, repeats):
-    rows = matrix(cases, repeats)
-    prefixes = {(row["story_id"], row["cutoff"]) for row in cases}
-    chapters = sum(cutoff for _, cutoff in prefixes)
+def estimate(dataset, cases, repeats, methods=None):
+    rows = matrix(cases, repeats, methods)
+    analyzed = {row["case_id"] for row in rows if row["method"] in ("M", "A_single", "A_time")}
+    prefixes = {(row["story_id"], row["cutoff"], row["id"] if row["type"] == "revision" else "fixed-prefix")
+                for row in cases if row["id"] in analyzed}
+    chapters = sum(cutoff for _, cutoff, _ in prefixes)
+    pairs = {}
+    for row in rows:
+        if row["type"] == "writing":
+            pairs.setdefault((row["case_id"], row["repeat"]), set()).add(row["method"])
     generations = sum(row["type"] != "retrieval" for row in rows)
     writing = sum(row["type"] == "writing" for row in rows)
-    return {"tasks": len(cases), "matrix_rows": len(rows), "generation_calls": generations,
+    return {"tasks": len(cases), "methods": sorted({row["method"] for row in rows}), "matrix_rows": len(rows), "generation_calls": generations,
             "answer_semantic_review_calls_upper_bound": sum(row["type"] in ("reasoning", "revision") for row in rows),
-            "writing_judge_calls": writing, "pair_judge_calls": 2 * sum(row["type"] == "writing" for row in cases) * repeats,
+            "writing_judge_calls": writing, "pair_judge_calls": 2 * sum({"M", "B2"} <= pair for pair in pairs.values()),
             "prefix_chapters_to_analyze": chapters, "analysis_calls": "由真实 smoke 统计，每章包含多个分析与资料同步调用",
             "corpus_stage": dataset["manifest"]["corpus_stage"], "repeats": repeats,
             "prices": "复用实际模型价格；未配置的价格保持未知，不记为0"}
 
 
 class Experiment:
-    def __init__(self, dataset, cases, store, driver, *, mode, repeats, context_bytes, production=None, models=None):
+    def __init__(self, dataset, cases, store, driver, *, mode, repeats, context_bytes, production=None, models=None, methods=None):
         self.dataset, self.cases, self.store, self.driver = dataset, {row["id"]: row for row in cases}, store, driver
         self.mode, self.repeats, self.context_bytes = mode, repeats, context_bytes
         self.production, self.models = production, models
-        self.results = matrix(cases, repeats)
+        self.results = matrix(cases, repeats, methods)
         self.unavailable_roles = set()
 
     def chat(self, key, request, *, judge=False, manifest=None):

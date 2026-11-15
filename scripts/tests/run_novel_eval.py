@@ -22,7 +22,7 @@ from novel_eval.dataset import EvaluationError, canonical, dataset_summary, load
 from novel_eval.evidence import RunStore, failure_category, save_json
 from novel_eval.production import Production, RustDriver, require_isolated_database
 from novel_eval.report import markdown, report
-from novel_eval.runner import Experiment, estimate, matrix, relayed_models
+from novel_eval.runner import METHODS, Experiment, estimate, matrix, relayed_models
 from novel_eval.materialize import attach_corpus, import_validated, materialize
 from novel_eval.environment import IsolatedEnvironment, evaluation_build_paths
 from novel_eval.rollout import run_rollouts
@@ -98,10 +98,12 @@ def parse_args():
     parser.add_argument("--timeout-seconds", type=float, default=1800)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--case", action="append", help="Explicit pilot subset; never reported as a full-profile result")
+    parser.add_argument("--method", action="append", choices=METHODS, help="Select methods for plan/run; defaults to all applicable methods")
     parser.add_argument("--driver-binary", type=Path, help="For fixture validation only; live runs rebuild and bind current source")
     args = parser.parse_args()
     require(args.repeats > 0 and args.context_bytes > 0 and args.max_output_tokens > 0
             and 0 < args.timeout_seconds < float("inf"), "运行规模和预算必须为有限正数")
+    require(args.method is None or args.action in ("plan", "run"), "--method 仅用于 plan/run")
     if args.action in ("run", "report", "materialize", "audit"):
         require(args.report_dir is not None, "run/report 必须提供 --report-dir")
         resolved = args.report_dir.resolve()
@@ -185,6 +187,8 @@ def main():
             require(set(args.case) <= {row["id"] for row in cases}, "不能用 --case 绕过开发/测试集隔离")
             cases = [row for row in cases if row["id"] in args.case]
         require(bool(cases), "没有匹配的任务")
+        planned = matrix(cases, args.repeats, args.method)
+        require(bool(planned), "所选方法不适用于当前任务")
         if args.corpus_dir:
             dataset = attach_corpus(dataset, args.corpus_dir, {row["story_id"] for row in cases})
         if args.action in ("validate", "plan"):
@@ -192,7 +196,7 @@ def main():
                       "sha256": dataset["sha256"], "corpus_stage": dataset["manifest"]["corpus_stage"],
                       "dataset": dataset_summary(dataset), "profile": args.profile}
             if args.action == "plan":
-                result["experiment"] = estimate(dataset, cases, args.repeats)
+                result["experiment"] = estimate(dataset, cases, args.repeats, args.method)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         config = read_json(args.config) if args.config else {}
@@ -229,6 +233,7 @@ def main():
                         "adapter": value["identity"]["adapter"], "pricing": value["pricing"]}
                         for role, value in config.get("models", {}).items()},
                     "mode": args.mode, "profile": args.profile, "case_subset": args.case, "repeats": args.repeats,
+                    "methods": sorted(args.method) if args.method is not None else None,
                     "action": args.action,
                     "experiment_seed": 20261114,
                     "context_bytes": args.context_bytes, "max_calls": args.max_calls, "max_output_tokens": args.max_output_tokens,
@@ -237,9 +242,10 @@ def main():
             identity["backend_binaries"] = {path.name: digest_file(path) for path in (directory / "stack/bin").iterdir() if path.is_file()}
         store = RunStore(directory, identity, resume=args.resume)
         store.register_secrets(*(model.get("api_key") for model in config.get("models", {}).values()))
+        store.stage("source-snapshot", {"sha256": source["sha256"]}, lambda: source)
         store.stage("dataset-snapshot", dataset["snapshot"], lambda: dataset)
         if args.action == "run":
-            store.stage("experiment-matrix", identity, lambda: matrix(cases, args.repeats))
+            store.stage("experiment-matrix", identity, lambda: planned)
         environment = {**os.environ, **managed_environment}
         configure_onnxruntime(environment)
         environment.update({"A4N_TEST_DATABASE_URL": config.get("database_url", ""),
@@ -282,7 +288,8 @@ def main():
                 print(canonical({"case": latest["case_id"], "method": latest["method"], "status": latest["status"],
                     "finished": len(finished), "planned": len(rows), "calls": store.state["dispatched_calls"]}), flush=True)
         if args.mode == "mock":
-            experiment = Experiment(dataset, cases, store, driver, mode="mock", repeats=args.repeats, context_bytes=args.context_bytes)
+            experiment = Experiment(dataset, cases, store, driver, mode="mock", repeats=args.repeats, context_bytes=args.context_bytes,
+                methods=args.method)
             rows = experiment.run(progress)
             value = report(rows, identity, corpus_stage=identity["corpus_stage"], dispatched_calls=store.state["dispatched_calls"])
         else:
@@ -300,7 +307,7 @@ def main():
                 configure_mock_models(cli, fixture)
                 production = Production(cli, driver, store, config["user_id"], models["embedding"])
                 experiment = Experiment(dataset, cases, store, driver, mode="live", repeats=args.repeats,
-                    context_bytes=args.context_bytes, production=production, models=models)
+                    context_bytes=args.context_bytes, production=production, models=models, methods=args.method)
                 rows = experiment.run(progress)
                 value = report(rows, identity, corpus_stage=identity["corpus_stage"], dispatched_calls=store.state["dispatched_calls"])
                 try:
