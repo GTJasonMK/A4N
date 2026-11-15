@@ -104,6 +104,29 @@ pub fn category_storage_key(category: &str) -> &'static str {
     }
 }
 
+pub fn attribute_value_in_state(state: &Value, category: &str, key: &str) -> Option<Value> {
+    state
+        .get(category_storage_key(category))
+        .and_then(Value::as_object)
+        .and_then(|attributes| attributes.get(key))
+        .cloned()
+}
+
+pub fn attribute_change_old_value(
+    state: &Value,
+    category: &str,
+    key: &str,
+    operation: &str,
+) -> Result<Value, String> {
+    let existing = attribute_value_in_state(state, category, key);
+    match operation {
+        "add" if existing.is_none() => Ok(Value::Null),
+        "add" => Err(format!("属性 {category}.{key} 已存在")),
+        "modify" | "delete" => existing.ok_or_else(|| format!("角色属性不存在: {category}.{key}")),
+        _ => Err(format!("未知属性事件 operation: {operation}")),
+    }
+}
+
 pub fn apply_attribute_to_state(
     state: &mut Value,
     category: &str,

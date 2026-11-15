@@ -231,11 +231,13 @@ class Experiment:
         return row
 
     def alignment(self, case):
+        methods = ("B2", "M") if case["type"] == "revision" else ("B1", "B2", "M")
+        if case["type"] in ("retrieval", "reasoning"):
+            methods += ABLATIONS
+        planned = {row["method"] for row in self.results if row["case_id"] == case["id"]}
+        methods = tuple(method for method in methods if method in planned)
         def align():
             pool, contexts, unavailable = {}, {}, {}
-            methods = ("B2", "M") if case["type"] == "revision" else ("B1", "B2", "M")
-            if case["type"] in ("retrieval", "reasoning"):
-                methods += ABLATIONS
             for method in methods:
                 try:
                     context = self.store.stage("context/" + case["id"] + "/" + method,
@@ -273,7 +275,7 @@ class Experiment:
             return {"supports": supports, "relevant_pool_count": sum(bool(supports[key]) for key in pool),
                     "unavailable_methods": unavailable,
                     "qrels_scope": "union of executed methods' top-10 candidates; complete verbatim evidence or model-assisted labels, audit required"}
-        return self.store.stage("qrels/" + case["id"], {"case": case, "rule": "pooled-top10-v1"}, align)
+        return self.store.stage("qrels/" + case["id"], {"case": case, "methods": methods, "rule": "pooled-top10-v1"}, align)
 
     def run(self, progress=None):
         for row in self.results:

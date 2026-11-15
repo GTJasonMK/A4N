@@ -18,13 +18,40 @@ fn invalid_character_feedback_is_rejected_during_model_output_validation() {
         "reason":"本章明确行为", "source_span_ids":["ch5:s1:f1"]
     }]});
     assert!(
-        parse_output(value.clone())
+        parse_output(value.clone(), &[])
             .unwrap_err()
             .to_string()
             .contains("必须是对象")
     );
     value["changes"][0]["after"] = json!({"stage":"开始反思"});
-    assert_eq!(parse_output(value).unwrap().changes.len(), 1);
+    assert_eq!(parse_output(value, &[]).unwrap().changes.len(), 1);
+}
+
+#[test]
+fn unsupported_world_feedback_is_rejected_during_model_output_validation() {
+    use a4n_domain::fact_feedback::{FactAssertion, WorldFactField};
+    let value = json!({"changes":[{
+        "material_kind":"world_setting", "target_id":null, "path":"/key_locations/-",
+        "operation":"add", "before":null, "after":"旧码头已封闭",
+        "reason":"本章明确事实", "source_span_ids":["ch3:s1:f1"]
+    }]});
+    assert!(
+        parse_output(value.clone(), &[])
+            .unwrap_err()
+            .to_string()
+            .contains("明确世界事实")
+    );
+    let mut fact = WorldFact {
+        field: WorldFactField::KeyLocations,
+        subject: "旧码头".into(),
+        statement: "旧码头已经封闭".into(),
+        assertion: FactAssertion::Reported,
+        source_span_ids: vec!["ch3:s1:f1".into()],
+        evidence: vec![],
+    };
+    assert!(parse_output(value.clone(), std::slice::from_ref(&fact)).is_err());
+    fact.assertion = FactAssertion::Observed;
+    assert_eq!(parse_output(value, &[fact]).unwrap().changes.len(), 1);
 }
 
 #[async_trait]

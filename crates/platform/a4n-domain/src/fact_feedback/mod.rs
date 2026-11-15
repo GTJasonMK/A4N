@@ -97,4 +97,62 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn world_feedback_requires_matching_field_assertion_and_source() {
+        let mut fact = WorldFact {
+            field: WorldFactField::KeyLocations,
+            subject: "旧码头".into(),
+            statement: "旧码头已经封闭".into(),
+            assertion: FactAssertion::Observed,
+            source_span_ids: vec!["ch3:s1:f1".into()],
+            evidence: vec![],
+        };
+        let mut change = FactMaterialChange {
+            material_kind: FactMaterialKind::WorldSetting,
+            target_id: None,
+            path: "/key_locations/-".into(),
+            operation: FactChangeOperation::Add,
+            before: Value::Null,
+            after: json!("旧码头已封闭"),
+            reason: "本章明确事实".into(),
+            source_span_ids: vec!["ch3:s1:f1".into()],
+        };
+        change
+            .validate_with_world_facts(std::slice::from_ref(&fact))
+            .unwrap();
+        assert!(change.validate_with_world_facts(&[]).is_err());
+        for assertion in [
+            FactAssertion::Reported,
+            FactAssertion::Hypothetical,
+            FactAssertion::Inferred,
+            FactAssertion::Recollection,
+        ] {
+            fact.assertion = assertion;
+            assert!(
+                change
+                    .validate_with_world_facts(std::slice::from_ref(&fact))
+                    .is_err()
+            );
+        }
+        fact.assertion = FactAssertion::Observed;
+        fact.field = WorldFactField::CoreRules;
+        assert!(
+            change
+                .validate_with_world_facts(std::slice::from_ref(&fact))
+                .is_err()
+        );
+        fact.field = WorldFactField::KeyLocations;
+        change.source_span_ids.push("ch3:s2:f1".into());
+        assert!(
+            change
+                .validate_with_world_facts(std::slice::from_ref(&fact))
+                .is_err()
+        );
+        change.source_span_ids.pop();
+        change.path = "/history_timeline/-".into();
+        fact.field = WorldFactField::HistoryTimeline;
+        fact.assertion = FactAssertion::Recollection;
+        change.validate_with_world_facts(&[fact]).unwrap();
+    }
 }

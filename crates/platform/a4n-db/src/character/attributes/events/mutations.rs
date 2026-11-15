@@ -1,4 +1,4 @@
-use super::super::{state::attribute_value_in_state, types::CharacterAttributeMutationResult};
+use super::super::types::CharacterAttributeMutationResult;
 use super::recording::{
     default_attribute_change_description, record_attribute_event_with_profile_in,
 };
@@ -10,7 +10,7 @@ use a4n_db_models::models::character::{
     attribute_event::{self, SOURCE_KIND_USER},
     protagonist_profile,
 };
-use a4n_domain::character::CharacterAttributeValueChangeInput;
+use a4n_domain::character::{CharacterAttributeValueChangeInput, attribute_change_old_value};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::Value;
 
@@ -35,12 +35,11 @@ async fn add_profile_attribute_with_profile_in<C>(
 where
     C: ConnectionTrait,
 {
-    if attribute_value_in_state(&profile.current_state, &input.category, &input.key).is_some() {
-        return Err(CharacterDbError::InvalidState {
-            current: format!("属性 {}.{} 已存在", input.category, input.key),
+    attribute_change_old_value(&profile.current_state, &input.category, &input.key, "add")
+        .map_err(|current| CharacterDbError::InvalidState {
+            current,
             operation: "新增角色属性".to_string(),
-        });
-    }
+        })?;
 
     let change_description = match input.change_description {
         Some(value) => require_non_empty(&value, "属性变更摘要")?,
@@ -110,10 +109,13 @@ pub(in crate::character::attributes) async fn modify_profile_attribute_with_prof
 where
     C: ConnectionTrait,
 {
-    let old_value = attribute_value_in_state(&profile.current_state, &input.category, &input.key)
-        .ok_or_else(|| {
-        CharacterDbError::NotFound(format!("角色属性不存在: {}.{}", input.category, input.key))
-    })?;
+    let old_value = attribute_change_old_value(
+        &profile.current_state,
+        &input.category,
+        &input.key,
+        "modify",
+    )
+    .map_err(CharacterDbError::NotFound)?;
 
     let change_description = match input.change_description {
         Some(value) => require_non_empty(&value, "属性变更摘要")?,

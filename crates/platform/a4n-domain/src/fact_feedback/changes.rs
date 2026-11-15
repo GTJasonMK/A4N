@@ -1,4 +1,7 @@
-use super::{FactChangeOperation, FactMaterialChange, FactMaterialKind, WorldFact, WorldFactField};
+use super::{
+    FactAssertion, FactChangeOperation, FactMaterialChange, FactMaterialKind, WorldFact,
+    WorldFactField,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -20,6 +23,38 @@ impl WorldFact {
 }
 
 impl FactMaterialChange {
+    pub fn validate_with_world_facts(&self, world_facts: &[WorldFact]) -> Result<(), String> {
+        self.validate()?;
+        if self.material_kind != FactMaterialKind::WorldSetting {
+            return Ok(());
+        }
+        let field = self
+            .path
+            .strip_prefix('/')
+            .and_then(|path| path.split('/').next());
+        let allowed: BTreeSet<_> = world_facts
+            .iter()
+            .filter(|fact| {
+                Some(fact.field.as_str()) == field
+                    && (fact.assertion == FactAssertion::Observed
+                        || (fact.field == WorldFactField::HistoryTimeline
+                            && fact.assertion == FactAssertion::Recollection))
+            })
+            .flat_map(|fact| fact.source_span_ids.iter().map(String::as_str))
+            .collect();
+        if let Some(id) = self
+            .source_span_ids
+            .iter()
+            .find(|id| !allowed.contains(id.as_str()))
+        {
+            return Err(format!(
+                "世界观变更只能引用已识别的明确世界事实；传闻和假设不能写回: {} 引用了 {id}",
+                self.path
+            ));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         validate_evidence_ids(&self.source_span_ids)?;
         if self.reason.trim().is_empty() || self.target_id.is_some_and(|id| id <= 0) {

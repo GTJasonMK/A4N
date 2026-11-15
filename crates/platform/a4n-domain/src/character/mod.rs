@@ -106,8 +106,42 @@ mod character_name_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{ForeshadowingStatus, apply_attribute_to_state};
+    use super::{ForeshadowingStatus, apply_attribute_to_state, attribute_change_old_value};
     use serde_json::json;
+
+    #[test]
+    fn attribute_mutations_require_the_same_existence_as_persistence() {
+        let state = json!({"explicit_attributes":{"位置":"照相馆","未知":null},"implicit_attributes":{},"social_attributes":{}});
+        assert_eq!(
+            attribute_change_old_value(&state, "social", "杜闻", "add").unwrap(),
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            attribute_change_old_value(&state, "explicit", "位置", "modify").unwrap(),
+            json!("照相馆")
+        );
+        assert_eq!(
+            attribute_change_old_value(&state, "explicit", "位置", "delete").unwrap(),
+            json!("照相馆")
+        );
+        assert!(
+            attribute_change_old_value(&state, "explicit", "位置", "add")
+                .unwrap_err()
+                .contains("已存在")
+        );
+        for operation in ["modify", "delete"] {
+            assert!(
+                attribute_change_old_value(&state, "social", "杜闻", operation)
+                    .unwrap_err()
+                    .contains("不存在")
+            );
+        }
+        assert_eq!(
+            attribute_change_old_value(&state, "explicit", "未知", "modify").unwrap(),
+            serde_json::Value::Null
+        );
+        assert_eq!(state["explicit_attributes"]["位置"], json!("照相馆"));
+    }
 
     #[test]
     fn attribute_state_projection_applies_and_deletes_values() {

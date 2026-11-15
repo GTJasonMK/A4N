@@ -76,12 +76,19 @@ async fn apply_in(
             "章节事实反馈已失效，请重新同步后归纳".into(),
         ));
     }
+    let world_facts = completed
+        .iter()
+        .filter(|source| input.sources.contains(&source.revision))
+        .flat_map(|source| source.world_facts.iter().cloned())
+        .collect::<Vec<_>>();
     let spans = source_spans_for_chapters(&chapters);
     let mut blueprint = rows.blueprint.clone();
     let mut blueprint_changed = false;
     let mut recorded = Vec::new();
     for mut change in input.changes {
-        change.validate().map_err(FactFeedbackDbError::Invalid)?;
+        change
+            .validate_with_world_facts(&world_facts)
+            .map_err(FactFeedbackDbError::Invalid)?;
         let evidence = change
             .source_span_ids
             .iter()
@@ -102,47 +109,6 @@ async fn apply_in(
             .cloned()
             .collect();
         let mut proposal = change.material_kind == FactMaterialKind::Planning;
-        if change.material_kind == FactMaterialKind::WorldSetting {
-            let allowed: std::collections::BTreeSet<_> = chapters
-                .iter()
-                .flat_map(|chapter| {
-                    chapter
-                        .analysis_data
-                        .as_ref()
-                        .and_then(|analysis| analysis.get("world_facts"))
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                })
-                .filter(|fact| {
-                    let field = change
-                        .path
-                        .strip_prefix('/')
-                        .and_then(|path| path.split('/').next());
-                    fact.get("field").and_then(Value::as_str) == field
-                        && (fact.get("assertion").and_then(Value::as_str) == Some("observed")
-                            || (change.path.starts_with("/history_timeline")
-                                && fact.get("assertion").and_then(Value::as_str)
-                                    == Some("recollection")))
-                })
-                .flat_map(|fact| {
-                    fact.get("source_span_ids")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                })
-                .filter_map(Value::as_str)
-                .collect();
-            if change
-                .source_span_ids
-                .iter()
-                .any(|id| !allowed.contains(id.as_str()))
-            {
-                return Err(FactFeedbackDbError::Invalid(
-                    "世界观变更只能引用已识别的明确世界事实；传闻和假设不能写回".into(),
-                ));
-            }
-        }
         let changed = match change.material_kind {
             FactMaterialKind::WorldSetting => {
                 if let Some(current) = blueprint.as_mut() {

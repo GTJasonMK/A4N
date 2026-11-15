@@ -1,9 +1,9 @@
-use a4n_domain::character::apply_attribute_to_state;
+use a4n_domain::character::{apply_attribute_to_state, attribute_change_old_value};
 use serde_json::Value;
 
 use super::{
-    category_storage_key, required_attribute_change_operation, required_category, required_i32,
-    required_string, required_usize, required_value,
+    required_attribute_change_operation, required_category, required_i32, required_string,
+    required_usize, required_value,
 };
 
 #[cfg(test)]
@@ -125,7 +125,6 @@ fn fill_event_old_value_and_apply(
     state: &mut Value,
     event: &mut CharacterSyncAttributeEventDraft,
 ) -> Result<(), String> {
-    let existing = attribute_value_in_state(state, &event.category, &event.key);
     match event.operation.as_str() {
         "add" => {
             if event.new_value.is_null() {
@@ -134,7 +133,6 @@ fn fill_event_old_value_and_apply(
                     event.chapter_number, event.category, event.key
                 ));
             }
-            event.old_value = existing.unwrap_or(Value::Null);
         }
         "modify" => {
             if event.new_value.is_null() {
@@ -143,25 +141,19 @@ fn fill_event_old_value_and_apply(
                     event.chapter_number, event.category, event.key
                 ));
             }
-            event.old_value = existing.unwrap_or(Value::Null);
         }
         "delete" => {
-            let old_value = existing.ok_or_else(|| {
-                format!(
-                    "属性事件不一致：第 {} 章 delete {}.{}，但该属性不存在",
-                    event.chapter_number, event.category, event.key
-                )
-            })?;
             if !event.new_value.is_null() {
                 return Err(format!(
                     "属性事件不一致：第 {} 章 delete {}.{} 的 new_value 必须为 null",
                     event.chapter_number, event.category, event.key
                 ));
             }
-            event.old_value = old_value;
         }
         _ => return Err(format!("未知属性事件 operation: {}", event.operation)),
     }
+    event.old_value =
+        attribute_change_old_value(state, &event.category, &event.key, &event.operation)?;
     apply_attribute_to_state(
         state,
         &event.category,
@@ -170,12 +162,4 @@ fn fill_event_old_value_and_apply(
         event.new_value.clone(),
     )
     .map_err(|err| err.to_string())
-}
-
-fn attribute_value_in_state(state: &Value, category: &str, key: &str) -> Option<Value> {
-    state
-        .get(category_storage_key(category))
-        .and_then(Value::as_object)
-        .and_then(|attributes| attributes.get(key))
-        .cloned()
 }

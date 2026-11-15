@@ -3,7 +3,10 @@ use a4n_chapter_analysis_host_contract::{
     ChapterAnalysisApplicationProgress, ChapterAnalysisHostPort,
 };
 use a4n_character_host_contract::CharacterProfileSyncStageTracePort;
-use a4n_domain::{fact_feedback::FactConsolidationOutput, workflow::WORKFLOW_STATUS_RUNNING};
+use a4n_domain::{
+    fact_feedback::{FactConsolidationOutput, WorldFact},
+    workflow::WORKFLOW_STATUS_RUNNING,
+};
 use a4n_error::AppError;
 use a4n_prompt::rendering::PromptRenderer;
 #[cfg(test)]
@@ -245,7 +248,7 @@ impl OrchestratorContext {
                 run.id,
                 FACT_CONSOLIDATION_PROMPT,
                 &prepared.fingerprint,
-                parse_output(saved.parsed_output),
+                parse_output(saved.parsed_output, &prepared.world_facts),
             )
             .await?
         } else {
@@ -275,7 +278,7 @@ impl OrchestratorContext {
                             FACT_CONSOLIDATION_PROMPT,
                         )?;
                         let value = prepared.source_markers.decode_output(&value)?;
-                        let output = parse_output(value.clone())?;
+                        let output = parse_output(value.clone(), &prepared.world_facts)?;
                         Ok((value, output))
                     },
                 )
@@ -498,11 +501,16 @@ impl OrchestratorContext {
     }
 }
 
-fn parse_output(value: Value) -> Result<FactConsolidationOutput, AppError> {
+fn parse_output(
+    value: Value,
+    world_facts: &[WorldFact],
+) -> Result<FactConsolidationOutput, AppError> {
     let output: FactConsolidationOutput = serde_json::from_value(value)
         .map_err(|error| AppError::InvalidArgument(format!("事实归纳结构无效: {error}")))?;
     for change in &output.changes {
-        change.validate().map_err(AppError::InvalidArgument)?;
+        change
+            .validate_with_world_facts(world_facts)
+            .map_err(AppError::InvalidArgument)?;
     }
     Ok(output)
 }

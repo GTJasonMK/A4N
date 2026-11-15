@@ -776,6 +776,44 @@ fn rejected_stage_does_not_mutate_previously_validated_outputs() {
 }
 
 #[test]
+fn attribute_change_existence_is_checked_before_accepting_model_output() {
+    let input = stage_input(None);
+    let mut change = canonical_attribute_change();
+    change["category"] = json!("social");
+    change["key"] = json!("少女");
+    change["operation"] = json!("modify");
+    assert_stage_error_contains(
+        CharacterProfileSyncStage::AttributeChanges,
+        json!({"attribute_changes":[change.clone()]}),
+        &input,
+        "角色属性不存在",
+    );
+    change["operation"] = json!("add");
+    parse_stage_value(
+        CharacterProfileSyncStage::AttributeChanges,
+        json!({"attribute_changes":[change.clone()]}),
+        &input,
+    )
+    .unwrap();
+    let mut updated = change.clone();
+    updated["operation"] = json!("modify");
+    parse_stage_value(
+        CharacterProfileSyncStage::AttributeChanges,
+        json!({"attribute_changes":[change, updated]}),
+        &input,
+    )
+    .unwrap();
+    let mut duplicate = canonical_attribute_change();
+    duplicate["operation"] = json!("add");
+    assert_stage_error_contains(
+        CharacterProfileSyncStage::AttributeChanges,
+        json!({"attribute_changes":[duplicate]}),
+        &input,
+        "已存在",
+    );
+}
+
+#[test]
 fn attribute_change_contract_rejects_system_owned_and_invalid_fields() {
     let input = stage_input(Some(1));
 
@@ -966,6 +1004,7 @@ fn stage_contract_does_not_impose_arbitrary_per_chapter_item_caps() {
         .map(|index| {
             let mut change = canonical_attribute_change();
             change["key"] = json!(format!("属性{index}"));
+            change["operation"] = json!("add");
             change
         })
         .collect::<Vec<_>>();

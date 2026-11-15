@@ -44,6 +44,7 @@ use a4n_db_models::models::character::attribute_event::SOURCE_KIND_USER;
 use a4n_db_models::models::character::{attribute_event, protagonist_profile};
 use a4n_domain::character::{
     CHARACTER_DELETION_THRESHOLD, CharacterAttributeDeletionExecutionInput,
+    attribute_change_old_value,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::Value;
@@ -70,8 +71,8 @@ where
         ));
     }
 
-    let old_value = state::attribute_value_in_state(&profile.current_state, &category, &key)
-        .ok_or_else(|| CharacterDbError::NotFound(format!("角色属性不存在: {category}.{key}")))?;
+    let old_value = attribute_change_old_value(&profile.current_state, &category, &key, "delete")
+        .map_err(CharacterDbError::NotFound)?;
     let change_description =
         events::default_attribute_change_description("delete", &category, &key);
     let event = events::record_attribute_event_with_profile_in(

@@ -1,6 +1,6 @@
 use a4n_db::fact_feedback::{FeedbackSource, current_feedback_sources, feedback_config};
 use a4n_domain::fact_feedback::{
-    FactAssertion, FactSourceRevision, pending_fact_sources, world_setting_document,
+    FactAssertion, FactSourceRevision, WorldFact, pending_fact_sources, world_setting_document,
 };
 use a4n_domain::source_spans::source_spans_for_chapters;
 use a4n_error::AppError;
@@ -18,6 +18,7 @@ use crate::{OrchestratorContext, source_markers::SourceMarkerMap};
 
 pub(super) struct PreparedConsolidation {
     pub sources: Vec<FactSourceRevision>,
+    pub world_facts: Vec<WorldFact>,
     pub expected_blueprint_version: Option<String>,
     pub request: ChatRequest,
     pub fingerprint: Value,
@@ -181,9 +182,14 @@ impl OrchestratorContext {
             context_pack_refs_json: None,
         });
         let expected_blueprint_version = rows.blueprint.map(|blueprint| blueprint.current_version);
+        let world_facts = selected
+            .iter()
+            .flat_map(|source| source.world_facts.iter().cloned())
+            .collect();
         let fingerprint = json!({"schema_version":1,"model":self.llm_model_name(),"sources":revisions,"blueprint_version":expected_blueprint_version,"request":request.snapshot_value()?});
         Ok(Some(PreparedConsolidation {
             sources: revisions,
+            world_facts,
             expected_blueprint_version,
             request,
             fingerprint,

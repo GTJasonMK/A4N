@@ -315,6 +315,27 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(metrics["ndcg_at_10"], 1)
         self.assertEqual(calls, [])
 
+    def test_alignment_only_reads_methods_selected_in_the_frozen_matrix(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_short:02"]
+        source = self.data["sources"][case["evidence"][0][0]]
+        experiment = Experiment(self.data, [case], store, None, mode="live", repeats=1, context_bytes=48000)
+        experiment.results = [row for row in experiment.results if row["method"] in ("B2", "M")]
+        calls = []
+        def context(task, method):
+            calls.append(method)
+            self.assertIn(method, ("B2", "M"))
+            return {"text": source["text"], "trace": {"ranked": [{"id": method, "content": source["text"]}]}}
+        experiment.context = context
+        experiment.chat = lambda *args, **kwargs: self.fail("complete source evidence needs no model call")
+        result = experiment.alignment(case)
+        self.assertEqual(calls, ["B2", "M"])
+        self.assertEqual(result["supports"]["context/M"], [source["id"]])
+        experiment.results = [row for row in experiment.results if row["method"] == "B2"]
+        with self.assertRaisesRegex(EvaluationError, "阶段输入已变化"):
+            experiment.alignment(case)
+
     def test_partial_original_evidence_still_requires_alignment_for_missing_facts(self):
         store = RunStore(self.scratch(), {})
         self.addCleanup(store.close)
