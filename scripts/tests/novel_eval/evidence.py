@@ -198,7 +198,7 @@ def reuse_completed_stages(store, source, source_snapshot):
 
 def failure_category(first):
     stage = first.get("stage", "") if first else ""
-    if "analysis" in stage or stage.startswith("fact-feedback/"):
+    if "analysis" in stage or "analyze" in stage.split("/") or stage.startswith("fact-feedback/"):
         return "analysis_or_material_sync"
     if stage.startswith(("qrels/", "alignment/", "answer-review/", "writing-judge/", "pair/")):
         return "evaluation_judge"

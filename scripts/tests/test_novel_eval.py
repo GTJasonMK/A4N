@@ -908,6 +908,20 @@ class NovelReceiptsTest(unittest.TestCase):
                 store.stage(key, {}, lambda: store.stage("read-source", {}, failing_read))
             self.assertEqual(store.first_failure(key)["stage"], "read-source")
 
+    def test_revision_analysis_failure_is_not_a_persistence_failure(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        for stage, category in (("revision/story:33/analyze", "analysis_or_material_sync"),
+                                ("revision/story:34/analyze/resume", "analysis_or_material_sync"),
+                                ("revision/story:35/save", "persistence"),
+                                ("project/story/2/fixed-prefix/analyzed/chapter/2", "persistence")):
+            with self.subTest(stage=stage):
+                key = "result/" + stage
+                with self.assertRaises(EvaluationError):
+                    store.stage(key, {}, lambda: store.stage(stage, {},
+                        lambda: (_ for _ in ()).throw(EvaluationError("stage failed"))))
+                self.assertEqual(failure_category(store.first_failure(key)), category)
+
     def test_caught_optional_failure_does_not_replace_the_actual_failure_cause(self):
         store = RunStore(self.root, {})
         self.addCleanup(store.close)
