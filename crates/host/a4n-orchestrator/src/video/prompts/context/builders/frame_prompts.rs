@@ -67,7 +67,7 @@ pub(in crate::video) async fn build_single_frame_prompt_user(
             "boundary_continuity_rule": rule_value(&rules, "frame_boundary_continuity_rule")?,
             "previous_frame_rule": rule_value(&rules, "single_frame_previous_frame_rule")?,
             "reference_display_label_rule": rule_value(&rules, "reference_display_label_rule")?,
-            "reference_slot_order_rule": frame_reference_slot_order_rule(),
+            "reference_slot_order_rule": frame_reference_slot_order_rule(reference_slots.len()),
             "segment_directing_rule": rule_value(&rules, "single_frame_segment_directing_rule")?,
             "material_coverage_rule": rule_value(&rules, "material_coverage_rule")?,
             "prompt_density_rule": frame_prompt_density_rule(prompt_output_language)
@@ -136,7 +136,7 @@ pub(in crate::video) async fn build_storyboard_prompt_user(
             "storyboard_panel_count_rule": rule_value(&rules, "storyboard_panel_count_rule")?,
             "style_preservation_rule": rule_value(&rules, "style_preservation_rule")?,
             "reference_display_label_rule": rule_value(&rules, "reference_display_label_rule")?,
-            "reference_slot_order_rule": frame_reference_slot_order_rule(),
+            "reference_slot_order_rule": frame_reference_slot_order_rule(reference_slots.len()),
             "segment_directing_rule": rule_value(&rules, "storyboard_segment_directing_rule")?,
             "material_coverage_rule": rule_value(&rules, "material_coverage_rule")?,
             "prompt_density_rule": frame_prompt_density_rule(prompt_output_language)
@@ -207,7 +207,7 @@ pub(in crate::video) async fn build_first_frame_prompt_user(
             "frame_prompt_section_rule": rule_value(&rules, "frame_image_prompt_section_rule")?,
             "segment_directing_rule": rule_value(&rules, "initial_frame_segment_directing_rule")?,
             "material_coverage_rule": rule_value(&rules, "material_coverage_rule")?,
-            "reference_slot_order_rule": frame_reference_slot_order_rule(),
+            "reference_slot_order_rule": frame_reference_slot_order_rule(reference_slots.len()),
             "prompt_density_rule": frame_prompt_density_rule(prompt_output_language),
             "image_input_semantics_rule": rule_value(&rules, "initial_frame_image_input_semantics_rule")?
         },

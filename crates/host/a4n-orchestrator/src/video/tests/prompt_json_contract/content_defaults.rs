@@ -138,29 +138,30 @@ fn rejects_model_owned_reference_image_ids_in_frame_prompt_output() {
 }
 
 #[test]
-fn rejects_duplicate_backend_reference_image_ids() {
-    let defaults = [VideoFramePromptDefaults {
-        frame_number: 1,
-        duration_secs: 6,
-        aspect_ratio: "16:9",
-        segment_numbers: vec![1],
-        reference_image_ids: vec![3, 3],
-    }];
-    let err = parse_video_frame_prompts_with_defaults(
-        r#"{
+fn rejects_invalid_backend_frame_references() {
+    let raw = r#"{
           "frames": [{
             "title": "门前",
             "scene_summary": "角色推门进入",
-            "frame_prompt": "夜晚室内外交界处的紧闭木门占据画面中央，角色站在门前偏左，半侧身面向木门并伸出右手准备推门，袖口和手部清晰可见，门框、铜环和地面阴影作为固定参照物，月光从画面左侧落下，整体保持悬疑写实风格和稳定构图。",
+            "frame_prompt": "参考图 1 约束木门和月光方向。夜晚室内外交界处的紧闭木门占据画面中央，角色站在门前偏左，半侧身面向木门并伸出右手准备推门，袖口和手部清晰可见，门框、铜环和地面阴影作为固定参照物，月光从画面左侧落下，整体保持悬疑写实风格和稳定构图。",
             "blocking_state": {"characters": [{"name": "角色", "position": "门前", "facing": "面向门", "pose": "伸手"}], "spatial_anchors": ["门"], "do_not_change": ["门在人物前方"]},
             "lighting_state": {"time_of_day": "夜晚", "key_light": "月光", "direction": "画面左侧", "shadow": "柔和阴影", "intent": "紧张"},
             "negative_prompt": "低清晰度、画面模糊、人体结构扭曲、多余手指、面部不一致、空间关系错误"
           }]
-        }"#,
-        &defaults,
-        PromptOutputLanguage::ZhCn,
-    )
-    .expect_err("backend-derived duplicate reference image ids should be rejected");
-
-    assert!(err.to_string().contains("重复 ID：3"));
+        }"#;
+    for (reference_image_ids, expected) in [
+        (vec![3, 3], "重复 ID：3"),
+        (vec![], "视频帧提示词 frame_prompt 引用了不存在的参考图 1"),
+    ] {
+        let defaults = [VideoFramePromptDefaults {
+            frame_number: 1,
+            duration_secs: 6,
+            aspect_ratio: "16:9",
+            segment_numbers: vec![1],
+            reference_image_ids,
+        }];
+        let error = parse_video_frame_prompts_with_defaults(raw, &defaults, PromptOutputLanguage::ZhCn)
+            .expect_err("duplicate bindings and unbound reference labels must be rejected");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }

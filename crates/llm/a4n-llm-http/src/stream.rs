@@ -15,6 +15,7 @@ struct ChatStreamState<S> {
     terminal_chunk_seen: bool,
     received_bytes: usize,
     parsed_chunks: usize,
+    last_received: Instant,
 }
 
 impl<S> ChatStreamState<S> {
@@ -44,6 +45,7 @@ where
             terminal_chunk_seen: false,
             received_bytes: 0,
             parsed_chunks: 0,
+            last_received: Instant::now(),
         },
         move |mut state| {
             let model = model.clone();
@@ -59,6 +61,9 @@ where
                     match state.byte_stream.as_mut().next().await {
                         Some(Ok(bytes)) => {
                             let bytes = bytes.as_ref();
+                            if !bytes.is_empty() {
+                                state.last_received = Instant::now();
+                            }
                             state.received_bytes = state.received_bytes.saturating_add(bytes.len());
                             state.buffer.extend_from_slice(bytes);
                             let outcome = drain_sse_lines(&mut state.buffer, &mut state.queue);
@@ -78,6 +83,7 @@ where
                                 state.received_bytes,
                                 state.parsed_chunks,
                                 request_started.elapsed(),
+                                state.last_received.elapsed(),
                             );
                             return Some((Err(error), state));
                         }

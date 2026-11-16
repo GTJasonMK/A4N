@@ -11,7 +11,7 @@ use super::VideoPromptContractMode;
 pub(super) fn frame_reference_slots(
     reference_ids: &Value,
     first_slot_role: Option<&str>,
-) -> Result<Value, AppError> {
+) -> Result<Vec<Value>, AppError> {
     let reference_ids = reference_ids.as_array().ok_or_else(|| {
         AppError::InvalidArgument("视频帧提示词 reference_ids 必须是数组".to_string())
     })?;
@@ -59,11 +59,20 @@ pub(super) fn frame_reference_slots(
             "purpose": purpose
         }));
     }
-    Ok(Value::Array(slots))
+    Ok(slots)
 }
 
-pub(super) fn frame_reference_slot_order_rule() -> &'static str {
-    "frame_prompt 自然语言中的参考图编号必须由后端提供的 constraints.reference_slots 顺序决定：第一项写“参考图 1”，第二项写“参考图 2”。不要输出 reference_image_ids，不要把 available_assets 的候选序号、候选素材标签、字段名或内部编号当成参考图编号；frame_prompt 和 negative_prompt 正文不得出现 image_id、image id、图片 ID、参考图 ID、available_assets、manual_library_asset_* 或任何原始图片数字 ID。"
+pub(super) fn frame_reference_slot_order_rule(reference_count: usize) -> String {
+    let binding = if reference_count == 0 {
+        "本次没有绑定参考图，constraints.reference_slots 为空。frame_prompt 和 negative_prompt 不得出现任何“参考图 N”或“图片 N”编号。参考图约束小节只写人物、服装、场景、道具和光影的文字设定及一致性要求，不描述图片绑定、上传或缺失状态。".to_string()
+    } else {
+        format!(
+            "本次只绑定 {reference_count} 张参考图。frame_prompt 和 negative_prompt 只能使用 constraints.reference_slots 中已有的 slot_label，按提供顺序说明用途，不得增加或跳过编号。"
+        )
+    };
+    format!(
+        "{binding}不要输出 reference_image_ids，不要把 available_assets 的候选序号、候选素材标签、字段名或内部编号当成参考图编号；frame_prompt 和 negative_prompt 正文不得出现 image_id、image id、图片 ID、参考图 ID、available_assets、manual_library_asset_* 或任何原始图片数字 ID。"
+    )
 }
 
 pub(super) fn video_prompt_reference_slots(

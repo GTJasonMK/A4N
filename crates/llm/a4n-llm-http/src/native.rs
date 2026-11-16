@@ -56,6 +56,7 @@ struct NativeStream<S> {
     responses: responses::ResponsesStream,
     received_bytes: usize,
     parsed_chunks: usize,
+    last_received: Instant,
 }
 
 impl<S> NativeStream<S> {
@@ -156,6 +157,7 @@ where
         responses: responses::ResponsesStream::default(),
         received_bytes: 0,
         parsed_chunks: 0,
+        last_received: Instant::now(),
     };
     futures::stream::unfold(state, move |mut state| {
         let model = model.clone();
@@ -169,6 +171,9 @@ where
                 }
                 match state.source.next().await {
                     Some(Ok(bytes)) => {
+                        if !bytes.as_ref().is_empty() {
+                            state.last_received = Instant::now();
+                        }
                         state.received_bytes += bytes.as_ref().len();
                         state.buffer.extend_from_slice(bytes.as_ref());
                         if let Err(error) = state.drain() {
@@ -183,6 +188,7 @@ where
                             state.received_bytes,
                             state.parsed_chunks,
                             started.elapsed(),
+                            state.last_received.elapsed(),
                         ));
                     }
                     None => {

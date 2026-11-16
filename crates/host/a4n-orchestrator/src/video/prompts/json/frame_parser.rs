@@ -15,14 +15,13 @@ pub(in crate::video) fn parse_video_frame_prompts_with_defaults(
     defaults: &[VideoFramePromptDefaults<'_>],
     prompt_output_language: PromptOutputLanguage,
 ) -> Result<Vec<VideoFramePrompt>, AppError> {
-    let response: StaticVideoFramePromptResponse =
-        parse_strict_json_response(raw, "视频首尾帧提示词")?;
+    let response: StaticVideoFramePromptResponse = parse_strict_json_response(raw, "视频帧提示词")?;
     let frames = response
         .frames
         .into_iter()
         .map(ModelVideoFramePrompt::from)
         .collect();
-    materialize_video_frame_prompts(frames, defaults, prompt_output_language, "视频首尾帧提示词")
+    materialize_video_frame_prompts(frames, defaults, prompt_output_language, "视频帧提示词")
 }
 
 pub(in crate::video) fn parse_storyboard_frame_prompts_with_defaults(

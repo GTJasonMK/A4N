@@ -15,7 +15,7 @@ fn rejects_non_json_video_frame_prompt_response_with_preview() {
     .expect_err("non-json LLM output must fail with a diagnostic preview");
 
     let message = err.to_string();
-    assert!(message.contains("视频首尾帧提示词 响应必须是严格 JSON 对象"));
+    assert!(message.contains("视频帧提示词 响应必须是严格 JSON 对象"));
     assert!(message.contains("输出预览"));
     assert!(message.contains("我无法生成这个首尾帧提示词"));
 }
@@ -70,7 +70,7 @@ fn rejects_complete_markdown_fenced_video_frame_prompt_response() {
     .expect_err("markdown-fenced JSON must violate the strict response contract");
 
     let message = err.to_string();
-    assert!(message.contains("视频首尾帧提示词 响应必须是严格 JSON 对象"));
+    assert!(message.contains("视频帧提示词 响应必须是严格 JSON 对象"));
     assert!(message.contains("Markdown 代码围栏"));
     assert!(message.contains("不能用 ``` 或 ```json 包裹"));
     assert!(message.contains("输出预览：```json"));

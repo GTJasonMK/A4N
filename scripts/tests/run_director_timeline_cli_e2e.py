@@ -571,6 +571,8 @@ def main():
             independent_images = {}
             independent_videos = {}
             for number in (1, 2):
+                if number == 2:
+                    configure("a4n-first-frame-reference-correction")
                 current_plan = next(row for row in call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True) if row["id"] == duration_plan["id"])
                 independent = copy.deepcopy(current_plan["metadata_json"]["segment_recipes"][number - 1])
                 independent.update(workflow_mode="first_frame_chain", guidance_mode="system_frames", guidance_reference_image_ids=[],
@@ -582,13 +584,25 @@ def main():
                 complete(call("start_video_generation", {"project_id": project_id, "meta": meta(), "operation": {
                     "kind": "prompt_frames", "chapter_id": chapter_id, "options": own_options}}))
                 own_requests = [row["body"] for row in provider_log_entries(args.provider_log)[before_own:] if row["path"].endswith("/chat/completions")]
-                assert len(own_requests) == 1
+                assert len(own_requests) == (2 if number == 2 else 1)
                 _, combined, _ = fixture_prompt_parts(own_requests[0]["messages"])
-                assert json_task_payload(combined)["previous_steps"]["chapter_video_segment_plan"]["segments"][0]["source_shot_id"] == f"shot-{number}"
+                frame_payload = json_task_payload(combined)
+                assert frame_payload["previous_steps"]["chapter_video_segment_plan"]["segments"][0]["source_shot_id"] == f"shot-{number}"
+                assert frame_payload["constraints"]["reference_slots"] == []
+                assert "reference_slots 为空" in frame_payload["constraints"]["reference_slot_order_rule"]
+                if number == 2:
+                    assert own_requests[1]["messages"][:len(own_requests[0]["messages"])] == own_requests[0]["messages"]
+                    correction = json.loads(own_requests[1]["messages"][-1]["content"])
+                    assert correction["kind"] == "model_output_correction"
+                    assert "视频帧提示词 frame_prompt 引用了不存在的参考图 1" in json.dumps(correction, ensure_ascii=False)
+                    configure()
                 own_rows = call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
-                own_frame = max((row for row in own_rows if row["prompt_type"] == "first_frame_prompt"
-                    and row["metadata_json"]["video_execution_identity"]["source_shot_id"] == f"shot-{number}"), key=lambda row: row["id"])
+                own_frames = [row for row in own_rows if row["prompt_type"] == "first_frame_prompt"
+                    and row["metadata_json"]["video_execution_identity"]["source_shot_id"] == f"shot-{number}"]
+                assert len(own_frames) == 1
+                own_frame = own_frames[0]
                 assert own_frame["shot_number"] == 1 and own_frame["metadata_json"]["first_frame"]["segment_numbers"] == [number]
+                assert "参考图 1" not in own_frame["visual_prompt"] + own_frame["negative_prompt"]
                 independent_frames[number] = own_frame
                 frame_request = {"prompt": own_frame["visual_prompt"], "negative_prompt": own_frame["negative_prompt"],
                     "image_type": "video_start_frame", "chapter_id": chapter_id, "aspect_ratio": own_frame["aspect_ratio"],
@@ -638,6 +652,7 @@ def main():
             preserved_plan = next(row for row in preserved_rows if row["id"] == duration_plan["id"])
             assert preserved_plan["metadata_json"]["segment_recipes"][0]["adopted_video_id"] == independent_videos[1]
             assert independent_images[1] != independent_images[2]
+            report["checks"].append("unbound first-frame references are rejected, exactly one correction preserves the original source request, and only the validated corrected frame is persisted")
             report["checks"].append("segment 2 independently generates its own first prompt, image, final prompt and video after segment 1 is adopted; no previous tail is required or rebound and earlier work is preserved")
             report["success"] = True
     except (RunnerError, OSError, ValueError, TypeError, KeyError, AssertionError, StopIteration, subprocess.SubprocessError) as error:

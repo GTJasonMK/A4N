@@ -58,10 +58,10 @@ name: chapter_video_storyboard_prompts
 - 如果 `current_storyboard_frame.video_unit.unit_type` 是 `transition`，分镜板只表达前一片段尾态到后一片段首态之间的桥接动作、空间移动、视线转移、情绪余波或转场姿态。不得新增关键剧情，不得重复前后内容片段的主动作。
 - 必须读取 `current_storyboard_frame.video_unit`、相关源片段的 `video_intent`、`emotional_arc`、`performance_plan` 和 `material_coverage`，把走位、身体重心、视线、手部、停顿反应、镜头关系和素材缺口拆成可读画格。
 - 如果原文有对白或关系动作，至少一个画格要让说话人、听者或被影响者的相对位置和可见反应进入画面；不要只画说话人口型。
-- `frame_prompt` 的参考图说明只能使用后端提供的 `constraints.reference_slots` 顺序：第一项是“参考图 1”，第二项是“参考图 2”。不要使用候选素材序号、展示标签、字段名或内部编号作为参考图编号。
-- `frame_prompt` 和 `negative_prompt` 的自然语言正文禁止出现 `image_id`、`image id`、`图片 ID`、`参考图 ID`、`available_assets`、候选素材标签、`manual_library_asset_*` 或任何原始图片数字 ID；只能用“参考图 1/参考图 2”描述已绑定参考图的用途。
+- `frame_prompt` 和 `negative_prompt` 只能引用 `constraints.reference_slots` 中已有的参考图标签。槽位为空时不得写任何“参考图 N”或“图片 N”编号；参考图约束小节改写人物、服装、场景、道具和光影的文字设定及一致性要求，不报告图片是否缺失或上传。槽位非空时才逐项说明已绑定图片的用途，不得自行增加编号。
+- `frame_prompt` 和 `negative_prompt` 的自然语言正文禁止出现 `image_id`、`image id`、`图片 ID`、`参考图 ID`、`available_assets`、候选素材标签、`manual_library_asset_*` 或任何原始图片数字 ID；已绑定参考图的用途只使用真实槽位标签说明。
 - 不要输出 `reference_image_ids`；后端会按用户选择和当前工作流补齐真实图片 ID。
-- 选择参考图时优先使用能稳定人物身份、场景、道具、服装或风格的素材。
+- 候选素材不等于已绑定的参考图；本步骤不得自行选择或绑定图片。
 - 如果用户指定风格中包含“风格模板”或“风格关键词”，构图光线风格小节必须保留其中的中文风格名和关键英文风格名，并吸收其光影、色彩、构图、镜头、材质、氛围和细节要求。
 - `blocking_state` 必须写清分镜板整体的人物站位、朝向、姿态变化、左右/前后关系、主要道具和固定参照物。
 - `lighting_state` 必须写清分镜板整体主光方向、光源类型、阴影状态和画面情绪；各画格光源方向必须连续。

@@ -118,8 +118,31 @@ pub(super) fn llm_sidecar_error(error: a4n_service_protocol::ServiceError) -> Ap
         a4n_service_protocol::ServiceErrorCode::Cancelled => AppError::Cancelled,
         a4n_service_protocol::ServiceErrorCode::ServiceUnavailable
         | a4n_service_protocol::ServiceErrorCode::VersionMismatch => {
-            AppError::Timeout(format!("LLM sidecar 不可用：{}", error.message))
+            AppError::Timeout(error.message)
         }
-        _ => AppError::LlmError(format!("LLM sidecar 调用失败：{}", error.message)),
+        _ => AppError::LlmError(error.message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use a4n_service_protocol::{ServiceError, ServiceErrorCode};
+
+    #[test]
+    fn upstream_timeout_keeps_its_source_without_blame_on_the_sidecar() {
+        let message = "LLM 流式连接读取超时：上游连接在 39 秒时中断";
+        let error = llm_sidecar_error(ServiceError::new(
+            ServiceErrorCode::ServiceUnavailable,
+            message,
+            true,
+        ));
+        assert!(matches!(error, AppError::Timeout(ref detail) if detail == message));
+        let error = llm_sidecar_error(ServiceError::new(
+            ServiceErrorCode::ProviderError,
+            "上游响应体不完整",
+            true,
+        ));
+        assert!(matches!(error, AppError::LlmError(ref detail) if detail == "上游响应体不完整"));
     }
 }

@@ -31,7 +31,7 @@ pub(super) fn request_error(
         let elapsed = elapsed_seconds_text(elapsed);
         if error.is_connect() {
             return AppError::Timeout(format!(
-                "{label}连接超过 {connect_timeout_secs} 秒（实际等待约 {elapsed}；连接超时由 LLM 配置 timeout_secs={timeout_secs} 秒派生，上限 {MAX_CONNECT_TIMEOUT_SECS} 秒），请检查 LLM 服务地址、网络连通性、代理配置或本地模型服务是否可访问"
+                "{label}连接超时（实际等待约 {elapsed}；连接超时配置为 {connect_timeout_secs} 秒，由 LLM 配置 timeout_secs={timeout_secs} 秒派生，上限 {MAX_CONNECT_TIMEOUT_SECS} 秒），请检查 LLM 服务地址、网络连通性、代理配置或本地模型服务是否可访问"
             ));
         }
         return AppError::Timeout(format!(
@@ -49,14 +49,16 @@ pub(super) fn stream_read_error(
     received_bytes: usize,
     parsed_chunks: usize,
     elapsed: Duration,
+    idle_elapsed: Duration,
 ) -> AppError {
     let context = format!(
-        "model={model}, elapsed={}, received_bytes={received_bytes}, parsed_chunks={parsed_chunks}",
-        elapsed_seconds_text(elapsed)
+        "model={model}, elapsed={}, data_idle={}, received_bytes={received_bytes}, parsed_chunks={parsed_chunks}",
+        elapsed_seconds_text(elapsed),
+        elapsed_seconds_text(idle_elapsed)
     );
     if error.is_timeout() {
         return AppError::Timeout(format!(
-            "LLM 流式响应在 {read_timeout_secs} 秒内没有收到新数据（{context}），请增大模型配置超时或检查模型服务是否仍在生成；底层错误：{}",
+            "LLM 流式连接读取超时（{context}；客户端读取空闲超时配置为 {read_timeout_secs} 秒）。底层连接也可能在该配置期限前超时，请检查上游网关、代理和模型服务的连接或超时限制；底层错误：{}",
             error_chain(error)
         ));
     }
@@ -155,7 +157,8 @@ pub(super) fn response_read_error(
 ) -> AppError {
     if error.is_timeout() {
         return AppError::Timeout(format!(
-            "{label}响应读取超过 {timeout_secs} 秒，请增大 LLM 配置超时时间；{meta}"
+            "{label}响应读取超时（读取空闲超时配置为 {timeout_secs} 秒）；{meta}；底层错误：{}",
+            error_chain(&error)
         ));
     }
     if error.is_decode() {
@@ -189,6 +192,53 @@ pub(super) fn response_preview(body: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::StreamExt;
+    use std::time::Instant;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn early_body_timeout_does_not_claim_the_configured_deadline_elapsed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            socket.read(&mut request).await.unwrap();
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100000\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n").await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let response = Client::builder()
+            .no_proxy()
+            .read_timeout(Duration::from_millis(200))
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .unwrap();
+        let stream = crate::stream::chat_chunk_stream(
+            response.bytes_stream(),
+            300,
+            "timeout-fixture".into(),
+            Instant::now() - Duration::from_secs(39),
+        );
+        futures::pin_mut!(stream);
+        assert_eq!(
+            stream.next().await.unwrap().unwrap().content.as_deref(),
+            Some("partial")
+        );
+        let error = stream.next().await.unwrap().unwrap_err();
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+        assert!(matches!(error, AppError::Timeout(_)));
+        let message = error.to_string();
+        assert!(message.contains("elapsed=39."), "{message}");
+        assert!(message.contains("data_idle="));
+        assert!(message.contains("parsed_chunks=1"));
+        assert!(message.contains("配置为 300 秒"));
+        assert!(!message.contains("在 300 秒内没有收到新数据"));
+        assert!(stream.next().await.is_none());
+    }
 
     #[test]
     fn http_transport_profiles_are_bounded_and_unique() {

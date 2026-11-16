@@ -51,11 +51,11 @@ name: chapter_video_first_frame_prompts
 - `blocking_state` 必须写清人物站位、朝向、姿态、左右关系、前后关系和固定参照物。
 - `lighting_state` 必须写清主光方向、光源类型、阴影状态和画面情绪；还要说明光线如何帮助读者看懂人物压力或关系变化，例如隔离、逼近、暴露、隐瞒、安心或威胁；不要只写“电影感光线”。
 - `negative_prompt` 必须遵守 `constraints.prompt_output_language.instruction` 和 `constraints.prompt_density_rule`，写清需要避免的画面问题。
-- `available_assets` 是系统按“手动选择、本章素材、相关档案主素材/最优素材”筛选后的脱敏候选图片上下文，不是项目全量素材，也不是参考图绑定 ID 列表；选择参考图时优先使用 `selection_reason` 为 `reference`、`manual_library`、`chapter_material`、`profile_primary` 的素材。
-- `frame_prompt` 正文里的“参考图 1/参考图 2”只能由后端提供的 `constraints.reference_slots` 顺序决定：第一项是参考图 1，第二项是参考图 2。不要把 `available_assets` 的展示标签、候选序号、字段名或内部编号当成最终参考图编号。
-- `frame_prompt` 和 `negative_prompt` 的自然语言正文禁止出现 `image_id`、`image id`、`图片 ID`、`参考图 ID`、`available_assets`、候选素材标签、`manual_library_asset_*` 或任何原始图片数字 ID；只能用“参考图 1/参考图 2”描述已绑定参考图的用途。
-- 必须读取当前目标片段的 `material_coverage`：优先引用已覆盖关键对象的图片；缺失或弱覆盖对象要在 `frame_prompt` 中用更明确的文字约束补足，不要编造不存在的图片编号。
+- `available_assets` 仅提供候选素材的文字上下文，出现在列表中的素材不等于已经绑定的参考图；本步骤不得自行选择或绑定图片。
+- `frame_prompt` 和 `negative_prompt` 只能引用 `constraints.reference_slots` 中已有的参考图标签。槽位为空时不得写任何“参考图 N”或“图片 N”编号；参考图约束小节改写人物、服装、场景、道具和光影的文字设定及一致性要求，不报告图片是否缺失或上传。槽位非空时才逐项说明已绑定图片的用途，不得自行增加编号。
+- `frame_prompt` 和 `negative_prompt` 的自然语言正文禁止出现 `image_id`、`image id`、`图片 ID`、`参考图 ID`、`available_assets`、候选素材标签、`manual_library_asset_*` 或任何原始图片数字 ID；已绑定参考图的用途只使用真实槽位标签说明。
+- 必须读取当前目标片段的 `material_coverage`：它表示需要保持一致的对象，不是图片绑定结果；对已绑定参考图说明其覆盖的对象，其他对象用明确的文字设定补足，不得新增绑定或编造编号。
 - 不要输出 `reference_image_ids`；后端会按用户选择和当前工作流补齐真实图片 ID。
-- 如果后端提供参考图，`frame_prompt` 必须逐个用“参考图 1/参考图 2”写清该参考图约束的人物、场景、道具或风格。生成的首帧必须是小说中的单张真实画面，不是素材图、参考板、截图拼贴或多格排版。
+- 如果后端提供参考图，`frame_prompt` 必须逐个按真实槽位标签写清该图片约束的人物、场景、道具或风格。生成的首帧必须是小说中的单张真实画面，不是素材图、参考板、截图拼贴或多格排版。
 - 不要编造原文没有的人物、地点或道具；不得让同一人物在相邻片段首帧里换脸、换服装或改变身份。
 - 画面风格要与章节类型和用户指定风格一致；用户给出的风格关键词是成图锚点，不得省略。

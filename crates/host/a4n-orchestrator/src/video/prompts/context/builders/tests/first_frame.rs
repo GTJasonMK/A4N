@@ -1,4 +1,49 @@
 #[test]
+fn first_frame_reference_constraints_follow_actual_bindings() {
+    let engine = prompt_renderer();
+    for ids in [json!([]), json!([59]), json!([59, 80])] {
+        let user = super::build_first_frame_prompt_user(frame_prompt_context!(
+            &engine,
+            &json!({"segments": [{"segment_number": 2}]}),
+            &json!([{"description": "角色候选素材的文字设定"}]),
+            "电影感写实",
+            PromptOutputLanguage::ZhCn,
+            "16:9",
+            &ids,
+        ))
+        .expect("first-frame request should render");
+        let payload = video_user_payload(&user);
+        let count = ids.as_array().unwrap().len();
+        assert_eq!(
+            payload["constraints"]["reference_slots"]
+                .as_array()
+                .unwrap()
+                .len(),
+            count
+        );
+        let rule = payload["constraints"]["reference_slot_order_rule"]
+            .as_str()
+            .unwrap();
+        if count == 0 {
+            assert!(rule.contains("reference_slots 为空"));
+            assert!(rule.contains("不得出现任何"));
+        } else {
+            assert!(rule.contains(&format!("只绑定 {count} 张参考图")));
+        }
+        assert!(!rule.contains("参考图 1"));
+        assert!(!rule.contains("参考图 2"));
+        for number in 1..=3 {
+            let result = crate::video::prompts::json::validate_reference_label_text(
+                &format!("参考图 {number} 约束人物身份"),
+                "frame_prompt",
+                count,
+            );
+            assert_eq!(result.is_ok(), number <= count);
+        }
+    }
+}
+
+#[test]
 fn first_frame_video_prompt_user_uses_first_frame_specific_instruction() {
     let engine = prompt_renderer();
     let user = build_first_frame_video_prompt_user(final_video_context!(

@@ -142,6 +142,14 @@ def response_for(body: dict[str, Any]) -> str:
         return response_for({**body, "messages": original_messages, "_a4n_correction": True,
                              "_a4n_correction_feedback": feedback})
     model = str(body.get("model", ""))
+    if model == "a4n-first-frame-reference-correction":
+        raw = response_for({**body, "model": "a4n-virtual-text"})
+        _, combined, _ = fixture_prompt_parts(messages)
+        if current_task_prompt_name(combined) == "chapter_video_first_frame_prompts" and not body.get("_a4n_correction"):
+            value = json.loads(raw)
+            value["frames"][0]["frame_prompt"] += "参考图 1 用于约束人物身份。"
+            return json.dumps(value, ensure_ascii=False)
+        return raw
     if model.startswith("a4n-page-planning-"):
         raw = response_for({**body, "model": "a4n-virtual-text"})
         value = json.loads(raw)
