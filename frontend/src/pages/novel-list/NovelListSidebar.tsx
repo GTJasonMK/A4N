@@ -38,8 +38,7 @@ export const NovelListSidebar: React.FC<NovelListSidebarProps> = ({
   return (
   <aside className="a4n-home-sidebar">
     <div className="a4n-home-sidebar__body custom-scrollbar">
-      <div className="flex items-center justify-between gap-2">
-        <span className="a4n-home-wordmark">A4N</span>
+      <div className="flex items-center justify-end">
         <button
           type="button"
           onClick={onOpenSettings}
