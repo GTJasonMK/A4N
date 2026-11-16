@@ -482,6 +482,50 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertIn("相关度0.048", context["text"])
         self.assertTrue(context["request"]["production_preview"])
 
+    def test_invalid_judge_quotes_get_one_correction_without_changing_the_body(self):
+        case = {"checks": ["保管人是甲"]}
+        body = "甲收好钥匙。"
+        sources = [{"id": "s", "text": "钥匙由甲保管"}]
+        valid = {"checks": [{"criterion": "保管人是甲", "passed": True, "quote": "甲收好钥匙", "source_ids": ["s"], "reason": "符合原文"}],
+                 "scores": {key: 3 for key in ("causality", "character_voice", "outline_fulfillment", "pacing", "language")}}
+        invalid = copy.deepcopy(valid)
+        invalid["checks"][0]["quote"] = "乙拿走钥匙"
+        for repaired in (True, False):
+            with self.subTest(repaired=repaired):
+                store = RunStore(self.scratch(), {})
+                self.addCleanup(store.close)
+                driver = Mock()
+                driver.call.side_effect = [{"response": {"message": {"content": json.dumps(decision, ensure_ascii=False)}}}
+                                           for decision in (invalid, valid if repaired else invalid)]
+                experiment = Experiment(self.data, [], store, driver, mode="live", repeats=1, context_bytes=48000,
+                    models={"judge": {"model": "fixture", "max_output_tokens": 2048}})
+                request = {"messages": [{"role": "user", "content": body}]}
+                validate = lambda value: validate_writing(case, body, sources, value)
+                if repaired:
+                    result = experiment.judged("writing-judge/fixture", request, validate)
+                    self.assertTrue(result["validated"]["semantic_hard_pass"])
+                    experiment.judged("writing-judge/fixture", request, validate)
+                else:
+                    with self.assertRaisesRegex(EvaluationError, "不是候选原文"):
+                        experiment.judged("writing-judge/fixture", request, validate)
+                self.assertEqual(driver.call.call_count, 2)
+                self.assertEqual(driver.call.call_args_list[0].args[1]["request"]["messages"][0]["content"], body)
+                correction = driver.call.call_args_list[1].args[1]["request"]["messages"][-1]["content"]
+                self.assertIn("model_output_correction", correction)
+                original = store.state["stages"]["writing-judge/fixture"]
+                self.assertIn("乙拿走钥匙", read_json(store.directory / original["artifact"])["response"]["message"]["content"])
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        negative = copy.deepcopy(valid)
+        negative["checks"][0]["passed"] = False
+        driver = Mock()
+        driver.call.return_value = {"response": {"message": {"content": json.dumps(negative, ensure_ascii=False)}}}
+        experiment = Experiment(self.data, [], store, driver, mode="live", repeats=1, context_bytes=48000,
+            models={"judge": {"model": "fixture", "max_output_tokens": 2048}})
+        result = experiment.judged("writing-judge/negative", request, validate)
+        self.assertFalse(result["validated"]["semantic_hard_pass"])
+        self.assertEqual(driver.call.call_count, 1)
+
     def test_complete_original_evidence_is_counted_even_when_semantic_judge_misses_it(self):
         store = RunStore(self.scratch(), {})
         self.addCleanup(store.close)

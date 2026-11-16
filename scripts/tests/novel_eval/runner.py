@@ -101,6 +101,24 @@ class Experiment:
                 raise
         return self.store.stage(key, inputs, dispatch)
 
+    def judged(self, key, request, validate):
+        def evaluate():
+            response = self.chat(key, request, judge=True)
+            for attempt in range(2):
+                raw = response["response"]["message"]["content"]
+                try:
+                    decision = decode_json(raw)
+                    return {"decision": decision, "validated": validate(decision)}
+                except ValueError as error:
+                    if attempt:
+                        raise
+                    repair = copy.deepcopy(request)
+                    repair["messages"].append({"role": "user", "content": canonical({"model_output_correction": {
+                        "validation_error": str(error), "previous_output": raw,
+                        "instruction": "保持原评审标准，修正输出合同。所有引用必须逐字来自对应候选文本；重新返回完整JSON。"}})})
+                    response = self.chat(key + "/repair-1", repair, judge=True)
+        return self.store.stage(key + "/validated", request, evaluate)
+
     def context(self, case, method):
         rows = visible_sources(self.dataset, case, revised=case["type"] == "revision")
         if method in ("B0", "L", "O"):
@@ -226,9 +244,9 @@ class Experiment:
             metrics.update(body_chars=len(body), word_count_range_pass=1200 <= len(body) <= 1800)
             if self.mode == "live":
                 evidence = [source for source in context["rows"] if source["id"] in {value for group in case["evidence"] for value in group}]
-                judged = self.chat("writing-judge/" + row["key"], writing_request(case, body, evidence), judge=True)
-                decision = decode_json(judged["response"]["message"]["content"])
-                metrics.update(validate_writing(case, body, evidence, decision))
+                judgment = self.judged("writing-judge/" + row["key"], writing_request(case, body, evidence),
+                    lambda decision: validate_writing(case, body, evidence, decision))
+                metrics.update(judgment["validated"])
             return {"metrics": metrics, "body": body,
                     "audit_required": True, "usage": response["response"].get("usage")}
         task = public_task(case)
@@ -262,10 +280,10 @@ class Experiment:
         relevant = {value for group in case["evidence"] for value in group} | set(response["citations"])
         # Give the grader source text, never add gold material to the evaluated request.
         selected = [{"id": source["id"], "text": source["text"]} for source in sources if source["id"] in relevant]
-        judged = self.chat("answer-review/" + row["key"], answer_semantics_request(case, response, selected), judge=True)
-        decision = decode_json(judged["response"]["message"]["content"])
-        row["metrics"].update(validate_answer_semantics(case, response, selected, decision))
-        row["semantic_review"] = decision
+        judgment = self.judged("answer-review/" + row["key"], answer_semantics_request(case, response, selected),
+            lambda decision: validate_answer_semantics(case, response, selected, decision))
+        row["metrics"].update(judgment["validated"])
+        row["semantic_review"] = judgment["decision"]
         return row
 
     def alignment(self, case):
@@ -302,9 +320,10 @@ class Experiment:
                 batch = pending[start:start + 6]
                 aliases = {"candidate-" + fingerprint({"id": row["id"], "text": row["text"]})[:16]: row["id"] for row in batch}
                 blind = [{"id": alias, "text": next(row["text"] for row in batch if row["id"] == original)} for alias, original in aliases.items()]
-                response = self.chat(f"alignment/{case['id']}/{start}",
-                    alignment_request(evidence, blind, case["query"], case["checks"] if case["type"] == "writing" else case["answers"]), judge=True)
-                labels = validate_alignment(evidence, blind, decode_json(response["response"]["message"]["content"]))
+                judgment = self.judged(f"alignment/{case['id']}/{start}",
+                    alignment_request(evidence, blind, case["query"], case["checks"] if case["type"] == "writing" else case["answers"]),
+                    lambda decision: validate_alignment(evidence, blind, decision))
+                labels = judgment["validated"]
                 supports.update({aliases[key]: value for key, value in labels.items()})
                 # A verbatim complete source is observable evidence, even if the semantic judge misses it.
                 for row in batch:
