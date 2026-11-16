@@ -6,6 +6,7 @@ import hmac
 import json
 import math
 import secrets
+import socket
 import threading
 import time
 from http.client import HTTPException, HTTPResponse
@@ -16,10 +17,19 @@ from urllib.request import HTTPHandler, HTTPSHandler, HTTPRedirectHandler, Proxy
 
 
 class PooledResponse(HTTPResponse):
+    reuse_allowed = True
+
+    def abort(self):
+        self.reuse_allowed = False
+        try:
+            self.transport_socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def close(self):
         release = getattr(self, "release_connection", None)
         self.release_connection = None
-        reusable = self.isclosed() and not self.will_close and self.length in (None, 0)
+        reusable = self.reuse_allowed and self.isclosed() and not self.will_close and self.length in (None, 0)
         super().close()
         if release is not None:
             release(reusable)
@@ -48,13 +58,16 @@ class PooledHttpHandler(HTTPHandler, HTTPSHandler):
                 **connection_options,
             )
         connection.response_class = PooledResponse
-        connection.timeout = request.timeout
         try:
-            if connection.sock is not None:
-                connection.sock.settimeout(request.timeout)
+            if connection.sock is None:
+                connection.timeout = min(request_timeout, self.connect_timeout_seconds)
+                connection.connect()
+            connection.sock.settimeout(request_timeout)
             headers = {name.title(): value for name, value in {**request.unredirected_hdrs, **request.headers}.items()}
             connection.request(request.get_method(), request.selector, request.data, headers)
+            transport_socket = connection.sock
             response = connection.getresponse()
+            response.transport_socket = transport_socket
         except (OSError, HTTPException) as error:
             connection.close()
             raise URLError(error) from error
@@ -88,7 +101,7 @@ class SameOriginRedirect(HTTPRedirectHandler):
 
 class BudgetedLlmProxy:
     def __init__(self, upstream, api_key, *, max_calls, max_output_tokens, timeout_seconds,
-                 request_timeout_seconds, connect_timeout_seconds=None, allow_local_http=False, admit_call=None):
+                 request_timeout_seconds, connect_timeout_seconds=None, call_timeout_seconds=None, allow_local_http=False, admit_call=None):
         target = urlsplit(upstream)
         if target.username or target.password or target.query or target.fragment or not target.hostname:
             raise ValueError("模型地址必须为无凭证、查询参数或片段的 URL")
@@ -98,6 +111,8 @@ class BudgetedLlmProxy:
             raise ValueError("真实模型地址必须使用 HTTPS；本地测试需显式允许 loopback HTTP")
         if connect_timeout_seconds is None:
             connect_timeout_seconds = min(request_timeout_seconds, 60.0)
+        if call_timeout_seconds is not None and (not math.isfinite(call_timeout_seconds) or call_timeout_seconds <= 0):
+            raise ValueError("单次调用总时限必须为有限正数")
         if not api_key or type(max_calls) is not int or max_calls <= 0 or type(max_output_tokens) is not int or max_output_tokens <= 0 or any(not math.isfinite(value) or value <= 0 for value in (timeout_seconds, request_timeout_seconds, connect_timeout_seconds)):
             raise ValueError("凭证和正数调用/token/时间预算必须明确提供")
         self.origin = f"{target.scheme}://{target.netloc}"
@@ -108,6 +123,7 @@ class BudgetedLlmProxy:
         self.max_output_tokens = max_output_tokens
         self.request_timeout_seconds = request_timeout_seconds
         self.connect_timeout_seconds = connect_timeout_seconds
+        self.call_timeout_seconds = call_timeout_seconds
         self.deadline = time.monotonic() + timeout_seconds
         self.lock = threading.Lock()
         self.calls = []
@@ -168,12 +184,24 @@ class BudgetedLlmProxy:
                 else:
                     headers["Authorization"] = "Bearer " + proxy.api_key
                 remote = None
+                timer = None
+                expired = threading.Event()
                 try:
                     request = Request(proxy.origin + self.path, json.dumps(body).encode(), headers)
+                    open_timeout = min(proxy.request_timeout_seconds, remaining,
+                                       proxy.call_timeout_seconds if proxy.call_timeout_seconds is not None else remaining)
                     try:
-                        remote = proxy.opener.open(request, timeout=min(proxy.request_timeout_seconds, remaining))
+                        remote = proxy.opener.open(request, timeout=open_timeout)
                     except HTTPError as error:
                         remote = error
+                    def expire():
+                        expired.set()
+                        remote.abort()
+                    if proxy.call_timeout_seconds is not None:
+                        row["call_timeout_seconds"] = proxy.call_timeout_seconds
+                        timer = threading.Timer(max(0, proxy.call_timeout_seconds - (time.monotonic() - started)), expire)
+                        timer.daemon = True
+                        timer.start()
                     with proxy.lock:
                         proxy.active.add(remote)
                     row["status"] = remote.status
@@ -190,6 +218,7 @@ class BudgetedLlmProxy:
                         return
                     pending = b""
                     while chunk := remote.read1(65536):
+                        row["received_bytes"] = row.get("received_bytes", 0) + len(chunk)
                         if time.monotonic() >= proxy.deadline:
                             raise TimeoutError("evaluation time budget exhausted")
                         self.wfile.write(chunk)
@@ -202,12 +231,14 @@ class BudgetedLlmProxy:
                                 usage = event_usage(line[5:].strip())
                                 if usage is not None:
                                     row["usage"] = {**(row["usage"] or {}), **usage}
+                    if expired.is_set():
+                        raise TimeoutError("evaluation call deadline exceeded")
                     row["stream_completed"] = True
                 except (OSError, URLError, HTTPException, AttributeError) as error:
                     # urllib may clear response.fp while another thread cancels its stream.
                     if isinstance(error, AttributeError) and not proxy.stopping.is_set():
                         raise
-                    row["error"] = "evaluation_cancelled" if proxy.stopping.is_set() else type(error).__name__
+                    row["error"] = "evaluation_cancelled" if proxy.stopping.is_set() else "call_deadline_exceeded" if expired.is_set() else type(error).__name__
                     if row["status"] is None:
                         row["status"] = 502
                         try:
@@ -216,6 +247,8 @@ class BudgetedLlmProxy:
                             # The caller may have reached its own timeout before the relay.
                             pass
                 finally:
+                    if timer is not None:
+                        timer.cancel()
                     row["duration_ms"] = round((time.monotonic() - started) * 1000)
                     if remote is not None:
                         with proxy.lock:
@@ -237,6 +270,7 @@ class BudgetedLlmProxy:
         with self.lock:
             active = list(self.active)
         for remote in active:
+            remote.abort()
             remote.close()
         self.transport.close()
         self.server.server_close()

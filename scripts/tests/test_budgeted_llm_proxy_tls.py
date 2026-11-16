@@ -56,10 +56,10 @@ class RelayTlsTest(unittest.TestCase):
         self.thread.join(timeout=3)
         self.environment.stop()
 
-    def proxy(self, *, timeout=3, calls=10):
+    def proxy(self, *, timeout=3, calls=10, call_timeout=None):
         return BudgetedLlmProxy(f"https://127.0.0.1:{self.provider.server_port}/v1", "synthetic-key",
                                 max_calls=calls, max_output_tokens=8, timeout_seconds=20,
-                                request_timeout_seconds=timeout)
+                                request_timeout_seconds=timeout, call_timeout_seconds=call_timeout)
 
     def send(self, proxy, model="fixture"):
         request = Request(proxy.base_url + "/chat/completions", json.dumps({"model": model, "messages": []}).encode(),
@@ -111,6 +111,36 @@ class RelayTlsTest(unittest.TestCase):
             self.assertEqual(self.provider.requests, [])
             self.assertEqual(proxy.forwarded_calls, 1)
             self.assertEqual(proxy.calls[0]["error"], "URLError")
+
+    def test_explicit_call_deadline_interrupts_continuous_output_without_replay(self):
+        with self.proxy(timeout=3, calls=2, call_timeout=1) as proxy:
+            started = time.monotonic()
+            self.assertNotIn(b"[DONE]", self.send(proxy, "steady"))
+            self.assertLess(time.monotonic() - started, 2)
+            self.assertEqual(proxy.calls[0]["error"], "call_deadline_exceeded")
+            self.assertFalse(proxy.calls[0]["stream_completed"])
+            self.assertEqual(proxy.calls[0]["call_timeout_seconds"], 1)
+            self.assertIn(b"[DONE]", self.send(proxy))
+            self.assertEqual(len(self.provider.requests), 2)
+            self.assertEqual(self.provider.accepted, 2)
+
+    def test_shutdown_cancels_a_pending_read(self):
+        proxy = self.proxy(timeout=5, calls=1)
+        proxy.__enter__()
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                pending = executor.submit(self.send, proxy, "paused")
+                deadline = time.monotonic() + 3
+                while not self.provider.requests and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(self.provider.requests)
+                started = time.monotonic()
+                proxy.__exit__(None, None, None)
+                self.assertLess(time.monotonic() - started, 1)
+                self.assertNotIn(b"[DONE]", pending.result(timeout=2))
+        finally:
+            if not proxy.stopping.is_set():
+                proxy.__exit__(None, None, None)
 
 
 if __name__ == "__main__":

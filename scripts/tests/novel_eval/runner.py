@@ -376,7 +376,7 @@ class Experiment:
         return pairs
 
 
-def relayed_models(models, store, *, max_calls, max_output_tokens, timeout_seconds, allow_local_http=False):
+def relayed_models(models, store, *, max_calls, max_output_tokens, timeout_seconds, call_timeout_seconds=None, allow_local_http=False):
     stack = ExitStack()
     deadline = time.monotonic() + timeout_seconds
     result = copy.deepcopy(models)
@@ -392,6 +392,7 @@ def relayed_models(models, store, *, max_calls, max_output_tokens, timeout_secon
             proxy = stack.enter_context(BudgetedLlmProxy(config["base_url"], config["api_key"], max_calls=max_calls,
                 max_output_tokens=max_output_tokens, timeout_seconds=timeout_seconds, request_timeout_seconds=config["timeout_secs"],
                 connect_timeout_seconds=config.get("connect_timeout_secs"),
+                call_timeout_seconds=call_timeout_seconds,
                 allow_local_http=allow_local_http,
                 admit_call=lambda: store.admit_call(max_calls, deadline)))
             config.update(base_url=proxy.base_url, api_key=proxy.token, max_output_tokens=min(max_output_tokens, config["max_output_tokens"]))

@@ -96,6 +96,7 @@ def parse_args():
     parser.add_argument("--max-calls", type=int)
     parser.add_argument("--max-output-tokens", type=int, default=8192)
     parser.add_argument("--timeout-seconds", type=float, default=1800)
+    parser.add_argument("--call-timeout-seconds", type=float, help="Explicit total deadline for each model call, including continuous streaming")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--continue-from", type=Path, help="Continue in a new directory from a stopped isolated run; preserve paid outputs and original failures")
     parser.add_argument("--allow-self-judge", action="store_true", help="Explicitly permit the writer model as judge; results are labeled self-evaluation")
@@ -106,6 +107,7 @@ def parse_args():
     require(args.repeats > 0 and args.context_bytes > 0 and args.max_output_tokens > 0
             and 0 < args.timeout_seconds < float("inf"), "运行规模和预算必须为有限正数")
     require(args.method is None or args.action in ("plan", "run"), "--method 仅用于 plan/run")
+    require(args.call_timeout_seconds is None or 0 < args.call_timeout_seconds < float("inf"), "单次调用时限须为有限正数")
     if args.continue_from:
         require(args.action == "run" and args.mode == "live" and args.start_isolated and not args.resume,
                 "--continue-from 只用于独立目录中的真实隔离评测")
@@ -261,6 +263,8 @@ def main():
                     "experiment_seed": 20261114,
                     "context_bytes": args.context_bytes, "max_calls": args.max_calls, "max_output_tokens": args.max_output_tokens,
                     "timeout_seconds": args.timeout_seconds, "corpus_stage": dataset["manifest"]["corpus_stage"]}
+        if args.call_timeout_seconds is not None:
+            identity["call_timeout_seconds"] = args.call_timeout_seconds
         if args.allow_self_judge:
             identity["judge_relationship"] = "same_model" if config["models"]["writer"]["model"] == config["models"]["judge"]["model"] else "different_models"
         if args.start_isolated:
@@ -289,7 +293,7 @@ def main():
         if args.action == "materialize":
             require(args.mode == "live", "扩写使用真实模型，必须显式选择 --mode live")
             stack, models, proxies = relayed_models(config["models"], store, max_calls=args.max_calls,
-                max_output_tokens=args.max_output_tokens, timeout_seconds=args.timeout_seconds)
+                max_output_tokens=args.max_output_tokens, timeout_seconds=args.timeout_seconds, call_timeout_seconds=args.call_timeout_seconds)
             with stack:
                 helper = Experiment(dataset, cases, store, driver, mode="live", repeats=1,
                     context_bytes=args.context_bytes, models=models)
@@ -304,7 +308,7 @@ def main():
         if args.action == "audit":
             require(args.mode == "live", "独立审题必须显式选择 --mode live")
             stack, models, proxies = relayed_models(config["models"], store, max_calls=args.max_calls,
-                max_output_tokens=args.max_output_tokens, timeout_seconds=args.timeout_seconds)
+                max_output_tokens=args.max_output_tokens, timeout_seconds=args.timeout_seconds, call_timeout_seconds=args.call_timeout_seconds)
             with stack:
                 helper = Experiment(dataset, cases, store, driver, mode="live", repeats=1, context_bytes=args.context_bytes, models=models)
                 value = audit_dataset(helper)
@@ -325,7 +329,7 @@ def main():
             value = report(rows, identity, corpus_stage=identity["corpus_stage"], dispatched_calls=store.state["dispatched_calls"])
         else:
             stack, models, proxies = relayed_models(config["models"], store, max_calls=args.max_calls,
-                max_output_tokens=args.max_output_tokens, timeout_seconds=args.timeout_seconds)
+                max_output_tokens=args.max_output_tokens, timeout_seconds=args.timeout_seconds, call_timeout_seconds=args.call_timeout_seconds)
             with stack:
                 cli = Cli(config["a4n"], config["server"], directory / "cli.json", directory / "context.json", args.timeout_seconds, environment)
                 checked(cli, ["health"], "health")

@@ -135,7 +135,8 @@ def reuse_completed_stages(store, source, source_snapshot):
     require(fingerprint(frozen) == snapshot["sha256"], "原始源码快照被修改")
     allowed = {"scripts/tests/novel_eval/runner.py", "scripts/tests/novel_eval/evidence.py",
                "scripts/tests/novel_eval/report.py", "scripts/tests/novel_eval/environment.py",
-               "scripts/tests/run_novel_eval.py", "scripts/tests/test_novel_eval.py"}
+               "scripts/tests/run_novel_eval.py", "scripts/tests/test_novel_eval.py", "scripts/tests/budgeted_llm_proxy.py",
+               "scripts/tests/test_budgeted_llm_proxy_tls.py", "scripts/tests/test_live_model_eval.py"}
     changed = {name for name in frozen["files"].keys() | source_snapshot["files"].keys()
                if frozen["files"].get(name) != source_snapshot["files"].get(name)}
     require(changed <= allowed and frozen["build_environment"] == source_snapshot["build_environment"],
