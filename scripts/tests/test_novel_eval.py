@@ -12,7 +12,7 @@ from novel_eval.dataset import EvaluationError, decode_json, load_dataset, publi
 from novel_eval.evidence import RunStore, failure_category, save_json
 from novel_eval.judge import pair_consensus, validate_alignment, validate_answer_semantics, validate_writing
 from novel_eval.metrics import grade_answer, holm, normalized, paired_comparison, retrieval_metrics
-from novel_eval.production import Production, raw_context, require_isolated_database
+from novel_eval.production import Production, RustDriver, raw_context, require_isolated_database
 from novel_eval.environment import evaluation_build_paths, isolated_ports
 from novel_eval.report import report
 from novel_eval.runner import Experiment, estimate, matrix, relayed_models
@@ -215,6 +215,15 @@ class NovelDatasetTest(unittest.TestCase):
         expected = (Path("/caller/target"), Path("/caller/build.lock"))
         with patch.dict("os.environ", {"CARGO_TARGET_DIR": str(expected[0])}), patch("novel_eval.environment.build_cache_paths", return_value=expected):
             self.assertEqual(evaluation_build_paths(), expected)
+
+    def test_rust_driver_timeout_kills_the_owned_process_group(self):
+        root = self.scratch()
+        executable = root / "sleep-driver"
+        executable.write_text("#!/usr/bin/env python3\nimport time\ntime.sleep(30)\n")
+        executable.chmod(0o700)
+        driver = RustDriver(executable, root / "driver", {}, timeout=.1)
+        with self.assertRaisesRegex(EvaluationError, "Rust 评测驱动超时"):
+            driver.call("fixture", {})
 
     def test_multi_hop_recall_counts_chunks_not_expanded_source_ids(self):
         groups = [["a"], ["b", "b2"]]

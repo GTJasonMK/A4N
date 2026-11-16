@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import subprocess
+import os
+import signal
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -40,8 +42,18 @@ class RustDriver:
         require(not destination.exists(), "驱动输出已存在；必须通过阶段回执恢复")
         environment = {**self.environment, "A4N_NOVEL_EVAL_INPUT": str(source), "A4N_NOVEL_EVAL_OUTPUT": str(destination)}
         try:
-            result = subprocess.run([str(self.executable), DRIVER_TEST, "--exact", "--ignored", "--nocapture", "--test-threads=1"],
-                                    env=environment, capture_output=True, text=True, timeout=self.timeout)
+            process = subprocess.Popen(
+                [str(self.executable), DRIVER_TEST, "--exact", "--ignored", "--nocapture", "--test-threads=1"],
+                env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                start_new_session=True,
+            )
+            try:
+                stdout, stderr = process.communicate(timeout=self.timeout)
+            except subprocess.TimeoutExpired as error:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+                raise EvaluationError(f"Rust 评测驱动超时：{operation}，timeout={self.timeout}秒") from error
+            result = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
             require(result.returncode == 0 and destination.exists(), f"Rust 评测驱动失败：{operation}，exit={result.returncode}")
             envelope = read_json(destination)
             require(envelope.get("ok") is True, f"Rust 评测操作失败：{operation}：{envelope.get('error', '没有结果')}")
