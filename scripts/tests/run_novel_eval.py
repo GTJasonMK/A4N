@@ -280,6 +280,8 @@ def main():
             identity["call_timeout_seconds"] = args.call_timeout_seconds
         if args.allow_self_judge:
             identity["judge_relationship"] = "same_model" if config["models"]["writer"]["model"] == config["models"]["judge"]["model"] else "different_models"
+        if args.action == "run" and args.mode == "live":
+            identity["analysis_prefix_reuse"] = "project-family-v1"
         if args.start_isolated:
             identity["backend_binaries"] = {path.name: digest_file(path) for path in (directory / "stack/bin").iterdir() if path.is_file()}
         if args.continue_from:

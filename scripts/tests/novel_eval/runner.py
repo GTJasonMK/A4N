@@ -54,7 +54,10 @@ def estimate(dataset, cases, repeats, methods=None):
     analyzed = {row["case_id"] for row in rows if row["method"] in ("M", "A_single", "A_time")}
     prefixes = {(row["story_id"], row["cutoff"], row["id"] if row["type"] == "revision" else "fixed-prefix")
                 for row in cases if row["id"] in analyzed}
-    chapters = sum(cutoff for _, cutoff, _ in prefixes)
+    original_prefixes = {}
+    for story, cutoff, _ in prefixes:
+        original_prefixes[story] = max(original_prefixes.get(story, 0), cutoff)
+    chapters = sum(original_prefixes.values()) + sum(row["type"] == "revision" and row["id"] in analyzed for row in cases)
     pairs = {}
     for row in rows:
         if row["type"] == "writing":
@@ -64,7 +67,8 @@ def estimate(dataset, cases, repeats, methods=None):
     return {"tasks": len(cases), "methods": sorted({row["method"] for row in rows}), "matrix_rows": len(rows), "generation_calls": generations,
             "answer_semantic_review_calls_upper_bound": sum(row["type"] in ("reasoning", "revision") for row in rows),
             "writing_judge_calls": writing, "pair_judge_calls": 2 * sum({"M", "B2"} <= pair for pair in pairs.values()),
-            "prefix_chapters_to_analyze": chapters, "analysis_calls": "由真实 smoke 统计，每章包含多个分析与资料同步调用",
+            "prefix_chapters_to_analyze": chapters, "prefix_chapters_without_reuse": sum(cutoff for _, cutoff, _ in prefixes),
+            "analysis_calls": "复用已验证前文快照，只分析新增或修订章节；失败恢复及每章多次资料同步另计",
             "corpus_stage": dataset["manifest"]["corpus_stage"], "repeats": repeats,
             "prices": "复用实际模型价格；未配置的价格保持未知，不记为0"}
 

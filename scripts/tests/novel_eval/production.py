@@ -6,6 +6,7 @@ import subprocess
 import os
 import signal
 import uuid
+import copy
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -68,30 +69,109 @@ class Production:
 
     def command(self, name: str, value):
         checked(self.cli, ["capabilities", "describe", name], name + " contract")
-        arguments = {"projectId": value["project_id"]} if name == "get_project_fact_feedback" else {"input": value}
+        if name in ("get_project_fact_feedback", "list_chapters"):
+            arguments = {"projectId": value["project_id"]}
+        elif name == "rag_ingest_all":
+            arguments = {"projectId": value["project_id"], "input": {"rebuild": True}}
+        else:
+            arguments = {"input": value}
         return checked(self.cli, ["call", name, "--args", "-"], name,
                        canonical(arguments))[0]["data"]
+
+    def fact_feedback(self, project_id):
+        feedback = self.command("get_project_fact_feedback", {"project_id": project_id})
+        require(not feedback["can_resume"] and not feedback.get("error")
+                and feedback.get("workflow_status") not in ("running", "failed", "pending", "cancelled"),
+                "独立项目事实归纳未完成：" + canonical({key: feedback.get(key)
+                    for key in ("project_id", "workflow_status", "workflow_run_id", "can_resume", "error")}))
+        return {key: feedback[key] for key in ("interval_chapters", "consolidated_chapters", "pending_chapters", "legacy_chapters")}
+
+    @staticmethod
+    def chapter_state(chapters):
+        # Project import remaps database identities, while all narrative and analysis content must survive.
+        result = []
+        for chapter in sorted(chapters, key=lambda row: row["chapter_number"]):
+            analysis = copy.deepcopy(chapter["analysis_data"])
+            require(isinstance(analysis, dict), "前文快照缺少章节分析")
+            for key in ("project_id", "chapter_id"):
+                analysis.get("_meta", {}).pop(key, None)
+            require(not analysis.get("_meta", {}).get("fact_feedback_rebuild_required"), "前文快照分析需要重建")
+            for key in ("planted", "resolved", "progressed"):
+                for item in analysis.get("foreshadowing", {}).get(key, []):
+                    item.pop("id", None)
+            result.append({"chapter_number": chapter["chapter_number"], "title": chapter["title"],
+                           "content": chapter["content"], "analysis_data": analysis})
+        return result
+
+    def prefix(self, story, cutoff, rows):
+        for number in range(cutoff, 0, -1):
+            inputs = {"rows": [row for row in rows if row["chapter"] <= number], "kind": story["length_class"]}
+            key = f"prefix/{story['id']}/{number}/{fingerprint(inputs)}"
+            receipt = self.store.state["stages"].get(key)
+            if receipt and receipt["status"] == "completed":
+                return self.store.stage(key, inputs, lambda: None)
+        return None
+
+    def save_prefix(self, story, number, rows, project_id):
+        inputs = {"rows": [row for row in rows if row["chapter"] <= number], "kind": story["length_class"]}
+        key = f"prefix/{story['id']}/{number}/{fingerprint(inputs)}"
+
+        def export():
+            chapters = self.command("list_chapters", {"project_id": project_id})
+            expected = {n: "\n\n".join(row["text"] for row in inputs["rows"] if row["chapter"] == n)
+                        for n in range(1, number + 1)}
+            require({row["chapter_number"]: row["content"] for row in chapters} == expected
+                    and len(chapters) == number, "前文快照含有未来章节或正文已变化")
+            state = self.chapter_state(chapters)
+            feedback = self.fact_feedback(project_id)
+            package = self.command("export_project_family_data", {"root_project_id": project_id, "include_derived_projects": False})
+            return {"package": package, "chapters": state, "feedback": feedback, "source_project_id": project_id}
+
+        return self.store.stage(key, inputs, export)
 
     def project(self, story: dict, cutoff: int, rows: list[dict], *, label: str, analyze=True):
         snapshot = fingerprint(rows)
         key = f"project/{story['id']}/{cutoff}/{label}/{'analyzed' if analyze else 'raw'}"
 
         def create():
+            prefix = self.prefix(story, cutoff, rows) if analyze else None
+            if prefix:
+                imported = self.command("import_project_family_upload", prefix["package"])
+                require(len(imported) == 1, "前文快照必须只含一个小说项目")
+                cloned = imported[0]
+                chapters = self.command("list_chapters", {"project_id": cloned["id"]})
+                require(self.chapter_state(chapters) == prefix["chapters"]
+                        and self.fact_feedback(cloned["id"]) == prefix["feedback"], "导入前文的分析或事实状态不一致")
+                self.command("rag_ingest_all", {"project_id": cloned["id"]})
+                return {**cloned, "prefix_chapters": {str(row["chapter_number"]): row for row in chapters},
+                        "prefix_source_project_id": prefix["source_project_id"]}
             return checked(self.cli, ["project", "create", "--title", "小说评测-" + snapshot[:12],
                                      "--project-type", "novel_short" if story["length_class"] == "short" else "novel_long"], "create evaluation project")[0]["data"]
 
         project = self.store.stage(key, {"rows": rows, "kind": story["length_class"]}, create)
         project_id = project["id"]
+        prefix_chapters = project.get("prefix_chapters", {})
+        existing = self.command("list_chapters", {"project_id": project_id}) if analyze else []
+        existing_cutoff = max((row["chapter_number"] for row in existing), default=0)
+        mutated = self.store.state["stages"].get("revision/" + label.removeprefix("revision-") + "/save")
         chapter_ids = {}
         for number in range(1, cutoff + 1):
             chapter_rows = [row for row in rows if row["chapter"] == number]
             body = "\n\n".join(row["text"] for row in chapter_rows)
             require(bool(body), "前置章节为空")
             record = self.store.stage(key + f"/chapter/{number}", {"content": body}, lambda n=number, content=body, title=chapter_rows[0]["title"]:
+                prefix_chapters[str(n)] if str(n) in prefix_chapters else
                 self.command("import_chapter", {"project_id": project_id, "chapter_number": n, "title": title, "content": content}))
             chapter_ids[number] = record["id"]
             if analyze:
-                self.analyze_recorded(key + f"/analysis/{number}", project_id, record["id"], body)
+                analysis_key = key + f"/analysis/{number}"
+                if str(number) in prefix_chapters:
+                    self.store.stage(analysis_key, {"chapter_id": record["id"], "content": body},
+                        lambda: {"chapter": record, "warnings": [], "prefix_source_project_id": project["prefix_source_project_id"]})
+                else:
+                    self.analyze_recorded(analysis_key, project_id, record["id"], body)
+                if number >= existing_cutoff and not mutated:
+                    self.save_prefix(story, number, rows, project_id)
         return project_id, chapter_ids
 
     def analyze_recorded(self, key, project_id, chapter_id, content):
@@ -120,11 +200,7 @@ class Production:
 
     def prepare(self, project_id: int, case: dict, *, raw_only=False):
         if not raw_only:
-            feedback = self.command("get_project_fact_feedback", {"project_id": project_id})
-            require(not feedback["can_resume"] and not feedback.get("error")
-                    and feedback.get("workflow_status") not in ("running", "failed", "pending", "cancelled"),
-                    "独立项目事实归纳未完成：" + canonical({key: feedback.get(key)
-                        for key in ("project_id", "workflow_status", "workflow_run_id", "can_resume", "error")}))
+            self.fact_feedback(project_id)
         identity = {"backend": "Api" if self.embedding["backend"] == "api" else "FastEmbed",
                     "model": self.embedding["model"], "dimension": self.embedding["dimension"]}
         return self.driver.call("prepare", {"project_id": project_id, "user_id": self.user_id,

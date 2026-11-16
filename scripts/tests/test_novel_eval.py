@@ -95,7 +95,8 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(value["generation_calls"], 12)
         self.assertEqual(value["writing_judge_calls"], 4)
         self.assertEqual(value["pair_judge_calls"], 4)
-        self.assertEqual(value["prefix_chapters_to_analyze"], 39)
+        self.assertEqual(value["prefix_chapters_to_analyze"], 24)
+        self.assertEqual(value["prefix_chapters_without_reuse"], 39)
         baseline = estimate(self.data, cases, 1, ["B2"])
         self.assertEqual(baseline["matrix_rows"], 8)
         self.assertEqual(baseline["pair_judge_calls"], 0)
@@ -692,6 +693,80 @@ class NovelReceiptsTest(unittest.TestCase):
         resumed = store.stage("revision/analyze", {"content": "钥匙归乙"}, lambda: self.fail("completed revision must be reused"))
         self.assertEqual([first["revision"], edited["revision"], resumed["revision"]], [1, 2, 2])
         self.assertEqual(len(calls), 2)
+
+    def test_analyzed_prefixes_clone_only_visible_chapters_and_analyze_the_delta(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        production = Production(None, None, store, 1, {})
+        story = {"id": "story", "length_class": "short"}
+        rows = [{"id": str(n), "chapter": n, "title": f"第{n}章", "text": f"第{n}章正文"} for n in range(1, 4)]
+        projects = {1: []}
+        calls, analyses = [], []
+
+        def command(name, value):
+            calls.append(name)
+            project_id = value.get("project_id", 1)
+            if name == "list_chapters":
+                return copy.deepcopy(projects[project_id])
+            if name == "import_chapter":
+                chapter = {"id": project_id * 10 + value["chapter_number"], "chapter_number": value["chapter_number"],
+                           "title": value["title"], "content": value["content"], "analysis_data": None}
+                projects[project_id].append(chapter)
+                return copy.deepcopy(chapter)
+            if name == "generate_chapter_analysis":
+                chapter = next(ch for chapters in projects.values() for ch in chapters if ch["id"] == value["chapter_id"])
+                analyses.append(chapter["content"])
+                chapter["analysis_data"] = {"summary": chapter["content"], "_meta": {"chapter_id": chapter["id"], "project_id": project_id}}
+                return {"chapter": {**chapter, "analysis_sync_can_resume": False}, "warnings": []}
+            if name == "get_project_fact_feedback":
+                return {"can_resume": False, "error": None, "workflow_status": None, "interval_chapters": 5,
+                        "consolidated_chapters": [], "pending_chapters": list(range(1, len(projects[project_id]) + 1)), "legacy_chapters": []}
+            if name == "export_project_family_data":
+                return {"saved": copy.deepcopy(projects[value["root_project_id"]])}
+            if name == "import_project_family_upload":
+                project_id = max(projects) + 1
+                projects[project_id] = copy.deepcopy(value["saved"])
+                for chapter in projects[project_id]:
+                    chapter["id"] = project_id * 10 + chapter["chapter_number"]
+                    chapter["analysis_data"]["_meta"] = {"chapter_id": chapter["id"], "project_id": project_id}
+                return [{"id": project_id}]
+            if name == "rag_ingest_all":
+                return {"added_count": len(projects[project_id])}
+            self.fail("unexpected command: " + name)
+
+        production.command = command
+        with patch("novel_eval.production.checked", return_value=({"data": {"id": 1}}, None)) as create:
+            production.project(story, 2, rows[:2], label="fixed-prefix")
+            first, chapters = production.project(story, 1, rows[:1], label="revision-first")
+            last, _ = production.project(story, 3, rows, label="fixed-prefix")
+            production.project(story, 3, rows, label="fixed-prefix")
+        self.assertEqual(create.call_count, 1)
+        self.assertEqual(len(projects[first]), 1)
+        self.assertEqual(chapters, {1: first * 10 + 1})
+        self.assertEqual(len(projects[last]), 3)
+        self.assertEqual(analyses, [row["text"] for row in rows])
+        self.assertEqual(calls.count("rag_ingest_all"), 2)
+        self.assertEqual([ch["content"] for ch in projects[1]], [row["text"] for row in rows[:2]])
+        changed = copy.deepcopy(rows[:2])
+        changed[1]["text"] = "修订后的事实"
+        self.assertEqual(len(production.prefix(story, 2, changed)["chapters"]), 1)
+        self.assertIsNone(production.prefix({**story, "id": "other-story"}, 3, rows))
+        with self.assertRaisesRegex(EvaluationError, "未来章节"):
+            production.save_prefix({**story, "id": "future"}, 1, rows[:1], 1)
+
+    def test_prefix_equivalence_preserves_facts_and_rejects_stale_analysis(self):
+        chapter = {"chapter_number": 1, "title": "序章", "content": "甲持钥匙", "analysis_data": {
+            "summary": "甲持钥匙", "_meta": {"project_id": 1, "chapter_id": 7, "content_hash": "same"},
+            "foreshadowing": {"planted": [{"id": "3", "description": "甲尚未开门"}]}}}
+        cloned = copy.deepcopy(chapter)
+        cloned["analysis_data"]["_meta"].update(project_id=2, chapter_id=8)
+        cloned["analysis_data"]["foreshadowing"]["planted"][0]["id"] = "9"
+        self.assertEqual(Production.chapter_state([chapter]), Production.chapter_state([cloned]))
+        cloned["analysis_data"]["summary"] = "乙持钥匙"
+        self.assertNotEqual(Production.chapter_state([chapter]), Production.chapter_state([cloned]))
+        cloned["analysis_data"]["_meta"]["fact_feedback_rebuild_required"] = True
+        with self.assertRaisesRegex(EvaluationError, "需要重建"):
+            Production.chapter_state([cloned])
 
     def test_continued_analysis_resumes_saved_sync_and_rejects_changed_content(self):
         store = RunStore(self.root, {})
