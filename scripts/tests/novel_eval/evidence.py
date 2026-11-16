@@ -123,6 +123,55 @@ class RunStore:
         return {"stage": origin, "error_type": self.state["stages"].get(origin, record).get("error_type")}
 
 
+def reuse_completed_stages(store, source, source_snapshot):
+    """Reuse immutable outputs only when the tested business inputs have not changed."""
+    original = read_json(source / "run.json")
+    for field in ("dataset_sha256", "context_bytes", "repeats", "profile", "max_output_tokens"):
+        require(original["identity"].get(field) == store.identity.get(field), f"恢复评测输入不同：{field}")
+    for role in ("writer", "embedding"):
+        require(original["identity"]["models"][role] == store.identity["models"][role], f"恢复评测模型不同：{role}")
+    snapshot = original["stages"]["source-snapshot"]
+    frozen = read_json(source / snapshot["artifact"])
+    require(fingerprint(frozen) == snapshot["sha256"], "原始源码快照被修改")
+    allowed = {"scripts/tests/novel_eval/runner.py", "scripts/tests/novel_eval/evidence.py",
+               "scripts/tests/novel_eval/report.py", "scripts/tests/novel_eval/environment.py",
+               "scripts/tests/run_novel_eval.py", "scripts/tests/test_novel_eval.py"}
+    changed = {name for name in frozen["files"].keys() | source_snapshot["files"].keys()
+               if frozen["files"].get(name) != source_snapshot["files"].get(name)}
+    require(changed <= allowed and frozen["build_environment"] == source_snapshot["build_environment"],
+            "业务源码、提示词或构建环境改变，不能复用旧评测")
+    same_methods = original["identity"].get("methods") == store.identity.get("methods")
+    same_judge = original["identity"]["models"]["judge"] == store.identity["models"]["judge"]
+    imported = []
+    for key, receipt in original["stages"].items():
+        if key in {"source-snapshot", "dataset-snapshot", "experiment-matrix", "blind-pairs", "rollout-results"}:
+            continue
+        if not same_methods and key.startswith(("qrels/", "alignment/", "result/")):
+            continue
+        if not same_judge and key.startswith(("qrels/", "alignment/", "result/", "answer-review/", "writing-judge/", "pair/")):
+            continue
+        if receipt["status"] != "completed":
+            # Only evaluation and read-only stages can be reattempted in a successor run.
+            if key.startswith(("generation/", "project/", "revision/")):
+                store.state["stages"][key] = {**receipt, "reused_from": str(source)}
+            continue
+        value = read_json(source / receipt["artifact"])
+        require(fingerprint(value) == receipt["sha256"], f"原始阶段证据被修改：{key}")
+        save_json(store.directory / receipt["artifact"], value)
+        store.state["stages"][key] = {**receipt, "reused_from": str(source)}
+        imported.append(key)
+    store.state["dispatched_calls"] = original["dispatched_calls"]
+    save_json(store.directory / "continuation.json", {"source": str(source), "original_identity": original["identity"],
+        "source_run_sha256": fingerprint(original), "imported_stages": imported,
+        "previous_incomplete_stages": {key: receipt for key, receipt in original["stages"].items() if receipt["status"] != "completed"}})
+    usage = source / "provider-usage.json"
+    if usage.exists():
+        previous_usage = read_json(usage)
+        save_json(store.directory / "inherited-provider-usage.json", previous_usage)
+        save_json(store.directory / "provider-usage.json", previous_usage if same_judge else {"writer": previous_usage.get("writer", []), "judge": []})
+    save_json(store.directory / "run.json", store.state)
+
+
 def failure_category(first):
     stage = first.get("stage", "") if first else ""
     if "analysis" in stage:

@@ -37,6 +37,21 @@ def isolated_ports(count):
     return sorted(ports)
 
 
+def copy_evaluation_environment(source, destination, image):
+    require((source / "setup.json").is_file(), "缺少源隔离环境")
+    require(not destination.exists(), "继续运行必须使用新的隔离目录")
+    destination.mkdir(mode=0o700, parents=True)
+    shutil.copy2(source / "setup.json", destination / "setup.json")
+    for name in ("bin", "qdrant"):
+        shutil.copytree(source / name, destination / name)
+    (destination / "postgres").mkdir(mode=0o700)
+    with (destination / "copy.log").open("w") as output:
+        subprocess.run(["docker", "run", "--rm", "--user", "0", "--entrypoint", "cp",
+            "--mount", f"type=bind,src={source / 'postgres'},dst=/source,readonly",
+            "--mount", f"type=bind,src={destination / 'postgres'},dst=/destination",
+            image, "-a", "/source/.", "/destination/"], stdout=output, stderr=subprocess.STDOUT, check=True, timeout=120)
+
+
 class IsolatedEnvironment:
     def __init__(self, directory: Path, image="postgres:16", *, resume=False):
         self.directory = directory.resolve()

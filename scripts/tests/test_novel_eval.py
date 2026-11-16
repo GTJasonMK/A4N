@@ -5,17 +5,17 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 from novel_eval.dataset import EvaluationError, decode_json, load_dataset, public_task, read_json, select_cases, story_source_hash, visible_sources
-from novel_eval.evidence import RunStore, failure_category, save_json
+from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json
 from novel_eval.judge import pair_consensus, validate_alignment, validate_answer_semantics, validate_writing
 from novel_eval.metrics import grade_answer, holm, normalized, paired_comparison, retrieval_metrics
 from novel_eval.production import Production, RustDriver, raw_context, require_isolated_database
-from novel_eval.environment import evaluation_build_paths, isolated_ports
+from novel_eval.environment import copy_evaluation_environment, evaluation_build_paths, isolated_ports
 from novel_eval.report import report
-from novel_eval.runner import Experiment, estimate, matrix, relayed_models
+from novel_eval.runner import Experiment, JudgeUnavailable, estimate, matrix, relayed_models
 from novel_eval.materialize import assemble_sections, expansion_request, import_validated, materialize, validate_chapter
 from novel_eval.rollout import rollout_plan
 
@@ -216,6 +216,22 @@ class NovelDatasetTest(unittest.TestCase):
         with patch.dict("os.environ", {"CARGO_TARGET_DIR": str(expected[0])}), patch("novel_eval.environment.build_cache_paths", return_value=expected):
             self.assertEqual(evaluation_build_paths(), expected)
 
+    def test_continuation_copies_an_isolated_stack_without_writing_the_source(self):
+        root = self.scratch()
+        source, destination = root / "source", root / "destination"
+        (source / "bin").mkdir(parents=True)
+        (source / "qdrant").mkdir()
+        save_json(source / "setup.json", {"run_id": "fixture"})
+        (source / "bin/test").write_text("binary")
+        with patch("novel_eval.environment.subprocess.run") as copy_database:
+            copy_evaluation_environment(source, destination, "postgres:16")
+        command = copy_database.call_args.args[0]
+        self.assertIn(f"type=bind,src={source / 'postgres'},dst=/source,readonly", command)
+        self.assertEqual((destination / "bin/test").read_text(), "binary")
+        self.assertEqual(read_json(source / "setup.json"), {"run_id": "fixture"})
+        with self.assertRaisesRegex(EvaluationError, "新的隔离目录"):
+            copy_evaluation_environment(source, destination, "postgres:16")
+
     def test_rust_driver_timeout_kills_the_owned_process_group(self):
         root = self.scratch()
         executable = root / "sleep-driver"
@@ -401,6 +417,42 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(result["supports"]["context/B2"], [source])
         self.assertGreater(result["relevant_pool_count"], 0)
 
+    def test_judge_balance_failure_preserves_generation_and_stops_repeated_judge_calls(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_short:25"]
+        response = {"response": {"message": {"content": "已保存的正文"}}}
+        driver = Mock()
+        driver.call.side_effect = [response, EvaluationError("402 Payment Required: insufficient_balance_error")]
+        models = {role: {"model": "fixture-" + role, "max_output_tokens": 2048} for role in ("writer", "judge")}
+        experiment = Experiment(self.data, [case], store, driver, mode="live", repeats=1,
+            context_bytes=48000, models=models, methods=["B2"])
+        experiment.context = lambda *_: {"text": "可见资料", "rows": [], "request": None, "ranked_ids": [], "context_ids": []}
+        rows = experiment.run()
+        self.assertEqual(rows[0]["status"], "pending_evaluation")
+        self.assertTrue(rows[0]["generation_completed"])
+        self.assertEqual(store.state["stages"]["generation/" + rows[0]["key"]]["status"], "completed")
+        with self.assertRaises(JudgeUnavailable):
+            experiment.chat("another-judge", {"messages": []}, judge=True)
+        self.assertEqual(driver.call.call_count, 2)
+        self.assertEqual(experiment.chat("generation/" + rows[0]["key"], driver.call.call_args_list[0].args[1]["request"]), response)
+
+    def test_answer_generation_is_saved_before_retrieval_grading_can_fail(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_long:16"]
+        response = {"response": {"message": {"content": '{"answerable":true,"answers":{},"citations":[]}'}}}
+        driver = Mock()
+        driver.call.return_value = response
+        experiment = Experiment(self.data, [case], store, driver, mode="live", repeats=1,
+            context_bytes=48000, models={"writer": {"model": "fixture"}}, methods=["B2"])
+        experiment.context = lambda *_: {"text": "可见资料", "rows": [], "source_index": ""}
+        experiment.score_retrieval = Mock(side_effect=JudgeUnavailable("评审暂不可用"))
+        rows = experiment.run()
+        self.assertEqual(rows[0]["status"], "pending_evaluation")
+        self.assertTrue(rows[0]["generation_completed"])
+        self.assertEqual(driver.call.call_count, 1)
+
     def test_complete_original_evidence_is_counted_even_when_semantic_judge_misses_it(self):
         store = RunStore(self.scratch(), {})
         self.addCleanup(store.close)
@@ -491,6 +543,50 @@ class NovelReceiptsTest(unittest.TestCase):
             self.assertEqual(proxies["writer"].request_timeout_seconds, 300)
             self.assertEqual(proxies["judge"].request_timeout_seconds, 120)
             self.assertEqual(store.state["dispatched_calls"], 0)
+
+    def test_successor_reuses_generations_but_excludes_a_changed_judges_scores(self):
+        source = self.root / "old"
+        identity = {"dataset_sha256": "seed", "context_bytes": 48000, "repeats": 1, "profile": "dev", "max_output_tokens": 12000,
+                    "methods": ["B2"], "models": {"writer": {"model": "luna"}, "embedding": {"model": "bge"}, "judge": {"model": "deepseek"}}}
+        old = RunStore(source, identity)
+        snapshot = {"files": {"crates/test.rs": "rust-v1", "scripts/tests/novel_eval/runner.py": "scheduler-v1"}, "build_environment": {}}
+        old.stage("source-snapshot", {}, lambda: snapshot)
+        old.stage("generation/task/B2/1", {"prompt": "原问题"}, lambda: {"text": "原答案"})
+        old.stage("qrels/task", {}, lambda: {"model": "deepseek"})
+        old.stage("writing-judge/task/B2/1", {}, lambda: {"model": "deepseek"})
+        old.stage("result/task/B2/1", {}, lambda: {"metrics": {"hard_pass": True}})
+        with self.assertRaises(RuntimeError):
+            old.stage("generation/unknown/B2/1", {}, lambda: (_ for _ in ()).throw(RuntimeError("unknown outcome")))
+        old.state["dispatched_calls"] = 7
+        save_json(source / "run.json", old.state)
+        save_json(source / "provider-usage.json", {"writer": [{"status": 200}], "judge": [{"status": 402}]})
+        old.close()
+        before = (source / "run.json").read_bytes()
+        new_identity = copy.deepcopy(identity)
+        new_identity["models"]["judge"]["model"] = "luna"
+        new = RunStore(self.root / "new", new_identity)
+        self.addCleanup(new.close)
+        current = copy.deepcopy(snapshot)
+        current["files"]["scripts/tests/novel_eval/runner.py"] = "scheduler-v2"
+        reuse_completed_stages(new, source, current)
+        self.assertEqual(new.stage("generation/task/B2/1", {"prompt": "原问题"}, lambda: self.fail("paid call replayed")), {"text": "原答案"})
+        self.assertNotIn("qrels/task", new.state["stages"])
+        self.assertNotIn("result/task/B2/1", new.state["stages"])
+        self.assertNotIn("writing-judge/task/B2/1", new.state["stages"])
+        with self.assertRaisesRegex(EvaluationError, "不自动重发"):
+            new.stage("generation/unknown/B2/1", {}, lambda: self.fail("uncertain call replayed"))
+        self.assertEqual(new.state["dispatched_calls"], 7)
+        self.assertEqual(read_json(new.directory / "provider-usage.json")["judge"], [])
+        self.assertEqual(read_json(new.directory / "inherited-provider-usage.json")["judge"], [{"status": 402}])
+        self.assertEqual((source / "run.json").read_bytes(), before)
+        current["files"]["crates/test.rs"] = "rust-v2"
+        with self.assertRaisesRegex(EvaluationError, "业务源码"):
+            reuse_completed_stages(new, source, current)
+
+    def test_self_evaluation_is_labeled_without_independent_review_claims(self):
+        value = report([], {"mode": "live", "judge_relationship": "same_model"})
+        self.assertTrue(any("同模型自评" in line for line in value["limits"]))
+        self.assertFalse(value["confirmatory_claims_allowed"])
 
     def test_resume_reuses_complete_stage_and_rejects_changed_input(self):
         calls = []

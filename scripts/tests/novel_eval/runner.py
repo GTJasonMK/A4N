@@ -22,6 +22,10 @@ ABLATIONS = ("A_single", "A_raw", "A_time")
 METHODS = (*MAIN, "L", *ABLATIONS)
 
 
+class JudgeUnavailable(EvaluationError):
+    pass
+
+
 def matrix(cases, repeats, methods=None):
     if methods is not None:
         require(bool(methods) and len(methods) == len(set(methods)) and set(methods) <= set(METHODS),
@@ -71,7 +75,7 @@ class Experiment:
         self.mode, self.repeats, self.context_bytes = mode, repeats, context_bytes
         self.production, self.models = production, models
         self.results = matrix(cases, repeats, methods)
-        self.unavailable_roles = set()
+        self.unavailable_roles = {}
 
     def chat(self, key, request, *, judge=False, manifest=None):
         if self.mode == "mock":
@@ -80,16 +84,22 @@ class Experiment:
                                   "usage": None, "finish_reason": "stop"}, "outgoing": request}
         config = self.models["judge" if judge else "writer"]
         role = "judge" if judge else "writer"
-        require(role not in self.unavailable_roles, f"{role} 服务此前鉴权失败，本轮后续调用未派发")
         if judge:
             request = {**request, "max_tokens": config["max_output_tokens"]}
         inputs = {"request": request, "manifest": manifest, "model": config["model"]}
-        try:
-            return self.store.stage(key, inputs, lambda: self.driver.call("chat", {"config": config, "request": request, "manifest": manifest}))
-        except EvaluationError as error:
-            if "鉴权失败" in str(error):
-                self.unavailable_roles.add(role)
-            raise
+        def dispatch():
+            if role in self.unavailable_roles:
+                error_type = JudgeUnavailable if judge else EvaluationError
+                raise error_type(f"{role} 服务不可用，后续调用未派发：{self.unavailable_roles[role]}")
+            try:
+                return self.driver.call("chat", {"config": config, "request": request, "manifest": manifest})
+            except EvaluationError as error:
+                if any(marker in str(error) for marker in ("鉴权失败", "402 Payment Required", "insufficient_balance_error")):
+                    self.unavailable_roles[role] = self.store.redact(error)
+                    if judge:
+                        raise JudgeUnavailable(self.store.redact(error)) from error
+                raise
+        return self.store.stage(key, inputs, dispatch)
 
     def context(self, case, method):
         rows = visible_sources(self.dataset, case, revised=case["type"] == "revision")
@@ -168,10 +178,7 @@ class Experiment:
     def planned_text(assembled):
         return "\n".join(message["content"] for message in assembled["planned_request"]["messages"])
 
-    def execute(self, row):
-        case, method = self.cases[row["case_id"]], row["method"]
-        context = self.store.stage("context/" + case["id"] + "/" + method, {"task": public_task(case), "method": method},
-                                   lambda: self.context(case, method))
+    def score_retrieval(self, case, method, context):
         evidence = [source for source in context["rows"] if source["id"] in {value for group in case["evidence"] for value in group}]
         if self.mode == "live" and evidence and method not in ("B0", "O", "L"):
             alignment = self.alignment(case)
@@ -182,8 +189,14 @@ class Experiment:
             metrics = retrieval_metrics(case["evidence"], context["ranked_ids"], context["context_ids"])
         if method in ("B0", "O", "L"):
             metrics.update(recall_at_5=None, recall_at_10=None, ndcg_at_10=None, mrr_at_10=None)
+        return metrics
+
+    def execute(self, row):
+        case, method = self.cases[row["case_id"]], row["method"]
+        context = self.store.stage("context/" + case["id"] + "/" + method, {"task": public_task(case), "method": method},
+                                   lambda: self.context(case, method))
         if case["type"] == "retrieval":
-            return {"metrics": metrics}
+            return {"metrics": self.score_retrieval(case, method, context)}
         if case["type"] == "writing":
             assembled = context["request"]
             request = assembled["request"] if assembled else chat_request(
@@ -199,8 +212,10 @@ class Experiment:
                 require(preview["steps"][0]["messages"] == response["planned_request"]["messages"],
                         "完整方法的最终消息与生产预览不一致")
             body = response["response"]["message"]["content"]
+            metrics = self.score_retrieval(case, method, context)
             metrics.update(body_chars=len(body), word_count_range_pass=1200 <= len(body) <= 1800)
             if self.mode == "live":
+                evidence = [source for source in context["rows"] if source["id"] in {value for group in case["evidence"] for value in group}]
                 judged = self.chat("writing-judge/" + row["key"], writing_request(case, body, evidence), judge=True)
                 decision = decode_json(judged["response"]["message"]["content"])
                 metrics.update(validate_writing(case, body, evidence, decision))
@@ -213,6 +228,7 @@ class Experiment:
             canonical({"task": task, "context": context["text"], "source_index": context.get("source_index", "")}), output_tokens=2048)
         response = self.chat("generation/" + row["key"], prompt)
         raw = response["response"]["message"]["content"]
+        metrics = self.score_retrieval(case, method, context)
         try:
             value = decode_json(raw)
             metrics.update(grade_answer(case, value, {source["id"] for source in context["rows"]}))
@@ -310,6 +326,8 @@ class Experiment:
                 result = self.store.stage("result/" + row["key"], {"case": public_task(self.cases[row["case_id"]]),
                     "method": row["method"], "repeat": row["repeat"]}, execute_counted)
                 row.update(result, status="completed")
+            except JudgeUnavailable as error:
+                row.update(status="pending_evaluation", error=self.store.redact(error))
             except EvaluationError as error:
                 if row["method"] == "L" and "完整前文超出" in str(error):
                     row.update(status="not_applicable", reason="完整前文超出共同上下文预算")
@@ -319,7 +337,9 @@ class Experiment:
                 row.update(status="failed", error_type=type(error).__name__, error=self.store.redact(error))
             row["duration_ms"] = round((time.monotonic() - started) * 1000)
             row["new_provider_calls"] = self.store.state["dispatched_calls"] - before_calls
-            if row["status"] == "failed":
+            key = "context/" + row["case_id"] + "/" + row["method"] if row["type"] == "retrieval" else "generation/" + row["key"]
+            row["generation_completed"] = self.store.state["stages"].get(key, {}).get("status") == "completed"
+            if row["status"] in ("failed", "pending_evaluation"):
                 row["first_failure"] = self.store.first_failure("result/" + row["key"])
                 row["failure_category"] = failure_category(row["first_failure"])
             if progress:
@@ -353,6 +373,8 @@ def relayed_models(models, store, *, max_calls, max_output_tokens, timeout_secon
     proxies = {}
     from .evidence import save_json
     stack.callback(lambda: save_json(store.directory / "provider-usage.json", {role: proxy.calls for role, proxy in proxies.items()}))
+    from .dataset import read_json
+    previous_usage = read_json(store.directory / "provider-usage.json") if (store.directory / "provider-usage.json").exists() else {}
     try:
         for role in ("writer", "judge"):
             config = result[role]
@@ -369,6 +391,7 @@ def relayed_models(models, store, *, max_calls, max_output_tokens, timeout_secon
             relay = urlsplit(proxy.base_url)
             config["identity"]["trusted_internal_origin"] = f"{relay.scheme}://{relay.netloc}"
             proxies[role] = proxy
+            proxy.calls.extend(previous_usage.get(role, []))
         return stack, result, proxies
     except BaseException:
         stack.close()

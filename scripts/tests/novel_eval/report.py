@@ -16,6 +16,7 @@ def summarize(rows):
                 metrics[key].append(float(value))
     eligible = [row for row in rows if row["type"] in ("reasoning", "revision")]
     return {"planned": len(rows), "completed": sum(row["status"] == "completed" for row in rows),
+            "generation_completed": sum(row.get("generation_completed", row["status"] == "completed") for row in rows),
             "task_pass_over_planned": sum(row.get("metrics", {}).get("hard_pass") is True for row in eligible) / len(eligible) if eligible else None,
             "semantic_pass_over_planned": sum(row.get("metrics", {}).get("semantic_hard_pass") is True for row in eligible) / len(eligible) if eligible else None,
             "statuses": dict(Counter(row["status"] for row in rows)),
@@ -36,15 +37,19 @@ def report(rows, identity, *, errors=(), corpus_stage="authored_scenes", dispatc
     reasoning_rows = [row for row in rows if row["type"] in ("reasoning", "revision")]
     comparisons = holm([paired_comparison(reasoning_rows, "semantic_hard_pass"), paired_comparison(rows, "context_coverage")]) if actual else []
     all_executed = bool(rows) and all(row["status"] in ("completed", "not_applicable") for row in rows)
+    limits = ["Mock 仅验证执行和评分，不能证明方法效果。", "场景语料不等价于计划篇幅的完整小说。",
+              "未完成的语义相关性标注不填充 nDCG；准确来源未覆盖时保留未标注状态。",
+              "文学结论需独立审题及至少20%文本复核，程序不会自动宣称已完成人工复核。"]
+    if identity.get("judge_relationship") == "same_model":
+        limits.append("写作与评审使用同一模型，本轮语义和文学评分属于同模型自评，不能作为独立评审结论。")
     return {"schema_version": 1, "identity": identity, "dataset": identity.get("dataset"), "execution_complete": all_executed and not errors,
             "live_provider_tested": actual and dispatched_calls > 0, "dispatched_calls": dispatched_calls,
+            "new_dispatched_calls": dispatched_calls - identity.get("continued_from", {}).get("inherited_dispatched_calls", 0),
             "corpus_stage": corpus_stage, "literary_conclusion_verified": False,
             "summary": summarize(rows), "groups": {key: summarize(value) for key, value in sorted(groups.items())},
             "primary_comparisons": comparisons, "confirmatory_claims_allowed": False,
             "errors": list(errors), "cases": rows,
-            "limits": ["Mock 仅验证执行和评分，不能证明方法效果。", "场景语料不等价于计划篇幅的完整小说。",
-                       "未完成的语义相关性标注不填充 nDCG；准确来源未覆盖时保留未标注状态。",
-                       "文学结论需独立审题及至少20%文本复核，程序不会自动宣称已完成人工复核。"]}
+            "limits": limits}
 
 
 def markdown(value):

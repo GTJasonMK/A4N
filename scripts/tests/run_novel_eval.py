@@ -19,12 +19,12 @@ from run_cli_contract_e2e import Cli, checked, configure_mock_models
 from run_browser_full_project_e2e import configure_onnxruntime
 
 from novel_eval.dataset import EvaluationError, canonical, dataset_summary, load_dataset, read_json, require, select_cases
-from novel_eval.evidence import RunStore, failure_category, save_json
+from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json
 from novel_eval.production import Production, RustDriver, require_isolated_database
 from novel_eval.report import markdown, report
 from novel_eval.runner import METHODS, Experiment, estimate, matrix, relayed_models
 from novel_eval.materialize import attach_corpus, import_validated, materialize
-from novel_eval.environment import IsolatedEnvironment, evaluation_build_paths
+from novel_eval.environment import IsolatedEnvironment, copy_evaluation_environment, evaluation_build_paths
 from novel_eval.rollout import run_rollouts
 from novel_eval.audit import audit_dataset
 
@@ -97,6 +97,8 @@ def parse_args():
     parser.add_argument("--max-output-tokens", type=int, default=8192)
     parser.add_argument("--timeout-seconds", type=float, default=1800)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--continue-from", type=Path, help="Continue in a new directory from a stopped isolated run; preserve paid outputs and original failures")
+    parser.add_argument("--allow-self-judge", action="store_true", help="Explicitly permit the writer model as judge; results are labeled self-evaluation")
     parser.add_argument("--case", action="append", help="Explicit pilot subset; never reported as a full-profile result")
     parser.add_argument("--method", action="append", choices=METHODS, help="Select methods for plan/run; defaults to all applicable methods")
     parser.add_argument("--driver-binary", type=Path, help="For fixture validation only; live runs rebuild and bind current source")
@@ -104,6 +106,11 @@ def parse_args():
     require(args.repeats > 0 and args.context_bytes > 0 and args.max_output_tokens > 0
             and 0 < args.timeout_seconds < float("inf"), "运行规模和预算必须为有限正数")
     require(args.method is None or args.action in ("plan", "run"), "--method 仅用于 plan/run")
+    if args.continue_from:
+        require(args.action == "run" and args.mode == "live" and args.start_isolated and not args.resume,
+                "--continue-from 只用于独立目录中的真实隔离评测")
+        require(args.continue_from.resolve().is_relative_to(ROOT / "data") and not args.continue_from.is_symlink(),
+                "来源运行须在当前工作树 data 内")
     if args.action in ("run", "report", "materialize", "audit"):
         require(args.report_dir is not None, "run/report 必须提供 --report-dir")
         resolved = args.report_dir.resolve()
@@ -124,10 +131,16 @@ def recover_rows(store):
             require(fingerprint(value) == stage["sha256"], "结果证据被改动")
             row.update(value, status="completed")
         elif stage:
-            status = "failed" if stage["status"] == "uncertain" else stage["status"]
+            status = stage["status"]
+            if stage.get("error_type") == "JudgeUnavailable":
+                status = "pending_evaluation"
+            elif status == "uncertain":
+                status = "failed"
             row.update(status=status, error_type=stage.get("error_type"), error=stage.get("error", stage["status"]))
             row["first_failure"] = store.first_failure("result/" + row["key"])
             row["failure_category"] = failure_category(row["first_failure"])
+        key = "context/" + row["case_id"] + "/" + row["method"] if row["type"] == "retrieval" else "generation/" + row["key"]
+        row["generation_completed"] = store.state["stages"].get(key, {}).get("status") == "completed"
     return plan
 
 
@@ -207,7 +220,8 @@ def main():
                 require(config.get("isolated") is True, "只能运行于小说评测隔离库")
                 require_isolated_database(config.get("database_url"))
             require(config["models"]["embedding"]["backend"] in ("api", "fastembed"), "不能用哈希嵌入报告真实召回")
-            require(config["models"]["writer"]["model"] != config["models"]["judge"]["model"], "被测和评审模型必须不同")
+            require(args.allow_self_judge or config["models"]["writer"]["model"] != config["models"]["judge"]["model"],
+                    "同模型评审须明确指定 --allow-self-judge")
             require(args.driver_binary is None, "真实实验必须由当前源码构建驱动")
         directory = args.report_dir.resolve()
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -217,12 +231,21 @@ def main():
         except BlockingIOError as error:
             raise EvaluationError("此运行目录已有执行进程，构建和环境保持不变") from error
         require(args.resume or not (directory / "run.json").exists(), "运行目录已有记录；继续须使用 --resume")
+        if args.continue_from:
+            require(args.continue_from.resolve() != directory, "不能覆盖来源运行")
+            source_lock = owned_stack.enter_context((args.continue_from / ".invocation.lock").open("a"))
+            try:
+                fcntl.flock(source_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise EvaluationError("来源评测仍在运行") from error
         binary = args.driver_binary or build_driver(directory)
         managed_environment = {}
         if args.start_isolated:
             require(args.action == "run" and args.mode == "live", "--start-isolated 只用于真实业务实验")
             build_backend(directory)
-            managed = owned_stack.enter_context(IsolatedEnvironment(directory / "stack", args.postgres_image, resume=args.resume))
+            if args.continue_from:
+                copy_evaluation_environment(args.continue_from.resolve() / "stack", directory / "stack", args.postgres_image)
+            managed = owned_stack.enter_context(IsolatedEnvironment(directory / "stack", args.postgres_image, resume=args.resume or bool(args.continue_from)))
             config = managed.config(config["models"])
             managed_environment = managed.env
         source = input_snapshot()
@@ -238,14 +261,22 @@ def main():
                     "experiment_seed": 20261114,
                     "context_bytes": args.context_bytes, "max_calls": args.max_calls, "max_output_tokens": args.max_output_tokens,
                     "timeout_seconds": args.timeout_seconds, "corpus_stage": dataset["manifest"]["corpus_stage"]}
+        if args.allow_self_judge:
+            identity["judge_relationship"] = "same_model" if config["models"]["writer"]["model"] == config["models"]["judge"]["model"] else "different_models"
         if args.start_isolated:
             identity["backend_binaries"] = {path.name: digest_file(path) for path in (directory / "stack/bin").iterdir() if path.is_file()}
+        if args.continue_from:
+            original = read_json(args.continue_from / "run.json")
+            identity["continued_from"] = {"directory": str(args.continue_from.resolve()), "run_sha256": digest_file(args.continue_from / "run.json"),
+                                          "inherited_dispatched_calls": original["dispatched_calls"]}
         store = RunStore(directory, identity, resume=args.resume)
         store.register_secrets(*(model.get("api_key") for model in config.get("models", {}).values()))
         store.stage("source-snapshot", {"sha256": source["sha256"]}, lambda: source)
         store.stage("dataset-snapshot", dataset["snapshot"], lambda: dataset)
         if args.action == "run":
             store.stage("experiment-matrix", identity, lambda: planned)
+        if args.continue_from:
+            reuse_completed_stages(store, args.continue_from.resolve(), source)
         environment = {**os.environ, **managed_environment}
         configure_onnxruntime(environment)
         environment.update({"A4N_TEST_DATABASE_URL": config.get("database_url", ""),
