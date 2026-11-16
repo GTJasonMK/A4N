@@ -74,7 +74,7 @@ class IsolatedEnvironment:
                 subprocess.run(["docker", "run", "-d", "--name", self.container, "--shm-size=256m", "-e", "POSTGRES_PASSWORD",
                     "-e", "POSTGRES_USER=a4n_eval", "-e", "POSTGRES_DB=novel_eval", "-p", f"127.0.0.1:{pg_port}:5432",
                     "--mount", f"type=bind,src={pgdata},dst=/var/lib/postgresql/data",
-                    self.image, "-c", "max_connections=300"], env=pg_env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=60)
+                    self.image], env=pg_env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=60)
                 self.postgres_started = True
                 for _ in range(100):
                     ready = subprocess.run(["docker", "exec", self.container, "pg_isready", "-h", "127.0.0.1", "-U", "a4n_eval", "-d", "novel_eval"],

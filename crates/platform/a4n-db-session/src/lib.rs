@@ -9,6 +9,9 @@ use sea_orm::{
 pub type DatabaseConnection = sea_orm::DatabaseConnection;
 pub type SharedDatabaseConnection = Arc<DatabaseConnection>;
 
+// Thirty worker processes and the Host share PostgreSQL's default 100 connections.
+const MAX_PROCESS_CONNECTIONS: u32 = 2;
+
 pub struct DbTransaction {
     transaction: sea_orm::DatabaseTransaction,
 }
@@ -87,10 +90,10 @@ impl DbHandle {
         Self { connection }
     }
 
-    pub async fn connect(database_url: impl Into<String>) -> anyhow::Result<Self> {
+    pub async fn connect(database_url: impl Into<String>) -> Result<Self, DbErr> {
         let mut options = ConnectOptions::new(database_url.into());
         options
-            .max_connections(8)
+            .max_connections(MAX_PROCESS_CONNECTIONS)
             .min_connections(1)
             .connect_timeout(Duration::from_secs(5));
         let connection = Database::connect(options).await?;
@@ -100,10 +103,9 @@ impl DbHandle {
     pub async fn connect_default(
         database_url: impl Into<String>,
     ) -> Result<Self, a4n_error::AppError> {
-        let connection = Database::connect(database_url.into())
+        Self::connect(database_url)
             .await
-            .map_err(a4n_error::AppError::from)?;
-        Ok(Self::new(Arc::new(connection)))
+            .map_err(a4n_error::AppError::from)
     }
 
     pub async fn ping(&self) -> anyhow::Result<()> {

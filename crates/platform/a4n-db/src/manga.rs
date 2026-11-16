@@ -7,13 +7,7 @@ pub(crate) mod workflows;
 pub async fn connect_manga_record_worker_database(
     database_url: String,
 ) -> Result<crate::DbHandle, sea_orm::DbErr> {
-    let mut options = sea_orm::ConnectOptions::new(database_url);
-    options
-        .max_connections(8)
-        .min_connections(1)
-        .connect_timeout(std::time::Duration::from_secs(5));
-    let database = sea_orm::Database::connect(options).await?;
-    Ok(crate::DbHandle::new(std::sync::Arc::new(database)))
+    crate::DbHandle::connect(database_url).await
 }
 
 pub use a4n_db_models::models::chapter::chapter_manga_prompt::MANGA_PAGE_PROMPT_TYPE;

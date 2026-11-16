@@ -44,6 +44,7 @@ class TestDatabaseRunnerTest(unittest.TestCase):
         self.assertIn("POSTGRES_PASSWORD", command)
         self.assertIn("POSTGRES_USER=a4n_test", command)
         self.assertIn("POSTGRES_DB=a4n_test", command)
+        self.assertEqual(command[-1], "postgres:16")
         self.assertNotIn("a4n", command[-3:])
 
     def test_removal_drops_the_anonymous_postgres_volume(self) -> None:

@@ -60,8 +60,6 @@ def container_command(container: str, port: int, image: str) -> list[str]:
         "--publish",
         f"127.0.0.1:{port}:5432",
         image,
-        "-c",
-        "max_connections=300",
     ]
 
 

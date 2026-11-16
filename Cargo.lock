@@ -821,6 +821,7 @@ dependencies = [
  "a4n-error",
  "a4n-export-contract",
  "a4n-migration",
+ "a4n-process-catalog",
  "a4n-progress",
  "a4n-queue",
  "a4n-service-protocol",
