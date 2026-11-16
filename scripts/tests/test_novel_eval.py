@@ -464,6 +464,24 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertTrue(rows[0]["generation_completed"])
         self.assertEqual(driver.call.call_count, 1)
 
+    def test_full_writing_uses_the_frozen_production_preview_request(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_short:30"]
+        request = {"messages": [{"role": "system", "content": "生产模板"}, {"role": "user", "content": "实际资料，相关度0.048"}]}
+        production = Mock()
+        production.retrieve.return_value = {"ranked": [], "context": "独立检索，相关度0.047"}
+        production.command.return_value = {"steps": [{"state": "ready", "request": request,
+            "messages": request["messages"], "context_manifest": {"packs": []}}]}
+        experiment = Experiment(self.data, [case], store, None, mode="live", repeats=1, context_bytes=48000,
+            production=production, methods=["M"])
+        experiment.prepared = lambda *_: {"sources": {"reference_context": "", "context_before": ""}, "search": {"project_id": 1}}
+        experiment.assemble = lambda *_args, **_kwargs: self.fail("M writing must use the production request")
+        context = experiment.context(case, "M")
+        self.assertEqual(context["request"]["request"], request)
+        self.assertIn("相关度0.048", context["text"])
+        self.assertTrue(context["request"]["production_preview"])
+
     def test_complete_original_evidence_is_counted_even_when_semantic_judge_misses_it(self):
         store = RunStore(self.scratch(), {})
         self.addCleanup(store.close)
@@ -562,6 +580,9 @@ class NovelReceiptsTest(unittest.TestCase):
         old = RunStore(source, identity)
         snapshot = {"files": {"crates/test.rs": "rust-v1", "scripts/tests/novel_eval/runner.py": "scheduler-v1"}, "build_environment": {}}
         old.stage("source-snapshot", {}, lambda: snapshot)
+        old.stage("dataset-snapshot", {}, lambda: {"cases": {"writing": {"id": "writing", "type": "writing"}}})
+        old.stage("context/writing/M", {}, lambda: {"request": {"request": {"messages": []}}})
+        old.stage("generation/writing/M/1", {}, lambda: {"text": "旧适配器生成"})
         old.stage("generation/task/B2/1", {"prompt": "原问题"}, lambda: {"text": "原答案"})
         old.stage("qrels/task", {}, lambda: {"model": "deepseek"})
         old.stage("writing-judge/task/B2/1", {}, lambda: {"model": "deepseek"})
@@ -584,6 +605,8 @@ class NovelReceiptsTest(unittest.TestCase):
         self.assertNotIn("qrels/task", new.state["stages"])
         self.assertNotIn("result/task/B2/1", new.state["stages"])
         self.assertNotIn("writing-judge/task/B2/1", new.state["stages"])
+        self.assertNotIn("context/writing/M", new.state["stages"])
+        self.assertNotIn("generation/writing/M/1", new.state["stages"])
         with self.assertRaisesRegex(EvaluationError, "不自动重发"):
             new.stage("generation/unknown/B2/1", {}, lambda: self.fail("uncertain call replayed"))
         self.assertEqual(new.state["dispatched_calls"], 7)

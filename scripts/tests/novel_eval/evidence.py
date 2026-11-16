@@ -142,6 +142,19 @@ def reuse_completed_stages(store, source, source_snapshot):
             "业务源码、提示词或构建环境改变，不能复用旧评测")
     same_methods = original["identity"].get("methods") == store.identity.get("methods")
     same_judge = original["identity"]["models"]["judge"] == store.identity["models"]["judge"]
+    dataset_receipt = original["stages"].get("dataset-snapshot")
+    invalid_writing_contexts = set()
+    if dataset_receipt is not None:
+        dataset = read_json(source / dataset_receipt["artifact"])
+        require(fingerprint(dataset) == dataset_receipt["sha256"], "原始数据快照被修改")
+        for case in dataset["cases"].values():
+            receipt = original["stages"].get("context/" + case["id"] + "/M")
+            if case["type"] != "writing" or not receipt or receipt["status"] != "completed":
+                continue
+            value = read_json(source / receipt["artifact"])
+            require(fingerprint(value) == receipt["sha256"], "原始写作上下文被修改")
+            if not value.get("request", {}).get("production_preview"):
+                invalid_writing_contexts.add(case["id"])
     imported = []
     for key, receipt in original["stages"].items():
         if key in {"source-snapshot", "dataset-snapshot", "experiment-matrix", "blind-pairs", "rollout-results"}:
@@ -149,6 +162,10 @@ def reuse_completed_stages(store, source, source_snapshot):
         if not same_methods and key.startswith(("qrels/", "alignment/", "result/")):
             continue
         if not same_judge and key.startswith(("qrels/", "alignment/", "result/", "answer-review/", "writing-judge/", "pair/")):
+            continue
+        parts = key.split("/")
+        if receipt["status"] == "completed" and len(parts) > 2 and parts[1] in invalid_writing_contexts and parts[2] == "M" \
+                and parts[0] in {"context", "generation", "result", "writing-judge"}:
             continue
         if receipt["status"] != "completed":
             # Only evaluation and read-only stages can be reattempted in a successor run.

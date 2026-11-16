@@ -139,7 +139,17 @@ class Experiment:
             rag, _ = raw_context(selected, self.context_bytes, recent=False)
         else:
             rag = trace["context"]
-        assembled = self.assemble(case, method, prepared, rag, raw=method in ("B1", "B2", "A_raw"))
+        if case["type"] == "writing" and method == "M":
+            preview = self.store.stage("production-preview/" + case["id"], public_task(case),
+                lambda: production.command("preview_chapter_prompt", {"project_id": prepared["search"]["project_id"],
+                    "chapter_number": case["cutoff"] + 1, "writing_notes": case["query"],
+                    "min_word_count": 1200, "max_word_count": 1800}))
+            step = preview["steps"][0]
+            require(step["state"] == "ready" and step["request"]["messages"] == step["messages"], "生产写作预览尚未就绪或消息不一致")
+            assembled = {"request": step["request"], "planned_request": step["request"], "manifest": step["context_manifest"],
+                         "production_preview": True}
+        else:
+            assembled = self.assemble(case, method, prepared, rag, raw=method in ("B1", "B2", "A_raw"))
         context = "\n".join(value for value in (sources["reference_context"], sources["context_before"], rag) if value)
         require(len(context.encode()) <= self.context_bytes, "完整方案超出共同上下文预算，不能悄悄丢弃证据")
         if case["type"] == "writing":
