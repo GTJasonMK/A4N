@@ -5,7 +5,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::source_markers::SourceMarkerMap;
 
+mod custom_output;
 mod recovery;
+pub(crate) const UNVALIDATED_OUTPUT_ARTIFACT: &str = "shooting_script_raw_response_only_v1";
+pub(crate) use custom_output::{attach_custom_output_record, prepare_custom_output_checkpoint};
 pub(crate) use recovery::{correct_llm_response, structured_chat_response};
 
 #[derive(Debug, Clone, Copy)]

@@ -142,6 +142,23 @@ def response_for(body: dict[str, Any]) -> str:
         return response_for({**body, "messages": original_messages, "_a4n_correction": True,
                              "_a4n_correction_feedback": feedback})
     model = str(body.get("model", ""))
+    if model == "a4n-custom-structured":
+        raw = response_for({**body, "model": "a4n-virtual-text"})
+        _, _, contracts = fixture_prompt_parts(messages)
+        if any("projection" in contract for contract in contracts):
+            return json.dumps({"结果": json.loads(raw), "评注": "完整保留"}, ensure_ascii=False)
+        return raw
+    if model == "a4n-custom-structured-frame":
+        raw = response_for({**body, "model": "a4n-virtual-text"})
+        _, combined, _ = fixture_prompt_parts(messages)
+        if current_task_prompt_name(combined) == "chapter_video_first_frame_prompts":
+            frames = json.loads(raw)["frames"]
+            for frame in frames:
+                frame["画面提示词"] = frame.pop("frame_prompt")
+            if not body.get("_a4n_correction"):
+                frames[0]["画面提示词"] += "参考图 1 用于约束人物身份。"
+            return json.dumps({"画面": frames, "评注": {"张力": 3, "用途": "供后续上下文读取"}}, ensure_ascii=False)
+        return raw
     if model == "a4n-first-frame-reference-correction":
         raw = response_for({**body, "model": "a4n-virtual-text"})
         _, combined, _ = fixture_prompt_parts(messages)

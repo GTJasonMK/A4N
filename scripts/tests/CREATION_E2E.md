@@ -44,6 +44,7 @@ Nightly Full Checks workflow 会自动运行 `--stage all --browser-feature-flow
 - `run_analysis_anchor_cli_e2e.py`：通过 OpenAI Responses 协议依次注入物品、角色、场景及角色同步的字符串证据 ID，验证明确失败、拒绝无效落库、有效断点复用及最终续跑完成；随 `analysis` 阶段运行，也可连接隔离 Server 单独执行。
 - 该套件同时检查实际发送的 JSON Schema，并验证字符串 ID、缺少来源字段和整数但未知来源三类错误经一次有限纠正后可以完成。持续错误最多调用两次，错误不被吞掉；其他故障套件的调用次数断言也应包含这一次明确的纠正。
 - `run_director_timeline_cli_e2e.py`：导演、镜头、片段、图片/视频、局部失效与媒体导出。
+- `run_custom_output_cli_e2e.py`：蓝图四阶段、分部及章节大纲采用自定义 Schema，完整保存额外字段及可恢复的业务 JSON。蓝图、大纲及后续阶段验收会运行此组。
 - `run_shooting_async_cli_e2e.py`：后台任务、观察者断线、取消、部分结果、恢复与来源同步。
 - 全量生成矩阵额外运行 `run_media_authoring_cli_e2e.py`、`run_character_sync_resume_cli_e2e.py`、`run_scene_sync_cli_e2e.py`、`run_agent_cli_e2e.py`、`run_agent_domains_cli_e2e.py`、`run_specialized_agent_cli_e2e.py`、`run_llm_lifecycle_cli_e2e.py`、`run_llm_cache_cli_e2e.py`、`run_image_publication_cli_e2e.py`、`run_image_checkpoint_recovery_cli_e2e.py` 和 `run_portrait_generation_cli_e2e.py`。立绘套件覆盖新增、重绘、年龄变体及缺失批量生成，并检查 LLM/图片 Provider、任务终态、结果引用和正式记录。
 - `run_specialized_agent_cli_e2e.py` 的空白导演方案携带页面编辑器来源、使用长正文触发结果截断，并注入误用图片点预览工具的参数错误；验证错误提供合同查询入口、按 JSON pointer 读回 draft/confirmed/starter_plan、无在线编辑器响应时仍能审批保存及后续编辑，最终重读真实草稿的镜头、图片绑定、时长和版本。确定性决策只验证这条恢复与持久化路径，不证明真实模型每次都会选对工具。

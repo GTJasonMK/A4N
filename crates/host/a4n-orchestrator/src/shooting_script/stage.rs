@@ -19,7 +19,7 @@ use crate::source_markers::SourceMarkerMap;
 mod persistence;
 mod raw_call;
 
-const RAW_RESPONSE_ONLY_ARTIFACT: &str = "shooting_script_raw_response_only_v1";
+use crate::structured_llm::UNVALIDATED_OUTPUT_ARTIFACT as RAW_RESPONSE_ONLY_ARTIFACT;
 
 impl OrchestratorContext {
     pub(super) async fn run_shooting_script_stage<T>(
@@ -89,7 +89,13 @@ impl OrchestratorContext {
             })
         };
         let output = if raw.restored {
-            parse(&raw.response_content)
+            if response_only_checkpoint {
+                request
+                    .business_output_content(&raw.response_content)
+                    .and_then(|content| parse(&content))
+            } else {
+                parse(&raw.response_content)
+            }
         } else {
             let initial = a4n_llm_provider_contract::provider::ChatResponse {
                 message: a4n_llm_provider_contract::provider::ChatMessage::assistant(

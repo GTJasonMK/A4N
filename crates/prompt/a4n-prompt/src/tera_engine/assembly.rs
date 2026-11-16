@@ -100,6 +100,9 @@ impl TeraPromptEngine {
                 "提示词装配没有生成任何内容".into(),
             ));
         }
+        if let Some(contract) = &snapshot.config.output_contract {
+            blocks.push(contract.instruction().map_err(AppError::InvalidArgument)?);
+        }
         Ok(blocks.join("\n\n"))
     }
 
@@ -124,7 +127,10 @@ impl TeraPromptEngine {
         if blocks.is_empty() {
             PromptAssemblyConfig::system_default(prompt_name)
         } else {
-            PromptAssemblyConfig { blocks }
+            PromptAssemblyConfig {
+                blocks,
+                output_contract: None,
+            }
         }
     }
 }
@@ -154,7 +160,11 @@ fn variable_value<'a>(variables: &'a HashMap<String, Value>, path: &str) -> Opti
     let root = segments.next()?;
     let mut value = variables.get(root)?;
     for segment in segments {
-        value = value.as_object()?.get(segment)?;
+        value = match value {
+            Value::Object(fields) => fields.get(segment)?,
+            Value::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
     }
     Some(value)
 }

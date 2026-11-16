@@ -282,12 +282,13 @@ use a4n_api_contract::{
         PROJECT_FAMILY_PACKAGE_SUFFIX, ProjectBundleImportReport, ProjectBundleProviderSlotReport,
     },
     prompt::{
-        AbRenderResult, CategoryInfo, ProjectPromptOverrideSummary, PromptAssemblyBlock,
-        PromptAssemblyBlockKind, PromptAssemblyConfig, PromptAssemblyInput, PromptAssemblyOutput,
-        PromptAssemblySnapshot, PromptAssemblySource, PromptAssemblySummary,
-        PromptAssemblyTemplateOption, PromptEntrySummary, PromptVersionSummary,
-        RemoveOverrideInput, RenderInput, SavePromptAssemblyInput, SetOverrideInput,
-        UpdatePromptInput, ValidateVarsInput, VersionDiffInput,
+        AbRenderResult, CategoryInfo, CustomOutputContract, OutputProjection,
+        ProjectPromptOverrideSummary, PromptAssemblyBlock, PromptAssemblyBlockKind,
+        PromptAssemblyConfig, PromptAssemblyInput, PromptAssemblyOutput, PromptAssemblySnapshot,
+        PromptAssemblySource, PromptAssemblySummary, PromptAssemblyTemplateOption,
+        PromptEntrySummary, PromptVersionSummary, RemoveOverrideInput, RenderInput,
+        SavePromptAssemblyInput, SetOverrideInput, UpdatePromptInput, ValidateVarsInput,
+        VersionDiffInput,
     },
     provider_catalog::{
         ConfigScope, CreateProviderConnection, CredentialChange, DeleteModelProvider,
@@ -535,7 +536,10 @@ fn typescript_temp_media_browser_mime_types() -> String {
 
 fn typescript_type<T: JsonSchema>(name: &str) -> String {
     let root = serde_json::to_value(schemars::schema_for!(T)).expect("serialize JSON schema");
-    format!("export type {name} = {};\n\n", ts_type(&root, &root))
+    format!(
+        "export type {name} = {};\n\n",
+        ts_type(resolve_root(&root, &root), &root)
+    )
 }
 
 fn typescript_enum<T: JsonSchema>(name: &str) -> String {
@@ -690,6 +694,12 @@ fn resolve_root<'a>(schema: &'a Value, root: &'a Value) -> &'a Value {
 }
 
 fn ts_type(schema: &Value, root: &Value) -> String {
+    if schema.get("$ref").and_then(Value::as_str) == Some("#") {
+        return root["title"]
+            .as_str()
+            .expect("recursive root schema must have a title")
+            .to_string();
+    }
     if let Some(reference) = schema.get("$ref").and_then(Value::as_str)
         && let Some(name) = reference.strip_prefix("#/$defs/")
     {
@@ -841,9 +851,24 @@ mod tests {
     use a4n_api_contract::chapter::ReorderChapterScenesInput;
     use a4n_api_contract::character::SyncCharacterProfileResult;
     use a4n_api_contract::profile::ProfileMaterialImageSummary;
+    use a4n_api_contract::prompt::OutputProjection;
     use a4n_api_contract::rag::EnhancedSearchInput;
 
     use super::{typescript_interface, typescript_type};
+
+    #[test]
+    fn recursive_output_mapping_keeps_object_and_array_item_types() {
+        let output = typescript_type::<OutputProjection>("OutputProjection");
+        assert!(
+            output.contains("fields: Record<string, OutputProjection>"),
+            "{output}"
+        );
+        assert!(output.contains("item: OutputProjection"), "{output}");
+        assert!(
+            !output.contains("type OutputProjection = OutputProjection;"),
+            "{output}"
+        );
+    }
 
     #[test]
     fn nullable_array_keeps_its_item_type() {

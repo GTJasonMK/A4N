@@ -34,6 +34,7 @@ STAGES = ("inspiration", "blueprint", "outline", "chapter", "analysis", "directo
 SUITES = {
     "provider_access": ("run_provider_access_cli_e2e.py", set(STAGES)),
     "authoring": ("run_authoring_stage_cli_e2e.py", set(STAGES[:5])),
+    "custom_outputs": ("run_custom_output_cli_e2e.py", {"blueprint", "outline"}),
     "checkpoints": ("run_checkpoint_call_cli_e2e.py", {"blueprint", "shooting", "segments", "media"}),
     "facts": ("run_fact_feedback_cli_e2e.py", {"chapter", "analysis"}),
     "analysis_anchors": ("run_analysis_anchor_cli_e2e.py", {"analysis"}),

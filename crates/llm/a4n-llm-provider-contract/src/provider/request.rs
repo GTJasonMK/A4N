@@ -116,11 +116,12 @@ impl ChatRequest {
         schema: Value,
         strict: bool,
     ) -> Result<Self, a4n_error::AppError> {
+        let name = name.into();
         self.response_format = Some(
-            ResponseFormat::json_schema(name, schema, strict)
+            ResponseFormat::json_schema(name.clone(), schema.clone(), strict)
                 .map_err(a4n_error::AppError::InvalidArgument)?,
         );
-        self.protect_output_contract()?;
+        self.protect_prompt_output_contract(&name, schema)?;
         Ok(self)
     }
 

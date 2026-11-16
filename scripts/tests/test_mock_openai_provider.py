@@ -62,6 +62,19 @@ def optimization_messages(observations, user_message="请提出局部补丁"):
 
 
 class MockOpenAIProviderTest(unittest.TestCase):
+    def test_custom_structured_fixture_preserves_the_business_payload_and_extra_fields(self):
+        body = {"model": "a4n-custom-structured", "messages": [
+            {"role": "user", "content": '{"stage_key":"world"}'},
+        ]}
+        original = json.loads(response_for(body))
+        contract = {"name": "blueprint_world", "schema": {"type": "object"},
+                    "projection": {"kind": "path", "path": "/结果"}}
+        body["messages"].insert(0, {"role": "system", "content":
+            "[A4N_OUTPUT_CONTRACT]" + json.dumps(contract) + "[/A4N_OUTPUT_CONTRACT]"})
+        output = json.loads(response_for(body))
+        self.assertEqual(output["结果"], original)
+        self.assertEqual(output["评注"], "完整保留")
+
     def test_adaptation_trailing_json_fixture_requires_correction_and_a_valid_source(self):
         template = Path(__file__).resolve().parents[2] / "prompts/novel/06_manga/chapter_media_adaptation_plan.md"
         messages = [{"role": "system", "content": template.read_text()}, {"role": "user", "content": json.dumps({

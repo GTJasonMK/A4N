@@ -20,6 +20,7 @@ fn renders_enabled_template_custom_and_variable_blocks_in_order() {
         call_key: "test.call".into(),
         prompt_name: "base".into(),
         config: PromptAssemblyConfig {
+            output_contract: None,
             blocks: vec![
                 PromptAssemblyBlock {
                     id: "base".into(),
@@ -67,6 +68,7 @@ fn rejects_unavailable_variables_and_invalid_custom_templates() {
         call_key: "test.call".into(),
         prompt_name: "base".into(),
         config: PromptAssemblyConfig {
+            output_contract: None,
             blocks: vec![PromptAssemblyBlock {
                 id: "custom".into(),
                 kind: PromptAssemblyBlockKind::Custom,
@@ -96,6 +98,7 @@ fn renders_nested_variable_blocks() {
         call_key: "test.call".into(),
         prompt_name: "base".into(),
         config: PromptAssemblyConfig {
+            output_contract: None,
             blocks: vec![PromptAssemblyBlock {
                 id: "project-title".into(),
                 kind: PromptAssemblyBlockKind::Variable,
@@ -112,4 +115,17 @@ fn renders_nested_variable_blocks() {
         .expect("nested project context variable should render");
 
     assert_eq!(rendered, "雾港");
+
+    let mut nested = snapshot;
+    nested.config.blocks[0].value = "project_info.structured_outputs.0.output.评注".into();
+    let variables = HashMap::from([(
+        "project_info".into(),
+        json!({"structured_outputs":[{"output":{"评注":"保留自定义结果"}}]}),
+    )]);
+    assert_eq!(
+        engine
+            .render_assembled(&nested, &variables, Some(42))
+            .unwrap(),
+        "保留自定义结果"
+    );
 }

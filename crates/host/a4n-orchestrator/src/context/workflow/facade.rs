@@ -556,6 +556,13 @@ impl OrchestratorContext {
     }
 
     /// 保存已完成的 LLM call checkpoint。
+    pub(crate) async fn recent_custom_outputs(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<Value>, AppError> {
+        self.workflow.recent_custom_outputs(project_id).await
+    }
+
     pub(crate) async fn save_completed_llm_call_checkpoint(
         &self,
         input: CompletedLlmCallCheckpointInput,

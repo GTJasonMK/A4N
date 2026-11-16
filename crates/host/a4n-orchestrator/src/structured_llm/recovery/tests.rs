@@ -479,3 +479,33 @@ fn unknown_usage_is_not_reported_as_a_complete_total() {
     huge.total_tokens = usize::MAX;
     assert!(merge_usage(Some(huge), response("{}").usage).is_err());
 }
+#[tokio::test]
+async fn custom_output_is_corrected_against_its_schema_and_passes_only_the_projection_to_business_validation()
+ {
+    let custom: a4n_domain::json_contract::CustomOutputContract = serde_json::from_value(serde_json::json!({
+        "schema":{"type":"object","required":["custom_id","note"],"properties":{"custom_id":{"type":"integer"},"note":{"type":"string"}},"additionalProperties":false},
+        "projection":{"kind":"object","fields":{"id":{"kind":"path","path":"/custom_id"}}}
+    })).unwrap();
+    let request = ChatRequest::system_user(custom.instruction().unwrap(), "source", None, None)
+        .with_json_schema_response_format("custom_test", serde_json::json!({"type":"object","required":["id"],"properties":{"id":{"type":"integer","minimum":1}},"additionalProperties":false}), false).unwrap();
+    let expected_format = request.response_format.clone();
+    let (adopted, value) = correct_llm_response(
+        &request,
+        response(r#"{"custom_id":"2","note":"保留字段"}"#),
+        "custom_test",
+        None,
+        |raw| {
+            let value: serde_json::Value = serde_json::from_str(raw)?;
+            assert_eq!(value, serde_json::json!({"id":2}));
+            Ok(value)
+        },
+        |correction| async move {
+            assert_eq!(correction.response_format, expected_format);
+            Ok(response(r#"{"custom_id":2,"note":"保留字段"}"#))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(value["id"], 2);
+    assert!(adopted.message.content.contains("保留字段"));
+}

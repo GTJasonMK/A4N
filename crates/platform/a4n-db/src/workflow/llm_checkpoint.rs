@@ -1,4 +1,5 @@
 use super::*;
+use sea_orm::{ConnectionTrait, Statement};
 
 #[derive(Debug, Clone)]
 pub struct CompletedLlmCallCheckpoint {
@@ -16,6 +17,24 @@ pub struct CompletedLlmCallCheckpointInput {
     pub call_order: i32,
     pub input_fingerprint_json: Value,
     pub checkpoint: CompletedLlmCallCheckpoint,
+}
+
+pub async fn recent_custom_outputs(
+    db: &crate::DbHandle,
+    project_id: i64,
+) -> Result<Vec<Value>, WorkflowReadError> {
+    let rows = db.connection().query_all(Statement::from_sql_and_values(
+        sea_orm::DatabaseBackend::Postgres,
+        "SELECT c.workflow_run_id, c.step_key, c.artifacts_json->'custom_output'->'model_output' AS output FROM workflow_checkpoint c JOIN workflow_run w ON w.id = c.workflow_run_id WHERE w.project_id = $1 AND c.status = $2 AND c.artifacts_json->'custom_output' IS NOT NULL ORDER BY c.updated_at DESC, c.id DESC LIMIT 20",
+        [project_id.into(), WORKFLOW_STATUS_COMPLETED.into()],
+    )).await.map_err(WorkflowReadError::Database)?;
+    rows.into_iter().map(|row| {
+        Ok(json!({
+            "workflow_run_id": row.try_get::<i64>("", "workflow_run_id").map_err(WorkflowReadError::Database)?,
+            "call_key": row.try_get::<String>("", "step_key").map_err(WorkflowReadError::Database)?,
+            "output": row.try_get::<Value>("", "output").map_err(WorkflowReadError::Database)?,
+        }))
+    }).collect()
 }
 
 pub fn llm_call_checkpoint_fingerprint_sha256(

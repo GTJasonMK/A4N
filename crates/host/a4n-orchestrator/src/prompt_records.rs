@@ -51,6 +51,7 @@ const PROJECT_CONTEXT_FIELDS: &[&str] = &[
     "raw_blueprint",
     "import_analysis_progress",
     "export_config",
+    "structured_outputs",
 ];
 
 fn project_context_variables() -> Vec<String> {
@@ -73,13 +74,16 @@ fn project_context_access_path_available(path: &[String], project_available: boo
     }
     project_available
         && (path.len() == 1
-            || (path.len() == 2 && PROJECT_CONTEXT_FIELDS.contains(&path[1].as_str())))
+            || (path.len() >= 2
+                && PROJECT_CONTEXT_FIELDS.contains(&path[1].as_str())
+                && (path.len() == 2 || path[1] == "structured_outputs")))
 }
 
 fn project_context_variable_available(value: &str, project_available: bool) -> bool {
     project_available
         && (value == PROJECT_CONTEXT_ROOT
-            || project_context_variables().iter().any(|key| key == value))
+            || project_context_variables().iter().any(|key| key == value)
+            || value.starts_with("project_info.structured_outputs."))
 }
 
 pub(crate) struct PromptRendererAdapter<'a>(
@@ -343,6 +347,7 @@ impl OrchestratorContext {
             "raw_blueprint": project.raw_blueprint,
             "import_analysis_progress": project.import_analysis_progress,
             "export_config": project.export_config,
+            "structured_outputs": self.recent_custom_outputs(project_id).await?,
         }))
     }
 
@@ -502,6 +507,7 @@ impl OrchestratorContext {
             prompt_name,
             project_id,
             preview_config,
+            preview_output,
         } = input;
         if let Some(project_id) = project_id {
             self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
@@ -523,6 +529,17 @@ impl OrchestratorContext {
             config: preview_config,
             ..snapshot.clone()
         };
+        let projected_output = preview_output
+            .map(|value| {
+                preview_snapshot
+                    .config
+                    .output_contract
+                    .as_ref()
+                    .ok_or_else(|| AppError::InvalidArgument("请先配置自定义输出合同".into()))?
+                    .project(&value)
+                    .map_err(AppError::InvalidArgument)
+            })
+            .transpose()?;
         let project_context = self.prompt_project_context_value(project_id).await?;
         let preview_variables = self.prompt_assembly_preview_variables(
             &preview_snapshot.config,
@@ -543,6 +560,7 @@ impl OrchestratorContext {
             source: snapshot.source,
             project_context,
             rendered_preview,
+            projected_output,
         })
     }
 
@@ -1564,6 +1582,24 @@ mod tests {
 
     #[test]
     fn project_context_access_paths_require_known_fields_and_project_scope() {
+        assert!(project_context_access_path_available(
+            &[
+                "project_info".into(),
+                "structured_outputs".into(),
+                "0".into(),
+                "output".into(),
+                "评注".into()
+            ],
+            true,
+        ));
+        assert!(project_context_variable_available(
+            "project_info.structured_outputs.0.output.评注",
+            true
+        ));
+        assert!(!project_context_variable_available(
+            "project_info.structured_outputs.0.output.评注",
+            false
+        ));
         assert!(project_context_access_path_available(
             &["project_info".into(), "title".into()],
             true,

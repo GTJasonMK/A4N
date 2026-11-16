@@ -382,6 +382,8 @@ pub(super) fn run() {
         &typescript_enum::<PromptAssemblyBlockKind>("PromptAssemblyBlockKind"),
         &typescript_enum::<PromptAssemblySource>("PromptAssemblySource"),
         &typescript_interface::<PromptAssemblyBlock>("PromptAssemblyBlock"),
+        &typescript_type::<OutputProjection>("OutputProjection"),
+        &typescript_interface::<CustomOutputContract>("CustomOutputContract"),
         &typescript_interface::<PromptAssemblyConfig>("PromptAssemblyConfig"),
         &typescript_interface::<PromptAssemblySnapshot>("PromptAssemblySnapshot"),
         &typescript_interface::<PromptAssemblyTemplateOption>("PromptAssemblyTemplateOption"),

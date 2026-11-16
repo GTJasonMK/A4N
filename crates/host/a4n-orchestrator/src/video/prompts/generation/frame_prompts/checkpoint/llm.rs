@@ -35,9 +35,14 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn save_completed
         input_fingerprint_json,
         trace,
         parsed_output,
-        artifacts_json,
+        mut artifacts_json,
     } = input;
     let usage = trace.usage.as_ref().map(serde_json::to_value).transpose()?;
+    crate::structured_llm::attach_custom_output_record(
+        &trace.request,
+        &trace.response_text,
+        &mut artifacts_json,
+    )?;
     service
         .save_completed_llm_call_checkpoint(CompletedLlmCallCheckpointInput {
             workflow_run_id,

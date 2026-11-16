@@ -361,11 +361,21 @@ impl WorkflowApplication {
         .map_err(workflow_write_app_error)
     }
 
+    pub(in crate::context) async fn recent_custom_outputs(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<Value>, AppError> {
+        a4n_db::workflow::recent_custom_outputs(&self.database, project_id)
+            .await
+            .map_err(workflow_read_app_error)
+    }
+
     /// 保存已完成的 LLM call checkpoint。
     pub(in crate::context) async fn save_completed_llm_call_checkpoint(
         &self,
-        input: CompletedLlmCallCheckpointInput,
+        mut input: CompletedLlmCallCheckpointInput,
     ) -> Result<(), AppError> {
+        crate::structured_llm::prepare_custom_output_checkpoint(&mut input)?;
         a4n_db::workflow::save_completed_llm_call_checkpoint(&self.database, input)
             .await
             .map_err(workflow_write_app_error)

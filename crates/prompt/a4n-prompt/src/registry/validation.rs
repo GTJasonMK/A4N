@@ -19,6 +19,7 @@ impl PromptRegistry {
             }
             if !entry.assembly_blocks.is_empty() {
                 let config = PromptAssemblyConfig {
+                    output_contract: None,
                     blocks: entry
                         .assembly_blocks
                         .iter()

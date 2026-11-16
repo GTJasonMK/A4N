@@ -49,7 +49,7 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
             let action = validate_decision(request, &decision)?;
             Ok((response, decision, action))
         });
-        let (response, decision, action) = context
+        let (mut response, decision, action) = context
             .validate_llm_call_output(
                 request.workflow_run_id,
                 call_key,
@@ -57,6 +57,16 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
                 restored,
             )
             .await?;
+        if let Some(raw) = checkpoint
+            .artifacts_json
+            .as_ref()
+            .and_then(|value| value.pointer("/custom_output/model_response_content"))
+        {
+            response.message.content = raw
+                .as_str()
+                .ok_or_else(|| AppError::InvalidArgument("自定义输出原始响应必须为字符串".into()))?
+                .into();
+        }
         if let Some(execution) = &execution
             && (execution.status != "succeeded"
                 || execution.result_json.as_ref()
@@ -109,8 +119,15 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
                     .ok_or_else(|| AppError::InvalidArgument("内容优化模型缺少持久回执".into()))?,
             )
             .map_err(AppError::from)?;
-            let (decision, action) =
-                parse_agent_loop_decision(context, turn_id, session_id, request, &response).await?;
+            let (decision, action) = parse_agent_loop_decision(
+                context,
+                turn_id,
+                session_id,
+                request,
+                &chat_request,
+                &response,
+            )
+            .await?;
             generation
                 .publisher
                 .text_delta("raw_json", &response.message.content)
@@ -150,7 +167,7 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
         context.llm_backend(),
         generation.publisher,
         LlmGenerationRequest {
-            request: chat_request,
+            request: chat_request.clone(),
             stream_id: "raw_json".to_string(),
             cancellation: generation.cancellation.clone(),
             checkpoint: Some(LlmGenerationCheckpoint {
@@ -204,7 +221,15 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
             "模型缺少 usage，无法核实 Agent token 预算".into(),
         ))
     } else {
-        parse_agent_loop_decision(context, turn_id, session_id, request, &response).await
+        parse_agent_loop_decision(
+            context,
+            turn_id,
+            session_id,
+            request,
+            &chat_request,
+            &response,
+        )
+        .await
     };
     record_model_execution(
         context,
@@ -228,11 +253,13 @@ async fn parse_agent_loop_decision<T>(
     turn_id: i64,
     session_id: i64,
     request: &AgentLoopDecisionRequest<'_, T>,
+    chat_request: &ChatRequest,
     response: &ChatResponse,
 ) -> Result<(AgentLoopDecision, ValidatedAgentLoopAction<T>), AppError> {
     let decision =
         a4n_llm_provider_contract::validate_finish_reason(response.finish_reason.as_deref())
-            .and_then(|()| parse_agent_loop_decision_response(&response.message.content))
+            .and_then(|()| chat_request.business_output_content(&response.message.content))
+            .and_then(|content| parse_agent_loop_decision_response(&content))
             .and_then(|decision| {
                 let action = validate_decision(request, &decision)?;
                 Ok((decision, action))

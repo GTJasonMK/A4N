@@ -12,6 +12,7 @@ import type {
   PromptAssemblyBlockKind,
   PromptAssemblyOutput,
   PromptAssemblySummary,
+  PromptAssemblyConfig,
 } from "../../../api/generated/host";
 import { useToast } from "../../../components/feedback/Toast";
 import { confirmDialog } from "../../../components/feedback/ConfirmDialog";
@@ -30,7 +31,12 @@ interface PromptAssemblyPanelProps {
   promptListRevision: number;
 }
 
-const emptyConfig = { blocks: [] as PromptAssemblyBlock[] };
+const emptyConfig = { blocks: [] as PromptAssemblyBlock[], outputContract: "" };
+
+const parseConfig = (draft: typeof emptyConfig): PromptAssemblyConfig => ({
+  blocks: draft.blocks.map((block) => ({ ...block })),
+  output_contract: draft.outputContract.trim() ? JSON.parse(draft.outputContract) : null,
+});
 const MAX_PROMPT_ASSEMBLY_BLOCKS = 64;
 
 const projectContextField = (key: string): string =>
@@ -49,6 +55,7 @@ const displayContextValue = (value: unknown, emptyLabel: string): string => {
 
 const cloneConfig = (output: PromptAssemblyOutput) => ({
   blocks: output.config.blocks.map((block) => ({ ...block })),
+  outputContract: output.config.output_contract ? JSON.stringify(output.config.output_contract, null, 2) : "",
 });
 
 const callOptionLabel = (
@@ -82,6 +89,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
     raw_blueprint: t("settingsPrompt.projectContextRawBlueprint"),
     import_analysis_progress: t("settingsPrompt.projectContextImportProgress"),
     export_config: t("settingsPrompt.projectContextExportConfig"),
+    structured_outputs: t("settingsPrompt.structuredOutputs"),
   };
   const [summaries, setSummaries] = useState<PromptAssemblySummary[]>([]);
   const [callKey, setCallKey] = useState("");
@@ -94,6 +102,10 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
   const [preview, setPreview] = useState("");
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [sample, setSample] = useState("");
+  const [sampleResult, setSampleResult] = useState("");
+  const [sampleError, setSampleError] = useState<string | null>(null);
+  const [checkingSample, setCheckingSample] = useState(false);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -104,6 +116,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
   const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
   const scopeSeqRef = useRef(0);
   const previewSeqRef = useRef(0);
+  const sampleSeqRef = useRef(0);
   const summarySeqRef = useRef(0);
   const loadedScopeKeyRef = useRef<string | null>(null);
   const activeScopeKeyRef = useRef<string | null>(null);
@@ -126,12 +139,44 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
   }, [promptListRevision]);
   const configReady = configScopeKey != null && loadedScopeKey === configScopeKey;
   const hasUnsavedChanges = configReady && JSON.stringify(draft) !== JSON.stringify(savedConfig);
+  let validContract = true;
+  try { parseConfig(draft); } catch { validContract = false; }
   const hasValidDraft = draft.blocks.length > 0
+    && validContract
     && draft.blocks.some((block) => block.enabled)
     && draft.blocks.every((block) => block.value.trim().length > 0);
   const working = loadingList || loadingConfig || saving || resetting;
   const actionsDisabled = working || !promptListReady;
   const dirty = hasUnsavedChanges || saving || resetting;
+
+  useEffect(() => {
+    sampleSeqRef.current += 1;
+    setSampleResult("");
+    setSampleError(null);
+    setCheckingSample(false);
+  }, [configScopeKey, draft, sample]);
+
+  const checkSample = async () => {
+    if (!selected || !configReady || !hasValidDraft || !draft.outputContract.trim()) return;
+    const sequence = ++sampleSeqRef.current;
+    setCheckingSample(true);
+    setSampleError(null);
+    setSampleResult("");
+    try {
+      const output = await promptAssemblyGet({
+        call_key: selected.call_key,
+        prompt_name: selected.prompt_name,
+        project_id: projectId,
+        preview_config: parseConfig(draft),
+        preview_output: JSON.parse(sample),
+      });
+      if (sampleSeqRef.current === sequence) setSampleResult(JSON.stringify(output.projected_output, null, 2));
+    } catch (error) {
+      if (sampleSeqRef.current === sequence) setSampleError(extractErrorMessage(error, t("settingsPrompt.assemblyPreviewFailed")));
+    } finally {
+      if (sampleSeqRef.current === sequence) setCheckingSample(false);
+    }
+  };
   const visibleError = errorKind === "list"
     ? errorOwnerKey === promptName ? error : null
     : errorKind === "config" && errorOwnerKey === configScopeKey ? error : null;
@@ -282,7 +327,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
         call_key: selected.call_key,
         prompt_name: selected.prompt_name,
         project_id: projectId,
-        preview_config: draft,
+        preview_config: parseConfig(draft),
       })
         .then((output) => {
           if (previewSeqRef.current === requestSeq) {
@@ -310,6 +355,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
   const updateBlock = (blockId: string, update: Partial<PromptAssemblyBlock>) => {
     if (!promptListReady || !configReady || working) return;
     setDraft((current) => ({
+      ...current,
       blocks: current.blocks.map((block) =>
         block.id === blockId ? { ...block, ...update } : block,
       ),
@@ -329,6 +375,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       return;
     }
     setDraft((current) => ({
+      ...current,
       blocks: [
         ...current.blocks,
         { id: crypto.randomUUID(), kind, value: option, enabled: true },
@@ -351,6 +398,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       );
       if (hasBlock) {
         return {
+          ...current,
           blocks: current.blocks.filter(
             (block) => !(block.kind === "variable" && block.value === key),
           ),
@@ -358,6 +406,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       }
       if (current.blocks.length >= MAX_PROMPT_ASSEMBLY_BLOCKS) return current;
       return {
+        ...current,
         blocks: [
           ...current.blocks,
           { id: crypto.randomUUID(), kind: "variable", value: key, enabled: true },
@@ -373,13 +422,14 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       if (target < 0 || target >= current.blocks.length) return current;
       const blocks = [...current.blocks];
       [blocks[index], blocks[target]] = [blocks[target], blocks[index]];
-      return { blocks };
+      return { ...current, blocks };
     });
   };
 
   const deleteBlock = (blockId: string) => {
     if (!promptListReady || !configReady || working) return;
     setDraft((current) => ({
+      ...current,
       blocks: current.blocks.filter((block) => block.id !== blockId),
     }));
   };
@@ -389,7 +439,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
     const requestScopeKey = configScopeKey;
     const requestPromptName = promptName;
     const requestPromptListRevision = promptListRevision;
-    const config = { blocks: draft.blocks.map((block) => ({ ...block })) };
+    const config = parseConfig(draft);
     setSaving(true);
     try {
       await promptAssemblySave({
@@ -404,8 +454,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
         promptName !== requestPromptName ||
         !promptListReady
       ) return;
-      setSavedConfig(config);
-      setDraft(config);
+      setSavedConfig(draft);
       setSource(projectId == null ? "global" : "project");
       setSavedPreview("");
       setPreview("");
@@ -680,6 +729,55 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
               </div>
             ) : null}
           </div>
+
+          <details className="min-w-0 rounded-md border border-book-border/45 p-3">
+            <summary className="cursor-pointer text-sm font-medium text-book-text-main">
+              {t("settingsPrompt.outputContract")}
+            </summary>
+            <div className="mt-3 grid min-w-0 gap-3">
+              {!draft.outputContract.trim() && <BookButton variant="secondary" size="sm" className="justify-self-start" disabled={!configReady || working} onClick={() => setDraft((current) => ({
+                ...current,
+                outputContract: JSON.stringify({
+                  schema: { type: "object", properties: { result: { type: "object" }, notes: { type: "string" } }, required: ["result", "notes"], additionalProperties: false },
+                  projection: { kind: "path", path: "/result" },
+                }, null, 2),
+              }))}>{t("settingsPrompt.outputContractExample")}</BookButton>}
+              <label className="grid min-w-0 gap-1.5 text-small text-book-text-sub">
+                {t("settingsPrompt.outputContractJson")}
+                <textarea
+                  className="pyqt-input min-h-64 w-full resize-y font-mono text-small"
+                  value={draft.outputContract}
+                  onChange={(event) => setDraft((current) => ({ ...current, outputContract: event.target.value }))}
+                  disabled={!configReady || working}
+                  spellCheck={false}
+                  placeholder={t("settingsPrompt.outputContractPlaceholder")}
+                  aria-invalid={!validContract}
+                />
+              </label>
+              {!validContract && <p role="alert" className="text-small text-error">{t("settingsPrompt.outputContractInvalid")}</p>}
+              <label className="grid min-w-0 gap-1.5 text-small text-book-text-sub">
+                {t("settingsPrompt.outputSample")}
+                <textarea
+                  className="pyqt-input min-h-32 w-full resize-y font-mono text-small"
+                  value={sample}
+                  onChange={(event) => setSample(event.target.value)}
+                  disabled={!configReady || working}
+                  spellCheck={false}
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <BookButton variant="secondary" size="sm" onClick={() => void checkSample()} disabled={!configReady || working || checkingSample || !hasValidDraft || !draft.outputContract.trim() || !sample.trim()}>
+                  {checkingSample && <LoadingSpinner size="sm" />}{t("settingsPrompt.checkOutputSample")}
+                </BookButton>
+                {draft.outputContract.trim() && <BookButton variant="ghost" size="sm" disabled={working} onClick={() => setDraft((current) => ({ ...current, outputContract: "" }))}>{t("settingsPrompt.useDefaultOutput")}</BookButton>}
+              </div>
+              {sampleError && <p role="alert" className="break-words text-small text-error">{sampleError}</p>}
+              {sampleResult && <div className="min-w-0">
+                <p className="mb-1 text-small text-book-text-sub">{t("settingsPrompt.projectedOutput")}</p>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-small [overflow-wrap:anywhere]">{sampleResult}</pre>
+              </div>}
+            </div>
+          </details>
 
           <section className="min-w-0 overflow-hidden rounded-md border border-book-border/45 bg-book-bg-secondary/30">
             <div className="flex min-w-0 items-center justify-between gap-3 border-b border-book-border/40 px-3 py-2">

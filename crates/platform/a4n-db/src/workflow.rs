@@ -111,7 +111,7 @@ pub use llm_checkpoint::{
     CompletedLlmCallCheckpoint, CompletedLlmCallCheckpointInput,
     completed_llm_call_checkpoint_from_fields, completed_llm_call_checkpoint_from_model,
     llm_call_checkpoint_fingerprint_sha256, load_completed_llm_call_checkpoint,
-    reject_completed_llm_call_checkpoint, required_llm_call_workflow_run_id,
+    recent_custom_outputs, reject_completed_llm_call_checkpoint, required_llm_call_workflow_run_id,
     save_completed_llm_call_checkpoint,
 };
 

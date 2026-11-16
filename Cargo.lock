@@ -2418,6 +2418,7 @@ dependencies = [
 name = "a4n-prompt-contract"
 version = "0.1.0"
 dependencies = [
+ "a4n-domain",
  "a4n-error",
  "async-trait",
  "chrono",

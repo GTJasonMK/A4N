@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use a4n_domain::json_contract::{CustomOutputContract, OutputProjection};
 pub use a4n_prompt_contract::PromptEntry;
 pub use a4n_prompt_contract::{
     PromptAssemblyBlock, PromptAssemblyBlockKind, PromptAssemblyConfig, PromptAssemblySnapshot,
@@ -201,6 +202,12 @@ pub struct PromptAssemblyInput {
     pub project_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_config: Option<PromptAssemblyConfig>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_update::deserialize_non_null_update_field"
+    )]
+    pub preview_output: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -223,6 +230,7 @@ pub struct PromptAssemblyOutput {
     pub source: PromptAssemblySource,
     pub project_context: Value,
     pub rendered_preview: String,
+    pub projected_output: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -230,6 +238,26 @@ pub struct PromptAssemblyOutput {
 pub struct PromptNameArgs {
     #[schemars(length(min = 1, max = 255))]
     pub name: String,
+}
+
+#[cfg(test)]
+mod custom_output_tests {
+    use super::*;
+
+    #[test]
+    fn an_explicit_null_sample_is_validated_instead_of_being_treated_as_absent() {
+        let value = serde_json::json!({"call_key":"call","prompt_name":"prompt","project_id":null,"preview_output":null});
+        let input: PromptAssemblyInput = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(input.preview_output, Some(Value::Null));
+        let mut absent = value;
+        absent.as_object_mut().unwrap().remove("preview_output");
+        assert_eq!(
+            serde_json::from_value::<PromptAssemblyInput>(absent)
+                .unwrap()
+                .preview_output,
+            None
+        );
+    }
 }
 
 /// Prompt record read boundary owned by the prompt application.

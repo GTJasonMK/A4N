@@ -108,7 +108,7 @@ pub(super) async fn execute_blueprint_stage_call(
     .await?;
     ensure_not_cancelled(&cancel_token)?;
     let parsed = parse_blueprint_stage_json_object(
-        &output.response_content,
+        &request.business_output_content(&output.response_content)?,
         spec.title,
         spec.output_schema,
     )?;

@@ -2,10 +2,12 @@ mod arrays;
 mod fields;
 mod nullable;
 mod object;
+mod output;
 mod schema;
 mod strict;
 mod validation;
 pub use nullable::RequiredNullable;
+pub use output::{CUSTOM_OUTPUT_END, CUSTOM_OUTPUT_START, CustomOutputContract, OutputProjection};
 pub use schema::{
     array_output_contract_schema, json_schema_from_output_shape, nonempty_json_schema,
     typed_output_schema,

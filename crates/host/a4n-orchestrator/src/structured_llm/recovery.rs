@@ -19,6 +19,7 @@ struct OutputValidationFailure {
 
 fn validate_output<T>(
     raw: &str,
+    request: &ChatRequest,
     schema_validator: Option<&OutputSchemaValidator>,
     validate: &mut impl FnMut(&str) -> Result<T, AppError>,
 ) -> Result<T, OutputValidationFailure> {
@@ -36,6 +37,9 @@ fn validate_output<T>(
         validator
             .validate(&value)
             .map_err(|error| ordinary_error(AppError::LlmError(error)))?;
+        if let Some(record) = request.custom_output_record(raw).map_err(ordinary_error)? {
+            return validate(&record["business_output"].to_string()).map_err(ordinary_error);
+        }
     }
     validate(raw).map_err(ordinary_error)
 }
@@ -69,6 +73,7 @@ where
     let schema_validator = request.output_validator()?;
     let first_failure = match validate_output(
         &initial.message.content,
+        request,
         schema_validator.as_ref(),
         &mut validate,
     ) {
@@ -136,6 +141,7 @@ where
         .map_err(|error| correction_error(context, &first_error, error))?;
     let parsed = validate_output(
         &corrected.message.content,
+        request,
         schema_validator.as_ref(),
         &mut validate,
     )

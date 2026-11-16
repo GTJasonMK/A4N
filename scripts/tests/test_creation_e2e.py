@@ -95,6 +95,9 @@ class CreationAcceptanceTest(unittest.TestCase):
             self.assertTrue((ROOT / "scripts/tests" / script).is_file(), script)
         self.assertIn("analysis_anchors", selected_suites({"analysis"}))
         self.assertNotIn("analysis_anchors", selected_suites({"chapter"}))
+        self.assertIn("custom_outputs", selected_suites({"blueprint"}))
+        self.assertIn("custom_outputs", selected_suites({"outline"}))
+        self.assertNotIn("custom_outputs", selected_suites({"inspiration"}))
 
     def test_browser_feature_flows_extend_the_creation_browser_path(self):
         default = selected_browser_specs(False)

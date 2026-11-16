@@ -33,7 +33,7 @@ pub mod rendering {
 }
 
 pub const PROMPT_SERVICE_NAME: &str = "prompt";
-pub const PROMPT_RENDER_CAPABILITY_VERSION: &str = "prompt-render-v7";
+pub const PROMPT_RENDER_CAPABILITY_VERSION: &str = "prompt-render-v8";
 pub const PROMPT_SERVICE_ADDR_ENV: &str = "A4N_PROMPT_SERVICE_ADDR";
 pub const PROMPT_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47641";
 
@@ -61,6 +61,8 @@ pub struct PromptEntry {
 #[serde(deny_unknown_fields)]
 pub struct PromptAssemblyConfig {
     pub blocks: Vec<PromptAssemblyBlock>,
+    #[serde(default)]
+    pub output_contract: Option<a4n_domain::json_contract::CustomOutputContract>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -100,6 +102,7 @@ pub struct PromptAssemblySnapshot {
 impl PromptAssemblyConfig {
     pub fn system_default(prompt_name: impl Into<String>) -> Self {
         Self {
+            output_contract: None,
             blocks: vec![PromptAssemblyBlock {
                 id: "primary".into(),
                 kind: PromptAssemblyBlockKind::Template,
@@ -110,6 +113,9 @@ impl PromptAssemblyConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(contract) = &self.output_contract {
+            contract.validate()?;
+        }
         if self.blocks.is_empty() || self.blocks.len() > 64 {
             return Err("提示词装配必须包含 1 到 64 个模块".into());
         }

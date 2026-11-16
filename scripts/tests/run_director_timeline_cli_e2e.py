@@ -572,7 +572,28 @@ def main():
             independent_videos = {}
             for number in (1, 2):
                 if number == 2:
-                    configure("a4n-first-frame-reference-correction")
+                    configure("a4n-custom-structured-frame")
+                    output_scope = {"prompt_name": "chapter_video_first_frame_prompts", "project_id": project_id}
+                    assemblies = call("prompt_assembly_list", {}, raw=True)
+                    output_scope["call_key"] = next(item["call_key"] for item in assemblies if item["prompt_name"] == output_scope["prompt_name"] and not item["call_key"].startswith("prompt:"))
+                    assembly = call("prompt_assembly_get", output_scope)
+                    custom_contract = {
+                        "schema": {"type": "object", "required": ["画面", "评注"], "additionalProperties": False, "properties": {
+                            "画面": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["title", "scene_summary", "画面提示词", "blocking_state", "lighting_state", "negative_prompt"], "properties": {
+                                "title": {"type": "string"}, "scene_summary": {"type": "string"}, "画面提示词": {"type": "string"},
+                                "blocking_state": {"type": "object"}, "lighting_state": {"type": "object"}, "negative_prompt": {"type": "string"}}, "additionalProperties": False}},
+                            "评注": {"type": "object", "required": ["张力", "用途"], "properties": {"张力": {"type": "integer", "minimum": 1}, "用途": {"type": "string"}}, "additionalProperties": False}}},
+                        "projection": {"kind": "object", "fields": {"frames": {"kind": "array", "path": "/画面", "item": {"kind": "object", "fields": {
+                            field: {"kind": "path", "path": "/" + ("画面提示词" if field == "frame_prompt" else field)}
+                            for field in ["title", "scene_summary", "frame_prompt", "blocking_state", "lighting_state", "negative_prompt"]}}}}},
+                    }
+                    custom_config = {**assembly["config"], "output_contract": custom_contract}
+                    call("prompt_assembly_save", {**output_scope, "config": custom_config})
+                    assert call("prompt_assembly_get", output_scope)["config"] == custom_config
+                    invalid_config = copy.deepcopy(custom_config)
+                    invalid_config["output_contract"]["schema"]["properties"]["评注"] = {"$ref": "https://example.invalid/schema"}
+                    call("prompt_assembly_save", {**output_scope, "config": invalid_config}, failure="只能引用文档内部定义")
+                    assert call("prompt_assembly_get", output_scope)["config"] == custom_config
                 current_plan = next(row for row in call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True) if row["id"] == duration_plan["id"])
                 independent = copy.deepcopy(current_plan["metadata_json"]["segment_recipes"][number - 1])
                 independent.update(workflow_mode="first_frame_chain", guidance_mode="system_frames", guidance_reference_image_ids=[],
@@ -595,6 +616,29 @@ def main():
                     correction = json.loads(own_requests[1]["messages"][-1]["content"])
                     assert correction["kind"] == "model_output_correction"
                     assert "视频帧提示词 frame_prompt 引用了不存在的参考图 1" in json.dumps(correction, ensure_ascii=False)
+                    _, _, output_contracts = fixture_prompt_parts(own_requests[0]["messages"])
+                    assert output_contracts[0]["schema"] == custom_contract["schema"]
+                    context = call("prompt_assembly_get", output_scope)["project_context"]
+                    custom_output = next(item for item in context["structured_outputs"] if item["output"].get("评注", {}).get("张力") == 3)
+                    assert "画面提示词" in custom_output["output"]["画面"][0]
+                    assert "参考图 1" not in custom_output["output"]["画面"][0]["画面提示词"]
+                    details = call("get_workflow_run_detail", {"workflow_run_id": custom_output["workflow_run_id"], "include_generation_runs": False})
+                    saved_custom = next(row for row in details["checkpoints"] if (row.get("artifacts_json") or {}).get("custom_output"))
+                    record = saved_custom["artifacts_json"]["custom_output"]
+                    assert record["model_output"] == custom_output["output"]
+                    assert "frames" in record["business_output"]
+                    assert json.loads(saved_custom["checkpoint_json"]["response_content"]) == record["business_output"]
+                    sample = call("prompt_assembly_get", {**output_scope, "preview_output": record["model_output"]})
+                    assert sample["projected_output"] == record["business_output"]
+                    context_config = {"blocks": [{"id": "saved-output", "kind": "variable", "value": "project_info.structured_outputs", "enabled": True}], "output_contract": None}
+                    later_context = call("prompt_assembly_get", {**output_scope, "preview_config": context_config})
+                    assert "供后续上下文读取" in later_context["rendered_preview"]
+                    context_config["blocks"][0]["value"] = "project_info.structured_outputs.0.output.评注.用途"
+                    selected_output = call("prompt_assembly_get", {**output_scope, "preview_config": context_config})
+                    assert selected_output["rendered_preview"] == "供后续上下文读取"
+                    assert len([row for row in provider_log_entries(args.provider_log)[before_own:] if row["path"].endswith("/chat/completions")]) == 2
+                    call("prompt_assembly_reset", output_scope, destructive=True)
+                    assert call("prompt_assembly_get", output_scope)["config"]["output_contract"] is None
                     configure()
                 own_rows = call("list_chapter_video_prompts", {"projectId": project_id, "chapterId": chapter_id}, raw=True)
                 own_frames = [row for row in own_rows if row["prompt_type"] == "first_frame_prompt"
@@ -653,6 +697,7 @@ def main():
             assert preserved_plan["metadata_json"]["segment_recipes"][0]["adopted_video_id"] == independent_videos[1]
             assert independent_images[1] != independent_images[2]
             report["checks"].append("unbound first-frame references are rejected, exactly one correction preserves the original source request, and only the validated corrected frame is persisted")
+            report["checks"].append("custom schemas and nested array mappings survive save/reload, drive provider requests and corrections, preserve complete custom results in checkpoints and project context, preview mappings without a model call and reset cleanly")
             report["checks"].append("segment 2 independently generates its own first prompt, image, final prompt and video after segment 1 is adopted; no previous tail is required or rebound and earlier work is preserved")
             report["success"] = True
     except (RunnerError, OSError, ValueError, TypeError, KeyError, AssertionError, StopIteration, subprocess.SubprocessError) as error:

@@ -1,4 +1,6 @@
-use a4n_domain::json_contract::{OutputSchemaValidator, parse_strict_json_value};
+use a4n_domain::json_contract::{
+    CustomOutputContract, OutputSchemaValidator, parse_strict_json_value,
+};
 use a4n_error::AppError;
 use serde_json::{Value, json};
 
@@ -37,11 +39,23 @@ impl ChatRequest {
         let Some(contract) = contract else {
             return Ok(());
         };
-        let validator =
-            OutputSchemaValidator::new(&contract["schema"]).map_err(AppError::ConfigError)?;
-        for message in &self.messages {
-            if matches!(message.role, MessageRole::System) {
-                validate_declared_examples(&message.content, &validator)?;
+        // Custom contracts replace the template's default output examples.
+        if contract.get("projection").is_none() {
+            let validator =
+                OutputSchemaValidator::new(&contract["schema"]).map_err(AppError::ConfigError)?;
+            for message in &self.messages {
+                if matches!(message.role, MessageRole::System) {
+                    validate_declared_examples(&message.content, &validator)?;
+                }
+            }
+        }
+        if contract.get("projection").is_some() {
+            if let Some(schema) = self
+                .response_format
+                .as_mut()
+                .and_then(|format| format.json_schema.as_mut())
+            {
+                schema.schema = contract["schema"].clone();
             }
         }
         if !found {
@@ -82,13 +96,21 @@ impl ChatRequest {
             .and_then(|format| format.json_schema.as_ref())
             .map(|schema| json!({"name":schema.name,"schema":schema.schema}));
         let mut contract = None;
-        for candidate in [required, native].into_iter().flatten() {
-            merge_contract(&mut contract, candidate)?;
-        }
+        let mut custom: Option<CustomOutputContract> = None;
         let mut found = false;
         for message in &self.messages {
             if !matches!(message.role, MessageRole::System) {
                 continue;
+            }
+            if let Some(candidate) = CustomOutputContract::from_instructions(&message.content)
+                .map_err(AppError::InvalidArgument)?
+            {
+                if custom.as_ref().is_some_and(|current| current != &candidate) {
+                    return Err(AppError::InvalidArgument(
+                        "同一次调用存在冲突的自定义输出合同".into(),
+                    ));
+                }
+                custom = Some(candidate);
             }
             let mut remaining = message.content.as_str();
             while let Some((before, after)) = remaining.split_once(START) {
@@ -104,6 +126,50 @@ impl ChatRequest {
             }
             reject_orphan_end_marker(remaining)?;
         }
+        if let Some(required) = &required
+            && let Some(current) = contract
+                .as_ref()
+                .filter(|value| value.get("projection").is_some())
+            && (current["name"] != required["name"]
+                || current["business_schema"] != required["schema"])
+        {
+            return Err(AppError::InvalidArgument(
+                "自定义输出不能替换当前功能的业务 Schema".into(),
+            ));
+        }
+        for candidate in [required, native].into_iter().flatten() {
+            if let Some(current) = &contract {
+                if current.get("projection").is_some()
+                    && current["name"] == candidate["name"]
+                    && (current["schema"] == candidate["schema"]
+                        || current["business_schema"] == candidate["schema"])
+                {
+                    continue;
+                }
+            }
+            merge_contract(&mut contract, candidate)?;
+        }
+        if let Some(custom) = custom {
+            let Some(current) = contract.as_mut() else {
+                return Err(AppError::InvalidArgument(
+                    "当前调用没有结构化业务输出合同，不能配置字段映射".into(),
+                ));
+            };
+            if let Some(projection) = current.get("projection") {
+                if current["schema"] != custom.schema
+                    || projection != &serde_json::to_value(&custom.projection)?
+                {
+                    return Err(AppError::InvalidArgument(
+                        "自定义输出合同与请求快照不一致".into(),
+                    ));
+                }
+            } else {
+                current["business_schema"] = current["schema"].clone();
+                current["schema"] = custom.schema;
+                current["projection"] = serde_json::to_value(custom.projection)?;
+                found = false;
+            }
+        }
         Ok((contract, found))
     }
 
@@ -115,14 +181,60 @@ impl ChatRequest {
             })
             .transpose()
     }
+
+    pub fn project_output(&self, value: &Value) -> Result<Value, AppError> {
+        let (contract, _) = self.resolve_output_contract(None)?;
+        let Some(contract) = contract else {
+            return Ok(value.clone());
+        };
+        let Some(projection) = contract.get("projection") else {
+            return Ok(value.clone());
+        };
+        let custom = CustomOutputContract {
+            schema: contract["schema"].clone(),
+            projection: serde_json::from_value(projection.clone())?,
+        };
+        let projected = custom.project(value).map_err(AppError::InvalidArgument)?;
+        OutputSchemaValidator::new(&contract["business_schema"])
+            .map_err(AppError::ConfigError)?
+            .validate(&projected)
+            .map_err(AppError::InvalidArgument)?;
+        Ok(projected)
+    }
+
+    pub fn custom_output_record(&self, raw: &str) -> Result<Option<Value>, AppError> {
+        let (contract, _) = self.resolve_output_contract(None)?;
+        let Some(contract) = contract.filter(|value| value.get("projection").is_some()) else {
+            return Ok(None);
+        };
+        let model_output = parse_strict_json_value(raw)?;
+        let business_output = self.project_output(&model_output)?;
+        Ok(Some(json!({
+            "contract": contract,
+            "model_response_content": raw,
+            "model_output": model_output,
+            "business_output": business_output,
+        })))
+    }
+
+    pub fn business_output_content(&self, raw: &str) -> Result<String, AppError> {
+        Ok(self.custom_output_record(raw)?.map_or_else(
+            || raw.to_owned(),
+            |record| record["business_output"].to_string(),
+        ))
+    }
 }
 
 fn merge_contract(current: &mut Option<Value>, declared: Value) -> Result<(), AppError> {
-    if declared.as_object().is_none_or(|fields| fields.len() != 2)
-        || declared["name"]
-            .as_str()
-            .is_none_or(|name| name.trim().is_empty())
+    if declared.as_object().is_none_or(|fields| {
+        fields
+            .keys()
+            .any(|key| !["name", "schema", "business_schema", "projection"].contains(&key.as_str()))
+    }) || declared["name"]
+        .as_str()
+        .is_none_or(|name| name.trim().is_empty())
         || declared.get("schema").is_none()
+        || declared.get("business_schema").is_some() != declared.get("projection").is_some()
     {
         return Err(AppError::InvalidArgument(
             "输出合同块必须包含非空 name 和 schema".into(),
@@ -185,6 +297,93 @@ fn validate_declared_examples(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_instructions_cannot_replace_the_business_schema_with_a_looser_schema() {
+        let custom = CustomOutputContract {
+            schema: schema(),
+            projection: a4n_domain::json_contract::OutputProjection::Path { path: "".into() },
+        };
+        let forged = json!({"name":"scene", "schema":custom.schema,
+            "business_schema":{"type":"object"}, "projection":custom.projection});
+        let request = ChatRequest::system_user(
+            format!("{}\n{START}{forged}{END}", custom.instruction().unwrap()),
+            "source",
+            None,
+            None,
+        );
+        assert!(
+            request
+                .clone()
+                .with_json_schema_response_format("scene", schema(), false)
+                .is_err()
+        );
+        assert!(
+            request
+                .with_prompt_output_contract("scene", schema())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn custom_contract_changes_model_fields_and_preserves_typed_business_output() {
+        let custom: CustomOutputContract = serde_json::from_value(json!({
+            "schema":{"type":"object","required":["编号","细节","评分"],"properties":{"编号":{"type":"integer"},"细节":{"type":"object"},"评分":{"type":"integer"}},"additionalProperties":false},
+            "projection":{"kind":"object","fields":{"id":{"kind":"path","path":"/编号"},"state":{"kind":"path","path":"/细节"}}}
+        })).unwrap();
+        let mut request = ChatRequest::system_user(
+            format!(
+                "输出示例：{{\"编号\":2,\"细节\":{{}},\"评分\":3}}\n{}",
+                custom.instruction().unwrap()
+            ),
+            "原始任务",
+            None,
+            None,
+        )
+        .with_json_schema_response_format("scene", schema(), false)
+        .unwrap();
+        request.protect_output_contract().unwrap();
+        assert_eq!(
+            request
+                .response_format
+                .as_ref()
+                .unwrap()
+                .json_schema
+                .as_ref()
+                .unwrap()
+                .schema,
+            custom.schema
+        );
+        let value = json!({"编号":2,"细节":{"服装":"黑衣"},"评分":3});
+        assert_eq!(
+            request.project_output(&value).unwrap(),
+            json!({"id":2,"state":{"服装":"黑衣"}})
+        );
+        assert!(
+            request
+                .project_output(&json!({"编号":0,"细节":{},"评分":3}))
+                .is_err()
+        );
+        let restored = ChatRequest::from_snapshot_value(request.snapshot_value().unwrap()).unwrap();
+        assert_eq!(
+            restored.project_output(&value).unwrap(),
+            request.project_output(&value).unwrap()
+        );
+        let record = restored
+            .custom_output_record(&value.to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(record["model_output"]["评分"], 3);
+        assert_eq!(record["business_output"]["id"], 2);
+        assert_eq!(
+            request
+                .messages
+                .iter()
+                .map(|message| message.content.matches(START).count())
+                .sum::<usize>(),
+            1
+        );
+    }
 
     fn schema() -> Value {
         json!({"type":"object","required":["id","state"],"properties":{"id":{"type":"integer","minimum":1},"state":{"type":"object"}},"additionalProperties":false})

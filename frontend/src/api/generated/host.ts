@@ -1799,8 +1799,16 @@ export interface PromptAssemblyBlock {
   value: string;
 }
 
+export type OutputProjection = { kind: "path"; path: string } | { fields: Record<string, OutputProjection>; kind: "object" } | { item: OutputProjection; kind: "array"; path: string } | { kind: "literal"; value: unknown };
+
+export interface CustomOutputContract {
+  projection: OutputProjection;
+  schema: unknown;
+}
+
 export interface PromptAssemblyConfig {
   blocks: PromptAssemblyBlock[];
+  output_contract: CustomOutputContract | null;
 }
 
 export interface PromptAssemblySnapshot {
@@ -1826,6 +1834,7 @@ export interface PromptAssemblySummary {
 export interface PromptAssemblyInput {
   call_key?: string;
   preview_config?: PromptAssemblyConfig | null;
+  preview_output?: unknown;
   project_id: number | null;
   prompt_name: string;
 }
@@ -1840,6 +1849,7 @@ export interface SavePromptAssemblyInput {
 export interface PromptAssemblyOutput {
   config: PromptAssemblyConfig;
   project_context: unknown;
+  projected_output: unknown;
   rendered_preview: string;
   source: PromptAssemblySource;
 }
@@ -3228,7 +3238,7 @@ export type StoryEdgeKind = "sequence" | "choice" | "loop_back" | "chapter_trans
 
 export type StoryValue = { bool: boolean } | { int: string } | { string: string } | { enum: string };
 
-export type StoryExpression = "true" | "false" | { variable: string } | { constant: StoryValue } | { not: unknown } | { all: unknown[] } | { any: unknown[] } | { equals: [unknown, unknown] } | { not_equals: [unknown, unknown] } | { greater_than: [unknown, unknown] } | { less_than: [unknown, unknown] } | { has_knowledge: string };
+export type StoryExpression = "true" | "false" | { variable: string } | { constant: StoryValue } | { not: StoryExpression } | { all: StoryExpression[] } | { any: StoryExpression[] } | { equals: [StoryExpression, StoryExpression] } | { not_equals: [StoryExpression, StoryExpression] } | { greater_than: [StoryExpression, StoryExpression] } | { less_than: [StoryExpression, StoryExpression] } | { has_knowledge: string };
 
 export type StoryStateOperation = { set: { key: string; value: StoryValue } } | { increment: { amount: string; key: string } } | { add_knowledge: { key: string } } | { remove_knowledge: { key: string } };
 
@@ -6049,7 +6059,7 @@ export interface ChapterVisualPlanReadResult {
   source_hash: string;
 }
 
-export type VisualPlanEditOperation = { kind: "batch"; operations: unknown[] } | { kind: "insert_point"; point: VisualPointV3 } | { kind: "update_point"; point: VisualPointV3 } | { at_ms: number; kind: "move_point"; point_id: string } | { kind: "remove_point"; point_id: string } | { kind: "remove"; point_ids: string[]; segment_ids: string[] } | { kind: "remove_points"; point_ids: string[] } | { kind: "update_segment"; segment: VisualSegmentV3 } | { kind: "split_segment"; left_prompt: string; left_scene_binding?: SceneBindingV3 | null; point_id: string; right_prompt: string; right_scene_binding?: SceneBindingV3 | null; right_segment_id: string; segment_id: string } | { kind: "merge_segments"; left_segment_id: string; prompt: string; right_segment_id: string; scene_binding?: SceneBindingV3 | null } | { kind: "move_segment_boundary"; left_segment_id: string; point_id: string } | { duration_ms: number; kind: "scale_timeline" } | { frame: VisualFrameV3; kind: "set_frame" };
+export type VisualPlanEditOperation = { kind: "batch"; operations: VisualPlanEditOperation[] } | { kind: "insert_point"; point: VisualPointV3 } | { kind: "update_point"; point: VisualPointV3 } | { at_ms: number; kind: "move_point"; point_id: string } | { kind: "remove_point"; point_id: string } | { kind: "remove"; point_ids: string[]; segment_ids: string[] } | { kind: "remove_points"; point_ids: string[] } | { kind: "update_segment"; segment: VisualSegmentV3 } | { kind: "split_segment"; left_prompt: string; left_scene_binding?: SceneBindingV3 | null; point_id: string; right_prompt: string; right_scene_binding?: SceneBindingV3 | null; right_segment_id: string; segment_id: string } | { kind: "merge_segments"; left_segment_id: string; prompt: string; right_segment_id: string; scene_binding?: SceneBindingV3 | null } | { kind: "move_segment_boundary"; left_segment_id: string; point_id: string } | { duration_ms: number; kind: "scale_timeline" } | { frame: VisualFrameV3; kind: "set_frame" };
 
 export interface EditChapterVisualPlanDraftInput {
   editor_revision?: string | null;
