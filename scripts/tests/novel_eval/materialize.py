@@ -10,6 +10,11 @@ from .dataset import EvaluationError, canonical, decode_json, fingerprint, read_
 from .production import chat_request
 
 
+def authoring_format(field, schema):
+    return {"type": "json_schema", "json_schema": {"name": "novel_corpus_" + field, "strict": True,
+        "schema": {"type": "object", "properties": {field: schema}, "required": [field], "additionalProperties": False}}}
+
+
 def validate_chapter(chapter, result, bounds):
     require(isinstance(result, dict) and set(result) == {"paragraphs"}, "扩写须返回 paragraphs 对象")
     paragraphs = result["paragraphs"]
@@ -31,25 +36,29 @@ def expansion_request(story, chapter, bounds, previous_tail):
                                 for row in story["chapters"] if row["number"] <= chapter["number"]]}
     system = ("为给定小说场景写出段落间的完整叙事。不得发明会改变既有事实、时间线、身份、物品归属、规则、人物知情范围的情节。"
               "可以补充动作、对白、感受、环境及不冲突的支线，避免反复解释同一规则。"
-              "事实锚点将由程序插入，你只写间隔中的新正文，不要抄写或改写锚点。"
-              "返回严格JSON：{\"sections\":[[\"新增段落\"],[\"新增段落\"]]}，sections长度必须为锚点数加一，"
-              "第一节在首锚点之前，中间各节在相邻锚点之间，最后一节在末锚点之后。每节至少两段。"
-              "每一节达到指定节字数，总字数不能用概括、提纲或重复填充。后续章节的信息不得提前让本章人物获知。\n"
+              "总字数不能用概括、提纲或重复填充。后续章节的信息不得提前让本章人物获知。\n"
               + canonical(prefix))
     count = len(chapter["paragraphs"]) + 1
     target = ((bounds[0] + bounds[1]) // 2 - sum(len(value) for value in chapter["paragraphs"])) // count
-    return chat_request(system, canonical({"target_chapter": chapter["number"], "anchors": chapter["paragraphs"],
-        "section_count": count, "target_chars_per_section": target, "previous_tail": previous_tail}), output_tokens=8192, temperature=.8)
+    request = chat_request(system, canonical({"target_chapter": chapter["number"], "anchors": chapter["paragraphs"],
+        "section_count": count, "target_chars_per_section": target, "previous_tail": previous_tail,
+        "instruction": "事实锚点将由程序插入，只写间隔中的新正文，不抄写或改写锚点。sections为叙事间隔数组，"
+            "首节在首锚点前，中间各节在相邻锚点之间，末节在末锚点后。每节至少两段，达到指定节字数。"}),
+        output_tokens=8192, temperature=.8)
+    request["response_format"] = authoring_format("sections", {"type": "array", "minItems": count, "maxItems": count,
+        "items": {"type": "array", "minItems": 2, "items": {"type": "string", "minLength": 1}}})
+    return request
 
 
 def assemble_sections(chapter, result):
     require(isinstance(result, dict) and set(result) == {"sections"}, "扩写须返回 sections 对象")
     sections = result["sections"]
-    require(isinstance(sections, list) and len(sections) == len(chapter["paragraphs"]) + 1,
-            "扩写间隔数量必须为事实锚点数加一")
+    require(isinstance(sections, list), "扩写 sections 必须是数组")
+    expected = len(chapter["paragraphs"]) + 1
+    require(len(sections) == expected, f"扩写间隔数量应为 {expected} 节，实际为 {len(sections)} 节；不能把段落拆成单独一节")
     paragraphs = []
     for index, section in enumerate(sections):
-        require(isinstance(section, list) and section and all(isinstance(value, str) and value.strip() for value in section), "叙事间隔必须包含完整段落")
+        require(isinstance(section, list) and len(section) >= 2 and all(isinstance(value, str) and value.strip() for value in section), "叙事间隔必须包含至少两个完整段落")
         require(not any(anchor in paragraph for anchor in chapter["paragraphs"] for paragraph in section), "新增段落不能重复事实锚点")
         paragraphs.extend(section)
         if index < len(chapter["paragraphs"]):
@@ -85,11 +94,13 @@ def materialize(dataset, stories, store, call, *, imported=None):
                 checked = validate_chapter(chapter, current, (0, bounds[1]))
                 require(checked["chars"] < bounds[0], "只能补充未达到最小字数的有效正文")
                 continuation = copy.deepcopy(request)
-                continuation["messages"].append({"role": "user", "content": canonical({"existing_chapter": current["paragraphs"],
-                    "instruction": "仅补充本场景中的动作、对白或反应，不重复已有事实，不提前写下一章。返回paragraphs数组，只包含新增段落。",
+                continuation["response_format"] = authoring_format("paragraphs", {"type": "array", "minItems": 1,
+                    "items": {"type": "string", "minLength": 1}})
+                continuation["messages"][-1] = {"role": "user", "content": canonical({"existing_chapter": current["paragraphs"],
+                    "instruction": "从现有正文最后一段接续，只补充本场景中的动作、对白或反应，不重复已发生的情节，不提前写下一章。返回paragraphs数组，只包含新增段落。",
                     "minimum_additional_chars": bounds[0] - checked["chars"],
                     "maximum_additional_chars": bounds[1] - checked["chars"],
-                    "target_additional_chars": (bounds[0] + bounds[1]) // 2 - checked["chars"]})})
+                    "target_additional_chars": (bounds[0] + bounds[1]) // 2 - checked["chars"]})}
                 response = call(key + "/length-completion", continuation)
                 extra = decode_json(response["response"]["message"]["content"])
                 require(isinstance(extra, dict) and set(extra) == {"paragraphs"} and isinstance(extra["paragraphs"], list), "补充段落结构非法")

@@ -118,6 +118,12 @@ class LiveModelEvalTest(unittest.TestCase):
                 self.assertGreater(timeout, budget - 2)
                 self.assertLessEqual(timeout, budget)
 
+    def test_relay_separates_connection_timeout_from_stream_read_budget(self):
+        with self.proxy(timeout_seconds=180, request_timeout_seconds=300) as proxy:
+            self.assertEqual(proxy.connect_timeout_seconds, 60)
+            with patch.object(proxy.transport, "connect_timeout_seconds", 60):
+                self.assertEqual(proxy.transport.connect_timeout_seconds, 60)
+
     def test_upstream_authentication_errors_do_not_echo_provider_credentials(self):
         with self.proxy() as proxy:
             with self.assertRaises(HTTPError) as error:

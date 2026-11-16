@@ -8,10 +8,74 @@ import math
 import secrets
 import threading
 import time
+from http.client import HTTPException, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+
+class PooledResponse(HTTPResponse):
+    def close(self):
+        release = getattr(self, "release_connection", None)
+        self.release_connection = None
+        reusable = self.isclosed() and not self.will_close and self.length in (None, 0)
+        super().close()
+        if release is not None:
+            release(reusable)
+
+
+class PooledHttpHandler(HTTPHandler, HTTPSHandler):
+    """urllib forces Connection: close; return only fully consumed responses to the pool."""
+
+    def __init__(self, connect_timeout_seconds):
+        HTTPSHandler.__init__(self)
+        self.connect_timeout_seconds = connect_timeout_seconds
+        self.lock = threading.Lock()
+        self.idle = {}
+        self.closed = False
+
+    def do_open(self, http_class, request, **connection_options):
+        key = (http_class, request.host)
+        with self.lock:
+            if self.closed:
+                raise URLError("evaluation relay transport is closed")
+            connections = self.idle.setdefault(key, [])
+            request_timeout = request.timeout if request.timeout is not None else self.connect_timeout_seconds
+            connection = connections.pop() if connections else http_class(
+                request.host,
+                timeout=min(request_timeout, self.connect_timeout_seconds),
+                **connection_options,
+            )
+        connection.response_class = PooledResponse
+        connection.timeout = request.timeout
+        try:
+            if connection.sock is not None:
+                connection.sock.settimeout(request.timeout)
+            headers = {name.title(): value for name, value in {**request.unredirected_hdrs, **request.headers}.items()}
+            connection.request(request.get_method(), request.selector, request.data, headers)
+            response = connection.getresponse()
+        except (OSError, HTTPException) as error:
+            connection.close()
+            raise URLError(error) from error
+        response.url, response.msg = request.full_url, response.reason
+        response.release_connection = lambda reusable: self.release(key, connection, reusable)
+        return response
+
+    def release(self, key, connection, reusable):
+        with self.lock:
+            if reusable and not self.closed:
+                self.idle[key].append(connection)
+                return
+        connection.close()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            connections = [connection for rows in self.idle.values() for connection in rows]
+            self.idle.clear()
+        for connection in connections:
+            connection.close()
 
 
 class SameOriginRedirect(HTTPRedirectHandler):
@@ -23,7 +87,8 @@ class SameOriginRedirect(HTTPRedirectHandler):
 
 
 class BudgetedLlmProxy:
-    def __init__(self, upstream, api_key, *, max_calls, max_output_tokens, timeout_seconds, request_timeout_seconds, allow_local_http=False, admit_call=None):
+    def __init__(self, upstream, api_key, *, max_calls, max_output_tokens, timeout_seconds,
+                 request_timeout_seconds, connect_timeout_seconds=None, allow_local_http=False, admit_call=None):
         target = urlsplit(upstream)
         if target.username or target.password or target.query or target.fragment or not target.hostname:
             raise ValueError("模型地址必须为无凭证、查询参数或片段的 URL")
@@ -31,7 +96,9 @@ class BudgetedLlmProxy:
             raise ValueError("模型地址端口无效")
         if target.scheme != "https" and not (allow_local_http and target.scheme == "http" and target.hostname in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("真实模型地址必须使用 HTTPS；本地测试需显式允许 loopback HTTP")
-        if not api_key or type(max_calls) is not int or max_calls <= 0 or type(max_output_tokens) is not int or max_output_tokens <= 0 or any(not math.isfinite(value) or value <= 0 for value in (timeout_seconds, request_timeout_seconds)):
+        if connect_timeout_seconds is None:
+            connect_timeout_seconds = min(request_timeout_seconds, 60.0)
+        if not api_key or type(max_calls) is not int or max_calls <= 0 or type(max_output_tokens) is not int or max_output_tokens <= 0 or any(not math.isfinite(value) or value <= 0 for value in (timeout_seconds, request_timeout_seconds, connect_timeout_seconds)):
             raise ValueError("凭证和正数调用/token/时间预算必须明确提供")
         self.origin = f"{target.scheme}://{target.netloc}"
         self.prefix = target.path.rstrip("/")
@@ -40,6 +107,7 @@ class BudgetedLlmProxy:
         self.max_calls = max_calls
         self.max_output_tokens = max_output_tokens
         self.request_timeout_seconds = request_timeout_seconds
+        self.connect_timeout_seconds = connect_timeout_seconds
         self.deadline = time.monotonic() + timeout_seconds
         self.lock = threading.Lock()
         self.calls = []
@@ -47,7 +115,8 @@ class BudgetedLlmProxy:
         self.stopping = threading.Event()
         self.forwarded_calls = 0
         # Production model clients explicitly bypass environment proxies.
-        self.opener = build_opener(ProxyHandler({}), SameOriginRedirect())
+        self.transport = PooledHttpHandler(connect_timeout_seconds)
+        self.opener = build_opener(ProxyHandler({}), SameOriginRedirect(), self.transport)
         self.opener.addheaders = []
         proxy = self
 
@@ -134,14 +203,18 @@ class BudgetedLlmProxy:
                                 if usage is not None:
                                     row["usage"] = {**(row["usage"] or {}), **usage}
                     row["stream_completed"] = True
-                except (OSError, URLError, TimeoutError, AttributeError) as error:
+                except (OSError, URLError, HTTPException, AttributeError) as error:
                     # urllib may clear response.fp while another thread cancels its stream.
                     if isinstance(error, AttributeError) and not proxy.stopping.is_set():
                         raise
                     row["error"] = "evaluation_cancelled" if proxy.stopping.is_set() else type(error).__name__
                     if row["status"] is None:
                         row["status"] = 502
-                        self.send_error(502, "upstream model transport failed")
+                        try:
+                            self.send_error(502, "upstream model transport failed")
+                        except ConnectionError:
+                            # The caller may have reached its own timeout before the relay.
+                            pass
                 finally:
                     row["duration_ms"] = round((time.monotonic() - started) * 1000)
                     if remote is not None:
@@ -165,6 +238,7 @@ class BudgetedLlmProxy:
             active = list(self.active)
         for remote in active:
             remote.close()
+        self.transport.close()
         self.server.server_close()
         self.thread.join(timeout=5)
 

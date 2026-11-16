@@ -68,6 +68,7 @@ def main():
             snapshot["llm"].update(llm, max_output_tokens=args.max_output_tokens, max_concurrent=1, is_default=True)
             with BudgetedLlmProxy(llm["base_url"], key, max_calls=args.max_calls, max_output_tokens=args.max_output_tokens,
                                   timeout_seconds=args.timeout_seconds, request_timeout_seconds=snapshot["llm"]["timeout_secs"],
+                                  connect_timeout_seconds=llm.get("connect_timeout_secs"),
                                   allow_local_http=args.allow_local_http) as proxy:
                 snapshot["llm"].update(base_url=proxy.base_url, api_key_encrypted=proxy.token)
                 snapshot["llm_configs"] = [snapshot["llm"]]

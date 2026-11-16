@@ -16,7 +16,7 @@ from novel_eval.production import Production, raw_context, require_isolated_data
 from novel_eval.environment import evaluation_build_paths, isolated_ports
 from novel_eval.report import report
 from novel_eval.runner import Experiment, estimate, matrix, relayed_models
-from novel_eval.materialize import assemble_sections, import_validated, materialize, validate_chapter
+from novel_eval.materialize import assemble_sections, expansion_request, import_validated, materialize, validate_chapter
 from novel_eval.rollout import rollout_plan
 
 
@@ -621,17 +621,63 @@ class NovelReceiptsTest(unittest.TestCase):
         keys = []
         def call(key, request):
             keys.append(key)
-            value = {"paragraphs": ["有意义的补充"]} if key.endswith("length-completion") else {"sections": [["前"], ["后"]]}
+            if key.endswith("length-completion"):
+                self.assertEqual(len(request["messages"]), 2)
+                self.assertEqual(request["response_format"]["json_schema"]["schema"]["required"], ["paragraphs"])
+                self.assertIn("existing_chapter", json.loads(request["messages"][-1]["content"]))
+            value = {"paragraphs": ["有意义的补充"]} if key.endswith("length-completion") else {"sections": [["前", "雨"], ["后", "风"]]}
             return {"response": {"message": {"content": json.dumps(value, ensure_ascii=False)}}}
         result = materialize(dataset, [story], old, call)
         self.assertEqual(len(keys), 2)
-        self.assertEqual(result[0]["chars"], 10)
+        self.assertEqual(result[0]["chars"], 12)
         old.close()
         imported = import_validated(self.root / "old", identity)
         new = RunStore(self.root / "new", identity)
         self.addCleanup(new.close)
         recovered = materialize(dataset, [story], new, lambda *_: self.fail("must not resubmit paid generation"), imported=imported)
         self.assertEqual(recovered[0]["paragraphs"], result[0]["paragraphs"])
+
+    def test_authoring_count_failure_repairs_once_with_observed_and_expected_counts(self):
+        dataset = {"sha256": "seed", "manifest": {"target": {"short_chapter_chars": [8, 15]}}}
+        story = {"id": "one", "title": "故事", "genre": "都市", "premise": "开门", "length_class": "short",
+                 "chapters": [{"number": 1, "title": "门口", "paragraphs": ["锚点"]}]}
+        for fixed in (True, False):
+            with self.subTest(fixed=fixed):
+                store = RunStore(self.root / str(fixed), {"driver_sha256": "binary"})
+                self.addCleanup(store.close)
+                calls = []
+                def call(key, request):
+                    calls.append(key)
+                    if key.endswith("repair-1"):
+                        error = json.loads(request["messages"][-1]["content"])["validation_error"]
+                        self.assertIn("应为 2 节，实际为 1 节", error)
+                    sections = [["门前", "细雨"], ["有人", "敲门"]] if fixed and key.endswith("repair-1") else [["只有一节"]]
+                    return {"response": {"message": {"content": json.dumps({"sections": sections}, ensure_ascii=False)}}}
+                if fixed:
+                    result = materialize(dataset, [story], store, call)
+                    self.assertEqual(result[0]["paragraphs"], ["门前", "细雨", "锚点", "有人", "敲门"])
+                else:
+                    with self.assertRaisesRegex(EvaluationError, "应为 2 节，实际为 1 节"):
+                        materialize(dataset, [story], store, call)
+                self.assertEqual(calls, ["expand/one/1/generate", "expand/one/1/repair-1"])
+
+    def test_authoring_schema_tracks_anchor_count_and_excludes_labels_and_future_scenes(self):
+        story = {"title": "故事", "genre": "都市", "premise": "开门", "case_table": {"gold": "不可泄漏"},
+                 "chapters": [{"number": 1, "title": "门口", "paragraphs": ["第一锚点", "第二锚点"]},
+                              {"number": 2, "title": "下一章", "paragraphs": ["未来事实"]}]}
+        request = expansion_request(story, story["chapters"][0], [2000, 2500], "上文结尾")
+        schema = request["response_format"]["json_schema"]["schema"]
+        self.assertEqual(schema["required"], ["sections"])
+        self.assertEqual(schema["properties"]["sections"]["minItems"], 3)
+        self.assertEqual(schema["properties"]["sections"]["maxItems"], 3)
+        supplied = json.loads(request["messages"][-1]["content"])
+        self.assertEqual(supplied["anchors"], ["第一锚点", "第二锚点"])
+        system = request["messages"][0]["content"]
+        self.assertNotIn("未来事实", system)
+        self.assertNotIn("不可泄漏", system)
+        for sections in ([["一段"], ["二段"], ["三段"]], [["一", ""], ["二", "三"], ["四", "五"]]):
+            with self.assertRaises(EvaluationError):
+                assemble_sections(story["chapters"][0], {"sections": sections})
 
     def test_repartition_reuses_verified_prose_without_changing_the_old_run(self):
         identity = {"action": "materialize", "dataset_sha256": "old", "models_sha256": "models", "driver_sha256": "binary"}
@@ -642,7 +688,7 @@ class NovelReceiptsTest(unittest.TestCase):
         old = RunStore(self.root / "old", identity)
         old.stage("dataset-snapshot", {}, lambda: dataset)
         result = materialize(dataset, [story], old, lambda *_: {
-            "response": {"message": {"content": json.dumps({"sections": [["门前细雨"], ["有人敲门"]]}, ensure_ascii=False)}}})
+            "response": {"message": {"content": json.dumps({"sections": [["门前", "细雨"], ["有人", "敲门"]]}, ensure_ascii=False)}}})
         old.close()
         original = (self.root / "old/run.json").read_bytes()
         current = copy.deepcopy(dataset)
