@@ -80,6 +80,18 @@ class Production:
 
     def fact_feedback(self, project_id):
         feedback = self.command("get_project_fact_feedback", {"project_id": project_id})
+        if self.store.identity.get("continued_from") and feedback["can_resume"] and feedback.get("workflow_status") in ("failed", "cancelled"):
+            mode = {"project_fact_consolidation": "consolidate", "project_fact_rebuild": "rebuild"}.get(feedback.get("workflow_kind"))
+            require(mode is not None and feedback.get("workflow_run_id"), "项目事实归纳缺少可验证的恢复身份")
+            inputs = {"project_id": project_id, "mode": mode, "workflow_run_id": feedback["workflow_run_id"]}
+
+            def resume():
+                result = self.command("run_project_fact_feedback", inputs)
+                require(result.get("workflow_status") == "completed" and not result["can_resume"] and not result.get("error"),
+                        "独立项目事实归纳恢复未完成")
+                return result
+
+            feedback = self.store.stage(f"fact-feedback/{project_id}/resume/{feedback['workflow_run_id']}", inputs, resume)
         require(not feedback["can_resume"] and not feedback.get("error")
                 and feedback.get("workflow_status") not in ("running", "failed", "pending", "cancelled"),
                 "独立项目事实归纳未完成：" + canonical({key: feedback.get(key)
@@ -106,15 +118,15 @@ class Production:
     def prefix(self, story, cutoff, rows):
         for number in range(cutoff, 0, -1):
             inputs = {"rows": [row for row in rows if row["chapter"] <= number], "kind": story["length_class"]}
-            key = f"prefix/{story['id']}/{number}/{fingerprint(inputs)}"
-            receipt = self.store.state["stages"].get(key)
-            if receipt and receipt["status"] == "completed":
-                return self.store.stage(key, inputs, lambda: None)
+            base = f"prefix/{story['id']}/{number}/{fingerprint(inputs)}/"
+            for key, receipt in self.store.state["stages"].items():
+                if key.startswith(base) and receipt["status"] == "completed":
+                    return self.store.stage(key, inputs, lambda: None)
         return None
 
     def save_prefix(self, story, number, rows, project_id):
         inputs = {"rows": [row for row in rows if row["chapter"] <= number], "kind": story["length_class"]}
-        key = f"prefix/{story['id']}/{number}/{fingerprint(inputs)}"
+        key = f"prefix/{story['id']}/{number}/{fingerprint(inputs)}/{project_id}"
 
         def export():
             chapters = self.command("list_chapters", {"project_id": project_id})

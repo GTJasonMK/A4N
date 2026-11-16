@@ -753,6 +753,8 @@ class NovelReceiptsTest(unittest.TestCase):
         self.assertIsNone(production.prefix({**story, "id": "other-story"}, 3, rows))
         with self.assertRaisesRegex(EvaluationError, "未来章节"):
             production.save_prefix({**story, "id": "future"}, 1, rows[:1], 1)
+        production.save_prefix({**story, "id": "future"}, 1, rows[:1], first)
+        self.assertEqual(production.prefix({**story, "id": "future"}, 1, rows[:1])["source_project_id"], first)
 
     def test_prefix_equivalence_preserves_facts_and_rejects_stale_analysis(self):
         chapter = {"chapter_number": 1, "title": "序章", "content": "甲持钥匙", "analysis_data": {
@@ -799,6 +801,34 @@ class NovelReceiptsTest(unittest.TestCase):
         production.prepare(2, {"id": "one", "cutoff": 1, "query": "续写"}, raw_only=True)
         self.assertEqual(production.command.call_count, 1)
         self.assertEqual(driver.call.call_count, 1)
+
+    def test_continuation_resumes_independent_fact_workflow_once(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        production = Production(None, None, store, 1, {})
+        failed = {"project_id": 2, "can_resume": True, "workflow_status": "failed", "error": "未完成",
+                  "workflow_run_id": 19, "workflow_kind": "project_fact_consolidation"}
+        completed = {**failed, "can_resume": False, "workflow_status": "completed", "error": None, "interval_chapters": 5,
+                     "consolidated_chapters": [1, 2], "pending_chapters": [], "legacy_chapters": []}
+        production.command = Mock(side_effect=[failed, completed, failed])
+        first = production.fact_feedback(2)
+        self.assertEqual(production.fact_feedback(2), first)
+        self.assertEqual([call.args[0] for call in production.command.call_args_list],
+                         ["get_project_fact_feedback", "run_project_fact_feedback", "get_project_fact_feedback"])
+        self.assertEqual(production.command.call_args_list[1].args[1], {"project_id": 2, "mode": "consolidate", "workflow_run_id": 19})
+
+    def test_failed_fact_resume_does_not_redispatch_or_unlock_context(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        production = Production(None, Mock(), store, 1, {})
+        failed = {"project_id": 2, "can_resume": True, "workflow_status": "failed", "error": "未完成",
+                  "workflow_run_id": 19, "workflow_kind": "project_fact_consolidation"}
+        production.command = Mock(return_value=failed)
+        for _ in range(2):
+            with self.assertRaisesRegex(EvaluationError, "未完成|不自动重发"):
+                production.fact_feedback(2)
+        self.assertEqual(production.command.call_count, 3)
+        production.driver.call.assert_not_called()
 
     def test_revision_reads_the_scoped_chapter_and_preserves_its_edit_revision(self):
         store = RunStore(self.root, {})

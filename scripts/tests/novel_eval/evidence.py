@@ -176,7 +176,7 @@ def reuse_completed_stages(store, source, source_snapshot):
             continue
         if receipt["status"] != "completed":
             # Only evaluation and read-only stages can be reattempted in a successor run.
-            if key.startswith(("generation/", "project/", "revision/")):
+            if key.startswith(("generation/", "project/", "revision/", "fact-feedback/")):
                 store.state["stages"][key] = {**receipt, "reused_from": str(source)}
             continue
         value = read_json(source / receipt["artifact"])
@@ -198,7 +198,7 @@ def reuse_completed_stages(store, source, source_snapshot):
 
 def failure_category(first):
     stage = first.get("stage", "") if first else ""
-    if "analysis" in stage:
+    if "analysis" in stage or stage.startswith("fact-feedback/"):
         return "analysis_or_material_sync"
     if stage.startswith(("qrels/", "alignment/", "answer-review/", "writing-judge/", "pair/")):
         return "evaluation_judge"
@@ -208,6 +208,6 @@ def failure_category(first):
         return "context_assembly"
     if stage.startswith("generation/"):
         return "model_generation"
-    if stage.startswith(("project/", "revision/")):
+    if stage.startswith(("project/", "revision/", "prefix/")):
         return "persistence"
     return "unclassified"
