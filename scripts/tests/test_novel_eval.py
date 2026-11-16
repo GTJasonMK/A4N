@@ -661,6 +661,26 @@ class NovelReceiptsTest(unittest.TestCase):
                         materialize(dataset, [story], store, call)
                 self.assertEqual(calls, ["expand/one/1/generate", "expand/one/1/repair-1"])
 
+    def test_authoring_length_completion_has_one_bounded_follow_up(self):
+        dataset = {"sha256": "seed", "manifest": {"target": {"short_chapter_chars": [12, 20]}}}
+        story = {"id": "one", "title": "故事", "genre": "都市", "premise": "开门", "length_class": "short",
+                 "chapters": [{"number": 1, "title": "门口", "paragraphs": ["锚点"]}]}
+        store = RunStore(self.root / "length-follow-up", {"driver_sha256": "binary"})
+        self.addCleanup(store.close)
+        calls = []
+        def call(key, request):
+            calls.append(key)
+            if key.endswith("length-completion"):
+                value = {"paragraphs": ["短"]}
+            elif key.endswith("length-completion-2"):
+                value = {"paragraphs": ["第二次补充足够长"]}
+            else:
+                value = {"sections": [["前", "雨"], ["后", "风"]]}
+            return {"response": {"message": {"content": json.dumps(value, ensure_ascii=False)}}}
+        result = materialize(dataset, [story], store, call)
+        self.assertEqual(calls, ["expand/one/1/generate", "expand/one/1/length-completion", "expand/one/1/length-completion-2"])
+        self.assertGreaterEqual(result[0]["chars"], 12)
+
     def test_authoring_schema_tracks_anchor_count_and_excludes_labels_and_future_scenes(self):
         story = {"title": "故事", "genre": "都市", "premise": "开门", "case_table": {"gold": "不可泄漏"},
                  "chapters": [{"number": 1, "title": "门口", "paragraphs": ["第一锚点", "第二锚点"]},

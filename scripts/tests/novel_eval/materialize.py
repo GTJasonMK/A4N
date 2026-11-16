@@ -91,20 +91,24 @@ def materialize(dataset, stories, store, call, *, imported=None):
                 continue
             request = expansion_request(story, chapter, bounds, previous_tail)
             def supplement(current):
-                checked = validate_chapter(chapter, current, (0, bounds[1]))
-                require(checked["chars"] < bounds[0], "只能补充未达到最小字数的有效正文")
-                continuation = copy.deepcopy(request)
-                continuation["response_format"] = authoring_format("paragraphs", {"type": "array", "minItems": 1,
-                    "items": {"type": "string", "minLength": 1}})
-                continuation["messages"][-1] = {"role": "user", "content": canonical({"existing_chapter": current["paragraphs"],
-                    "instruction": "从现有正文最后一段接续，只补充本场景中的动作、对白或反应，不重复已发生的情节，不提前写下一章。返回paragraphs数组，只包含新增段落。",
-                    "minimum_additional_chars": bounds[0] - checked["chars"],
-                    "maximum_additional_chars": bounds[1] - checked["chars"],
-                    "target_additional_chars": (bounds[0] + bounds[1]) // 2 - checked["chars"]})}
-                response = call(key + "/length-completion", continuation)
-                extra = decode_json(response["response"]["message"]["content"])
-                require(isinstance(extra, dict) and set(extra) == {"paragraphs"} and isinstance(extra["paragraphs"], list), "补充段落结构非法")
-                return {"paragraphs": current["paragraphs"] + extra["paragraphs"]}
+                for attempt in range(2):
+                    checked = validate_chapter(chapter, current, (0, bounds[1]))
+                    if checked["chars"] >= bounds[0]:
+                        return current
+                    continuation = copy.deepcopy(request)
+                    continuation["response_format"] = authoring_format("paragraphs", {"type": "array", "minItems": 1,
+                        "items": {"type": "string", "minLength": 1}})
+                    continuation["messages"][-1] = {"role": "user", "content": canonical({"existing_chapter": current["paragraphs"],
+                        "instruction": "从现有正文最后一段接续，只补充本场景中的动作、对白或反应，不重复已发生的情节，不提前写下一章。返回paragraphs数组，只包含新增段落。",
+                        "minimum_additional_chars": bounds[0] - checked["chars"],
+                        "maximum_additional_chars": bounds[1] - checked["chars"],
+                        "target_additional_chars": (bounds[0] + bounds[1]) // 2 - checked["chars"]})}
+                    suffix = "" if attempt == 0 else "-" + str(attempt + 1)
+                    response = call(key + "/length-completion" + suffix, continuation)
+                    extra = decode_json(response["response"]["message"]["content"])
+                    require(isinstance(extra, dict) and set(extra) == {"paragraphs"} and isinstance(extra["paragraphs"], list), "补充段落结构非法")
+                    current = {"paragraphs": current["paragraphs"] + extra["paragraphs"]}
+                return current
             response = call(key + "/generate", request)
             raw = response["response"]["message"]["content"]
             try:
