@@ -6,6 +6,7 @@ import hmac
 import json
 import math
 import secrets
+import select
 import socket
 import threading
 import time
@@ -59,6 +60,9 @@ class PooledHttpHandler(HTTPHandler, HTTPSHandler):
             )
         connection.response_class = PooledResponse
         try:
+            # An idle socket becoming readable signals peer closure or unsolicited data, before this POST is sent.
+            if connection.sock is not None and select.select([connection.sock], [], [], 0)[0]:
+                connection.close()
             if connection.sock is None:
                 connection.timeout = min(request_timeout, self.connect_timeout_seconds)
                 connection.connect()

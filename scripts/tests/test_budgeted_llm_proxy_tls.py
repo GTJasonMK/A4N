@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -89,6 +90,25 @@ class RelayTlsTest(unittest.TestCase):
             self.assertIn(b"[DONE]", self.send(proxy))
             self.assertEqual(self.provider.accepted, accepted)
             self.assertEqual(len(self.provider.requests), 4)
+
+    def test_peer_closed_idle_connection_is_replaced_before_sending(self):
+        original = FIXTURE.Handler.do_POST
+        closed = threading.Event()
+
+        def close_after_response(handler):
+            original(handler)
+            handler.close_connection = True
+            handler.connection.shutdown(socket.SHUT_RDWR)
+            closed.set()
+
+        with patch.object(FIXTURE.Handler, "do_POST", close_after_response), self.proxy(calls=2) as proxy:
+            self.assertIn(b"[DONE]", self.send(proxy))
+            self.assertTrue(closed.wait(timeout=1))
+            self.assertIn(b"[DONE]", self.send(proxy))
+            self.assertEqual(self.provider.accepted, 2)
+            self.assertEqual(len(self.provider.requests), 2)
+            self.assertEqual(proxy.forwarded_calls, 2)
+            self.assertTrue(all(row["status"] == 200 and row["stream_completed"] for row in proxy.calls))
 
     def test_read_timeout_is_not_a_total_stream_timeout_and_never_replays(self):
         with self.proxy(timeout=1, calls=3) as proxy:
