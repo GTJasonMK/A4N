@@ -68,8 +68,9 @@ class Production:
 
     def command(self, name: str, value):
         checked(self.cli, ["capabilities", "describe", name], name + " contract")
+        arguments = {"projectId": value["project_id"]} if name == "get_project_fact_feedback" else {"input": value}
         return checked(self.cli, ["call", name, "--args", "-"], name,
-                       canonical({"input": value}))[0]["data"]
+                       canonical(arguments))[0]["data"]
 
     def project(self, story: dict, cutoff: int, rows: list[dict], *, label: str, analyze=True):
         snapshot = fingerprint(rows)
@@ -90,9 +91,25 @@ class Production:
                 self.command("import_chapter", {"project_id": project_id, "chapter_number": n, "title": title, "content": content}))
             chapter_ids[number] = record["id"]
             if analyze:
-                self.store.stage(key + f"/analysis/{number}", {"chapter_id": record["id"], "content": body},
-                                 lambda chapter_id=record["id"]: self.analyze(chapter_id))
+                self.analyze_recorded(key + f"/analysis/{number}", project_id, record["id"], body)
         return project_id, chapter_ids
+
+    def analyze_recorded(self, key, project_id, chapter_id, content):
+        inputs = {"chapter_id": chapter_id, "content": content}
+        previous = self.store.state["stages"].get(key, {})
+        if previous.get("reused_from") and previous.get("status") != "completed":
+            return self.store.stage(key + "/resume", inputs, lambda: self.resume_analysis(project_id, chapter_id, content))
+        return self.store.stage(key, inputs, lambda: self.analyze(chapter_id))
+
+    def resume_analysis(self, project_id, chapter_id, content):
+        chapter = self.command("get_chapter", {"project_id": project_id, "chapter_id": chapter_id})
+        require(chapter["content"] == content, "恢复章节正文已变化，不能重放旧分析")
+        if chapter["analysis_sync_can_resume"]:
+            chapter = self.command("resume_chapter_analysis_sync", {"chapter_id": chapter_id})
+        require(chapter.get("analysis_sync_status") == "completed" and not chapter["analysis_sync_can_resume"]
+                and not chapter.get("analysis_sync_error") and chapter["content"] == content,
+                "历史章节同步尚未完成，保留断点，不重新分析正文")
+        return {"chapter": chapter, "warnings": [], "resumed": True}
 
     def analyze(self, chapter_id):
         # Callers bind their receipt to the content revision; a chapter ID alone becomes stale after edits.
@@ -102,6 +119,12 @@ class Production:
         return result
 
     def prepare(self, project_id: int, case: dict, *, raw_only=False):
+        if not raw_only:
+            feedback = self.command("get_project_fact_feedback", {"project_id": project_id})
+            require(not feedback["can_resume"] and not feedback.get("error")
+                    and feedback.get("workflow_status") not in ("running", "failed", "pending", "cancelled"),
+                    "独立项目事实归纳未完成：" + canonical({key: feedback.get(key)
+                        for key in ("project_id", "workflow_status", "workflow_run_id", "can_resume", "error")}))
         identity = {"backend": "Api" if self.embedding["backend"] == "api" else "FastEmbed",
                     "model": self.embedding["model"], "dimension": self.embedding["dimension"]}
         return self.driver.call("prepare", {"project_id": project_id, "user_id": self.user_id,
@@ -127,7 +150,7 @@ class Production:
 
         key = "revision/" + case["id"]
         self.store.stage(key + "/save", {"content": content}, update)
-        self.store.stage(key + "/analyze", {"content": content}, lambda: self.analyze(chapter_id))
+        self.analyze_recorded(key + "/analyze", project_id, chapter_id, content)
         return project_id
 
 

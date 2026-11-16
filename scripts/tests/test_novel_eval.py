@@ -649,6 +649,38 @@ class NovelReceiptsTest(unittest.TestCase):
         self.assertEqual([first["revision"], edited["revision"], resumed["revision"]], [1, 2, 2])
         self.assertEqual(len(calls), 2)
 
+    def test_continued_analysis_resumes_saved_sync_and_rejects_changed_content(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        key = "project/story/3/analyzed/analysis/1"
+        store.state["stages"][key] = {"status": "uncertain", "reused_from": "old"}
+        production = Production(None, None, store, 1, {})
+        production.command = Mock(side_effect=[
+            {"content": "原正文", "analysis_sync_can_resume": True, "analysis_sync_status": "failed"},
+            {"content": "原正文", "analysis_sync_can_resume": False, "analysis_sync_status": "completed", "analysis_sync_error": None}])
+        result = production.analyze_recorded(key, 2, 7, "原正文")
+        self.assertTrue(result["resumed"])
+        self.assertEqual([call.args[0] for call in production.command.call_args_list], ["get_chapter", "resume_chapter_analysis_sync"])
+        production.analyze_recorded(key, 2, 7, "原正文")
+        self.assertEqual(production.command.call_count, 2)
+        production.command = Mock(return_value={"content": "已修改", "analysis_sync_can_resume": True})
+        with self.assertRaisesRegex(EvaluationError, "正文已变化"):
+            production.resume_analysis(2, 7, "原正文")
+        self.assertEqual(production.command.call_count, 1)
+
+    def test_completed_chapter_does_not_hide_a_failed_independent_fact_workflow(self):
+        store = RunStore(self.root, {})
+        self.addCleanup(store.close)
+        driver = Mock()
+        production = Production(None, driver, store, 1, {"backend": "fastembed", "model": "bge", "dimension": 384})
+        production.command = Mock(return_value={"project_id": 2, "can_resume": True, "workflow_status": "failed", "error": "归纳未写回"})
+        with self.assertRaisesRegex(EvaluationError, "独立项目事实归纳未完成"):
+            production.prepare(2, {"id": "one", "cutoff": 1, "query": "续写"})
+        driver.call.assert_not_called()
+        production.prepare(2, {"id": "one", "cutoff": 1, "query": "续写"}, raw_only=True)
+        self.assertEqual(production.command.call_count, 1)
+        self.assertEqual(driver.call.call_count, 1)
+
     def test_revision_reads_the_scoped_chapter_and_preserves_its_edit_revision(self):
         store = RunStore(self.root, {})
         self.addCleanup(store.close)

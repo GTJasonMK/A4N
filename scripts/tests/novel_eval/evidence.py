@@ -123,24 +123,30 @@ class RunStore:
         return {"stage": origin, "error_type": self.state["stages"].get(origin, record).get("error_type")}
 
 
-def reuse_completed_stages(store, source, source_snapshot):
-    """Reuse immutable outputs only when the tested business inputs have not changed."""
+def validate_continuation_source(source, source_snapshot):
     original = read_json(source / "run.json")
-    for field in ("dataset_sha256", "context_bytes", "repeats", "profile", "max_output_tokens"):
-        require(original["identity"].get(field) == store.identity.get(field), f"恢复评测输入不同：{field}")
-    for role in ("writer", "embedding"):
-        require(original["identity"]["models"][role] == store.identity["models"][role], f"恢复评测模型不同：{role}")
     snapshot = original["stages"]["source-snapshot"]
     frozen = read_json(source / snapshot["artifact"])
     require(fingerprint(frozen) == snapshot["sha256"], "原始源码快照被修改")
     allowed = {"scripts/tests/novel_eval/runner.py", "scripts/tests/novel_eval/evidence.py",
                "scripts/tests/novel_eval/report.py", "scripts/tests/novel_eval/environment.py",
+               "scripts/tests/novel_eval/production.py",
                "scripts/tests/run_novel_eval.py", "scripts/tests/test_novel_eval.py", "scripts/tests/budgeted_llm_proxy.py",
                "scripts/tests/test_budgeted_llm_proxy_tls.py", "scripts/tests/test_live_model_eval.py"}
     changed = {name for name in frozen["files"].keys() | source_snapshot["files"].keys()
                if frozen["files"].get(name) != source_snapshot["files"].get(name)}
     require(changed <= allowed and frozen["build_environment"] == source_snapshot["build_environment"],
             "业务源码、提示词或构建环境改变，不能复用旧评测")
+    return original
+
+
+def reuse_completed_stages(store, source, source_snapshot):
+    """Reuse immutable outputs only when the tested business inputs have not changed."""
+    original = validate_continuation_source(source, source_snapshot)
+    for field in ("dataset_sha256", "context_bytes", "repeats", "profile", "max_output_tokens"):
+        require(original["identity"].get(field) == store.identity.get(field), f"恢复评测输入不同：{field}")
+    for role in ("writer", "embedding"):
+        require(original["identity"]["models"][role] == store.identity["models"][role], f"恢复评测模型不同：{role}")
     same_methods = original["identity"].get("methods") == store.identity.get("methods")
     same_judge = original["identity"]["models"]["judge"] == store.identity["models"]["judge"]
     dataset_receipt = original["stages"].get("dataset-snapshot")

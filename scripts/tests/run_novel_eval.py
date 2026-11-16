@@ -19,7 +19,7 @@ from run_cli_contract_e2e import Cli, checked, configure_mock_models
 from run_browser_full_project_e2e import configure_onnxruntime
 
 from novel_eval.dataset import EvaluationError, canonical, dataset_summary, load_dataset, read_json, require, select_cases
-from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json
+from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json, validate_continuation_source
 from novel_eval.production import Production, RustDriver, require_isolated_database
 from novel_eval.report import markdown, report
 from novel_eval.runner import METHODS, Experiment, estimate, matrix, relayed_models
@@ -240,13 +240,26 @@ def main():
                 fcntl.flock(source_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise EvaluationError("来源评测仍在运行") from error
-        binary = args.driver_binary or build_driver(directory)
+        if args.continue_from:
+            original = validate_continuation_source(args.continue_from, input_snapshot())
+            drivers = [path for path in (args.continue_from / "bin").iterdir()
+                       if path.is_file() and digest_file(path) == original["identity"]["driver_sha256"]]
+            require(len(drivers) == 1, "来源驱动二进制指纹不匹配")
+            source_binaries = {path.name: digest_file(path) for path in (args.continue_from / "stack/bin").iterdir() if path.is_file()}
+            require(source_binaries == original["identity"]["backend_binaries"], "来源业务二进制指纹不匹配")
+            (directory / "bin").mkdir(exist_ok=True)
+            binary = Path(shutil.copy2(drivers[0], directory / "bin" / drivers[0].name))
+            (directory / "build.log").write_text("Reused verified frozen driver; business source and build environment unchanged.\n")
+        else:
+            binary = args.driver_binary or build_driver(directory)
         managed_environment = {}
         if args.start_isolated:
             require(args.action == "run" and args.mode == "live", "--start-isolated 只用于真实业务实验")
-            build_backend(directory)
             if args.continue_from:
                 copy_evaluation_environment(args.continue_from.resolve() / "stack", directory / "stack", args.postgres_image)
+                (directory / "backend-build.log").write_text("Reused verified frozen backend binaries.\n")
+            else:
+                build_backend(directory)
             managed = owned_stack.enter_context(IsolatedEnvironment(directory / "stack", args.postgres_image, resume=args.resume or bool(args.continue_from)))
             config = managed.config(config["models"])
             managed_environment = managed.env
