@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from pathlib import Path
 
 from novel_eval.dataset import EvaluationError, decode_json, load_dataset, public_task, read_json, select_cases, story_source_hash, visible_sources
@@ -13,7 +13,7 @@ from novel_eval.evidence import RunStore, failure_category, reuse_completed_stag
 from novel_eval.judge import pair_consensus, validate_alignment, validate_answer_semantics, validate_writing
 from novel_eval.metrics import grade_answer, holm, normalized, paired_comparison, retrieval_metrics
 from novel_eval.production import Production, RustDriver, raw_context, require_isolated_database
-from novel_eval.environment import copy_evaluation_environment, evaluation_build_paths, isolated_ports
+from novel_eval.environment import copy_evaluation_environment, evaluation_build_paths, isolated_ports, wait_qdrant_grpc
 from novel_eval.report import report
 from novel_eval.runner import Experiment, JudgeUnavailable, estimate, matrix, relayed_models
 from novel_eval.materialize import assemble_sections, expansion_request, import_validated, materialize, validate_chapter
@@ -231,6 +231,17 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(read_json(source / "setup.json"), {"run_id": "fixture"})
         with self.assertRaisesRegex(EvaluationError, "新的隔离目录"):
             copy_evaluation_environment(source, destination, "postgres:16")
+
+    def test_restored_qdrant_waits_for_grpc_and_reports_startup_failure(self):
+        process = Mock()
+        process.poll.return_value = None
+        with patch("novel_eval.environment.socket.create_connection", side_effect=[ConnectionRefusedError(), MagicMock()]) as connect, \
+             patch("novel_eval.environment.time.sleep"):
+            wait_qdrant_grpc(6334, process)
+        self.assertEqual(connect.call_count, 2)
+        process.poll.return_value = 1
+        with self.assertRaisesRegex(EvaluationError, "gRPC 端口就绪前退出"):
+            wait_qdrant_grpc(6334, process)
 
     def test_rust_driver_timeout_kills_the_owned_process_group(self):
         root = self.scratch()

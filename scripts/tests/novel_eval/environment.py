@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import time
 import uuid
@@ -35,6 +36,18 @@ def isolated_ports(count):
     while len(ports) < count:
         ports.add(free_port())
     return sorted(ports)
+
+
+def wait_qdrant_grpc(port, process, timeout=60):
+    deadline = time.monotonic() + timeout
+    while True:
+        require(process.poll() is None, "Qdrant 在 gRPC 端口就绪前退出")
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                return
+        except OSError:
+            require(time.monotonic() < deadline, "Qdrant gRPC 端口未就绪，不能启动 Server")
+            time.sleep(.1)
 
 
 def copy_evaluation_environment(source, destination, image):
@@ -133,6 +146,8 @@ class IsolatedEnvironment:
                 "service": {"host": "127.0.0.1", "http_port": qhttp, "grpc_port": qgrpc}, "telemetry_disabled": True})
             qdrant = self.start("qdrant", [str(ROOT / "tools/qdrant/bin/qdrant"), "--config-path", str(self.directory / "qdrant.yaml")])
             wait_http(f"http://127.0.0.1:{qhttp}/healthz", process=qdrant, timeout=60)
+            # HTTP health can succeed while restored collections still delay gRPC startup.
+            wait_qdrant_grpc(qgrpc, qdrant)
             with (self.directory / "migration.log").open("w") as log:
                 subprocess.run([str(self.directory / "bin/a4n-migration")], cwd=self.directory, env=self.env,
                                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=60)
