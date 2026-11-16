@@ -50,6 +50,25 @@ ruby scripts/release_manifest.rb generate \
 ruby scripts/release_manifest.rb verify \
     --package-root "$tmp_dir" \
     --manifest "$tmp_dir/release-manifest.json"
+for invalid_services in missing empty unknown duplicate; do
+    ruby -rjson -e '
+      manifest = JSON.parse(File.read(ARGV.fetch(0)))
+      case ARGV.fetch(2)
+      when "missing" then manifest.delete("services")
+      when "empty" then manifest["services"] = []
+      when "unknown" then manifest["services"] = ["unknown-service"]
+      when "duplicate" then manifest["services"] = ["export", "export"]
+      end
+      File.write(ARGV.fetch(1), JSON.generate(manifest))
+    ' "$tmp_dir/release-manifest.json" "$tmp_dir/invalid-services.json" "$invalid_services"
+    if ruby scripts/release_manifest.rb verify \
+        --package-root "$tmp_dir" \
+        --manifest "$tmp_dir/invalid-services.json" >"$tmp_dir/invalid-services.log" 2>&1; then
+        echo "invalid service selection unexpectedly passed: $invalid_services" >&2
+        exit 1
+    fi
+    rg -q 'manifest services|--services' "$tmp_dir/invalid-services.log"
+done
 worker_count="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV.fetch(0))).fetch("workers").length' "$tmp_dir/release-manifest.json")"
 [[ "$worker_count" -eq 30 ]] || {
     echo "release manifest does not declare all 30 worker roles" >&2

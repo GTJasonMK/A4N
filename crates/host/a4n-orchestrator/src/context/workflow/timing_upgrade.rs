@@ -20,20 +20,6 @@ const OLD_SPLIT_RULE: &str = "可以按用户选择时长把当前镜头拆成�
 const NEW_SPLIT_RULE: &str = "每个导演镜头只生成一个 segment，时长取自导演时间轴；不得拆分或合并镜头、改写镜头顺序、把后续镜头动作提前或重新发明另一套导演方案。";
 
 impl OrchestratorContext {
-    pub(crate) fn current_shooting_design_prompt(prompt: String) -> Result<String, AppError> {
-        let prompt = prompt.replace(template_body(OLD_DESIGN), template_body(NEW_DESIGN));
-        let compact = prompt
-            .chars()
-            .filter(|ch| !ch.is_whitespace())
-            .collect::<String>();
-        if compact.contains("\"estimated_seconds\":")
-            || compact.contains("\"estimated_natural_seconds\":")
-        {
-            return Err(AppError::ConfigError("自定义 chapter_shooting_design_unit 模板仍要求旧估时字段，请更新输出合同后继续；已保存进度保留".into()));
-        }
-        Ok(prompt)
-    }
-
     pub(super) async fn load_timing_upgraded_checkpoint(
         &self,
         workflow_run_id: i64,

@@ -33,8 +33,13 @@ fn video_prompt_workflow_fingerprint(
     workflow_mode: &str,
     source: &ChapterVideoSource,
     options: &ChapterVideoPromptOptions,
-) -> Value {
-    json!({
+) -> Result<Value, String> {
+    let recipe_fingerprint = options
+        .segment_recipe
+        .as_ref()
+        .map(|recipe| recipe.generation_fingerprint())
+        .transpose()?;
+    Ok(json!({
         "schema_version": 1,
         "workflow_kind": workflow_kind,
         "project_id": project_id,
@@ -53,8 +58,7 @@ fn video_prompt_workflow_fingerprint(
             "segment_plan_prompt_id": options.segment_plan_prompt_id,
             "target_shot_number": options.target_shot_number,
             "target_narrative_unit_index": options.target_narrative_unit_index,
-            "segment_recipe_fingerprint": options.segment_recipe.as_ref()
-                .and_then(|recipe| recipe.generation_fingerprint().ok()),
+            "segment_recipe_fingerprint": recipe_fingerprint,
             "duration_secs": options.duration_secs,
             "duration_secs_options": &options.duration_secs_options,
             "aspect_ratio": &options.aspect_ratio,
@@ -63,7 +67,7 @@ fn video_prompt_workflow_fingerprint(
             "duration_capability": &options.duration_capability,
             "regenerate_existing": options.regenerate_existing,
         },
-    })
+    }))
 }
 
 /// 构造章节视频提示词 begin 输入。
@@ -106,7 +110,7 @@ pub(crate) fn video_prompt_workflow_run_input(
         workflow_mode,
         source,
         options,
-    );
+    )?;
     let input = UpsertWorkflowRunInput {
         business_key: video_prompt_workflow_business_key(
             workflow_kind,
@@ -236,7 +240,8 @@ mod tests {
         second.target_shot_number = Some(5);
 
         let first =
-            video_prompt_workflow_fingerprint("video_prompts", 1, 2, "storyboard", &source, &first);
+            video_prompt_workflow_fingerprint("video_prompts", 1, 2, "storyboard", &source, &first)
+                .unwrap();
         let second = video_prompt_workflow_fingerprint(
             "video_prompts",
             1,
@@ -244,11 +249,56 @@ mod tests {
             "storyboard",
             &source,
             &second,
-        );
+        )
+        .unwrap();
 
         assert_eq!(first["options"]["segment_plan_prompt_id"], 11);
         assert_eq!(first["options"]["target_shot_number"], 4);
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn invalid_recipe_cannot_share_the_fingerprint_of_an_absent_recipe() {
+        use a4n_video_contract::{
+            VIDEO_SEGMENT_EXECUTION_RECIPE_V1, VideoSegmentExecutionRecipeV1,
+            VideoSegmentGuidanceModeV1, VideoSegmentWorkflowModeV1,
+        };
+        let mut options = sample_options();
+        options.segment_recipe = Some(VideoSegmentExecutionRecipeV1 {
+            schema_version: VIDEO_SEGMENT_EXECUTION_RECIPE_V1.into(),
+            segment_number: 1,
+            workflow_mode: VideoSegmentWorkflowModeV1::ChatVideo,
+            style: "anime".into(),
+            prompt_output_language: "zh_cn".into(),
+            duration_secs: 0,
+            duration_secs_options: vec![0],
+            aspect_ratio: "16:9".into(),
+            reference_image_ids: vec![],
+            video_library_image_ids: vec![],
+            guidance_mode: VideoSegmentGuidanceModeV1::None,
+            guidance_reference_image_ids: vec![],
+            continuity_source_video_id: None,
+            reference_media: None,
+            adopted_video_id: None,
+        });
+        let source = ChapterVideoSource {
+            content: "chapter".into(),
+            summary: None,
+            analysis: None,
+        };
+        let error = video_prompt_workflow_run_input(
+            "video_prompts",
+            1,
+            2,
+            "chat_video",
+            "prompt",
+            &source,
+            &options,
+            "task-1",
+            1,
+        )
+        .unwrap_err();
+        assert!(error.contains("duration_secs"));
     }
 
     #[test]

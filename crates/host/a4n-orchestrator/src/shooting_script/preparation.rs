@@ -75,15 +75,14 @@ impl OrchestratorContext {
                 Some(input.project_id),
             )
             .await?;
-        let design_unit_system_prompt = Self::current_shooting_design_prompt(
-            self.render_prompt_for_call(
+        let design_unit_system_prompt = self
+            .render_prompt_for_call(
                 assembly_call_key,
                 CHAPTER_SHOOTING_DESIGN_UNIT_PROMPT,
                 &HashMap::new(),
                 Some(input.project_id),
             )
-            .await?,
-        )?;
+            .await?;
         let mut user_payload = json!({
             "source": {
                 "root_project_id": source.root_project_id,

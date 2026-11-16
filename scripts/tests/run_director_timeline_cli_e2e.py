@@ -237,7 +237,22 @@ def main():
             call("delete_scene_profile", {"scene_profile_id": scenes[0]["id"], "downstream_strategy": "reject"}, destructive=True, failure="导演编排引用")
             video_options = {"workflow_mode": "shared_segment_plan", "style": "电影感", "prompt_output_language": "zh_cn", "prompt_batch_size": 1,
                 "duration_secs": 6, "duration_secs_options": [6], "aspect_ratio": "16:9", "reference_image_ids": [], "video_library_image_ids": [], "regenerate_existing": False}
+            design_scope = {"prompt_name": "chapter_shooting_design_unit", "project_id": project_id}
+            design_scope["call_key"] = next(item["call_key"] for item in call("prompt_assembly_list", {}, raw=True)
+                if item["prompt_name"] == design_scope["prompt_name"] and not item["call_key"].startswith("prompt:"))
+            design_assembly = call("prompt_assembly_get", design_scope)
+            call("prompt_assembly_save", {**design_scope, "config": {**design_assembly["config"], "output_contract": {
+                "schema": {"type": "object", "properties": {"结果": {"type": "object"}, "评注": {"type": "string"},
+                    "estimated_seconds": {"type": "number"}}, "required": ["结果", "评注"], "additionalProperties": False},
+                "projection": {"kind": "path", "path": "/结果"},
+            }}})
+            configure("a4n-custom-structured")
             partial = shooting({**resource, "visual_plan_id": confirmed["record"]["id"]}, "next_scene")
+            design_outputs = call("prompt_assembly_get", design_scope)["project_context"]["structured_outputs"]
+            assert any(output["output"].get("评注") == "完整保留" for output in design_outputs), design_outputs
+            call("prompt_assembly_reset", design_scope, destructive=True)
+            configure()
+            report["checks"].append("shooting design accepts an explicit custom output schema with formerly reserved field names and preserves the complete model output")
             assert partial["completed_unit_count"] == 1 and partial["total_unit_count"] == 3
             browser_fixture = {"chapter": chapter, "partial": {"before": copy.deepcopy(partial), "plan": copy.deepcopy(confirmed)}}
             partial_edit = copy.deepcopy(partial["script"])

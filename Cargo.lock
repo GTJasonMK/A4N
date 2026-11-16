@@ -711,7 +711,6 @@ dependencies = [
  "a4n-db",
  "a4n-domain",
  "a4n-error",
- "a4n-llm-config",
  "a4n-provider-contract",
  "a4n-video",
  "serde",

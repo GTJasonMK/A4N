@@ -7,14 +7,13 @@ use a4n_api_contract::{
     image_generation::{ImageGenerationOperation, StartImageGenerationInput},
 };
 use a4n_config::app_config::AppConfig;
-use a4n_db_models::models::ai::generated_image;
 use a4n_domain::auth::ROLE_USER;
 use a4n_runtime::{RuntimeProfile, RuntimeRole};
 use a4n_service_protocol::{GenerationEvent, GenerationTaskStatus};
 use a4n_storage::paths::AppPaths;
 use a4n_test_support::process::FakeJsonProvider;
 use base64::Engine as _;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -64,12 +63,56 @@ async fn tauri_channel_remounts_active_image_generation_after_window_cleanup() {
     )
     .await
     .unwrap();
+    let base_url = format!("{}/v1", provider.base_url());
+    let transaction = db.begin().await.unwrap();
+    let mut manufacturer = a4n_db::config::provider_access::provider_by_id(&transaction, "custom")
+        .await
+        .unwrap();
+    let service = manufacturer
+        .services
+        .iter_mut()
+        .find(|service| service.id == "image")
+        .unwrap();
+    service.default_base_url = Some(base_url.clone());
+    service.trusted_internal_origin = true;
+    a4n_db::config::provider_access::update_provider(&transaction, &manufacturer)
+        .await
+        .unwrap();
+    let connection_id = a4n_db::config::provider_access::allocate_connection_id(&transaction)
+        .await
+        .unwrap();
+    let credential = a4n_config::provider_credentials::CredentialCipher::from_env()
+        .unwrap()
+        .encrypt(Some(owner.id), connection_id, 1, "tauri-test-key")
+        .unwrap();
+    a4n_db::config::provider_access::insert_connection(
+        &transaction,
+        a4n_db::config::provider_access::ConnectionWrite {
+            id: connection_id,
+            owner_user_id: Some(owner.id),
+            provider_id: "custom",
+            name: "tauri-image-provider",
+            base_url: &base_url,
+            credential_ciphertext: Some(credential),
+            version: 1,
+        },
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
     let image_config = a4n_db::config::create_image_config_record(
         &db,
         a4n_db::config::ImageConfigRecordInput {
             name: "tauri-image-provider".to_string(),
+            access: a4n_domain::provider_access::ModelRecordAccess {
+                owner_user_id: Some(owner.id),
+                provider_id: "custom".into(),
+                service_id: "image".into(),
+                connection_id: Some(connection_id),
+                revision: 1,
+            },
             backend: "openai-compatible-image".to_string(),
-            base_url: format!("{}/v1", provider.base_url()),
+            base_url,
             api_key_encrypted: Some("tauri-test-key".to_string()),
             model: "tauri-test-image-model".to_string(),
             max_concurrent: 1,
@@ -80,18 +123,7 @@ async fn tauri_channel_remounts_active_image_generation_after_window_cleanup() {
     .await
     .unwrap();
     let runtime_config_snapshot = json!({
-        "schema_version": 2,
-        "image": {
-            "id": image_config.id,
-            "name": image_config.name,
-            "backend": image_config.backend,
-            "base_url": image_config.base_url,
-            "api_key_encrypted": image_config.api_key_encrypted,
-            "model": image_config.model,
-            "max_concurrent": image_config.max_concurrent,
-            "supported_sizes": image_config.supported_sizes_json,
-            "is_default": image_config.is_default,
-        },
+        "schema_version": a4n_api_contract::runtime_config::RUNTIME_CONFIG_SCHEMA_VERSION,
     });
 
     let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -120,11 +152,15 @@ async fn tauri_channel_remounts_active_image_generation_after_window_cleanup() {
     let data_dir = config.data_dir.clone();
     let state = a4n_host_assembly::initialize_runtime(
         config,
-        RuntimeProfile::Minimal,
+        RuntimeProfile::Full,
         RuntimeRole::DesktopHost,
     )
     .await
     .unwrap();
+    a4n_db::package::ensure_host_package_states(&db, &["ai-workflow".into()])
+        .await
+        .unwrap();
+    db.execute_unprepared("UPDATE host_package_state SET installation_state='installed', host_state='enabled', status_version=status_version+1 WHERE host_scope='a4n-server' AND package_id='ai-workflow'").await.unwrap();
 
     let registry = GenerationSubscriptionRegistry::default();
     let cleanup_registry = registry.clone();
@@ -329,9 +365,7 @@ async fn tauri_channel_remounts_active_image_generation_after_window_cleanup() {
     assert_eq!(summary.result_ref.as_ref(), Some(result_ref));
     assert_eq!(summary.terminal_event.as_ref(), events.last());
 
-    let images = generated_image::Entity::find()
-        .filter(generated_image::Column::ProjectId.eq(project.id))
-        .all(&db)
+    let images = a4n_db::video::generated_images_for_project(&db, project.id, None)
         .await
         .unwrap();
     assert_eq!(images.len(), 1);

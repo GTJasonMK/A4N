@@ -76,6 +76,35 @@ fn release_manifest_enables_only_the_selected_export_service() {
 }
 
 #[test]
+fn release_manifest_rejects_empty_missing_and_stale_service_selection() {
+    let (_directory, path) = write_release_manifest(&[]);
+    assert!(
+        selected_service_names(Some(&path))
+            .unwrap_err()
+            .contains("non-empty")
+    );
+
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().remove("services");
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    assert!(
+        selected_service_names(Some(&path))
+            .unwrap_err()
+            .contains("services")
+    );
+
+    manifest["services"] = serde_json::json!([EXPORT_SERVICE_NAME]);
+    manifest["schema_version"] = serde_json::json!(RELEASE_MANIFEST_SCHEMA_VERSION - 1);
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    assert!(
+        selected_service_names(Some(&path))
+            .unwrap_err()
+            .contains("schema version")
+    );
+}
+
+#[test]
 fn selected_export_without_binary_fails_sidecar_configuration() {
     let (_manifest_dir, manifest_path) = write_release_manifest(&[EXPORT_SERVICE_NAME]);
     let selected_services =

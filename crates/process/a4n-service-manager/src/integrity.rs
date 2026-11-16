@@ -4,8 +4,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use a4n_process_catalog::{
-    RELEASE_MANIFEST_SCHEMA_VERSION, ReleaseBinaryManifest, ReleaseManifest,
-    ReleaseRuntimeFileManifest, release_tool_catalog, service_catalog, stateful_worker_catalog,
+    ReleaseBinaryManifest, ReleaseManifest, ReleaseRuntimeFileManifest, release_tool_catalog,
+    service_catalog, stateful_worker_catalog,
 };
 use a4n_service_protocol::{PROTOCOL_VERSION, RELEASE_MANIFEST_ENV};
 use sha2::{Digest, Sha256};
@@ -52,8 +52,10 @@ impl BinaryIntegrityVerifier {
         manifest: ReleaseManifest,
         package_root: Option<PathBuf>,
     ) -> Result<Self, ServiceManagerError> {
-        if manifest.schema_version != RELEASE_MANIFEST_SCHEMA_VERSION
-            || manifest.protocol_version != PROTOCOL_VERSION
+        let selected_service_names = manifest
+            .selected_service_names()
+            .map_err(ServiceManagerError::ReleaseManifestInvalid)?;
+        if manifest.protocol_version != PROTOCOL_VERSION
             || !valid_catalog_identifier(&manifest.package)
             || manifest.version.trim().is_empty()
             || manifest.target.trim().is_empty()
@@ -108,23 +110,6 @@ impl BinaryIntegrityVerifier {
         let catalog = service_catalog().map_err(|_| {
             ServiceManagerError::ReleaseManifestInvalid("service catalog is invalid".to_string())
         })?;
-        let catalog_services = catalog
-            .iter()
-            .map(|entry| entry.name.clone())
-            .collect::<HashSet<_>>();
-        let selected_service_names = if manifest.services.is_empty() {
-            catalog_services
-        } else {
-            let selected = manifest.services.iter().cloned().collect::<HashSet<_>>();
-            if selected.len() != manifest.services.len()
-                || selected.iter().any(|name| !catalog_services.contains(name))
-            {
-                return Err(ServiceManagerError::ReleaseManifestInvalid(
-                    "manifest services contain an unknown or duplicated service".to_string(),
-                ));
-            }
-            selected
-        };
         let expected_services = std::iter::once("host".to_string())
             .chain(selected_service_names.iter().cloned())
             .chain(worker_catalog.iter().map(|entry| entry.name.clone()))
@@ -599,6 +584,34 @@ mod tests {
                 .to_string()
                 .contains("manifest binary entries are inconsistent")
         );
+    }
+
+    #[test]
+    fn manifest_requires_explicit_valid_service_selection() {
+        for services in [
+            Vec::new(),
+            vec!["unknown".into()],
+            vec!["prompt".into(), "prompt".into()],
+        ] {
+            let mut manifest = valid_manifest("a".repeat(64));
+            manifest.services = services;
+            assert!(
+                BinaryIntegrityVerifier::new(manifest, None)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("services")
+            );
+        }
+        for key in ["services", "shared_libraries"] {
+            let mut value = serde_json::to_value(valid_manifest("a".repeat(64))).unwrap();
+            value.as_object_mut().unwrap().remove(key);
+            assert!(
+                serde_json::from_value::<ReleaseManifest>(value)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(key)
+            );
+        }
     }
 
     #[test]

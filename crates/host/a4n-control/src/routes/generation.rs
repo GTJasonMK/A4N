@@ -758,17 +758,17 @@ mod tests {
                 "height": 512
             },
             "runtime_config_snapshot": {
-                "schema_version": 2,
-                "image": {
-                    "id": 1,
-                    "name": "request image config",
-                    "backend": "openai-compatible-image",
-                    "base_url": "https://example.test/v1",
+                "schema_version": a4n_api_contract::runtime_config::RUNTIME_CONFIG_SCHEMA_VERSION,
+                "web_search": {
+                    "protocol": "tavily",
+                    "provider": "tavily",
+                    "base_url": "https://example.test",
                     "api_key_encrypted": secret,
-                    "model": "image-test",
-                    "max_concurrent": 1,
-                    "supported_sizes": [{"width": 512, "height": 512}],
-                    "is_default": true
+                    "model": "search-test",
+                    "max_results": 5,
+                    "max_uses": 3,
+                    "max_tokens": 512,
+                    "timeout_secs": 30
                 }
             }
         }))
@@ -777,10 +777,27 @@ mod tests {
 
         assert_eq!(input.project_id, 5);
         assert_eq!(
-            snapshot.unwrap().image.unwrap().name,
-            "request image config"
+            snapshot
+                .unwrap()
+                .web_search
+                .unwrap()
+                .api_key_encrypted
+                .as_deref(),
+            Some(secret)
         );
         assert!(!serde_json::to_string(&input).unwrap().contains(secret));
+    }
+
+    #[test]
+    fn generation_start_rejects_removed_client_model_configuration() {
+        let error = split_generation_start_body(serde_json::json!({
+            "runtime_config_snapshot": {
+                "schema_version": a4n_api_contract::runtime_config::RUNTIME_CONFIG_SCHEMA_VERSION,
+                "image": {}
+            }
+        }))
+        .unwrap_err();
+        assert!(error.into_body().message.contains("image"));
     }
 
     #[test]

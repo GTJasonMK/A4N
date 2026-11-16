@@ -60,23 +60,10 @@ mod tests {
     #[tokio::test]
     async fn detached_command_inherits_parent_runtime_snapshot() {
         let snapshot = a4n_runtime::host_api::runtime_config::RuntimeConfigSnapshot {
-            schema_version: 2,
-            llm: None,
-            llm_configs: Vec::new(),
-            image: None,
-            image_configs: Vec::new(),
-            video: None,
-            video_configs: Vec::new(),
-            embedding: None,
+            schema_version: a4n_api_contract::runtime_config::RUNTIME_CONFIG_SCHEMA_VERSION,
             web_fetch: None,
             web_search: None,
-            llm_default_source: None,
-            image_default_source: None,
-            video_default_source: None,
-            system_llm_api_key_encrypted: None,
-            system_image_api_key_encrypted: None,
-            system_video_api_key_encrypted: None,
-            client_context: None,
+            client_context: Some(json!({"frontend_kind":"tauri"})),
         };
 
         let result = a4n_runtime::host_api::runtime_config::scope(snapshot.clone(), async {

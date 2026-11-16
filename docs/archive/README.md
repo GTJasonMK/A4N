@@ -6,6 +6,7 @@
 
 | 日期 | 记录 |
 | --- | --- |
+| 2026-11-16 | [冗余与恢复路径收尾审查](redundancy-cleanup-20261116.zh.md) |
 | 2026-11-07 | [debug 源码修复与 WIP 收尾](debug-closeout-20261107.zh.md) |
 | 2026-11-07 | [debug 冗余代码复查与清理](debug-redundancy-cleanup-20261107.zh.md) |
 | 2026-11-07 | [debug 启动重复构建修复](debug-startup-cache-20261107.zh.md) |

@@ -102,14 +102,14 @@ mod tests {
             "apply_source_sync_decisions",
             json!({
                 "input": { "sync_run_id": 1, "decisions": [] },
-                "runtime_config_snapshot": { "schema_version": 2 }
+                "runtime_config_snapshot": { "schema_version": a4n_api_contract::runtime_config::RUNTIME_CONFIG_SCHEMA_VERSION }
             }),
         )
         .unwrap();
         assert_eq!(request.path, "/commands/apply_source_sync_decisions");
         assert_eq!(
             request.body.unwrap()["runtime_config_snapshot"]["schema_version"],
-            2
+            a4n_api_contract::runtime_config::RUNTIME_CONFIG_SCHEMA_VERSION
         );
     }
 
@@ -131,8 +131,8 @@ mod tests {
             json!({
                 "input": { "project_id": 1, "chapter_number": 1 },
                 "runtime_config_snapshot": {
-                    "schema_version": 2,
-                    "image": { "api_key_encrypted": "sk-test" }
+                    "schema_version": a4n_api_contract::runtime_config::RUNTIME_CONFIG_SCHEMA_VERSION,
+                    "web_search": { "api_key_encrypted": "sk-test" }
                 }
             }),
         )
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(meta["start_request_id"].as_str().unwrap().len(), 36);
         assert!(meta["retry_of_task_id"].is_null());
         assert_eq!(
-            body["runtime_config_snapshot"]["image"]["api_key_encrypted"],
+            body["runtime_config_snapshot"]["web_search"]["api_key_encrypted"],
             "sk-test"
         );
 

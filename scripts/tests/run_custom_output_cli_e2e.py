@@ -27,6 +27,7 @@ def main():
             snapshot["llm"]["model"] = "a4n-custom-structured"
             secure_json(work / "runtime.json", snapshot)
             configure_mock_models(cli, work / "runtime.json")
+            provider_start_index = len(provider_log_entries(args.provider_log))
             described = set()
 
             def call(name, value, *, raw=False):
@@ -88,9 +89,9 @@ def main():
                     assert record["model_output"]["结果"] == record["business_output"]
                     assert json.loads(checkpoint["checkpoint_json"]["response_content"]) == record["business_output"]
             report["checks"].append("all six root-message checkpoints preserve custom originals and restorable business JSON")
-            requests = [row["body"] for row in provider_log_entries(args.provider_log)
+            requests = [row["body"] for row in provider_log_entries(args.provider_log)[provider_start_index:]
                 if row["body"].get("model") == "a4n-custom-structured"]
-            assert len(requests) == 6, requests
+            assert len(requests) == 6, {"expected_provider_requests": 6, "actual": len(requests)}
             assert all(request["response_format"]["json_schema"]["schema"] == contract["schema"] for request in requests)
             report["checks"].append("the actual Provider receives the custom native schema for every stage")
             report["success"] = True

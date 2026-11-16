@@ -444,7 +444,10 @@ fn request(request_id: &str, capability_version: &str) -> a4n_llm_client::LlmGat
         capability_version,
         LlmGatewayPayload {
             provider: LlmGatewayProviderConfig {
-                provider: "openai".to_string(),
+                identity: crate::provider_http::provider_identity(
+                    "openai",
+                    "http://127.0.0.1:1/v1",
+                ),
                 base_url: "http://127.0.0.1:1/v1".to_string(),
                 model: "test-model".to_string(),
                 api_key: None,
@@ -511,7 +514,7 @@ fn embedding_request(request_id: &str) -> a4n_service_protocol::ServiceRequest<E
     .with_payload(
         EMBEDDING_CAPABILITY_VERSION,
         EmbedTextsPayload {
-            backend: "test".to_string(),
+            identity: crate::provider_http::provider_identity("api", "https://embedding.example"),
             base_url: None,
             api_key: None,
             model: "test-model".to_string(),
@@ -565,7 +568,10 @@ fn video_provider_request(request_id: &str) -> VideoProviderRequest {
     .with_payload(
         VIDEO_PROVIDER_CAPABILITY_VERSION,
         VideoProviderPayload {
-            backend: "test-video".to_string(),
+            identity: crate::provider_http::provider_identity(
+                "openai-compatible-video",
+                "https://video.example",
+            ),
             base_url: "https://video.example".to_string(),
             api_key: String::new(),
             provider_idempotency_key_sha256: None,
@@ -596,7 +602,10 @@ fn video_poll_request(request_id: &str) -> VideoPollRequest {
     .with_payload(
         VIDEO_PROVIDER_CAPABILITY_VERSION,
         VideoPollPayload {
-            backend: "test-video".to_string(),
+            identity: crate::provider_http::provider_identity(
+                "openai-compatible-video",
+                "https://video.example",
+            ),
             base_url: "https://video.example".to_string(),
             api_key: String::new(),
             project_id: None,
@@ -617,7 +626,10 @@ fn image_request(request_id: &str) -> ImageProviderRequest {
     .with_payload(
         IMAGE_PROVIDER_CAPABILITY_VERSION,
         ImageProviderPayload {
-            backend: "test-image".to_string(),
+            identity: crate::provider_http::provider_identity(
+                "openai-compatible-image",
+                "https://image.example",
+            ),
             base_url: "https://image.example".to_string(),
             api_key: String::new(),
             request: ImageGenerationRequest {

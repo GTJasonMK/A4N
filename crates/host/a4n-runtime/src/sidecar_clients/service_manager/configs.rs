@@ -70,25 +70,14 @@ pub(super) fn runtime_service_configs(
 pub(super) fn selected_service_names(
     manifest_path: Option<&Path>,
 ) -> Result<HashSet<String>, String> {
-    let all = capability_service_names()
-        .into_iter()
-        .collect::<HashSet<_>>();
     let Some(path) = manifest_path else {
-        return Ok(all);
+        return Ok(capability_service_names().into_iter().collect());
     };
     let bytes =
         std::fs::read(path).map_err(|error| format!("读取 release manifest 失败: {error}"))?;
     let manifest: ReleaseManifest = serde_json::from_slice(&bytes)
         .map_err(|error| format!("解析 release manifest 失败: {error}"))?;
-    if manifest.services.is_empty() {
-        return Ok(all);
-    }
-    let services = manifest.services;
-    let selected = services.iter().cloned().collect::<HashSet<_>>();
-    if selected.len() != services.len() || selected.iter().any(|name| !all.contains(name)) {
-        return Err("release manifest services 包含未知或重复 service".to_string());
-    }
-    Ok(selected)
+    manifest.selected_service_names()
 }
 
 pub(super) fn runtime_sidecar_service_configs(

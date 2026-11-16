@@ -424,5 +424,5 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "embedded-media-providers"))]
+#[cfg(all(test, feature = "embedded-capabilities"))]
 mod process_tests;

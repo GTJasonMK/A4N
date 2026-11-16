@@ -43,7 +43,6 @@ end
 
 def selected_manifest_service_catalog(catalog, manifest)
   raw = manifest["services"]
-  return catalog if raw.nil? || (raw.is_a?(Array) && raw.empty?)
   fail_with("manifest services must be an array") unless raw.is_a?(Array)
   fail_with("manifest services contain duplicate service") unless raw.uniq.length == raw.length
   selected_service_catalog(catalog, raw.join(","))

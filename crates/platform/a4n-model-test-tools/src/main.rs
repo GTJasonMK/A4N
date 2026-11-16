@@ -1,4 +1,6 @@
 //! Test tooling only: inspect Rust syntax across every Cargo workspace member.
+use a4n_api_contract::web_search::WEB_SEARCH_PROTOCOLS;
+use a4n_video_provider_contract::VIDEO_PROVIDER_CAPABILITIES;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -375,10 +377,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     rows.sort_by_key(Value::to_string);
     implementations.sort_by_key(Value::to_string);
     let catalogs = json!({
-        "search":a4n_api_contract::web_search::WEB_SEARCH_PROTOCOLS.iter().map(|id|json!({"id":id})).collect::<Vec<_>>(),
+        "search":WEB_SEARCH_PROTOCOLS.iter().map(|id|json!({"id":id})).collect::<Vec<_>>(),
         "text":a4n_domain::llm::LLM_PROVIDER_CAPABILITIES.iter().map(|cap|json!({"id":cap.id,"protocol":format!("{:?}",cap.protocol)})).collect::<Vec<_>>(),
         "image":a4n_domain::image::IMAGE_PROVIDER_CAPABILITIES.iter().map(|cap|json!({"id":cap.backend,"references":cap.supports_reference_images})).collect::<Vec<_>>(),
-        "video":a4n_video_provider_contract::VIDEO_PROVIDER_CAPABILITIES.iter().map(|cap|json!({"id":cap.backend,"asynchronous":cap.asynchronous,"last_frame":cap.last_frame,"max_reference_images":cap.max_reference_images,"reference_video_audio":cap.reference_video_audio,"first_frame_with_references":cap.first_frame_with_references,"status_query":cap.status_query,"delete":cap.delete,"fps_parameter":cap.fps_parameter})).collect::<Vec<_>>()
+        "video":VIDEO_PROVIDER_CAPABILITIES.iter().map(|cap|json!({"id":cap.backend,"asynchronous":cap.asynchronous,"last_frame":cap.last_frame,"max_reference_images":cap.max_reference_images,"reference_video_audio":cap.reference_video_audio,"first_frame_with_references":cap.first_frame_with_references,"status_query":cap.status_query,"delete":cap.delete,"fps_parameter":cap.fps_parameter})).collect::<Vec<_>>()
     });
     println!(
         "{}",

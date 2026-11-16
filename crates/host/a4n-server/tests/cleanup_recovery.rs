@@ -3596,6 +3596,10 @@ fn generation_reservation_input(
     }
 }
 
+#[cfg(any(
+    feature = "embedded-capabilities",
+    feature = "embedded-media-providers"
+))]
 async fn test_model_access(
     db: &DatabaseConnection,
     owner: i64,
