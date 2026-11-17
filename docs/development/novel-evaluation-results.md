@@ -8,6 +8,8 @@
 
 完整审计报告位于 `data/novel-eval-v2-dev-luna-audited/report.md`，机器回执及失败分类复核在同目录。原始四方法汇总在 `data/novel-eval-v2-dev-luna-all-methods/`，M与B2配对、双向正文盲评在 `data/novel-eval-v2-dev-luna-final/`。原始生成、成绩、失败和来源账本均保持不变。
 
+2026年11月17日的恢复、角色目标校验和伏笔身份修复及提示诊断单列于[修复记录](novel-evaluation-repairs.md)，不改下文历史分数。
+
 ## Luna完整开发集的执行与主比较
 
 | 方法 | 计划单元 | 完成评分 | 失败 |

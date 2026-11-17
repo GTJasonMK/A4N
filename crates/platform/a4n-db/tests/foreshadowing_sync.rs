@@ -196,6 +196,79 @@ async fn sync_reports_created_updated_and_existing_setups() {
 }
 
 #[tokio::test]
+async fn repeated_setups_sharing_evidence_keep_their_distinct_identities() {
+    let db = setup_db().await;
+    let project_id = create_project(&db).await;
+    let chapter = insert_chapter(&db, project_id, 8).await;
+    let source = a4n_db::project::chapter_source_snapshot_from_model(&chapter);
+    let drafts =
+        ["门后的人是谁", "门后的脚步何时停止"].map(|description| ForeshadowingAnalysisDraft {
+            existing_id: None,
+            description: description.into(),
+            evidence: "章节正文".into(),
+            related_characters: None,
+            importance: 3,
+        });
+    let first = sync_chapter_analysis_foreshadowing(&db, source.clone(), drafts.to_vec(), vec![])
+        .await
+        .unwrap();
+    let again = sync_chapter_analysis_foreshadowing(&db, source.clone(), drafts.to_vec(), vec![])
+        .await
+        .expect("unchanged descriptions must disambiguate shared evidence");
+    assert_eq!(
+        again.current.iter().map(|item| item.id).collect::<Vec<_>>(),
+        first.current.iter().map(|item| item.id).collect::<Vec<_>>()
+    );
+    assert!(again.created.is_empty());
+    let tx = db.begin().await.unwrap();
+    a4n_db::fact_feedback::invalidate_feedback_sources(&tx, project_id, 8)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+        foreshadowing_index::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let restored =
+        sync_chapter_analysis_foreshadowing(&db, source.clone(), drafts.to_vec(), vec![])
+            .await
+            .expect("retracted identities must also survive reanalysis");
+    assert_eq!(
+        restored
+            .current
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        first.current.iter().map(|item| item.id).collect::<Vec<_>>()
+    );
+    let mut ambiguous = drafts[0].clone();
+    ambiguous.description = "改写后无法确定是哪一条".into();
+    assert!(
+        sync_chapter_analysis_foreshadowing(&db, source.clone(), vec![ambiguous.clone()], vec![])
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("多个伏笔")
+    );
+    ambiguous.existing_id = Some(first.current[0].id);
+    sync_chapter_analysis_foreshadowing(&db, source, vec![ambiguous], vec![])
+        .await
+        .unwrap();
+    let rows = foreshadowing_index::Entity::find().all(&db).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter()
+            .find(|row| row.id == first.current[1].id)
+            .unwrap()
+            .description,
+        drafts[1].description
+    );
+}
+
+#[tokio::test]
 async fn sync_preserves_setup_that_a_repeat_analysis_does_not_return() {
     let db = setup_db().await;
     let project_id = create_project(&db).await;

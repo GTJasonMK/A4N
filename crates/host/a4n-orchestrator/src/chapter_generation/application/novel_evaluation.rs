@@ -111,6 +111,18 @@ async fn context() -> Result<OrchestratorContext, String> {
 
 async fn execute(input: DriverInput) -> Result<Value, String> {
     match input.operation.as_str() {
+        "validate_feedback" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Feedback {
+                output: a4n_domain::fact_feedback::FactConsolidationOutput,
+                world_facts: Vec<a4n_domain::fact_feedback::WorldFact>,
+            }
+            let data: Feedback =
+                serde_json::from_value(input.payload).map_err(|error| error.to_string())?;
+            data.output.validate(&data.world_facts)?;
+            Ok(json!({"changes": data.output.changes.len(), "validated": true}))
+        }
         "fuse" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]

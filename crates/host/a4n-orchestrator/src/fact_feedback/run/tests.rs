@@ -28,6 +28,23 @@ fn invalid_character_feedback_is_rejected_during_model_output_validation() {
 }
 
 #[test]
+fn missing_character_target_is_rejected_before_saving_a_success_checkpoint() {
+    let mut value = json!({"changes":[{
+        "material_kind":"character_voice", "target_id":null, "path":"",
+        "operation":"add", "before":null, "after":{"word_choice":"简短直接"},
+        "reason":"本章明确对话", "source_span_ids":["ch5:s1:f1"]
+    }]});
+    assert!(
+        parse_output(value.clone(), &[])
+            .unwrap_err()
+            .to_string()
+            .contains("target_id")
+    );
+    value["changes"][0]["target_id"] = json!(7);
+    assert_eq!(parse_output(value, &[]).unwrap().changes.len(), 1);
+}
+
+#[test]
 fn unsupported_world_feedback_is_rejected_during_model_output_validation() {
     use a4n_domain::fact_feedback::{FactAssertion, WorldFactField};
     let value = json!({"changes":[{

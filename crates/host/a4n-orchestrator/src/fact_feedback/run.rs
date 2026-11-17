@@ -507,11 +507,9 @@ fn parse_output(
 ) -> Result<FactConsolidationOutput, AppError> {
     let output: FactConsolidationOutput = serde_json::from_value(value)
         .map_err(|error| AppError::InvalidArgument(format!("事实归纳结构无效: {error}")))?;
-    for change in &output.changes {
-        change
-            .validate_with_world_facts(world_facts)
-            .map_err(AppError::InvalidArgument)?;
-    }
+    output
+        .validate(world_facts)
+        .map_err(AppError::InvalidArgument)?;
     Ok(output)
 }
 

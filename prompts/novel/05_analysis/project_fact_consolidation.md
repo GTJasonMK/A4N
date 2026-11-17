@@ -12,6 +12,7 @@ name: project_fact_consolidation
 
 - material_kind 只允许 world_setting、blueprint_synopsis、character_voice、character_arc_progress、planning。
 - world_setting 的 target_id 使用当前蓝图 ID，path 为具体字段 JSON Pointer，例如 `/technology_or_magic/costs` 或 `/core_rules/-`。保留无关字段；数组新增用 `/-`。不得整体重写世界观。
+- world_setting 只能引用 chapters[].world_facts 中 field 与 path 第一段相同、assertion 为 observed 的 source_span_ids；history_timeline 还允许 recollection。不能把其他字段的事实或没有列入 world_facts 的正文改写成世界观规则；没有合格候选时省略该变更。
 - blueprint_synopsis 的 path 为空，只提出已发生部分的事实修正建议，保留未发生剧情和作者规划。梗概混合了既成事实与未来剧情，整段修改留给作者采用，不自动覆盖。未来主线、分部规划、人物终点的调整使用 planning，也只产生建议。
 - character_voice 的 target_id 使用角色档案 ID，path 为空；after 是说话风格、措辞、句式和口头禅的 JSON 对象，例如 `{"word_choice":"简短直接"}`，不能是字符串或数组。必须有该角色的真实对话依据，样本不足不生成。
 - character_arc_progress 的 target_id 使用角色档案 ID，path 为空；before 对应 character_arc.observed_progress，after 必须为 JSON 对象，例如 `{"stage":"开始反思"}`，不能是字符串或数组。只评价已发生的成长或退步，不修改规划中的终点。

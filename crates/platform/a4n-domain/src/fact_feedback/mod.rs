@@ -104,6 +104,31 @@ mod tests {
     }
 
     #[test]
+    fn character_feedback_requires_a_target_before_saving_model_output() {
+        for kind in [
+            FactMaterialKind::CharacterVoice,
+            FactMaterialKind::CharacterArcProgress,
+        ] {
+            let mut change = FactMaterialChange {
+                material_kind: kind,
+                target_id: None,
+                path: String::new(),
+                operation: FactChangeOperation::Replace,
+                before: Value::Null,
+                after: json!({"stage":"开始反思"}),
+                reason: "本章明确行为".into(),
+                source_span_ids: vec!["ch1:s1:f1".into()],
+            };
+            assert!(change.validate().unwrap_err().contains("target_id"));
+            change.target_id = Some(7);
+            change.validate().unwrap();
+            change.material_kind = FactMaterialKind::BlueprintSynopsis;
+            change.target_id = None;
+            change.validate().unwrap();
+        }
+    }
+
+    #[test]
     fn character_feedback_rejects_non_object_values_before_persistence() {
         for kind in [
             FactMaterialKind::CharacterVoice,

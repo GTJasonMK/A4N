@@ -78,6 +78,16 @@ class Production:
         return checked(self.cli, ["call", name, "--args", "-"], name,
                        canonical(arguments))[0]["data"]
 
+    def continued_stage(self, key, inputs, action, recover):
+        original = key
+        previous = self.store.state["stages"].get(key)
+        # Each explicit successor may recover once; failed attempts in this run stay terminal.
+        while previous and previous["status"] != "completed" and previous.get("reused_from"):
+            require(previous["fingerprint"] == fingerprint({"key": key, "inputs": inputs}), f"阶段输入已变化：{key}")
+            key += "/resume"
+            previous = self.store.state["stages"].get(key)
+        return self.store.stage(key, inputs, recover if key != original else action)
+
     def fact_feedback(self, project_id):
         feedback = self.command("get_project_fact_feedback", {"project_id": project_id})
         if self.store.identity.get("continued_from") and feedback["can_resume"] and feedback.get("workflow_status") in ("failed", "cancelled"):
@@ -91,7 +101,7 @@ class Production:
                         "独立项目事实归纳恢复未完成")
                 return result
 
-            feedback = self.store.stage(f"fact-feedback/{project_id}/resume/{feedback['workflow_run_id']}", inputs, resume)
+            feedback = self.continued_stage(f"fact-feedback/{project_id}/resume/{feedback['workflow_run_id']}", inputs, resume, resume)
         require(not feedback["can_resume"] and not feedback.get("error")
                 and feedback.get("workflow_status") not in ("running", "failed", "pending", "cancelled"),
                 "独立项目事实归纳未完成：" + canonical({key: feedback.get(key)
@@ -171,9 +181,12 @@ class Production:
             chapter_rows = [row for row in rows if row["chapter"] == number]
             body = "\n\n".join(row["text"] for row in chapter_rows)
             require(bool(body), "前置章节为空")
-            record = self.store.stage(key + f"/chapter/{number}", {"content": body}, lambda n=number, content=body, title=chapter_rows[0]["title"]:
-                prefix_chapters[str(n)] if str(n) in prefix_chapters else
-                self.command("import_chapter", {"project_id": project_id, "chapter_number": n, "title": title, "content": content}))
+            record = self.continued_stage(key + f"/chapter/{number}", {"content": body},
+                lambda n=number, content=body, title=chapter_rows[0]["title"]:
+                    prefix_chapters[str(n)] if str(n) in prefix_chapters else
+                    self.command("import_chapter", {"project_id": project_id, "chapter_number": n, "title": title, "content": content}),
+                lambda n=number, content=body, title=chapter_rows[0]["title"]:
+                    self.reconcile_import(project_id, n, title, content))
             chapter_ids[number] = record["id"]
             if analyze:
                 analysis_key = key + f"/analysis/{number}"
@@ -188,10 +201,16 @@ class Production:
 
     def analyze_recorded(self, key, project_id, chapter_id, content):
         inputs = {"chapter_id": chapter_id, "content": content}
-        previous = self.store.state["stages"].get(key, {})
-        if previous.get("reused_from") and previous.get("status") != "completed":
-            return self.store.stage(key + "/resume", inputs, lambda: self.resume_analysis(project_id, chapter_id, content))
-        return self.store.stage(key, inputs, lambda: self.analyze(chapter_id))
+        return self.continued_stage(key, inputs, lambda: self.analyze(chapter_id),
+            lambda: self.resume_analysis(project_id, chapter_id, content))
+
+    def reconcile_import(self, project_id, number, title, content):
+        chapters = self.command("list_chapters", {"project_id": project_id})
+        matches = [chapter for chapter in chapters if chapter["chapter_number"] == number]
+        require(len(matches) == 1 and matches[0]["project_id"] == project_id
+                and matches[0]["title"] == title and matches[0]["content"] == content,
+                "导入结果不确定，回读未唯一匹配原章节，不重新提交写入")
+        return matches[0]
 
     def resume_analysis(self, project_id, chapter_id, content):
         chapter = self.command("get_chapter", {"project_id": project_id, "chapter_id": chapter_id})

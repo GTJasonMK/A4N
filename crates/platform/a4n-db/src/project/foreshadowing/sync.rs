@@ -276,6 +276,33 @@ fn resolve_draft_identity(
         )
         .collect();
     if candidates.len() > 1 {
+        // Several clues may cite the same sentence; only a unique unchanged description disambiguates them.
+        let exact: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|id| {
+                if let Some(item) = current.get(id) {
+                    return item.setup_chapter == chapter_number
+                        && item.description == draft.description;
+                }
+                history
+                    .iter()
+                    .find(|record| {
+                        record.target_id == Some(*id)
+                            && record.status == "retracted"
+                            && record.before_json.is_null()
+                    })
+                    .is_some_and(|record| {
+                        record.after_json["setup_chapter"].as_i64()
+                            == Some(i64::from(chapter_number))
+                            && record.after_json["description"].as_str()
+                                == Some(draft.description.as_str())
+                    })
+            })
+            .collect();
+        if exact.len() == 1 {
+            return Ok(Some(exact[0]));
+        }
         return Err(ForeshadowingDbError::InvalidArgument(
             "原文证据对应多个伏笔，请使用已有伏笔 ID 明确身份".into(),
         ));

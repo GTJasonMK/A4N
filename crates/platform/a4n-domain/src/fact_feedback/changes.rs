@@ -1,6 +1,6 @@
 use super::{
-    FactAssertion, FactChangeOperation, FactMaterialChange, FactMaterialKind, WorldFact,
-    WorldFactField,
+    FactAssertion, FactChangeOperation, FactConsolidationOutput, FactMaterialChange,
+    FactMaterialKind, WorldFact, WorldFactField,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -19,6 +19,15 @@ impl WorldFact {
             self.field.as_str(),
             self.subject.trim().to_lowercase()
         )
+    }
+}
+
+impl FactConsolidationOutput {
+    pub fn validate(&self, world_facts: &[WorldFact]) -> Result<(), String> {
+        for change in &self.changes {
+            change.validate_with_world_facts(world_facts)?;
+        }
+        Ok(())
     }
 }
 
@@ -59,6 +68,13 @@ impl FactMaterialChange {
         validate_evidence_ids(&self.source_span_ids)?;
         if self.reason.trim().is_empty() || self.target_id.is_some_and(|id| id <= 0) {
             return Err("资料变更必须有说明和有效的目标 ID".into());
+        }
+        if matches!(
+            self.material_kind,
+            FactMaterialKind::CharacterVoice | FactMaterialKind::CharacterArcProgress
+        ) && self.target_id.is_none()
+        {
+            return Err("角色归纳必须指定已有角色档案的 target_id".into());
         }
         match self.material_kind {
             FactMaterialKind::WorldSetting => {

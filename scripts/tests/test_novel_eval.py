@@ -774,7 +774,8 @@ class NovelReceiptsTest(unittest.TestCase):
         store = RunStore(self.root, {})
         self.addCleanup(store.close)
         key = "project/story/3/analyzed/analysis/1"
-        store.state["stages"][key] = {"status": "uncertain", "reused_from": "old"}
+        store.stage(key, {"chapter_id": 7, "content": "原正文"}, lambda: {})
+        store.state["stages"][key].update(status="uncertain", reused_from="old")
         production = Production(None, None, store, 1, {})
         production.command = Mock(side_effect=[
             {"content": "原正文", "analysis_sync_can_resume": True, "analysis_sync_status": "failed"},
@@ -788,6 +789,68 @@ class NovelReceiptsTest(unittest.TestCase):
         with self.assertRaisesRegex(EvaluationError, "正文已变化"):
             production.resume_analysis(2, 7, "原正文")
         self.assertEqual(production.command.call_count, 1)
+
+    def test_explicit_successor_can_resume_a_previously_failed_resume_once(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        key = "project/story/3/analyzed/analysis/1"
+        store.stage(key, {"chapter_id": 7, "content": "原正文"}, lambda: {})
+        store.state["stages"][key].update(status="uncertain", reused_from="old")
+        store.stage(key + "/resume", {"chapter_id": 7, "content": "原正文"},
+                    lambda: {"chapter": {"content": "原正文"}})
+        store.state["stages"][key + "/resume"].update(status="failed", reused_from="previous")
+        production = Production(None, None, store, 1, {})
+        production.command = Mock(side_effect=[
+            {"content": "原正文", "analysis_sync_can_resume": True},
+            {"content": "原正文", "analysis_sync_can_resume": False, "analysis_sync_status": "completed"}])
+        result = production.analyze_recorded(key, 2, 7, "原正文")
+        self.assertTrue(result["resumed"])
+        self.assertEqual(production.analyze_recorded(key, 2, 7, "原正文"), result)
+        self.assertEqual(production.command.call_count, 2)
+        self.assertEqual(store.state["stages"][key + "/resume"]["status"], "failed")
+
+    def test_changed_continuation_inputs_and_current_failures_never_dispatch(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        production = Production(None, None, store, 1, {})
+        production.command = Mock(side_effect=AssertionError("must not call the server"))
+        key = "revision/story:33/analyze"
+        store.stage(key, {"chapter_id": 7, "content": "原正文"}, lambda: {})
+        store.state["stages"][key].update(status="failed", reused_from="previous")
+        with self.assertRaisesRegex(EvaluationError, "输入已变化"):
+            production.analyze_recorded(key, 2, 7, "修改后正文")
+        del store.state["stages"][key]["reused_from"]
+        with self.assertRaisesRegex(EvaluationError, "不自动重发"):
+            production.analyze_recorded(key, 2, 7, "原正文")
+        production.command.assert_not_called()
+
+    def test_continued_import_reconciles_existing_body_without_writing_twice(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        story = {"id": "story", "length_class": "short"}
+        rows = [{"id": "one", "chapter": 1, "title": "原题", "text": "原正文"}]
+        key = "project/story/1/fixed-prefix/raw"
+        store.stage(key, {"rows": rows, "kind": "short"}, lambda: {"id": 42})
+        store.stage(key + "/chapter/1", {"content": "原正文"}, lambda: {"id": 7})
+        store.state["stages"][key + "/chapter/1"].update(status="uncertain", reused_from="previous")
+        production = Production(None, None, store, 1, {})
+        production.command = Mock(return_value=[{"id": 7, "project_id": 42, "chapter_number": 1,
+                                                 "title": "原题", "content": "原正文"}])
+        self.assertEqual(production.project(story, 1, rows, label="fixed-prefix", analyze=False), (42, {1: 7}))
+        self.assertEqual(production.project(story, 1, rows, label="fixed-prefix", analyze=False), (42, {1: 7}))
+        self.assertEqual([call.args[0] for call in production.command.call_args_list], ["list_chapters"])
+        self.assertEqual(store.state["stages"][key + "/chapter/1"]["status"], "uncertain")
+
+    def test_import_reconciliation_rejects_missing_duplicate_or_changed_records(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        production = Production(None, None, store, 1, {})
+        record = {"id": 7, "project_id": 42, "chapter_number": 1, "title": "原题", "content": "原正文"}
+        for records in ([], [record, record], [{**record, "content": "已修改"}], [{**record, "title": "已改题"}]):
+            production.command = Mock(return_value=records)
+            with self.assertRaisesRegex(EvaluationError, "导入"):
+                production.reconcile_import(42, 1, "原题", "原正文")
+            self.assertEqual(production.command.call_args.args[0], "list_chapters")
 
     def test_completed_chapter_does_not_hide_a_failed_independent_fact_workflow(self):
         store = RunStore(self.root, {})
