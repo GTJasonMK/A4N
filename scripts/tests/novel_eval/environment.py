@@ -95,6 +95,9 @@ class IsolatedEnvironment:
         try:
             password = self.settings["password"]
             self.env = {key: value for key, value in os.environ.items() if not key.startswith("A4N_")}
+            # Each sandbox launches many workers; avoid one CPU-sized thread pool per process.
+            self.env.setdefault("TOKIO_WORKER_THREADS", "2")
+            save_json(self.directory / "runtime-settings.json", {"tokio_worker_threads": self.env["TOKIO_WORKER_THREADS"]})
             pg_env = {**self.env, "POSTGRES_PASSWORD": password}
             workers = json.loads((ROOT / "crates/process/a4n-process-catalog/worker-catalog.json").read_text())
             pg_port, api_port, qhttp, qgrpc, control_port, *worker_ports = isolated_ports(5 + len(workers))
@@ -147,7 +150,8 @@ class IsolatedEnvironment:
             save_json(self.directory / "qdrant.yaml", {"storage": {"storage_path": str(self.directory / "qdrant")},
                 "service": {"host": "127.0.0.1", "http_port": qhttp, "grpc_port": qgrpc}, "telemetry_disabled": True})
             qdrant = self.start("qdrant", [str(ROOT / "tools/qdrant/bin/qdrant"), "--config-path", str(self.directory / "qdrant.yaml")])
-            wait_http(f"http://127.0.0.1:{qhttp}/healthz", process=qdrant, timeout=60)
+            # Qdrant opens HTTP only after serial recovery of all copied project collections.
+            wait_http(f"http://127.0.0.1:{qhttp}/healthz", process=qdrant, timeout=600)
             # HTTP health can succeed while restored collections still delay gRPC startup.
             wait_qdrant_grpc(qgrpc, qdrant)
             with (self.directory / "migration.log").open("w") as log:

@@ -249,6 +249,34 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertNotEqual(source.container, copied.container)
         self.assertEqual(copied.container, resumed.container)
 
+    def test_isolated_stack_caps_default_async_threads_and_preserves_caller_setting(self):
+        for configured, expected in ((None, "2"), ("4", "4")):
+            values = {} if configured is None else {"TOKIO_WORKER_THREADS": configured}
+            values["A4N_DATABASE_URL"] = "must-not-inherit"
+            with patch.dict("os.environ", values, clear=True), patch("novel_eval.environment.isolated_ports", return_value=list(range(32000, 32100))), \
+                 patch("novel_eval.environment.subprocess.run", side_effect=RuntimeError("stop before PostgreSQL")), \
+                 patch("novel_eval.environment.stop_owned_workers"):
+                isolated = IsolatedEnvironment(self.scratch() / "stack")
+                with self.assertRaisesRegex(RuntimeError, "stop before PostgreSQL"):
+                    isolated.__enter__()
+                self.assertEqual(isolated.env["TOKIO_WORKER_THREADS"], expected)
+                self.assertEqual(read_json(isolated.directory / "runtime-settings.json"), {"tokio_worker_threads": expected})
+                self.assertNotIn("A4N_DATABASE_URL", isolated.env)
+
+    def test_isolated_stack_allows_cold_index_recovery_before_starting_server(self):
+        isolated = IsolatedEnvironment(self.scratch() / "stack")
+        with patch("novel_eval.environment.subprocess.run", return_value=Mock(returncode=0)), \
+             patch("novel_eval.environment.shutil.copy2"), patch("novel_eval.environment.shutil.copytree"), \
+             patch("novel_eval.environment.configure_onnxruntime"), patch("novel_eval.environment.stop_owned_workers"), \
+             patch.object(isolated, "start", return_value=Mock()) as start, \
+             patch("novel_eval.environment.wait_http") as wait, patch("novel_eval.environment.wait_qdrant_grpc"), \
+             patch("novel_eval.environment.checked"):
+            with isolated:
+                self.assertEqual(wait.call_args_list[0].kwargs["timeout"], 600)
+                self.assertTrue(wait.call_args_list[0].args[0].endswith("/healthz"))
+                self.assertEqual([call.args[0] for call in start.call_args_list], ["qdrant", "server"])
+        self.assertFalse(isolated.postgres_started)
+
     def test_restored_qdrant_waits_for_grpc_and_reports_startup_failure(self):
         process = Mock()
         process.poll.return_value = None
