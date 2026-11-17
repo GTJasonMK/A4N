@@ -135,7 +135,9 @@ def validate_continuation_source(source, source_snapshot):
                "scripts/tests/test_budgeted_llm_proxy_tls.py", "scripts/tests/test_live_model_eval.py"}
     changed = {name for name in frozen["files"].keys() | source_snapshot["files"].keys()
                if frozen["files"].get(name) != source_snapshot["files"].get(name)}
-    require(changed <= allowed and frozen["build_environment"] == source_snapshot["build_environment"],
+    # CLI experiments never load the web UI; its concurrent edits do not change frozen backend calls.
+    backend_changes = {name for name in changed if not name.startswith("frontend/")}
+    require(backend_changes <= allowed and frozen["build_environment"] == source_snapshot["build_environment"],
             "业务源码、提示词或构建环境改变，不能复用旧评测")
     return original
 

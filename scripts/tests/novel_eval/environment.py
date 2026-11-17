@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -80,7 +81,8 @@ class IsolatedEnvironment:
                 "jwt_secret": secrets.token_urlsafe(32), "credential_key": base64.b64encode(secrets.token_bytes(32)).decode()}
             save_json(settings_path, self.settings)
         self.run_id = self.settings["run_id"]
-        self.container = "a4n-novel-eval-" + self.run_id
+        # Copies retain the indexed collection identity but own separate containers.
+        self.container = "a4n-novel-eval-" + hashlib.sha256(str(self.directory).encode()).hexdigest()[:12]
         self.processes = []
         self.postgres_started = False
 

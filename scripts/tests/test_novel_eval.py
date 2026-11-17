@@ -1,4 +1,7 @@
 import copy
+import contextlib
+import fcntl
+import io
 import json
 import subprocess
 import sys
@@ -9,15 +12,16 @@ from unittest.mock import MagicMock, Mock, patch
 from pathlib import Path
 
 from novel_eval.dataset import EvaluationError, decode_json, load_dataset, public_task, read_json, select_cases, story_source_hash, visible_sources
-from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json
+from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json, validate_continuation_source
 from novel_eval.judge import pair_consensus, validate_alignment, validate_answer_semantics, validate_writing
 from novel_eval.metrics import grade_answer, holm, normalized, paired_comparison, retrieval_metrics
 from novel_eval.production import Production, RustDriver, raw_context, require_isolated_database
-from novel_eval.environment import copy_evaluation_environment, evaluation_build_paths, isolated_ports, wait_qdrant_grpc
+from novel_eval.environment import IsolatedEnvironment, copy_evaluation_environment, evaluation_build_paths, isolated_ports, wait_qdrant_grpc
 from novel_eval.report import report
 from novel_eval.runner import Experiment, JudgeUnavailable, estimate, matrix, relayed_models
 from novel_eval.materialize import assemble_sections, expansion_request, import_validated, materialize, validate_chapter
 from novel_eval.rollout import rollout_plan
+import run_novel_eval
 
 
 DATASET = Path(__file__).parent / "fixtures/novel_eval/v2"
@@ -232,6 +236,18 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(read_json(source / "setup.json"), {"run_id": "fixture"})
         with self.assertRaisesRegex(EvaluationError, "新的隔离目录"):
             copy_evaluation_environment(source, destination, "postgres:16")
+
+    def test_copied_stacks_keep_collection_identity_with_distinct_stable_containers(self):
+        root = self.scratch()
+        source = IsolatedEnvironment(root / "source")
+        destination = root / "destination"
+        save_json(destination / "setup.json", source.settings)
+        copied = IsolatedEnvironment(destination, resume=True)
+        resumed = IsolatedEnvironment(destination, resume=True)
+        self.assertEqual(source.run_id, copied.run_id)
+        self.assertEqual(source.settings, copied.settings)
+        self.assertNotEqual(source.container, copied.container)
+        self.assertEqual(copied.container, resumed.container)
 
     def test_restored_qdrant_waits_for_grpc_and_reports_startup_failure(self):
         process = Mock()
@@ -605,6 +621,48 @@ class NovelReceiptsTest(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(exist_ok=True)
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="novel-eval-unit-", dir=SCRATCH)))
+
+    def test_cli_continuation_ignores_frontend_changes_but_keeps_backend_and_prompt_binding(self):
+        source = self.root / "old"
+        old = RunStore(source, {})
+        snapshot = {"files": {"crates/backend.rs": "rust-v1", "prompts/novel.md": "prompt-v1",
+            "frontend/src/settings.tsx": "ui-v1"}, "build_environment": {}}
+        old.stage("source-snapshot", {}, lambda: snapshot)
+        old.close()
+        current = copy.deepcopy(snapshot)
+        current["files"]["frontend/src/settings.tsx"] = "ui-v2"
+        current["files"]["frontend/e2e/settings.ts"] = "new-ui-test"
+        validate_continuation_source(source, current)
+        for name in ("crates/backend.rs", "prompts/novel.md"):
+            changed = copy.deepcopy(current)
+            changed["files"][name] = "changed"
+            with self.assertRaisesRegex(EvaluationError, "业务源码"):
+                validate_continuation_source(source, changed)
+
+    def test_cli_successor_shares_source_readers_and_rejects_an_active_writer(self):
+        source, destination = self.root / "old", self.root / "new"
+        source.mkdir()
+        config = self.root / "models.json"
+        save_json(config, {"models": {"embedding": {"backend": "fastembed"},
+            "writer": {"model": "writer"}, "judge": {"model": "judge"}}})
+        arguments = [str(ENTRYPOINT), "run", "--mode", "live", "--profile", "dev", "--start-isolated",
+            "--continue-from", str(source), "--report-dir", str(destination), "--config", str(config), "--max-calls", "1"]
+        with (source / ".invocation.lock").open("a") as first, (source / ".invocation.lock").open("a") as second:
+            fcntl.flock(first, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(second, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            with patch.object(sys, "argv", arguments), contextlib.redirect_stderr(io.StringIO()), \
+                 patch.object(run_novel_eval, "validate_continuation_source", side_effect=EvaluationError("stop before copying")) as validate:
+                self.assertEqual(run_novel_eval.main(), 1)
+                validate.assert_called_once()
+            fcntl.flock(second, fcntl.LOCK_UN)
+            fcntl.flock(first, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            errors = io.StringIO()
+            with patch.object(sys, "argv", arguments), contextlib.redirect_stderr(errors), \
+                 patch.object(run_novel_eval, "validate_continuation_source") as validate:
+                self.assertEqual(run_novel_eval.main(), 1)
+                validate.assert_not_called()
+            self.assertIn("来源评测仍在运行", errors.getvalue())
+        self.assertFalse((destination / "stack").exists())
 
     def test_relays_keep_model_request_timeouts_separate_from_the_run_budget(self):
         store = RunStore(self.root, {})

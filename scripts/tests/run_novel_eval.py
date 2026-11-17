@@ -237,7 +237,7 @@ def main():
             require(args.continue_from.resolve() != directory, "不能覆盖来源运行")
             source_lock = owned_stack.enter_context((args.continue_from / ".invocation.lock").open("a"))
             try:
-                fcntl.flock(source_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(source_lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise EvaluationError("来源评测仍在运行") from error
         if args.continue_from:
