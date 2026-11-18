@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -12,10 +14,11 @@ import socket
 import subprocess
 import time
 import uuid
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
-from run_browser_full_project_e2e import configure_onnxruntime, free_port, start_process, stop_process, wait_http
+from run_browser_full_project_e2e import configure_onnxruntime, start_process, stop_process, wait_http
 from run_cli_contract_e2e import Cli, checked
 from run_creation_e2e import build_cache_paths, stop_owned_workers
 
@@ -32,11 +35,35 @@ def evaluation_build_paths():
     return build_cache_paths()
 
 
+@contextmanager
 def isolated_ports(count):
-    ports = set()
-    while len(ports) < count:
-        ports.add(free_port())
-    return sorted(ports)
+    # Keep per-port locks until shutdown; avoid ports used automatically by outbound clients.
+    ephemeral_start = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    first, last = 10240, min(ephemeral_start, 32768)
+    require(0 < count <= last - first, "隔离端口范围不足")
+    directory = ROOT / "data/.novel-eval-ports"
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    start = secrets.randbelow(last - first)
+    with ExitStack() as leases:
+        ports = []
+        for offset in range(last - first):
+            port = first + (start + offset) % (last - first)
+            lock = (directory / str(port)).open("a")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", port))
+            except OSError as error:
+                lock.close()
+                if error.errno not in (errno.EAGAIN, errno.EADDRINUSE):
+                    raise
+                continue
+            leases.enter_context(lock)
+            ports.append(port)
+            if len(ports) == count:
+                yield ports
+                return
+        raise ValueError("没有足够的空闲隔离端口")
 
 
 def wait_qdrant_grpc(port, process, timeout=60):
@@ -85,6 +112,7 @@ class IsolatedEnvironment:
         self.container = "a4n-novel-eval-" + hashlib.sha256(str(self.directory).encode()).hexdigest()[:12]
         self.processes = []
         self.postgres_started = False
+        self.resources = ExitStack()
 
     def start(self, name, command):
         process, log = start_process(command, cwd=self.directory, env=self.env, log_path=self.directory / (name + ".log"))
@@ -100,7 +128,7 @@ class IsolatedEnvironment:
             save_json(self.directory / "runtime-settings.json", {"tokio_worker_threads": self.env["TOKIO_WORKER_THREADS"]})
             pg_env = {**self.env, "POSTGRES_PASSWORD": password}
             workers = json.loads((ROOT / "crates/process/a4n-process-catalog/worker-catalog.json").read_text())
-            pg_port, api_port, qhttp, qgrpc, control_port, *worker_ports = isolated_ports(5 + len(workers))
+            pg_port, api_port, qhttp, qgrpc, control_port, *worker_ports = self.resources.enter_context(isolated_ports(5 + len(workers)))
             pgdata = self.directory / "postgres"
             pgdata.mkdir(exist_ok=True, mode=0o700)
             with (self.directory / "postgres.log").open("w") as log:
@@ -191,8 +219,12 @@ class IsolatedEnvironment:
         except Exception as error:
             errors.append(type(error).__name__)
         if self.postgres_started:
-            result = subprocess.run(["docker", "rm", "--volumes", "--force", self.container], capture_output=True, timeout=30)
-            if result.returncode:
-                errors.append("PostgreSQL cleanup failed")
+            try:
+                result = subprocess.run(["docker", "rm", "--volumes", "--force", self.container], capture_output=True, timeout=30)
+                if result.returncode:
+                    errors.append("PostgreSQL cleanup failed")
+            except (OSError, subprocess.SubprocessError) as error:
+                errors.append(type(error).__name__)
             self.postgres_started = False
+        self.resources.close()
         require(not errors, "隔离资源清理失败：" + ", ".join(errors))

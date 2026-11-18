@@ -107,20 +107,24 @@ class Experiment:
 
     def judged(self, key, request, validate):
         def evaluate():
-            response = self.chat(key, request, judge=True)
-            for attempt in range(2):
+            response_key, attempt = key, 0
+            response = self.chat(response_key, request, judge=True)
+            while True:
                 raw = response["response"]["message"]["content"]
                 try:
                     decision = decode_json(raw)
                     return {"decision": decision, "validated": validate(decision)}
                 except ValueError as error:
-                    if attempt:
+                    # A successor may correct inherited malformed output once, preserving every old response.
+                    if attempt and not self.store.state["stages"].get(response_key, {}).get("reused_from"):
                         raise
                     repair = copy.deepcopy(request)
                     repair["messages"].append({"role": "user", "content": canonical({"model_output_correction": {
                         "validation_error": str(error), "previous_output": raw,
                         "instruction": "保持原评审标准，修正输出合同。所有引用必须逐字来自对应候选文本；重新返回完整JSON。"}})})
-                    response = self.chat(key + "/repair-1", repair, judge=True)
+                    attempt += 1
+                    response_key = key + f"/repair-{attempt}"
+                    response = self.chat(response_key, repair, judge=True)
         return self.store.stage(key + "/validated", request, evaluate)
 
     def context(self, case, method):

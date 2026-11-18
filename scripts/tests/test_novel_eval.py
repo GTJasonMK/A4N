@@ -3,6 +3,7 @@ import contextlib
 import fcntl
 import io
 import json
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from collections import Counter
 from unittest.mock import MagicMock, Mock, patch
 from pathlib import Path
 
-from novel_eval.dataset import EvaluationError, decode_json, load_dataset, public_task, read_json, select_cases, story_source_hash, visible_sources
+from novel_eval.dataset import EvaluationError, decode_json, fingerprint, load_dataset, public_task, read_json, select_cases, story_source_hash, visible_sources
 from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json, validate_continuation_source
 from novel_eval.judge import pair_consensus, validate_alignment, validate_answer_semantics, validate_writing
 from novel_eval.metrics import grade_answer, holm, normalized, paired_comparison, retrieval_metrics
@@ -20,7 +21,7 @@ from novel_eval.environment import IsolatedEnvironment, copy_evaluation_environm
 from novel_eval.report import report
 from novel_eval.runner import Experiment, JudgeUnavailable, estimate, matrix, relayed_models
 from novel_eval.materialize import assemble_sections, expansion_request, import_validated, materialize, validate_chapter
-from novel_eval.rollout import rollout_plan
+from novel_eval.rollout import rollout_plan, run_rollouts
 import run_novel_eval
 
 
@@ -212,9 +213,23 @@ class NovelDatasetTest(unittest.TestCase):
             with self.assertRaises(EvaluationError):
                 require_isolated_database(value)
 
-    def test_isolated_stack_allocates_distinct_ports_even_when_os_reuses_a_free_port(self):
-        with patch("novel_eval.environment.free_port", side_effect=[32001, 32001, 32002, 32003]):
-            self.assertEqual(isolated_ports(3), [32001, 32002, 32003])
+    def test_isolated_port_leases_exclude_other_stacks_and_bound_ports_then_release(self):
+        with patch("novel_eval.environment.ROOT", self.scratch()), patch("novel_eval.environment.secrets.randbelow", return_value=0):
+            with isolated_ports(3) as first:
+                with isolated_ports(3) as second:
+                    self.assertFalse(set(first) & set(second))
+                ephemeral_start = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+                self.assertTrue(all(port < ephemeral_start for port in first + second))
+            with socket.socket() as occupied:
+                occupied.bind(("127.0.0.1", first[0]))
+                with isolated_ports(3) as selected:
+                    self.assertNotIn(first[0], selected)
+            with self.assertRaisesRegex(RuntimeError, "startup failed"):
+                with isolated_ports(3) as selected:
+                    self.assertEqual(selected, first)
+                    raise RuntimeError("startup failed")
+            with isolated_ports(3) as selected:
+                self.assertEqual(selected, first)
 
     def test_evaluation_builds_preserve_the_callers_target_and_lock(self):
         expected = (Path("/caller/target"), Path("/caller/build.lock"))
@@ -253,7 +268,7 @@ class NovelDatasetTest(unittest.TestCase):
         for configured, expected in ((None, "2"), ("4", "4")):
             values = {} if configured is None else {"TOKIO_WORKER_THREADS": configured}
             values["A4N_DATABASE_URL"] = "must-not-inherit"
-            with patch.dict("os.environ", values, clear=True), patch("novel_eval.environment.isolated_ports", return_value=list(range(32000, 32100))), \
+            with patch.dict("os.environ", values, clear=True), patch("novel_eval.environment.isolated_ports", return_value=contextlib.nullcontext(list(range(32000, 32100)))), \
                  patch("novel_eval.environment.subprocess.run", side_effect=RuntimeError("stop before PostgreSQL")), \
                  patch("novel_eval.environment.stop_owned_workers"):
                 isolated = IsolatedEnvironment(self.scratch() / "stack")
@@ -449,6 +464,47 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(len(branches), 12)
         for story, method, repeat in branches:
             self.assertEqual([row["chapter"] for row in rows if (row["story_id"], row["method"], row["repeat"]) == (story, method, repeat)], list(range(31, 36)))
+
+    def test_rollouts_use_recorded_mutations_and_validated_judgments_without_rewriting_saved_steps(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        dataset = {**self.data, "stories": {"mystery_long": self.data["stories"]["mystery_long"]}}
+        production = Mock()
+        production.project.return_value = (42, {})
+        production.prepare.return_value = {"sources": {"reference_context": None, "context_before": None}}
+        production.retrieve.return_value = {"ranked": [], "context": "资料"}
+        production.continued_stage.side_effect = lambda key, inputs, action, _recover: store.stage(key, inputs, action)
+        production.command.return_value = {"id": 101}
+        driver = Mock()
+        driver.call.return_value = {"request": {"messages": []}, "manifest": {}}
+        experiment = Experiment(dataset, [], store, driver, mode="live", repeats=1, context_bytes=48000, production=production)
+        experiment.results = [{"method": "M"}]
+        experiment.chat = Mock(return_value={"response": {"message": {"content": "已保存正文"}}})
+        experiment.judged = Mock(return_value={"validated": {"semantic_hard_pass": False}})
+        result = run_rollouts(experiment)
+        self.assertEqual([row["status"] for row in result["steps"]], ["completed"] * 5)
+        self.assertEqual(result["branches"][0]["first_contradiction_chapter"], 31)
+        self.assertEqual(production.continued_stage.call_count, 5)
+        self.assertEqual(production.analyze_recorded.call_count, 5)
+        self.assertEqual(experiment.judged.call_count, 5)
+        self.assertEqual(experiment.chat.call_count, 5)
+        run_rollouts(experiment)
+        self.assertEqual(experiment.chat.call_count, 5)
+
+    def test_rollout_successor_reuses_frozen_assembly_after_grading_failure(self):
+        source = self.scratch()
+        identity = {"models": {role: {"model": "fixture"} for role in ("writer", "embedding", "judge")}}
+        old = RunStore(source, identity)
+        case = {"id": "rollout/story/B2/1/31", "query": "固定任务"}
+        inputs = {"case": case, "project_id": 42, "prefix_sha256": "unchanged"}
+        request = {"request": {"messages": [{"role": "user", "content": "原检索结果"}]}, "manifest": {}}
+        old.stage(case["id"] + "/assembly", inputs, lambda: request)
+        old.stage("source-snapshot", {}, lambda: {"files": {}, "build_environment": {}})
+        old.close()
+        successor = RunStore(self.scratch(), identity)
+        self.addCleanup(successor.close)
+        reuse_completed_stages(successor, source, {"files": {}, "build_environment": {}})
+        self.assertEqual(successor.stage(case["id"] + "/assembly", inputs, lambda: self.fail("assembly replayed")), request)
 
     def test_failed_structured_pipeline_does_not_block_raw_baseline_grading(self):
         store = RunStore(self.scratch(), {})
@@ -650,6 +706,51 @@ class NovelReceiptsTest(unittest.TestCase):
         SCRATCH.mkdir(exist_ok=True)
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="novel-eval-unit-", dir=SCRATCH)))
 
+    def test_successor_corrects_inherited_invalid_judgment_once_and_keeps_negative_scores(self):
+        identity = {"dataset_sha256": "seed", "context_bytes": 48000, "repeats": 1, "profile": "dev", "max_output_tokens": 12000,
+                    "models": {role: {"model": "fixture", "max_output_tokens": 2048} for role in ("writer", "embedding", "judge")}}
+        snapshot = {"files": {}, "build_environment": {}}
+        request = {"messages": [{"role": "user", "content": "固定正文"}]}
+        key = "writing-judge/task/M/1"
+        invalid = {"response": {"message": {"content": '{"score":"invalid"}'}}}
+        def validate(value):
+            if type(value.get("score")) is not int:
+                raise EvaluationError("score must be an integer")
+            return {"passed": value["score"] > 0}
+        for outcome in ("negative", "invalid", "network"):
+            with self.subTest(outcome=outcome):
+                source = self.root / outcome / "old"
+                old = RunStore(source, identity)
+                old.stage("source-snapshot", {}, lambda: snapshot)
+                driver = Mock()
+                driver.call.return_value = invalid
+                experiment = Experiment({}, [], old, driver, mode="live", repeats=1, context_bytes=48000, models=identity["models"])
+                with self.assertRaisesRegex(EvaluationError, "integer"):
+                    experiment.judged(key, request, validate)
+                self.assertEqual(driver.call.call_count, 2)
+                old.close()
+                before = (source / "run.json").read_bytes()
+                successor = RunStore(self.root / outcome / "new", {**identity, "continued_from": {"directory": str(source)}})
+                self.addCleanup(successor.close)
+                reuse_completed_stages(successor, source, snapshot)
+                driver = Mock()
+                driver.call.return_value = invalid if outcome == "invalid" else {"response": {"message": {"content": '{"score":0}'}}}
+                if outcome == "network":
+                    driver.call.side_effect = EvaluationError("network disconnected")
+                experiment = Experiment({}, [], successor, driver, mode="live", repeats=1, context_bytes=48000, models=identity["models"])
+                if outcome == "negative":
+                    self.assertFalse(experiment.judged(key, request, validate)["validated"]["passed"])
+                    self.assertFalse(experiment.judged(key, request, validate)["validated"]["passed"])
+                else:
+                    with self.assertRaisesRegex(EvaluationError, "integer" if outcome == "invalid" else "network"):
+                        experiment.judged(key, request, validate)
+                    with self.assertRaisesRegex(EvaluationError, "不自动重发"):
+                        experiment.judged(key, request, validate)
+                self.assertEqual(driver.call.call_count, 1)
+                self.assertIn(key + "/repair-2", successor.state["stages"])
+                self.assertNotIn(key + "/repair-3", successor.state["stages"])
+                self.assertEqual((source / "run.json").read_bytes(), before)
+
     def test_cli_continuation_ignores_frontend_changes_but_keeps_backend_and_prompt_binding(self):
         source = self.root / "old"
         old = RunStore(source, {})
@@ -720,6 +821,9 @@ class NovelReceiptsTest(unittest.TestCase):
         old.stage("result/task/B2/1", {}, lambda: {"metrics": {"hard_pass": True}})
         with self.assertRaises(RuntimeError):
             old.stage("generation/unknown/B2/1", {}, lambda: (_ for _ in ()).throw(RuntimeError("unknown outcome")))
+        for operation in ("generate", "save", "analyze"):
+            with self.assertRaises(RuntimeError):
+                old.stage("rollout/story/M/1/31/" + operation, {}, lambda: (_ for _ in ()).throw(RuntimeError("unknown rollout outcome")))
         old.state["dispatched_calls"] = 7
         save_json(source / "run.json", old.state)
         save_json(source / "provider-usage.json", {"writer": [{"status": 200}], "judge": [{"status": 402}]})
@@ -738,6 +842,10 @@ class NovelReceiptsTest(unittest.TestCase):
         self.assertNotIn("writing-judge/task/B2/1", new.state["stages"])
         self.assertNotIn("context/writing/M", new.state["stages"])
         self.assertNotIn("generation/writing/M/1", new.state["stages"])
+        for operation in ("generate", "save", "analyze"):
+            receipt = new.state["stages"]["rollout/story/M/1/31/" + operation]
+            self.assertEqual(receipt["status"], "uncertain")
+            self.assertEqual(receipt["reused_from"], str(source))
         with self.assertRaisesRegex(EvaluationError, "不自动重发"):
             new.stage("generation/unknown/B2/1", {}, lambda: self.fail("uncertain call replayed"))
         self.assertEqual(new.state["dispatched_calls"], 7)
@@ -926,6 +1034,147 @@ class NovelReceiptsTest(unittest.TestCase):
         self.assertEqual(production.project(story, 1, rows, label="fixed-prefix", analyze=False), (42, {1: 7}))
         self.assertEqual([call.args[0] for call in production.command.call_args_list], ["list_chapters"])
         self.assertEqual(store.state["stages"][key + "/chapter/1"]["status"], "uncertain")
+
+    def test_uncertain_project_creation_reuses_unique_unclaimed_empty_project(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        story = {"id": "story", "length_class": "short"}
+        rows = [{"id": "one", "chapter": 1, "title": "原题", "text": "原正文"}]
+        key = "project/story/1/fixed-prefix/raw"
+        store.stage("project/story/1/other/raw", {}, lambda: {"id": 20})
+        with self.assertRaises(RuntimeError):
+            store.stage(key, {"rows": rows, "kind": "short"}, lambda: (_ for _ in ()).throw(RuntimeError("response lost")))
+        store.state["stages"][key]["reused_from"] = "previous"
+        candidates = [{"id": value, "title": "小说评测-" + fingerprint(rows)[:12], "project_type": "novel_short",
+                       "my_role": "owner", "root_project_id": None} for value in (20, 42)]
+        production = Production(None, None, store, 1, {})
+        production.command = Mock(side_effect=lambda name, value:
+            {"items": candidates, "total": 2} if name == "list_projects" else [] if name == "list_chapters" else
+            {"id": 7} if name == "import_chapter" else self.fail(name))
+        with patch("novel_eval.production.checked", side_effect=AssertionError("existing project created twice")):
+            self.assertEqual(production.project(story, 1, rows, label="fixed-prefix", analyze=False), (42, {1: 7}))
+            self.assertEqual(production.project(story, 1, rows, label="fixed-prefix", analyze=False), (42, {1: 7}))
+        self.assertEqual([call.args[0] for call in production.command.call_args_list].count("list_projects"), 1)
+        self.assertEqual([call.args[0] for call in production.command.call_args_list].count("import_chapter"), 1)
+        self.assertEqual(store.state["stages"][key]["status"], "uncertain")
+
+    def test_cold_successor_creates_a_missing_project_once_after_complete_readback(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        story = {"id": "story", "length_class": "short"}
+        rows = [{"id": "one", "chapter": 1, "title": "原题", "text": "原正文"}]
+        key = "project/story/1/fixed-prefix/raw"
+        with self.assertRaises(RuntimeError):
+            store.stage(key, {"rows": rows, "kind": "short"}, lambda: (_ for _ in ()).throw(RuntimeError("not committed")))
+        store.state["stages"][key]["reused_from"] = "previous"
+        production = Production(None, None, store, 1, {})
+        production.command = Mock(side_effect=lambda name, value:
+            {"items": [], "total": 0} if name == "list_projects" else {"id": 7} if name == "import_chapter" else self.fail(name))
+        with patch("novel_eval.production.checked", return_value=({"data": {"id": 42}}, None)) as create:
+            self.assertEqual(production.project(story, 1, rows, label="fixed-prefix", analyze=False), (42, {1: 7}))
+            production.project(story, 1, rows, label="fixed-prefix", analyze=False)
+        self.assertEqual(create.call_count, 1)
+
+    def test_uncertain_project_creation_rejects_ambiguous_or_changed_candidates(self):
+        story = {"id": "story", "length_class": "short"}
+        rows = [{"id": "one", "chapter": 1, "title": "原题", "text": "原正文"}]
+        candidate = {"id": 42, "title": "小说评测-" + fingerprint(rows)[:12], "project_type": "novel_short",
+                     "my_role": "owner", "root_project_id": None}
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                store = RunStore(self.root / str(duplicate), {"continued_from": {"directory": "previous"}})
+                self.addCleanup(store.close)
+                key = "project/story/1/fixed-prefix/raw"
+                with self.assertRaises(RuntimeError):
+                    store.stage(key, {"rows": rows, "kind": "short"}, lambda: (_ for _ in ()).throw(RuntimeError("unknown")))
+                store.state["stages"][key]["reused_from"] = "previous"
+                candidates = [candidate, {**candidate, "id": 43}] if duplicate else [candidate]
+                production = Production(None, None, store, 1, {})
+                production.command = Mock(side_effect=lambda name, value:
+                    {"items": candidates, "total": len(candidates)} if name == "list_projects" else [] if duplicate else [{"id": 9}])
+                with patch("novel_eval.production.checked", side_effect=AssertionError("ambiguous recovery wrote a project")):
+                    with self.assertRaisesRegex(EvaluationError, "项目"):
+                        production.project(story, 1, rows, label="fixed-prefix", analyze=False)
+
+    def test_project_import_recovery_uses_original_snapshot_and_never_resumes_candidate_facts(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        story = {"id": "story", "length_class": "short"}
+        rows = [{"id": str(n), "chapter": n, "title": f"第{n}章", "text": f"正文{n}"} for n in (1, 2)]
+        chapter = {"id": 7, "chapter_number": 1, "title": "第1章", "content": "正文1",
+                   "analysis_data": {"summary": "已分析", "_meta": {"project_id": 9, "chapter_id": 7}}}
+        scope = {"interval_chapters": 5, "consolidated_chapters": [], "pending_chapters": [1], "legacy_chapters": []}
+        prefix = {"package": {"snapshot": "original"}, "chapters": Production.chapter_state([chapter]),
+                  "feedback": scope, "source_project_id": 9}
+        inputs = {"rows": rows[:1], "kind": "short"}
+        selected = "prefix/story/1/" + fingerprint(inputs) + "/9"
+        store.stage("project/story/2/source/analyzed", {}, lambda: {"id": 9})
+        store.stage(selected, inputs, lambda: prefix)
+        key = "project/story/2/fixed-prefix/analyzed"
+        def uncertain_import():
+            store.stage(selected, inputs, lambda: None)
+            raise RuntimeError("summary response lost after atomic import")
+        with self.assertRaises(RuntimeError):
+            store.stage(key, {"rows": rows, "kind": "short"}, uncertain_import)
+        store.state["stages"][key]["reused_from"] = "previous"
+        newer = {"rows": rows, "kind": "short"}
+        store.stage("prefix/story/2/" + fingerprint(newer) + "/10", newer, lambda: {"package": "newer"})
+        candidate = {"id": 42, "title": "original title", "project_type": "novel_short", "my_role": "owner", "root_project_id": None}
+        copied = copy.deepcopy(chapter)
+        copied.update(id=101)
+        copied["analysis_data"]["_meta"].update(project_id=42, chapter_id=101)
+        calls = []
+        def command(name, value):
+            calls.append(name)
+            if name == "get_project":
+                self.assertEqual(value, {"project_id": 9})
+                return {"title": "original title"}
+            if name == "list_projects":
+                return {"items": [candidate], "total": 1}
+            if name == "list_chapters":
+                return [copied]
+            if name == "get_project_fact_feedback":
+                return {**scope, "can_resume": False, "workflow_status": None, "error": None}
+            if name == "rag_ingest_all":
+                return {"added_count": 1}
+            self.fail("unexpected write: " + name)
+        production = Production(None, None, store, 1, {})
+        production.command = command
+        result = production.continued_stage(key, {"rows": rows, "kind": "short"},
+            lambda: self.fail("fresh import repeated"), lambda: production.reconcile_project(key, story, 2, rows, analyze=True))
+        self.assertEqual(result["id"], 42)
+        self.assertEqual(result["prefix_source_project_id"], 9)
+        self.assertEqual(set(result["prefix_chapters"]), {"1"})
+        self.assertEqual(calls.count("rag_ingest_all"), 1)
+        self.assertNotIn("run_project_fact_feedback", calls)
+
+    def test_project_recovery_refuses_incomplete_pagination_without_writing(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        story = {"id": "story", "length_class": "short"}
+        rows = [{"id": "one", "chapter": 1, "title": "原题", "text": "原正文"}]
+        key = "project/story/1/fixed-prefix/raw"
+        with self.assertRaises(RuntimeError):
+            store.stage(key, {"rows": rows, "kind": "short"}, lambda: (_ for _ in ()).throw(RuntimeError("unknown")))
+        store.state["stages"][key]["reused_from"] = "previous"
+        production = Production(None, None, store, 1, {})
+        production.command = Mock(return_value={"items": [], "total": 1})
+        with patch("novel_eval.production.checked", side_effect=AssertionError("incomplete read wrote project")):
+            with self.assertRaisesRegex(EvaluationError, "分页不完整"):
+                production.project(story, 1, rows, label="fixed-prefix", analyze=False)
+
+    def test_project_recovery_refuses_duplicate_pages_before_recreating_a_missing_project(self):
+        store = RunStore(self.root, {"continued_from": {"directory": "previous"}})
+        self.addCleanup(store.close)
+        key = "project/story/1/fixed-prefix/raw"
+        with self.assertRaises(RuntimeError):
+            store.stage(key, {"rows": [], "kind": "short"}, lambda: (_ for _ in ()).throw(RuntimeError("unknown")))
+        store.state["stages"][key]["reused_from"] = "previous"
+        production = Production(None, None, store, 1, {})
+        production.command = Mock(return_value={"items": [{"id": 9}], "total": 2})
+        with patch("novel_eval.production.checked", side_effect=AssertionError("duplicate page caused a write")):
+            with self.assertRaisesRegex(EvaluationError, "分页重复"):
+                production.project({"id": "story", "length_class": "short"}, 1, [], label="fixed-prefix", analyze=False)
 
     def test_import_reconciliation_rejects_missing_duplicate_or_changed_records(self):
         store = RunStore(self.root, {"continued_from": {"directory": "previous"}})

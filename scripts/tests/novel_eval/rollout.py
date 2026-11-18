@@ -1,7 +1,7 @@
 """Five-chapter closed-loop generation; each branch owns its saved project state."""
 
 import copy
-from .dataset import decode_json, fingerprint, require, visible_sources
+from .dataset import fingerprint, require, visible_sources
 from .judge import validate_writing, writing_request
 from .production import raw_context
 
@@ -45,7 +45,7 @@ def run_rollouts(experiment):
                 "cutoff": row["chapter"] - 1, "query": "续写本章并落实章纲：" + "\n".join(chapter["paragraphs"]),
                 "checks": ["不得违背前文已确认事实及人物知情范围", "本章落实以下章纲：" + "\n".join(chapter["paragraphs"])]}
 
-            def step():
+            def assembly():
                 prepared = experiment.production.prepare(state["project_id"], case, raw_only=row["method"] == "B2")
                 trace = experiment.production.retrieve(prepared, row["method"])
                 sources = copy.deepcopy(prepared["sources"])
@@ -55,19 +55,24 @@ def run_rollouts(experiment):
                                          experiment.context_bytes, recent=False)
                 else:
                     rag = trace["context"]
-                assembled = experiment.driver.call("assemble", {"sources": sources, "project_id": state["project_id"],
+                return experiment.driver.call("assemble", {"sources": sources, "project_id": state["project_id"],
                     "chapter": row["chapter"], "rag": rag})
+
+            def step():
+                assembled = experiment.store.stage(case["id"] + "/assembly", {"case": case,
+                    "project_id": state["project_id"], "prefix_sha256": fingerprint(state["rows"])}, assembly)
                 response = experiment.chat(case["id"] + "/generate", assembled["request"], manifest=assembled["manifest"])
                 body = response["response"]["message"]["content"]
-                saved = experiment.store.stage(case["id"] + "/save", {"content": body}, lambda:
+                saved = experiment.production.continued_stage(case["id"] + "/save", {"content": body}, lambda:
                     experiment.production.command("import_chapter", {"project_id": state["project_id"], "chapter_number": row["chapter"],
-                        "title": chapter["title"], "content": body}))
+                        "title": chapter["title"], "content": body}), lambda:
+                    experiment.production.reconcile_import(state["project_id"], row["chapter"], chapter["title"], body))
                 if row["method"] == "M":
-                    experiment.store.stage(case["id"] + "/analyze", {"chapter_id": saved["id"], "content": body},
-                        lambda: experiment.production.analyze(saved["id"]))
+                    experiment.production.analyze_recorded(case["id"] + "/analyze", state["project_id"], saved["id"], body)
                 evidence = [*state["rows"], {"id": "author-outline", "text": "\n".join(chapter["paragraphs"])}]
-                judged = experiment.chat(case["id"] + "/judge", writing_request(case, body, evidence), judge=True)
-                metrics = validate_writing(case, body, evidence, decode_json(judged["response"]["message"]["content"]))
+                judged = experiment.judged(case["id"] + "/judge", writing_request(case, body, evidence),
+                    lambda decision: validate_writing(case, body, evidence, decision))
+                metrics = judged["validated"]
                 return {"body": body, "metrics": metrics, "saved_chapter_id": saved["id"], "project_id": state["project_id"]}
 
             value = experiment.store.stage(case["id"] + "/step", {"case": case, "prefix_sha256": fingerprint(state["rows"])}, step)

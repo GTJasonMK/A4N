@@ -69,7 +69,9 @@ class Production:
 
     def command(self, name: str, value):
         checked(self.cli, ["capabilities", "describe", name], name + " contract")
-        if name in ("get_project_fact_feedback", "list_chapters"):
+        if name == "list_projects":
+            arguments = value
+        elif name in ("get_project_fact_feedback", "list_chapters", "get_project"):
             arguments = {"projectId": value["project_id"]}
         elif name == "rag_ingest_all":
             arguments = {"projectId": value["project_id"], "input": {"rebuild": True}}
@@ -102,6 +104,10 @@ class Production:
                 return result
 
             feedback = self.continued_stage(f"fact-feedback/{project_id}/resume/{feedback['workflow_run_id']}", inputs, resume, resume)
+        return self.settled_feedback(feedback)
+
+    @staticmethod
+    def settled_feedback(feedback):
         require(not feedback["can_resume"] and not feedback.get("error")
                 and feedback.get("workflow_status") not in ("running", "failed", "pending", "cancelled"),
                 "独立项目事实归纳未完成：" + canonical({key: feedback.get(key)
@@ -160,17 +166,11 @@ class Production:
             if prefix:
                 imported = self.command("import_project_family_upload", prefix["package"])
                 require(len(imported) == 1, "前文快照必须只含一个小说项目")
-                cloned = imported[0]
-                chapters = self.command("list_chapters", {"project_id": cloned["id"]})
-                require(self.chapter_state(chapters) == prefix["chapters"]
-                        and self.fact_feedback(cloned["id"]) == prefix["feedback"], "导入前文的分析或事实状态不一致")
-                self.command("rag_ingest_all", {"project_id": cloned["id"]})
-                return {**cloned, "prefix_chapters": {str(row["chapter_number"]): row for row in chapters},
-                        "prefix_source_project_id": prefix["source_project_id"]}
-            return checked(self.cli, ["project", "create", "--title", "小说评测-" + snapshot[:12],
-                                     "--project-type", "novel_short" if story["length_class"] == "short" else "novel_long"], "create evaluation project")[0]["data"]
+                return self.adopt_prefix_project(imported[0], prefix)
+            return self.create_empty_project(story, snapshot)
 
-        project = self.store.stage(key, {"rows": rows, "kind": story["length_class"]}, create)
+        project = self.continued_stage(key, {"rows": rows, "kind": story["length_class"]}, create,
+            lambda: self.reconcile_project(key, story, cutoff, rows, analyze=analyze))
         project_id = project["id"]
         prefix_chapters = project.get("prefix_chapters", {})
         existing = self.command("list_chapters", {"project_id": project_id}) if analyze else []
@@ -198,6 +198,81 @@ class Production:
                 if number >= existing_cutoff and not mutated:
                     self.save_prefix(story, number, rows, project_id)
         return project_id, chapter_ids
+
+    def create_empty_project(self, story, snapshot):
+        return checked(self.cli, ["project", "create", "--title", "小说评测-" + snapshot[:12],
+            "--project-type", "novel_short" if story["length_class"] == "short" else "novel_long"],
+            "create evaluation project")[0]["data"]
+
+    def adopt_prefix_project(self, project, prefix):
+        chapters = self.command("list_chapters", {"project_id": project["id"]})
+        feedback = self.command("get_project_fact_feedback", {"project_id": project["id"]})
+        require(self.chapter_state(chapters) == prefix["chapters"] and self.settled_feedback(feedback) == prefix["feedback"],
+                "导入前文的分析或事实状态不一致")
+        self.command("rag_ingest_all", {"project_id": project["id"]})
+        return {**project, "prefix_chapters": {str(row["chapter_number"]): row for row in chapters},
+                "prefix_source_project_id": prefix["source_project_id"]}
+
+    def reconcile_project(self, key, story, cutoff, rows, *, analyze):
+        require(self.store.identity.get("continued_from"), "项目回读恢复仅用于显式冷副本续跑")
+        original = self.store.state["stages"][key]
+        require(original.get("finished_at"), "项目创建计划未保存完整，不重发写入")
+        # Recover the actual selected snapshot, not a newer one exported by later tasks.
+        dependencies = [name for name in original.get("dependencies", []) if name.startswith("prefix/")]
+        require(len(dependencies) <= 1 and (analyze or not dependencies), "项目原始前文计划含糊")
+        prefix = None
+        if dependencies:
+            selected = dependencies[0]
+            number = int(selected.split("/")[2])
+            inputs = {"rows": [row for row in rows if row["chapter"] <= number], "kind": story["length_class"]}
+            require(0 < number <= cutoff and selected.startswith(f"prefix/{story['id']}/{number}/{fingerprint(inputs)}/")
+                    and self.store.state["stages"].get(selected, {}).get("status") == "completed", "项目原始前文快照不可核验")
+            prefix = self.store.stage(selected, inputs, lambda: None)
+        title = self.command("get_project", {"project_id": prefix["source_project_id"]})["title"] if prefix else "小说评测-" + fingerprint(rows)[:12]
+        kind = "novel_short" if story["length_class"] == "short" else "novel_long"
+        known = set()
+        for name, receipt in self.store.state["stages"].items():
+            parts = name.split("/")
+            if len(parts) < 5 or parts[0] != "project" or parts[4] not in ("raw", "analyzed") \
+                    or any(part != "resume" for part in parts[5:]) or receipt["status"] != "completed":
+                continue
+            value = read_json(self.store.directory / receipt["artifact"])
+            require(fingerprint(value) == receipt["sha256"], "项目回执已改变")
+            known.add(value["id"])
+        projects, page, total = [], 1, None
+        while True:
+            result = self.command("list_projects", {"page": page, "pageSize": 100})
+            require(isinstance(result.get("items"), list) and type(result.get("total")) is int and result["total"] >= 0, "项目列表响应无效")
+            require(total is None or total == result["total"], "项目列表分页总数变化，不重新写入")
+            total = result["total"]
+            projects.extend(result["items"])
+            require(len({project["id"] for project in projects}) == len(projects) <= total, "项目列表分页重复或超出总数，不重新写入")
+            if len(projects) == total:
+                break
+            require(bool(result["items"]), "项目列表分页不完整，不重新写入")
+            page += 1
+        candidates = [project for project in projects if project["id"] not in known and project.get("title") == title
+            and project.get("project_type") == kind and project.get("my_role") == "owner" and project.get("root_project_id") is None]
+        matched = []
+        for project in candidates:
+            chapters = self.command("list_chapters", {"project_id": project["id"]})
+            if prefix:
+                if len(chapters) != len(prefix["chapters"]):
+                    continue
+                feedback = self.command("get_project_fact_feedback", {"project_id": project["id"]})
+                if self.chapter_state(chapters) == prefix["chapters"] and self.settled_feedback(feedback) == prefix["feedback"]:
+                    matched.append(project)
+            elif not chapters:
+                matched.append(project)
+        require(len(matched) <= 1 and (matched or not candidates), "项目回读未唯一匹配原创建计划，不重新写入")
+        if matched:
+            return self.adopt_prefix_project(matched[0], prefix) if prefix else matched[0]
+        # The old server is stopped and family imports commit atomically; no row means no committed creation.
+        if prefix:
+            imported = self.command("import_project_family_upload", prefix["package"])
+            require(len(imported) == 1, "前文快照必须只含一个小说项目")
+            return self.adopt_prefix_project(imported[0], prefix)
+        return self.create_empty_project(story, fingerprint(rows))
 
     def analyze_recorded(self, key, project_id, chapter_id, content):
         inputs = {"chapter_id": chapter_id, "content": content}

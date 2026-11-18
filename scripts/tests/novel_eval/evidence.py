@@ -131,6 +131,7 @@ def validate_continuation_source(source, source_snapshot):
     allowed = {"scripts/tests/novel_eval/runner.py", "scripts/tests/novel_eval/evidence.py",
                "scripts/tests/novel_eval/report.py", "scripts/tests/novel_eval/environment.py",
                "scripts/tests/novel_eval/production.py",
+               "scripts/tests/novel_eval/rollout.py",
                "scripts/tests/run_novel_eval.py", "scripts/tests/test_novel_eval.py", "scripts/tests/budgeted_llm_proxy.py",
                "scripts/tests/test_budgeted_llm_proxy_tls.py", "scripts/tests/test_live_model_eval.py"}
     changed = {name for name in frozen["files"].keys() | source_snapshot["files"].keys()
@@ -178,7 +179,8 @@ def reuse_completed_stages(store, source, source_snapshot):
             continue
         if receipt["status"] != "completed":
             # Only evaluation and read-only stages can be reattempted in a successor run.
-            if key.startswith(("generation/", "project/", "revision/", "fact-feedback/")):
+            rollout_mutation = key.startswith("rollout/") and any(part in ("generate", "save", "analyze") for part in key.split("/")[4:])
+            if key.startswith(("generation/", "project/", "revision/", "fact-feedback/")) or rollout_mutation:
                 store.state["stages"][key] = {**receipt, "reused_from": str(source)}
             continue
         value = read_json(source / receipt["artifact"])
