@@ -465,6 +465,21 @@ class NovelDatasetTest(unittest.TestCase):
         for story, method, repeat in branches:
             self.assertEqual([row["chapter"] for row in rows if (row["story_id"], row["method"], row["repeat"]) == (story, method, repeat)], list(range(31, 36)))
 
+    def test_exhausted_call_budget_still_reads_completed_scores(self):
+        store = RunStore(self.scratch(), {"max_calls": 1})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_short:13"]
+        experiment = Experiment(self.data, [case], store, None, mode="live", repeats=1, context_bytes=48000, methods=["B2"])
+        row = experiment.results[0]
+        store.stage("result/" + row["key"], {"case": public_task(case), "method": "B2", "repeat": 1},
+            lambda: {"metrics": {"semantic_hard_pass": False}})
+        store.state["dispatched_calls"] = 1
+        experiment.execute = Mock(side_effect=AssertionError("completed task replayed"))
+        result = experiment.run()
+        self.assertEqual(result[0]["status"], "completed")
+        self.assertFalse(result[0]["metrics"]["semantic_hard_pass"])
+        experiment.execute.assert_not_called()
+
     def test_rollouts_use_recorded_mutations_and_validated_judgments_without_rewriting_saved_steps(self):
         store = RunStore(self.scratch(), {})
         self.addCleanup(store.close)

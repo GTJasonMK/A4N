@@ -347,7 +347,8 @@ class Experiment:
             started = time.monotonic()
             before_calls = self.store.state["dispatched_calls"]
             limit = self.store.identity.get("max_calls")
-            if self.mode == "live" and limit and before_calls >= limit:
+            completed = self.store.state["stages"].get("result/" + row["key"], {}).get("status") == "completed"
+            if self.mode == "live" and limit and before_calls >= limit and not completed:
                 row.update(status="not_run_budget", reason="共同调用预算已用尽")
                 if progress:
                     progress(self.results)
