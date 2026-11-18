@@ -24,6 +24,12 @@ def summarize(rows):
             "metrics": {key: {"mean": statistics.mean(values), "n": len(values)} for key, values in metrics.items()}}
 
 
+def dispatch_metadata(identity, dispatched_calls):
+    return {"dispatched_calls": dispatched_calls,
+            "new_dispatched_calls": dispatched_calls - identity.get("continued_from", {}).get("inherited_dispatched_calls", 0),
+            "live_provider_tested": identity["mode"] == "live" and dispatched_calls > 0}
+
+
 def report(rows, identity, *, errors=(), corpus_stage="authored_scenes", dispatched_calls=0):
     groups = defaultdict(list)
     for row in rows:
@@ -43,8 +49,7 @@ def report(rows, identity, *, errors=(), corpus_stage="authored_scenes", dispatc
     if identity.get("judge_relationship") == "same_model":
         limits.append("写作与评审使用同一模型，本轮语义和文学评分属于同模型自评，不能作为独立评审结论。")
     return {"schema_version": 1, "identity": identity, "dataset": identity.get("dataset"), "execution_complete": all_executed and not errors,
-            "live_provider_tested": actual and dispatched_calls > 0, "dispatched_calls": dispatched_calls,
-            "new_dispatched_calls": dispatched_calls - identity.get("continued_from", {}).get("inherited_dispatched_calls", 0),
+            **dispatch_metadata(identity, dispatched_calls),
             "corpus_stage": corpus_stage, "literary_conclusion_verified": False,
             "summary": summarize(rows), "groups": {key: summarize(value) for key, value in sorted(groups.items())},
             "primary_comparisons": comparisons, "confirmatory_claims_allowed": False,

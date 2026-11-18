@@ -480,6 +480,21 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertFalse(result[0]["metrics"]["semantic_hard_pass"])
         experiment.execute.assert_not_called()
 
+    def test_published_report_counts_include_calls_after_case_scoring(self):
+        identity = {"mode": "live", "dataset_sha256": "fixture", "continued_from": {"inherited_dispatched_calls": 7}}
+        value = report([], identity, dispatched_calls=9)
+        value["dispatched_calls"] = 12
+        directory = self.scratch()
+        run_novel_eval.write_report(directory, value)
+        saved = read_json(directory / "report.json")
+        self.assertEqual(saved["dispatched_calls"], 12)
+        self.assertEqual(saved["new_dispatched_calls"], 5)
+        self.assertEqual(saved["cases"], [])
+        fresh = report([], {"mode": "live", "dataset_sha256": "fixture"})
+        fresh["dispatched_calls"] = 1
+        run_novel_eval.write_report(directory, fresh)
+        self.assertTrue(read_json(directory / "report.json")["live_provider_tested"])
+
     def test_rollouts_use_recorded_mutations_and_validated_judgments_without_rewriting_saved_steps(self):
         store = RunStore(self.scratch(), {})
         self.addCleanup(store.close)

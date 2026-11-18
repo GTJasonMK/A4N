@@ -21,7 +21,7 @@ from run_browser_full_project_e2e import configure_onnxruntime
 from novel_eval.dataset import EvaluationError, canonical, dataset_summary, load_dataset, read_json, require, select_cases
 from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json, validate_continuation_source
 from novel_eval.production import Production, RustDriver, require_isolated_database
-from novel_eval.report import markdown, report
+from novel_eval.report import dispatch_metadata, markdown, report
 from novel_eval.runner import METHODS, Experiment, estimate, matrix, relayed_models
 from novel_eval.materialize import attach_corpus, import_validated, materialize
 from novel_eval.environment import IsolatedEnvironment, copy_evaluation_environment, evaluation_build_paths
@@ -157,6 +157,7 @@ def terminal_artifact(store, key):
 
 
 def write_report(directory, value):
+    value.update(dispatch_metadata(value["identity"], value["dispatched_calls"]))
     save_json(directory / "report.json", value)
     (directory / "report.md").write_text(markdown(value), encoding="utf-8")
 
