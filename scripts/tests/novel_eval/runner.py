@@ -166,14 +166,7 @@ class Experiment:
         else:
             rag = trace["context"]
         if case["type"] == "writing" and method == "M":
-            preview = self.store.stage("production-preview/" + case["id"], public_task(case),
-                lambda: production.command("preview_chapter_prompt", {"project_id": prepared["search"]["project_id"],
-                    "chapter_number": case["cutoff"] + 1, "writing_notes": case["query"],
-                    "min_word_count": 1200, "max_word_count": 1800}))
-            step = preview["steps"][0]
-            require(step["state"] == "ready" and step["request"]["messages"] == step["messages"], "生产写作预览尚未就绪或消息不一致")
-            assembled = {"request": step["request"], "planned_request": step["request"], "manifest": step["context_manifest"],
-                         "production_preview": True}
+            assembled = self.production_writing_request(case, prepared["search"]["project_id"])
         else:
             assembled = self.assemble(case, method, prepared, rag, raw=method in ("B1", "B2", "A_raw"))
         context = "\n".join(value for value in (sources["reference_context"], sources["context_before"], rag) if value)
@@ -185,6 +178,16 @@ class Experiment:
         index = "\n".join(f"{row['id']}：第{row['chapter']}章《{row['title']}》" for row in rows)
         return {"text": context, "source_index": index, "ranked_ids": mapped, "context_ids": context_ids,
                 "rows": rows, "request": assembled, "trace": trace}
+
+    def production_writing_request(self, case, project_id):
+        preview = self.store.stage("production-preview/" + case["id"], public_task(case),
+            lambda: self.production.command("preview_chapter_prompt", {"project_id": project_id,
+                "chapter_number": case["cutoff"] + 1, "writing_notes": case["query"],
+                "min_word_count": 1200, "max_word_count": 1800}))
+        step = preview["steps"][0]
+        require(step["state"] == "ready" and step["request"]["messages"] == step["messages"], "生产写作预览尚未就绪或消息不一致")
+        return {"request": step["request"], "planned_request": step["request"], "manifest": step["context_manifest"],
+                "production_preview": True}
 
     def prepared(self, case, method, rows):
         story = self.dataset["stories"][case["story_id"]]
@@ -240,12 +243,7 @@ class Experiment:
                 canonical({"request": case["query"], "context": context["text"]}), output_tokens=8192, temperature=.8, json_output=False)
             response = self.chat("generation/" + row["key"], request, manifest=assembled.get("manifest") if assembled else None)
             if self.mode == "live" and method == "M":
-                prepared = self.prepared(case, method, context["rows"])
-                preview = self.store.stage("production-preview/" + case["id"], public_task(case),
-                    lambda: self.production.command("preview_chapter_prompt", {"project_id": prepared["search"]["project_id"],
-                        "chapter_number": case["cutoff"] + 1, "writing_notes": case["query"],
-                        "min_word_count": 1200, "max_word_count": 1800}))
-                require(preview["steps"][0]["messages"] == response["planned_request"]["messages"],
+                require(assembled["planned_request"]["messages"] == response["planned_request"]["messages"],
                         "完整方法的最终消息与生产预览不一致")
             body = response["response"]["message"]["content"]
             metrics = self.score_retrieval(case, method, context)

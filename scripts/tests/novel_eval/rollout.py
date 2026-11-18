@@ -46,15 +46,14 @@ def run_rollouts(experiment):
                 "checks": ["不得违背前文已确认事实及人物知情范围", "本章落实以下章纲：" + "\n".join(chapter["paragraphs"])]}
 
             def assembly():
-                prepared = experiment.production.prepare(state["project_id"], case, raw_only=row["method"] == "B2")
+                if row["method"] == "M":
+                    return experiment.production_writing_request(case, state["project_id"])
+                prepared = experiment.production.prepare(state["project_id"], case, raw_only=True)
                 trace = experiment.production.retrieve(prepared, row["method"])
                 sources = copy.deepcopy(prepared["sources"])
-                if row["method"] == "B2":
-                    sources["reference_context"] = sources["context_before"] = None
-                    rag, _ = raw_context([{"id": item["id"], "text": item["content"]} for item in trace["ranked"]],
-                                         experiment.context_bytes, recent=False)
-                else:
-                    rag = trace["context"]
+                sources["reference_context"] = sources["context_before"] = None
+                rag, _ = raw_context([{"id": item["id"], "text": item["content"]} for item in trace["ranked"]],
+                                     experiment.context_bytes, recent=False)
                 return experiment.driver.call("assemble", {"sources": sources, "project_id": state["project_id"],
                     "chapter": row["chapter"], "rag": rag})
 
@@ -62,6 +61,9 @@ def run_rollouts(experiment):
                 assembled = experiment.store.stage(case["id"] + "/assembly", {"case": case,
                     "project_id": state["project_id"], "prefix_sha256": fingerprint(state["rows"])}, assembly)
                 response = experiment.chat(case["id"] + "/generate", assembled["request"], manifest=assembled["manifest"])
+                if row["method"] == "M":
+                    require(assembled["planned_request"]["messages"] == response["planned_request"]["messages"],
+                            "完整方法的最终消息与生产预览不一致")
                 body = response["response"]["message"]["content"]
                 saved = experiment.production.continued_stage(case["id"] + "/save", {"content": body}, lambda:
                     experiment.production.command("import_chapter", {"project_id": state["project_id"], "chapter_number": row["chapter"],

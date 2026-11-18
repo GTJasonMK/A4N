@@ -504,12 +504,14 @@ class NovelDatasetTest(unittest.TestCase):
         production.prepare.return_value = {"sources": {"reference_context": None, "context_before": None}}
         production.retrieve.return_value = {"ranked": [], "context": "资料"}
         production.continued_stage.side_effect = lambda key, inputs, action, _recover: store.stage(key, inputs, action)
-        production.command.return_value = {"id": 101}
+        request = {"messages": [{"role": "user", "content": "实际生产预览"}]}
+        production.command.side_effect = lambda command, _args: {"steps": [{"state": "ready", "request": request,
+            "messages": request["messages"], "context_manifest": {}}]} if command == "preview_chapter_prompt" else {"id": 101}
         driver = Mock()
         driver.call.return_value = {"request": {"messages": []}, "manifest": {}}
         experiment = Experiment(dataset, [], store, driver, mode="live", repeats=1, context_bytes=48000, production=production)
         experiment.results = [{"method": "M"}]
-        experiment.chat = Mock(return_value={"response": {"message": {"content": "已保存正文"}}})
+        experiment.chat = Mock(return_value={"response": {"message": {"content": "已保存正文"}}, "planned_request": request})
         experiment.judged = Mock(return_value={"validated": {"semantic_hard_pass": False}})
         result = run_rollouts(experiment)
         self.assertEqual([row["status"] for row in result["steps"]], ["completed"] * 5)
@@ -518,8 +520,31 @@ class NovelDatasetTest(unittest.TestCase):
         self.assertEqual(production.analyze_recorded.call_count, 5)
         self.assertEqual(experiment.judged.call_count, 5)
         self.assertEqual(experiment.chat.call_count, 5)
+        self.assertEqual(experiment.chat.call_args.args[1], request)
+        production.prepare.assert_not_called()
+        production.retrieve.assert_not_called()
+        driver.call.assert_not_called()
         run_rollouts(experiment)
         self.assertEqual(experiment.chat.call_count, 5)
+
+    def test_rollout_rejects_changed_outgoing_messages_before_saving(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        dataset = {**self.data, "stories": {"mystery_long": self.data["stories"]["mystery_long"]}}
+        production = Mock()
+        production.project.return_value = (42, {})
+        request = {"messages": [{"role": "user", "content": "冻结预览"}]}
+        production.command.return_value = {"steps": [{"state": "ready", "request": request,
+            "messages": request["messages"], "context_manifest": {}}]}
+        experiment = Experiment(dataset, [], store, None, mode="live", repeats=1, context_bytes=48000, production=production)
+        experiment.results = [{"method": "M"}]
+        experiment.chat = Mock(return_value={"response": {"message": {"content": "保留响应"}},
+            "planned_request": {"messages": [{"role": "user", "content": "变更消息"}]}})
+        result = run_rollouts(experiment)
+        self.assertEqual([row["status"] for row in result["steps"]], ["failed"] + ["blocked_by_previous_chapter"] * 4)
+        self.assertIn("最终消息与生产预览不一致", result["steps"][0]["error"])
+        production.continued_stage.assert_not_called()
+        experiment.chat.assert_called_once()
 
     def test_rollout_successor_reuses_frozen_assembly_after_grading_failure(self):
         source = self.scratch()
