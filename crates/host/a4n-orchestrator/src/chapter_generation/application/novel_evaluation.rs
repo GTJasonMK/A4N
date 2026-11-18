@@ -111,6 +111,54 @@ async fn context() -> Result<OrchestratorContext, String> {
 
 async fn execute(input: DriverInput) -> Result<Value, String> {
     match input.operation.as_str() {
+        "foreshadowing_request" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Replay {
+                chapter: a4n_domain::chapter::ChapterRecord,
+                facts: Value,
+                pending: Value,
+                response_content: Option<String>,
+            }
+            let data: Replay =
+                serde_json::from_value(input.payload).map_err(|error| error.to_string())?;
+            let prompts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../prompts");
+            let renderer = a4n_prompt::tera_engine::TeraPromptEngine::from_directory(&prompts)
+                .map_err(|error| error.to_string())?;
+            let request = crate::chapter_analysis::build_chapter_foreshadowing_events_request(
+                &data.chapter,
+                &renderer,
+                &data.facts,
+                &data.pending,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+            if let Some(raw) = data.response_content {
+                let schema = request
+                    .output_validator()
+                    .map_err(|error| error.to_string())?;
+                let output = a4n_domain::json_contract::parse_strict_json_value(&raw)
+                    .map_err(|error| error.to_string())?;
+                schema
+                    .ok_or("伏笔请求缺少输出合同")?
+                    .validate(&output)
+                    .map_err(|error| error.to_string())?;
+                let spans = a4n_domain::source_spans::source_spans_for_chapters(&[data.chapter]);
+                let markers = crate::source_markers::SourceMarkerMap::from_source_spans(&spans)
+                    .map_err(|error| error.to_string())?;
+                let decoded = markers
+                    .decode_output(&output)
+                    .map_err(|error| error.to_string())?;
+                crate::chapter_analysis::validate_chapter_foreshadowing_events(
+                    &decoded,
+                    &data.facts,
+                    &data.pending,
+                )
+                .map_err(|error| error.to_string())?;
+                return Ok(json!({"validated": true, "output": decoded}));
+            }
+            Ok(json!({"request": &request, "manifest": request.context_manifest_json}))
+        }
         "validate_feedback" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]

@@ -41,6 +41,7 @@ pub(super) async fn build_chapter_analysis_stage_request(
         .await?;
     let source_spans = source_spans_for_chapters(std::slice::from_ref(ch));
     let source_markers = SourceMarkerMap::from_source_spans(&source_spans)?;
+    let uses_chapter_source = input.get("content").is_some();
     let dynamic_input = source_markers.encode_input(&chapter_analysis_dynamic_input(input))?;
     let user_prompt = build_chapter_analysis_stage_user_message(
         prompt_name,
@@ -49,18 +50,22 @@ pub(super) async fn build_chapter_analysis_stage_request(
         output_contract,
     )?;
     let user_prompt = format!("[阶段指令]\n{}\n\n{user_prompt}", stage_prompt.trim());
-    let mut ledger = LlmContextLedger::new();
-    add_chapter_analysis_source_pack(&mut ledger, ch, &source_spans, &source_markers)?;
-    let manifest = ledger.into_manifest(user_prompt, None);
-    Ok(
+    // Candidate-selection stages must not acquire evidence outside their validated inputs.
+    let request = if uses_chapter_source {
+        let mut ledger = LlmContextLedger::new();
+        add_chapter_analysis_source_pack(&mut ledger, ch, &source_spans, &source_markers)?;
+        let manifest = ledger.into_manifest(user_prompt, None);
         context_aware_system_user_request(system_prompt, manifest, Some(0.2), None)?
-            .with_prompt_assembly_key(prompt_name)
-            .with_json_schema_response_format(
-                prompt_name,
-                a4n_chapter_analysis::chapter_analysis_output_schema(prompt_name)
-                    .map_err(AppError::InvalidArgument)?,
-                false,
-            )?
-            .with_trace_context(chapter_analysis_trace_context(ch.project_id, prompt_name)),
-    )
+    } else {
+        ChatRequest::system_user(system_prompt, user_prompt, Some(0.2), None)
+    };
+    Ok(request
+        .with_prompt_assembly_key(prompt_name)
+        .with_json_schema_response_format(
+            prompt_name,
+            a4n_chapter_analysis::chapter_analysis_output_schema(prompt_name)
+                .map_err(AppError::InvalidArgument)?,
+            false,
+        )?
+        .with_trace_context(chapter_analysis_trace_context(ch.project_id, prompt_name)))
 }

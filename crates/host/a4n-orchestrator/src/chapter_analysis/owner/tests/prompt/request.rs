@@ -112,7 +112,7 @@ fn chapter_fact_prompt_input_omits_system_derived_source_span_fields() {
 }
 
 #[tokio::test]
-async fn chapter_analysis_stages_share_one_source_prefix_without_losing_stage_prompts() {
+async fn chapter_analysis_source_stages_share_prefix_and_candidate_stage_keeps_its_scope() {
     let chapter = sample_chapter();
     let spans = source_spans_for_chapters(std::slice::from_ref(&chapter));
     let facts = json!({
@@ -166,12 +166,14 @@ async fn chapter_analysis_stages_share_one_source_prefix_without_losing_stage_pr
     }
     assert_eq!(restored, chapter.content);
 
-    for request in &requests[1..] {
+    for request in &requests[1..3] {
         assert_eq!(&request.messages[0].content, first_system);
         let pack = &request.context_manifest_json.as_ref().unwrap()["packs"][0];
         assert_eq!(pack["config_hash"], first_pack["config_hash"]);
         assert_eq!(pack["variants"], first_pack["variants"]);
     }
+    assert!(requests[3].context_manifest_json.is_none());
+    assert_eq!(&requests[3].messages[0].content, first_system);
     for stage in [
         "chapter_fact_extraction",
         "chapter_summary_synthesis",
@@ -191,4 +193,58 @@ async fn chapter_analysis_stages_share_one_source_prefix_without_losing_stage_pr
             .contains("pending_foreshadowing")
     );
     assert!(requests[3].messages[1].content.contains("门后的脚步声"));
+}
+
+#[tokio::test]
+async fn foreshadowing_request_only_exposes_fact_candidates_as_evidence() {
+    let mut chapter = sample_chapter();
+    chapter.content = "渠官签署试闸札。\n\n旁注中的巡视役没有签署。".into();
+    let spans = source_spans_for_chapters(std::slice::from_ref(&chapter));
+    let facts = json!({
+        "event_candidates": [{
+            "description": "渠官签署试闸札。",
+            "source_span_ids": [spans[0].id]
+        }],
+        "foreshadowing_candidates": []
+    });
+    let pending = json!([{"id": "7", "description": "旧闸能否启用"}]);
+    let mut request = build_chapter_foreshadowing_events_request(
+        &chapter,
+        &ChapterSessionPromptRenderer,
+        &facts,
+        &pending,
+    )
+    .await
+    .unwrap();
+    a4n_llm_context::preview_context_aware_chat_request(&mut request, 100_000, 4096).unwrap();
+    let text = request
+        .messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect::<String>();
+    assert!(text.contains("渠官签署试闸札。"));
+    assert!(text.contains("旧闸能否启用"));
+    assert!(
+        !text.contains("旁注中的巡视役没有签署。"),
+        "候选筛选阶段不能重新读取无候选正文"
+    );
+    assert!(
+        !text.contains("chapter_source_context"),
+        "不能指向未发送的正文包"
+    );
+
+    let markers = SourceMarkerMap::from_source_spans(&spans).unwrap();
+    let mut output = json!({
+        "foreshadowing": {"planted": [], "resolved": [], "progressed": [], "tensions": []},
+        "key_events": [{"source_span_ids": [markers.marker_for(&spans[0].id).unwrap()]}]
+    });
+    let validate = |value: &Value| {
+        super::super::validate_chapter_foreshadowing_events(value, &facts, &pending)
+    };
+    validate(&markers.decode_output(&output).unwrap()).unwrap();
+    output["key_events"][0]["source_span_ids"] = json!([markers.marker_for(&spans[1].id).unwrap()]);
+    assert!(
+        validate(&markers.decode_output(&output).unwrap()).is_err(),
+        "候选外的真实正文来源仍须拒绝"
+    );
 }

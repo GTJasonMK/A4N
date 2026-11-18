@@ -11,6 +11,10 @@ mod execution;
 mod outputs;
 #[path = "chapter_analysis/owner/mod.rs"]
 mod owner;
+#[cfg(all(test, feature = "novel-evaluation"))]
+pub(crate) use owner::{
+    build_chapter_foreshadowing_events_request, validate_chapter_foreshadowing_events,
+};
 mod persistence {
     mod checkpoints;
     mod trace;
