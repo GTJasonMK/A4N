@@ -1,6 +1,7 @@
 //! 漫画导演计划驱动的七阶段生成流水线与漫画提示词账本。
 
 mod pipeline;
+pub(crate) use pipeline::json::output_schema as prompt_output_schema;
 
 use a4n_db::project::MangaCharacterPortraitRefSummary;
 use a4n_domain::media::GeneratedImageRecord;

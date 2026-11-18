@@ -74,6 +74,9 @@ class MockOpenAIProviderTest(unittest.TestCase):
         output = json.loads(response_for(body))
         self.assertEqual(output["结果"], original)
         self.assertEqual(output["评注"], "完整保留")
+        contract["projection"]["path"] = "/result"
+        body["messages"][0]["content"] = "[A4N_OUTPUT_CONTRACT]" + json.dumps(contract) + "[/A4N_OUTPUT_CONTRACT]"
+        self.assertEqual(json.loads(response_for(body)), {"result": original, "评注": "完整保留"})
 
     def test_adaptation_trailing_json_fixture_requires_correction_and_a_valid_source(self):
         template = Path(__file__).resolve().parents[2] / "prompts/novel/06_manga/chapter_media_adaptation_plan.md"

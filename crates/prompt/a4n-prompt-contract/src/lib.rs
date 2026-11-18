@@ -33,7 +33,7 @@ pub mod rendering {
 }
 
 pub const PROMPT_SERVICE_NAME: &str = "prompt";
-pub const PROMPT_RENDER_CAPABILITY_VERSION: &str = "prompt-render-v8";
+pub const PROMPT_RENDER_CAPABILITY_VERSION: &str = "prompt-render-v9";
 pub const PROMPT_SERVICE_ADDR_ENV: &str = "A4N_PROMPT_SERVICE_ADDR";
 pub const PROMPT_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47641";
 
@@ -69,6 +69,8 @@ pub struct PromptAssemblyConfig {
 #[serde(deny_unknown_fields)]
 pub struct PromptAssemblyBlock {
     pub id: String,
+    #[serde(default)]
+    pub title: String,
     pub kind: PromptAssemblyBlockKind,
     pub value: String,
     pub enabled: bool,
@@ -105,6 +107,7 @@ impl PromptAssemblyConfig {
             output_contract: None,
             blocks: vec![PromptAssemblyBlock {
                 id: "primary".into(),
+                title: String::new(),
                 kind: PromptAssemblyBlockKind::Template,
                 value: prompt_name.into(),
                 enabled: true,
@@ -122,6 +125,9 @@ impl PromptAssemblyConfig {
         let mut ids = std::collections::HashSet::new();
         let mut enabled = false;
         for block in &self.blocks {
+            if block.title.chars().count() > 120 || block.title.chars().any(char::is_control) {
+                return Err("分区名称不能超过 120 个字或包含换行等控制字符".into());
+            }
             if block.id.trim().is_empty() || block.id.chars().any(char::is_control) {
                 return Err("提示词装配模块 ID 不能为空或包含控制字符".into());
             }

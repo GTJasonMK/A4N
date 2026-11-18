@@ -391,6 +391,8 @@ pub(super) fn run() {
         &typescript_interface::<PromptAssemblyInput>("PromptAssemblyInput"),
         &typescript_interface::<SavePromptAssemblyInput>("SavePromptAssemblyInput"),
         &typescript_interface::<PromptAssemblyOutput>("PromptAssemblyOutput"),
+        &typescript_interface::<PromptAssemblyTemplateSource>("PromptAssemblyTemplateSource"),
+        &typescript_interface::<PromptOutputDefinition>("PromptOutputDefinition"),
         &typescript_interface::<PromptVersionSummary>("PromptVersionSummary"),
         &typescript_interface::<AbRenderResult>("AbRenderResult"),
         &typescript_interface::<RenderInput>("RenderInput"),

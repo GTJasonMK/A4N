@@ -1,5 +1,6 @@
 mod assembly;
 mod context;
+pub(crate) use context::shooting_output_schema as prompt_output_schema;
 mod contracts;
 pub(crate) mod errors;
 mod generation;

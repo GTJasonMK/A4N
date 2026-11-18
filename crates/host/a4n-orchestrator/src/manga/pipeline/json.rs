@@ -13,9 +13,7 @@ pub(crate) use page_prompts::page_drawing_prompt_from_response;
 
 #[cfg(test)]
 pub(in crate::manga) mod tests;
-pub(in crate::manga) fn output_schema(
-    prompt_name: &str,
-) -> Result<serde_json::Value, a4n_error::AppError> {
+pub(crate) fn output_schema(prompt_name: &str) -> Result<serde_json::Value, a4n_error::AppError> {
     use a4n_domain::{
         json_contract::typed_output_schema,
         manga::{

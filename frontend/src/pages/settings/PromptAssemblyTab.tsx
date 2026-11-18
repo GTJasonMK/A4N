@@ -197,14 +197,14 @@ export const PromptAssemblyTab: React.FC = () => {
           {selected ? (
             <>
               <header className="mb-1 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-                <h3 className="min-w-0 break-words text-sm font-semibold text-book-text-main">
+                <h3 className="min-w-0 break-words text-sm font-semibold text-book-text-main" title={selected.name}>
                   {selected.title || t("settingsPrompt.untitledPrompt")}
                 </h3>
-                <code className="min-w-0 break-all text-caption text-book-text-muted">{selected.name}</code>
               </header>
               <PromptAssemblyPanel
                 key={`${selected.name}:${loadRevision}`}
                 promptName={selected.name}
+                promptDescription={selected.description}
                 promptListReady={!loading && loadError == null}
                 promptListRevision={loadRevision}
               />

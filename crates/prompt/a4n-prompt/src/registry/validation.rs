@@ -25,6 +25,7 @@ impl PromptRegistry {
                         .iter()
                         .map(|block| PromptAssemblyBlock {
                             id: block.id.clone(),
+                            title: block.title.clone(),
                             kind: block.kind,
                             value: block.value.clone(),
                             enabled: block.enabled,

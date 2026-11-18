@@ -6,6 +6,7 @@ mod execution;
 mod json;
 mod ports;
 mod request;
+pub(crate) use request::reverse_output_schema as prompt_output_schema;
 mod target;
 mod workflow_rules;
 

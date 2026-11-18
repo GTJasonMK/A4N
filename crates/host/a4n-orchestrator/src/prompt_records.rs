@@ -6,10 +6,11 @@ use std::{
 use a4n_api_contract::prompt::{
     AbRenderResult, CategoryInfo, ProjectPromptOverrideSummary, PromptAssemblyBlockKind,
     PromptAssemblyConfig, PromptAssemblyInput, PromptAssemblyOutput, PromptAssemblySnapshot,
-    PromptAssemblySource, PromptAssemblySummary, PromptAssemblyTemplateOption, PromptEntrySummary,
-    PromptExecutionContext, PromptMutationApplicationPort, PromptReadApplicationPort,
-    PromptVersionSummary, RemoveOverrideInput, RenderInput, SavePromptAssemblyInput,
-    SetOverrideInput, UpdatePromptInput, ValidateVarsInput, VersionDiffInput,
+    PromptAssemblySource, PromptAssemblySummary, PromptAssemblyTemplateOption,
+    PromptAssemblyTemplateSource, PromptEntrySummary, PromptExecutionContext,
+    PromptMutationApplicationPort, PromptReadApplicationPort, PromptVersionSummary,
+    RemoveOverrideInput, RenderInput, SavePromptAssemblyInput, SetOverrideInput, UpdatePromptInput,
+    ValidateVarsInput, VersionDiffInput,
 };
 use a4n_error::AppError;
 use a4n_prompt::engine::PromptVersion;
@@ -39,6 +40,8 @@ use a4n_db::prompt_override::{
 use a4n_domain::collaboration::ProjectAccessRole;
 
 const PROJECT_CONTEXT_ROOT: &str = "project_info";
+mod output_definitions;
+use output_definitions::output_definitions;
 const PROJECT_CONTEXT_FIELDS: &[&str] = &[
     "id",
     "title",
@@ -529,17 +532,61 @@ impl OrchestratorContext {
             config: preview_config,
             ..snapshot.clone()
         };
+        let output_definitions = output_definitions(&prompt_name)?;
         let projected_output = preview_output
             .map(|value| {
-                preview_snapshot
-                    .config
-                    .output_contract
-                    .as_ref()
-                    .ok_or_else(|| AppError::InvalidArgument("请先配置自定义输出合同".into()))?
-                    .project(&value)
-                    .map_err(AppError::InvalidArgument)
+                if let Some(contract) = &preview_snapshot.config.output_contract {
+                    contract.project(&value).map_err(AppError::InvalidArgument)
+                } else if !output_definitions.is_empty() {
+                    Ok(value)
+                } else {
+                    Err(AppError::InvalidArgument(
+                        "当前环节尚未提供可试填的输出格式".into(),
+                    ))
+                }
             })
             .transpose()?;
+        if let Some(value) = &projected_output {
+            for definition in &output_definitions {
+                let validator =
+                    a4n_domain::json_contract::OutputSchemaValidator::new(&definition.schema)
+                        .map_err(AppError::ConfigError)?;
+                if validator.validate(value).is_ok() {
+                    break;
+                }
+                if Some(definition) == output_definitions.last() {
+                    return Err(AppError::InvalidArgument(
+                        "样例缺少当前环节必需的输出字段，或字段类型不正确".into(),
+                    ));
+                }
+            }
+        }
+        let mut template_sources = Vec::new();
+        {
+            let mut seen = HashSet::new();
+            for block in &preview_snapshot.config.blocks {
+                if block.kind != PromptAssemblyBlockKind::Template || !seen.insert(&block.value) {
+                    continue;
+                }
+                let entry = self
+                    .prompt_entry_for_execution(context, &block.value)
+                    .await?;
+                let content = if let Some(project_id) = project_id {
+                    let identity = normalize_project_override_identity(project_id, &block.value)
+                        .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
+                    self.load_project_override_persisted_content(&identity)
+                        .await?
+                        .unwrap_or(entry.content)
+                } else {
+                    entry.content
+                };
+                template_sources.push(PromptAssemblyTemplateSource {
+                    name: entry.name,
+                    title: entry.title,
+                    content,
+                });
+            }
+        }
         let project_context = self.prompt_project_context_value(project_id).await?;
         let preview_variables = self.prompt_assembly_preview_variables(
             &preview_snapshot.config,
@@ -557,6 +604,8 @@ impl OrchestratorContext {
             .await?;
         Ok(PromptAssemblyOutput {
             config: snapshot.config,
+            template_sources,
+            output_definitions,
             source: snapshot.source,
             project_context,
             rendered_preview,

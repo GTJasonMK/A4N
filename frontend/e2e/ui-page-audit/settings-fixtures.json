@@ -361,13 +361,19 @@
         "call_key": "OrchestratorContext.prepare_inspiration_request_validated",
         "prompt_name": "inspiration",
         "variables": ["project_title"],
+        "project_context_variables": ["project_info.title"],
         "available_templates": [{ "name": "inspiration", "title": "灵感对话" }]
       }
     ],
     "prompt_assembly_get": {
       "config": {
-        "blocks": [{ "id": "assembly-block-1", "kind": "template", "value": "inspiration", "enabled": true }]
+        "blocks": [{ "id": "assembly-block-1", "title": "", "kind": "template", "value": "inspiration", "enabled": true }],
+        "output_contract": null
       },
+      "template_sources": [{ "name": "inspiration", "title": "灵感对话", "content": "围绕 {{ project_title }} 帮助作者完善故事灵感。" }],
+      "output_definitions": [],
+      "project_context": {},
+      "projected_output": null,
       "rendered_preview": "项目：雾港来信",
       "source": "system_default"
     },

@@ -92,7 +92,11 @@ impl TeraPromptEngine {
                 }
             };
             if !rendered.trim().is_empty() {
-                blocks.push(rendered.trim().to_string());
+                blocks.push(if block.title.trim().is_empty() {
+                    rendered.trim().to_string()
+                } else {
+                    format!("## {}\n\n{}", block.title.trim(), rendered.trim())
+                });
             }
         }
         if blocks.is_empty() {
@@ -117,6 +121,7 @@ impl TeraPromptEngine {
                     .iter()
                     .map(|block| a4n_prompt_contract::PromptAssemblyBlock {
                         id: block.id.clone(),
+                        title: block.title.clone(),
                         kind: block.kind,
                         value: block.value.clone(),
                         enabled: block.enabled,

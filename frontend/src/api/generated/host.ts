@@ -1796,6 +1796,7 @@ export interface PromptAssemblyBlock {
   enabled: boolean;
   id: string;
   kind: PromptAssemblyBlockKind;
+  title: string;
   value: string;
 }
 
@@ -1848,10 +1849,23 @@ export interface SavePromptAssemblyInput {
 
 export interface PromptAssemblyOutput {
   config: PromptAssemblyConfig;
+  output_definitions: PromptOutputDefinition[];
   project_context: unknown;
   projected_output: unknown;
   rendered_preview: string;
   source: PromptAssemblySource;
+  template_sources: PromptAssemblyTemplateSource[];
+}
+
+export interface PromptAssemblyTemplateSource {
+  content: string;
+  name: string;
+  title: string;
+}
+
+export interface PromptOutputDefinition {
+  name: string;
+  schema: unknown;
 }
 
 export interface PromptVersionSummary {

@@ -19,7 +19,7 @@ pub(super) fn reverse_output_contract(target: ReverseEngineeringTarget) -> Value
     }
 }
 
-pub(super) fn reverse_output_schema(target: ReverseEngineeringTarget) -> Value {
+pub(crate) fn reverse_output_schema(target: ReverseEngineeringTarget) -> Value {
     use serde_json::json;
     let positive = json!({"type":"integer","minimum":1,"maximum":i32::MAX});
     match target {

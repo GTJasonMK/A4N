@@ -227,10 +227,27 @@ pub struct SavePromptAssemblyInput {
 #[serde(deny_unknown_fields)]
 pub struct PromptAssemblyOutput {
     pub config: PromptAssemblyConfig,
+    pub template_sources: Vec<PromptAssemblyTemplateSource>,
+    pub output_definitions: Vec<PromptOutputDefinition>,
     pub source: PromptAssemblySource,
     pub project_context: Value,
     pub rendered_preview: String,
     pub projected_output: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PromptAssemblyTemplateSource {
+    pub name: String,
+    pub title: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PromptOutputDefinition {
+    pub name: String,
+    pub schema: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

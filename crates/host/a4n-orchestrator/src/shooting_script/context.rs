@@ -48,7 +48,7 @@ pub(super) fn shooting_context_request<T: Serialize>(
     )
 }
 
-fn shooting_output_schema(prompt_name: &str) -> Result<serde_json::Value, AppError> {
+pub(crate) fn shooting_output_schema(prompt_name: &str) -> Result<serde_json::Value, AppError> {
     use super::contracts::*;
     use a4n_domain::json_contract::typed_output_schema;
     Ok(match prompt_name {

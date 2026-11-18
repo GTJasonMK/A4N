@@ -27,6 +27,8 @@ pub(crate) struct PromptRegistryEntry {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PromptRegistryAssemblyBlock {
     pub id: String,
+    #[serde(default)]
+    pub title: String,
     pub kind: a4n_prompt_contract::PromptAssemblyBlockKind,
     pub value: String,
     #[serde(default = "enabled_by_default")]

@@ -3,6 +3,7 @@
 mod context;
 mod contracts;
 mod output_contract;
+pub(crate) use output_contract::reverse_output_schema;
 mod payload;
 #[cfg(test)]
 mod tests;

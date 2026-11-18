@@ -17,6 +17,7 @@ mod job_status_rules;
 mod library;
 
 mod prompts;
+pub(crate) use prompts::json::output_schema as prompt_output_schema;
 
 mod records;
 mod reference_media_generation;

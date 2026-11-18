@@ -286,9 +286,9 @@ use a4n_api_contract::{
         ProjectPromptOverrideSummary, PromptAssemblyBlock, PromptAssemblyBlockKind,
         PromptAssemblyConfig, PromptAssemblyInput, PromptAssemblyOutput, PromptAssemblySnapshot,
         PromptAssemblySource, PromptAssemblySummary, PromptAssemblyTemplateOption,
-        PromptEntrySummary, PromptVersionSummary, RemoveOverrideInput, RenderInput,
-        SavePromptAssemblyInput, SetOverrideInput, UpdatePromptInput, ValidateVarsInput,
-        VersionDiffInput,
+        PromptAssemblyTemplateSource, PromptEntrySummary, PromptOutputDefinition,
+        PromptVersionSummary, RemoveOverrideInput, RenderInput, SavePromptAssemblyInput,
+        SetOverrideInput, UpdatePromptInput, ValidateVarsInput, VersionDiffInput,
     },
     provider_catalog::{
         ConfigScope, CreateProviderConnection, CredentialChange, DeleteModelProvider,

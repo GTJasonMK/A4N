@@ -14,7 +14,7 @@ mod segment_parser;
 mod shot_parser;
 mod validation;
 
-pub(in crate::video) fn output_schema(prompt_name: &str) -> Result<Value, AppError> {
+pub(crate) fn output_schema(prompt_name: &str) -> Result<Value, AppError> {
     use a4n_domain::json_contract::typed_output_schema;
     Ok(match prompt_name {
         "chapter_video_segment_plan" => {

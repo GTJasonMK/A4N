@@ -24,24 +24,28 @@ fn renders_enabled_template_custom_and_variable_blocks_in_order() {
             blocks: vec![
                 PromptAssemblyBlock {
                     id: "base".into(),
+                    title: String::new(),
                     kind: PromptAssemblyBlockKind::Template,
                     value: "base".into(),
                     enabled: true,
                 },
                 PromptAssemblyBlock {
                     id: "disabled".into(),
+                    title: String::new(),
                     kind: PromptAssemblyBlockKind::Template,
                     value: "detail".into(),
                     enabled: false,
                 },
                 PromptAssemblyBlock {
                     id: "custom".into(),
+                    title: String::new(),
                     kind: PromptAssemblyBlockKind::Custom,
                     value: "Extra {{ topic }}".into(),
                     enabled: true,
                 },
                 PromptAssemblyBlock {
                     id: "variable".into(),
+                    title: String::new(),
                     kind: PromptAssemblyBlockKind::Variable,
                     value: "topic".into(),
                     enabled: true,
@@ -71,6 +75,7 @@ fn rejects_unavailable_variables_and_invalid_custom_templates() {
             output_contract: None,
             blocks: vec![PromptAssemblyBlock {
                 id: "custom".into(),
+                title: String::new(),
                 kind: PromptAssemblyBlockKind::Custom,
                 value: value.into(),
                 enabled: true,
@@ -101,6 +106,7 @@ fn renders_nested_variable_blocks() {
             output_contract: None,
             blocks: vec![PromptAssemblyBlock {
                 id: "project-title".into(),
+                title: String::new(),
                 kind: PromptAssemblyBlockKind::Variable,
                 value: "project_info.title".into(),
                 enabled: true,
@@ -127,5 +133,55 @@ fn renders_nested_variable_blocks() {
             .render_assembled(&nested, &variables, Some(42))
             .unwrap(),
         "保留自定义结果"
+    );
+}
+
+#[test]
+fn section_titles_follow_editable_content_order_and_disabled_sections_are_omitted() {
+    let engine = TeraPromptEngine::with_defaults(vec![make_entry("base", "原有内容")]).unwrap();
+    let mut snapshot = PromptAssemblySnapshot {
+        call_key: "test".into(),
+        prompt_name: "base".into(),
+        source: PromptAssemblySource::Project,
+        config: PromptAssemblyConfig {
+            output_contract: None,
+            blocks: vec![
+                PromptAssemblyBlock {
+                    id: "goal".into(),
+                    title: "任务目标".into(),
+                    kind: PromptAssemblyBlockKind::Custom,
+                    value: "为 {{ topic }} 写一句介绍。".into(),
+                    enabled: true,
+                },
+                PromptAssemblyBlock {
+                    id: "style".into(),
+                    title: "写作要求".into(),
+                    kind: PromptAssemblyBlockKind::Custom,
+                    value: "使用第一人称。".into(),
+                    enabled: true,
+                },
+            ],
+        },
+    };
+    let variables = HashMap::from([("topic".into(), json!("雾港"))]);
+    assert_eq!(
+        engine
+            .render_assembled(&snapshot, &variables, None)
+            .unwrap(),
+        "## 任务目标\n\n为 雾港 写一句介绍。\n\n## 写作要求\n\n使用第一人称。"
+    );
+    snapshot.config.blocks.swap(0, 1);
+    snapshot.config.blocks[1].enabled = false;
+    assert_eq!(
+        engine
+            .render_assembled(&snapshot, &variables, None)
+            .unwrap(),
+        "## 写作要求\n\n使用第一人称。"
+    );
+    snapshot.config.blocks[0].title = "伪造标题\n其他指令".into();
+    assert!(
+        engine
+            .render_assembled(&snapshot, &variables, None)
+            .is_err()
     );
 }

@@ -145,8 +145,12 @@ def response_for(body: dict[str, Any]) -> str:
     if model == "a4n-custom-structured":
         raw = response_for({**body, "model": "a4n-virtual-text"})
         _, _, contracts = fixture_prompt_parts(messages)
-        if any("projection" in contract for contract in contracts):
-            return json.dumps({"结果": json.loads(raw), "评注": "完整保留"}, ensure_ascii=False)
+        custom = next((contract for contract in contracts if "projection" in contract), None)
+        if custom:
+            projection = custom["projection"]
+            assert projection["kind"] == "path" and projection["path"].startswith("/") and projection["path"].count("/") == 1
+            result_key = projection["path"][1:].replace("~1", "/").replace("~0", "~")
+            return json.dumps({result_key: json.loads(raw), "评注": "完整保留"}, ensure_ascii=False)
         return raw
     if model == "a4n-custom-structured-frame":
         raw = response_for({**body, "model": "a4n-virtual-text"})
