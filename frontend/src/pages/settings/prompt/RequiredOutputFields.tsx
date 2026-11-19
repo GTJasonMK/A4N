@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { LockKeyhole } from "lucide-react";
 import type { PromptOutputDefinition } from "../../../api/generated/host";
 import { useI18n, type MessageKey } from "../../../i18n";
@@ -30,6 +30,7 @@ type Props = {
 
 export const RequiredOutputFields: React.FC<Props> = ({ definitions, disabled, onDescriptionChange }) => {
   const { t } = useI18n();
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const fieldName = (name: string) => labels[name] ? t(labels[name]) : name;
   const render = (raw: unknown, root: unknown, index: number, path: string[], depth = 0): React.ReactNode => {
     if (depth > 8) return null;
@@ -46,7 +47,7 @@ export const RequiredOutputFields: React.FC<Props> = ({ definitions, disabled, o
       {Object.entries(properties).map(([name, rawProperty]) => {
         const property = objectSchema(rawProperty);
         const propertyPath = [...resolvedPath, "properties", name];
-        const nested = render(property, root, index, propertyPath, depth + 1);
+        const key = JSON.stringify([index, propertyPath]);
         const hasChildren = Boolean(property.properties || property.items || property.$ref);
         return <div key={name} className="min-w-0 py-2.5">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -60,9 +61,17 @@ export const RequiredOutputFields: React.FC<Props> = ({ definitions, disabled, o
               disabled={disabled} placeholder={t("settingsPrompt.requiredFieldDescriptionPlaceholder")}
               onChange={(event) => onDescriptionChange(index, propertyPath, event.target.value)} />
           </label>
-          {hasChildren && <details className="mt-1 min-w-0">
+          {hasChildren && <details className="mt-1 min-w-0" onToggle={(event) => {
+            const open = event.currentTarget.open;
+            setExpanded((current) => {
+              if (current.has(key) === open) return current;
+              const next = new Set(current);
+              if (open) next.add(key); else next.delete(key);
+              return next;
+            });
+          }}>
             <summary className="cursor-pointer text-small text-book-text-sub">{t("settingsPrompt.showNestedFields")}</summary>
-            <div className="mt-1 min-w-0 border-l border-book-border/40 pl-3">{nested}</div>
+            {expanded.has(key) && <div className="mt-1 min-w-0 border-l border-book-border/40 pl-3">{render(property, root, index, propertyPath, depth + 1)}</div>}
           </details>}
         </div>;
       })}

@@ -232,6 +232,7 @@ pub struct PromptAssemblyOutput {
     pub source: PromptAssemblySource,
     pub project_context: Value,
     pub rendered_preview: String,
+    pub preview_error: Option<String>,
     pub projected_output: Option<Value>,
 }
 

@@ -141,6 +141,37 @@ def main():
             assert guided_record["output"]["评注"] == "完整保留"
             assert guided_record["output"]["result"]["title"]
             report["checks"].append("the actual model request uses only the saved sections and amended descriptions; regenerated results and supplemental content are saved")
+
+            before_editor_checks = len(provider_log_entries(args.provider_log))
+            editor_scope = {"call_key": "prompt:galgame_background_image_prompt", "prompt_name": "galgame_background_image_prompt", "project_id": project_id}
+            nested_config = {"output_contract": None, "blocks": [
+                {"id": "scene-title", "title": "场景标题", "kind": "variable", "value": "scene.title", "enabled": True},
+                {"id": "blank-draft", "title": "未完成分区", "kind": "custom", "value": "", "enabled": False},
+                {"id": "broken-draft", "title": "停用的模板草稿", "kind": "custom", "value": "{{", "enabled": False},
+            ]}
+            call("prompt_assembly_save", {**editor_scope, "config": nested_config})
+            nested = call("prompt_assembly_get", editor_scope)
+            assert nested["preview_error"] is None and "⟦scene.title⟧" in nested["rendered_preview"], nested
+            active_draft = copy.deepcopy(nested_config)
+            active_draft["blocks"][1]["enabled"] = True
+            call("prompt_assembly_save", {**editor_scope, "config": active_draft}, failure="内容不能为空")
+            active_draft["blocks"][1]["enabled"] = False
+            active_draft["blocks"][2]["enabled"] = True
+            call("prompt_assembly_save", {**editor_scope, "config": active_draft}, failure="自定义模块模板无效")
+            assert call("prompt_assembly_get", editor_scope)["config"] == nested_config
+            assert call("prompt_render", {"template_name": editor_scope["prompt_name"], "project_id": project_id, "variables": {"scene": {"title": "雾港"}}}) == "## 场景标题\n\n雾港"
+            report["checks"].append("nested variable sections preview and execute consistently; inactive incomplete drafts do not block saving")
+            broken_config = {"output_contract": None, "blocks": [
+                {"id": "invalid-filter", "title": "待修复分区", "kind": "custom", "value": "{{ scene.title | a4n_unknown_filter }}", "enabled": True},
+            ]}
+            call("prompt_assembly_save", {**editor_scope, "config": broken_config})
+            broken = call("prompt_assembly_get", editor_scope)
+            assert broken["config"] == broken_config and broken["preview_error"] and not broken["rendered_preview"], broken
+            call("prompt_render", {"template_name": editor_scope["prompt_name"], "project_id": project_id, "variables": {"scene": {"title": "雾港"}}}, failure="渲染失败")
+            call("prompt_assembly_save", {**editor_scope, "config": nested_config})
+            assert call("prompt_assembly_get", editor_scope)["preview_error"] is None
+            assert len(provider_log_entries(args.provider_log)) == before_editor_checks
+            report["checks"].append("failed saved previews retain editable source and explicit errors, block execution and recover without model calls")
             report["success"] = True
     except Exception as error:
         report["error"] = str(error)

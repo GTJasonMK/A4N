@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import Ajv2020 from "ajv/dist/2020";
-import { buildOutputContract, contractToSimpleFields, definitionsFromContract, newOutputField, sampleForSchema } from "./structuredOutput";
+import { buildOutputContract, contractToSimpleFields, definitionsFromContract, loadOutputDraft, parseOutputDraft, newOutputField, sampleForSchema } from "./structuredOutput";
+import { canonicalJson } from "../../../utils/contentHash";
 
 const definition = { name: "test", schema: {
   type: "object", properties: { title: { type: "string", minLength: 1 } }, required: ["title"], additionalProperties: false,
@@ -28,13 +29,13 @@ describe("guided output contracts", () => {
     (restricted.schema as typeof contract.schema & { properties: { result: { minProperties: number } } }).properties.result.minProperties = 1;
     expect(contractToSimpleFields(restricted, definitionsFromContract(restricted, [definition]))).toBeNull();
   });
-  it("relocates references for single and multiple stage schemas and creates valid samples", () => {
+  it("relocates references for single and multiple stage schemas and creates valid samples", async () => {
     const schema = { type: "object", $defs: { Item: { type: "string", const: "固定" } },
       properties: { title: { $ref: "#/$defs/Item" } }, required: ["title"], additionalProperties: false };
     for (const definitions of [[{ name: "a", schema }], [{ name: "a", schema }, { name: "b", schema }]]) {
       const contract = buildOutputContract([field()], definitions)!;
       const validate = new Ajv2020({ strict: false }).compile(contract.schema as object);
-      expect(validate(sampleForSchema(contract.schema))).toBe(true);
+      expect(validate(await sampleForSchema(contract.schema))).toBe(true);
       expect(contractToSimpleFields(contract, definitions)).not.toBeNull();
     }
   });
@@ -65,5 +66,30 @@ describe("guided output contracts", () => {
     (wrapped.properties.result.properties.description as { type: string }).type = "number";
     expect(definitionsFromContract(contract, [original])).toEqual([original]);
     expect(contractToSimpleFields(contract, [original])).toBeNull();
+  });
+  it("generates samples inside number, string and array bounds", async () => {
+    const schema = { type: "object", properties: {
+      text: { type: "string", maxLength: 2 },
+      count: { type: "integer", maximum: 0 },
+      empty: { type: "array", maxItems: 0, items: { type: "string" } },
+    }, required: ["text", "count", "empty"] };
+    expect(new Ajv2020().compile(schema)(await sampleForSchema(schema))).toBe(true);
+  });
+  it("reports unsupported recursive samples instead of fabricating null", async () => {
+    const schema = { type: "object", properties: { next: { $ref: "#" } }, required: ["next"] };
+    await expect(sampleForSchema(schema)).rejects.toThrow();
+  });
+  it("keeps one lossless draft representation when switching editors", () => {
+    const original = buildOutputContract([field()], [definition])!;
+    const guided = loadOutputDraft(JSON.parse(canonicalJson(original)), [definition]);
+    expect(guided.mode).toBe("builder");
+    const advanced = { mode: "advanced" as const, json: JSON.stringify(parseOutputDraft(guided), null, 2) };
+    expect(canonicalJson(parseOutputDraft(advanced))).toBe(canonicalJson(original));
+    expect(canonicalJson(parseOutputDraft(loadOutputDraft(parseOutputDraft(advanced), [definition])))).toBe(canonicalJson(original));
+    expect(() => parseOutputDraft({ mode: "advanced", json: "{" })).toThrow();
+    for (const json of ["false", "0", "[]", '"text"', "{}", '{"schema":{},"projection":null}']) {
+      expect(() => parseOutputDraft({ mode: "advanced", json })).toThrow();
+    }
+    expect(parseOutputDraft({ mode: "advanced", json: "null" })).toBeNull();
   });
 });

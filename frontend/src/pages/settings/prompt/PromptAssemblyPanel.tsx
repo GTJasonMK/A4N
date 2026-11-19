@@ -12,7 +12,6 @@ import type {
   PromptAssemblyOutput,
   PromptAssemblySummary,
   PromptAssemblyConfig,
-  CustomOutputContract,
   PromptOutputDefinition,
   PromptAssemblyTemplateSource,
 } from "../../../api/generated/host";
@@ -24,10 +23,12 @@ import { ThemedSelect } from "../../../components/ui/ThemedSelect";
 import { PromptProjectSelect } from "./PromptProjectSelect";
 import { useI18n } from "../../../i18n";
 import { useDirty } from "../../../components/navigation/dirtyRegistry";
-import { buildOutputContract, contractToSimpleFields, definitionsFromContract, newOutputField, sampleForSchema, type OutputFieldDraft, type OutputFieldType } from "./structuredOutput";
+import { loadOutputDraft, parseOutputDraft, newOutputField, sampleForSchema, type OutputEditorDraft, type OutputFieldDraft, type OutputFieldType } from "./structuredOutput";
+import { canonicalJson } from "../../../utils/contentHash";
+import { asJsonRecord } from "../../../utils/jsonRecord";
 import { splitTemplateSections } from "./promptSections";
 import { RequiredOutputFields } from "./RequiredOutputFields";
-import { PromptSectionEditor as AssemblyBlockRow } from "./PromptSectionEditor";
+import { PromptSectionEditor } from "./PromptSectionEditor";
 
 export const PROMPT_ASSEMBLY_DIRTY_KEY = "settings-prompt-assembly";
 
@@ -38,59 +39,36 @@ interface PromptAssemblyPanelProps {
   promptListRevision: number;
 }
 
-type OutputEditorMode = "builder" | "advanced";
-
 type PromptAssemblyDraft = {
   blocks: PromptAssemblyBlock[];
-  outputContract: string;
-  outputFields: OutputFieldDraft[];
-  outputMode: OutputEditorMode;
-  outputDefinitions: PromptOutputDefinition[];
-  outputCustomized: boolean;
+  output: OutputEditorDraft;
 };
 
 const emptyConfig: PromptAssemblyDraft = {
   blocks: [],
-  outputContract: "",
-  outputFields: [],
-  outputMode: "builder",
-  outputDefinitions: [],
-  outputCustomized: false,
+  output: { mode: "builder", fields: [], definitions: [], customized: false },
 };
 
 const parseConfig = (draft: PromptAssemblyDraft): PromptAssemblyConfig => ({
   blocks: draft.blocks.map((block) => ({ ...block })),
-  output_contract: draft.outputMode === "builder"
-    ? buildOutputContract(draft.outputFields, draft.outputDefinitions, draft.outputCustomized)
-    : draft.outputContract.trim() ? JSON.parse(draft.outputContract) : null,
+  output_contract: parseOutputDraft(draft.output),
 });
 const MAX_PROMPT_ASSEMBLY_BLOCKS = 64;
+const emptyPreview = { text: "", error: null as string | null };
 
 const projectContextField = (key: string): string =>
   key.startsWith("project_info.") ? key.slice("project_info.".length) : key;
 
-const objectValue = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-
 const displayContextValue = (value: unknown, emptyLabel: string): string => {
   if (value == null || value === "") return emptyLabel;
   if (typeof value === "string") return value;
-  return JSON.stringify(value, null, 2) ?? String(value);
+  return JSON.stringify(value, null, 2);
 };
 
 const cloneConfig = (output: PromptAssemblyOutput): PromptAssemblyDraft => {
-  const outputContract = output.config.output_contract;
-  const outputDefinitions = definitionsFromContract(outputContract, output.output_definitions);
-  const outputFields = contractToSimpleFields(outputContract, outputDefinitions);
   return {
     blocks: output.config.blocks.map((block) => ({ ...block })),
-    outputContract: outputContract ? JSON.stringify(outputContract, null, 2) : "",
-    outputFields: outputFields ?? [],
-    outputMode: outputContract && !outputFields ? "advanced" : "builder",
-    outputDefinitions,
-    outputCustomized: outputContract !== null,
+    output: loadOutputDraft(output.config.output_contract, output.output_definitions),
   };
 };
 
@@ -135,14 +113,15 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
   const [draft, setDraft] = useState(emptyConfig);
   const [source, setSource] = useState<PromptAssemblyOutput["source"]>("system_default");
   const [projectContext, setProjectContext] = useState<Record<string, unknown>>({});
-  const [savedPreview, setSavedPreview] = useState("");
+  const [savedPreview, setSavedPreview] = useState(emptyPreview);
   const [preview, setPreview] = useState("");
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [sample, setSample] = useState("");
   const [sampleResult, setSampleResult] = useState("");
   const [sampleError, setSampleError] = useState<string | null>(null);
-  const [checkingSample, setCheckingSample] = useState(false);
+  const [sampleAction, setSampleAction] = useState<"generate" | "check" | null>(null);
+  const checkingSample = sampleAction !== null;
   const [loadingList, setLoadingList] = useState(true);
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -175,44 +154,38 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
     activePromptListRevisionRef.current = promptListRevision;
   }, [promptListRevision]);
   const configReady = configScopeKey != null && loadedScopeKey === configScopeKey;
-  let hasUnsavedChanges = false;
-  let validContract = true;
-  let contractError = "";
-  try {
-    hasUnsavedChanges = configReady && JSON.stringify(parseConfig(draft)) !== JSON.stringify(parseConfig(savedConfig));
-  } catch (error) {
-    hasUnsavedChanges = configReady && JSON.stringify(draft) !== JSON.stringify(savedConfig);
-    validContract = false;
-    contractError = error instanceof Error ? error.message : "";
-  }
-  const outputFieldMissingDescription = draft.outputMode === "builder"
-    && draft.outputFields.some((field) => !field.description.trim());
-  const outputFieldMissingName = draft.outputMode === "builder"
-    && draft.outputFields.some((field) => !field.name.trim());
-  const hasCustomOutput = draft.outputMode === "advanced"
-    ? draft.outputContract.trim().length > 0
-    : draft.outputFields.length > 0 || draft.outputCustomized;
+  const { config, contractError } = useMemo(() => {
+    try { return { config: parseConfig(draft), contractError: "" }; }
+    catch (error) { return { config: null, contractError: extractErrorMessage(error, t("settingsPrompt.outputContractInvalid")) }; }
+  }, [draft, t]);
+  const validContract = config !== null;
+  const savedConfigJson = useMemo(() => canonicalJson(parseConfig(savedConfig)), [savedConfig]);
+  const hasUnsavedChanges = configReady && (config === null || canonicalJson(config) !== savedConfigJson);
+  const hasCustomOutput = draft.output.mode === "advanced"
+    ? draft.output.json.trim().length > 0
+    : draft.output.fields.length > 0 || draft.output.customized;
   const hasValidDraft = draft.blocks.length > 0
     && validContract
-    && !outputFieldMissingDescription
-    && !outputFieldMissingName
     && draft.blocks.some((block) => block.enabled)
-    && draft.blocks.every((block) => block.value.trim().length > 0 && [...(block.title ?? "")].length <= 120 && !/[\p{Cc}]/u.test(block.title ?? ""));
+    && draft.blocks.every((block) => (!block.enabled || block.value.trim().length > 0) && [...block.title].length <= 120 && !/[\p{Cc}]/u.test(block.title));
   const working = loadingList || loadingConfig || saving || resetting;
   const actionsDisabled = working || !promptListReady;
   const dirty = hasUnsavedChanges || saving || resetting;
+  const failedPreviewBlock = previewError ? draft.blocks.find((block) =>
+    previewError.includes(`模块 ${block.id} `) || previewError.includes(`模块 ${block.id}）`),
+  ) : undefined;
 
   useEffect(() => {
     sampleSeqRef.current += 1;
     setSampleResult("");
     setSampleError(null);
-    setCheckingSample(false);
+    setSampleAction(null);
   }, [configScopeKey, draft, sample]);
 
   const checkSample = async () => {
-    if (!selected || !configReady || !hasValidDraft || (!hasCustomOutput && outputDefinitions.length === 0)) return;
+    if (!selected || !config || !configReady || !hasValidDraft || (!hasCustomOutput && outputDefinitions.length === 0)) return;
     const sequence = ++sampleSeqRef.current;
-    setCheckingSample(true);
+    setSampleAction("check");
     setSampleError(null);
     setSampleResult("");
     try {
@@ -220,14 +193,14 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
         call_key: selected.call_key,
         prompt_name: selected.prompt_name,
         project_id: projectId,
-        preview_config: parseConfig(draft),
+        preview_config: config,
         preview_output: JSON.parse(sample),
       });
       if (sampleSeqRef.current === sequence) setSampleResult(JSON.stringify(output.projected_output, null, 2));
     } catch (error) {
       if (sampleSeqRef.current === sequence) setSampleError(extractErrorMessage(error, t("settingsPrompt.assemblyPreviewFailed")));
     } finally {
-      if (sampleSeqRef.current === sequence) setCheckingSample(false);
+      if (sampleSeqRef.current === sequence) setSampleAction(null);
     }
   };
   const visibleError = errorKind === "list"
@@ -238,8 +211,8 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
     if (saving || resetting) return false;
     previewSeqRef.current += 1;
     setDraft(savedConfig);
-    setPreview(savedPreview);
-    setPreviewError(null);
+    setPreview(savedPreview.text);
+    setPreviewError(savedPreview.error);
     setPreviewing(false);
     return true;
   }, [resetting, savedConfig, savedPreview, saving]);
@@ -296,7 +269,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       setDraft(emptyConfig);
       setSource("system_default");
       setProjectContext({});
-      setSavedPreview("");
+      setSavedPreview(emptyPreview);
       setPreview("");
       setPreviewError(null);
       setPreviewing(false);
@@ -313,7 +286,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
     setErrorOwnerKey(null);
     setPreviewError(null);
     setPreviewing(false);
-    setSavedPreview("");
+    setSavedPreview(emptyPreview);
     setPreview("");
     if (!keepCurrentScope) {
       loadedScopeKeyRef.current = null;
@@ -336,9 +309,10 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       setSavedConfig(config);
       setDraft(config);
       setSource(output.source);
-      setProjectContext(objectValue(output.project_context));
-      setSavedPreview(output.rendered_preview);
+      setProjectContext(asJsonRecord(output.project_context) ?? {});
+      setSavedPreview({ text: output.rendered_preview, error: output.preview_error });
       setPreview(output.rendered_preview);
+      setPreviewError(output.preview_error);
       loadedScopeKeyRef.current = requestScopeKey;
       setLoadedScopeKey(requestScopeKey);
       return true;
@@ -366,11 +340,12 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
     const requestSeq = ++previewSeqRef.current;
     setPreviewError(null);
     if (!hasUnsavedChanges) {
-      setPreview(savedPreview);
+      setPreview(savedPreview.text);
+      setPreviewError(savedPreview.error);
       setPreviewing(false);
       return;
     }
-    if (!hasValidDraft) {
+    if (!hasValidDraft || !config) {
       setPreview("");
       setPreviewing(false);
       return;
@@ -382,11 +357,11 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
         call_key: selected.call_key,
         prompt_name: selected.prompt_name,
         project_id: projectId,
-        preview_config: parseConfig(draft),
+        preview_config: config,
       })
         .then((output) => {
           if (previewSeqRef.current === requestSeq) {
-            setProjectContext(objectValue(output.project_context));
+            setProjectContext(asJsonRecord(output.project_context) ?? {});
             setTemplateSources(output.template_sources);
             setPreview(output.rendered_preview);
           }
@@ -406,7 +381,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       window.clearTimeout(timer);
       previewSeqRef.current += 1;
     };
-  }, [configReady, hasUnsavedChanges, hasValidDraft, draft, outputDefinitions, loadingConfig, projectId, resetting, savedPreview, saving, selected, t]);
+  }, [configReady, hasUnsavedChanges, hasValidDraft, config, loadingConfig, projectId, resetting, savedPreview, saving, selected, t]);
 
   const updateBlock = (blockId: string, update: Partial<PromptAssemblyBlock>) => {
     if (!promptListReady || !configReady || working) return;
@@ -422,7 +397,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
     const block = draft.blocks.find((item) => item.id === blockId);
     const source = templateSources.find((item) => item.name === block?.value);
     if (!block || !source || working) return;
-    const sections = splitTemplateSections(source, block.enabled);
+    const sections = splitTemplateSections({ ...source, title: block.title || source.title }, block.enabled);
     if (draft.blocks.length - 1 + sections.length > MAX_PROMPT_ASSEMBLY_BLOCKS) {
       addToast(t("settingsPrompt.assemblyBlockLimitReached", { count: MAX_PROMPT_ASSEMBLY_BLOCKS }), "error");
       return;
@@ -432,16 +407,17 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
 
   const updateOutputDescription = (index: number, path: string[], description: string) => {
     setDraft((current) => {
-      const definitions = structuredClone(current.outputDefinitions);
+      if (current.output.mode !== "builder") return current;
+      const definitions = structuredClone(current.output.definitions);
       let schema = definitions[index].schema as Record<string, unknown>;
       for (const part of path) schema = schema[part] as Record<string, unknown>;
       schema.description = description;
-      return { ...current, outputDefinitions: definitions, outputCustomized: true };
+      return { ...current, output: { ...current.output, definitions, customized: true } };
     });
   };
 
   const updateOutputFields = (update: (fields: OutputFieldDraft[]) => OutputFieldDraft[]) => {
-    setDraft((current) => ({ ...current, outputMode: "builder", outputFields: update(current.outputFields) }));
+    setDraft((current) => current.output.mode === "builder" ? { ...current, output: { ...current.output, fields: update(current.output.fields) } } : current);
   };
 
   const addOutputField = () => {
@@ -461,33 +437,43 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
 
   const switchToAdvancedOutput = () => {
     if (!validContract) return;
-    const contract = buildOutputContract(draft.outputFields, draft.outputDefinitions, draft.outputCustomized);
-    setDraft((current) => ({ ...current, outputMode: "advanced", outputContract: contract ? JSON.stringify(contract, null, 2) : "" }));
+    const contract = config.output_contract;
+    setDraft((current) => ({ ...current, output: { mode: "advanced", json: contract ? JSON.stringify(contract, null, 2) : "" } }));
   };
 
   const resetOutputToDefault = () => {
-    setDraft((current) => ({ ...current, outputMode: "builder", outputContract: "", outputFields: [], outputDefinitions, outputCustomized: false }));
+    setDraft((current) => ({ ...current, output: loadOutputDraft(null, outputDefinitions) }));
   };
 
   const startSimpleOutputBuilder = () => {
-    if (draft.outputMode !== "advanced") return;
-    if (draft.outputContract.trim()) {
-      try {
-        const contract = JSON.parse(draft.outputContract) as CustomOutputContract;
-        const definitions = definitionsFromContract(contract, outputDefinitions);
-        const fields = contractToSimpleFields(contract, definitions);
-        if (!fields) {
-          addToast(t("settingsPrompt.advancedOutputCannotConvert"), "info");
-          return;
-        }
-        setDraft((current) => ({ ...current, outputMode: "builder", outputFields: fields, outputDefinitions: definitions, outputCustomized: true }));
-        return;
-      } catch {
-        addToast(t("settingsPrompt.outputContractInvalid"), "error");
-        return;
-      }
+    if (draft.output.mode !== "advanced") return;
+    if (!config) {
+      addToast(t("settingsPrompt.outputContractInvalid"), "error");
+      return;
     }
-    resetOutputToDefault();
+    const output = loadOutputDraft(config.output_contract, outputDefinitions);
+    if (output.mode !== "builder") {
+      addToast(t("settingsPrompt.advancedOutputCannotConvert"), "info");
+      return;
+    }
+    setDraft((current) => ({ ...current, output }));
+  };
+
+  const generateSample = async () => {
+    if (!config || outputDefinitions.length === 0) return;
+    const sequence = ++sampleSeqRef.current;
+    setSampleAction("generate");
+    setSampleResult("");
+    setSampleError(null);
+    try {
+      // Each stage's local references belong to its own schema document.
+      const value = await sampleForSchema(config.output_contract?.schema ?? outputDefinitions[0].schema);
+      if (sampleSeqRef.current === sequence) setSample(JSON.stringify(value, null, 2));
+    } catch (error) {
+      if (sampleSeqRef.current === sequence) setSampleError(extractErrorMessage(error, t("settingsPrompt.outputSampleGenerationFailed")));
+    } finally {
+      if (sampleSeqRef.current === sequence) setSampleAction(null);
+    }
   };
 
   const addBlock = (kind: "template" | "variable") => {
@@ -563,11 +549,9 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
   };
 
   const save = async () => {
-    if (!selected || !promptListReady || !configReady || !hasUnsavedChanges || !hasValidDraft || working) return;
+    if (!selected || !config || !promptListReady || !configReady || !hasUnsavedChanges || !hasValidDraft || working) return;
     const requestScopeKey = configScopeKey;
-    const requestPromptName = promptName;
     const requestPromptListRevision = promptListRevision;
-    const config = parseConfig(draft);
     setSaving(true);
     try {
       await promptAssemblySave({
@@ -579,12 +563,11 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       if (
         activeScopeKeyRef.current !== requestScopeKey ||
         activePromptListRevisionRef.current !== requestPromptListRevision ||
-        promptName !== requestPromptName ||
         !promptListReady
       ) return;
       setSavedConfig(draft);
       setSource(projectId == null ? "global" : "project");
-      setSavedPreview("");
+      setSavedPreview(emptyPreview);
       setPreview("");
       addToast(t("settingsPrompt.assemblySaved"), "success");
       await loadConfig();
@@ -598,7 +581,6 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
   const reset = async () => {
     if (!selected || !promptListReady || !configReady || working) return;
     const requestScopeKey = configScopeKey;
-    const requestPromptName = promptName;
     const requestPromptListRevision = promptListRevision;
     if (hasUnsavedChanges) {
       const discard = await confirmDialog({
@@ -630,7 +612,6 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       if (
         activeScopeKeyRef.current !== requestScopeKey ||
         activePromptListRevisionRef.current !== requestPromptListRevision ||
-        promptName !== requestPromptName ||
         !promptListReady
       ) return;
       loadedScopeKeyRef.current = null;
@@ -639,7 +620,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
       setDraft(emptyConfig);
       setSource("system_default");
       setProjectContext({});
-      setSavedPreview("");
+      setSavedPreview(emptyPreview);
       setPreview("");
       addToast(t("settingsPrompt.assemblyReset"), "success");
       await loadConfig();
@@ -763,6 +744,22 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
 
           {configReady ? (
             <>
+          {previewError && <div role="alert" className="min-w-0 rounded border border-error/30 p-3 text-small text-error">
+            <p>{failedPreviewBlock
+              ? t("settingsPrompt.assemblySectionPreviewNeedsFix", { name: failedPreviewBlock.title || t("settingsPrompt.promptSectionNumber", { number: draft.blocks.indexOf(failedPreviewBlock) + 1 }) })
+              : t("settingsPrompt.assemblyPreviewNeedsFix")}</p>
+            {failedPreviewBlock && <BookButton variant="secondary" size="sm" className="mt-2" onClick={() => {
+              setEditorTab(failedPreviewBlock.kind === "variable" ? "context" : "instructions");
+              requestAnimationFrame(() => {
+                const section = document.getElementById(`prompt-section-${failedPreviewBlock.id}`);
+                const input = section?.querySelector<HTMLElement>("textarea") ?? section?.querySelector<HTMLElement>('[role="combobox"]') ?? section?.querySelector<HTMLElement>("input");
+                input?.focus();
+              });
+            }}>{t("settingsPrompt.assemblyEditFailedSection")}</BookButton>}
+            <details className="mt-2 min-w-0"><summary className="cursor-pointer">{t("settingsPrompt.outputErrorDetails")}</summary>
+              <p className="mt-1 break-words [overflow-wrap:anywhere]">{previewError}</p>
+            </details>
+          </div>}
           <div className="grid min-w-0 grid-cols-4 border-b border-book-border/45" role="tablist" aria-label={t("settingsPrompt.promptParts")}>
             {(["instructions", "context", "output", "preview"] as const).map((tab, index, tabs) => <button
               key={tab} type="button" role="tab" id={`${editorId}-${tab}-tab`} aria-controls={`${editorId}-${tab}`} aria-selected={editorTab === tab}
@@ -846,9 +843,9 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
             ) : null}
           </section>
           <div className="mt-3 grid min-w-0 gap-3">
-            {draft.blocks.filter((block) => block.kind === "variable").map((block, index, references) => <AssemblyBlockRow key={block.id}
+            {draft.blocks.filter((block) => block.kind === "variable").map((block, index, references) => <PromptSectionEditor key={block.id}
               block={block} index={index} count={references.length} summary={selected} projectContextEnabled={projectId != null} disabled={!configReady || working}
-              source={undefined} onConvert={() => undefined} onChange={(update) => updateBlock(block.id, update)}
+              onChange={(update) => updateBlock(block.id, update)}
               onMove={(offset) => moveBlock(draft.blocks.indexOf(block), offset)} onDelete={() => deleteBlock(block.id)} />)}
           </div>
           <BookButton variant="secondary" size="sm" className="mt-3" onClick={() => addBlock("variable")} disabled={working || draft.blocks.length >= MAX_PROMPT_ASSEMBLY_BLOCKS || (selected.variables.length === 0 && !projectId)}>
@@ -871,7 +868,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
           </div>
           <div className="grid min-w-0 gap-3">
             {draft.blocks.filter((block) => block.kind !== "variable").map((block, index, instructions) => (
-              <AssemblyBlockRow
+              <PromptSectionEditor
                 key={block.id}
                 block={block}
                 index={index}
@@ -901,7 +898,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
 
           <div role="tabpanel" id={`${editorId}-output`} aria-labelledby={`${editorId}-output-tab`} hidden={editorTab !== "output"}>
           <section className="min-w-0 rounded-md border border-book-border/45 bg-book-bg-secondary/15">
-            <RequiredOutputFields definitions={draft.outputMode === "builder" ? draft.outputDefinitions : outputDefinitions} disabled={working || draft.outputMode === "advanced"} onDescriptionChange={updateOutputDescription} />
+            {editorTab === "output" && <RequiredOutputFields definitions={draft.output.mode === "builder" ? draft.output.definitions : outputDefinitions} disabled={working || draft.output.mode === "advanced"} onDescriptionChange={updateOutputDescription} />}
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-book-border/40 px-3 py-3">
               <div className="min-w-0">
                 <h5 className="flex items-center gap-1.5 text-sm font-semibold text-book-text-main">
@@ -912,7 +909,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
-                {draft.outputMode === "builder" ? (
+                {draft.output.mode === "builder" ? (
                   <>
                     <BookButton variant="secondary" size="sm" onClick={addOutputField} disabled={!configReady || working || outputDefinitions.length === 0}>
                       <Plus size={13} />{t("settingsPrompt.addOutputField")}
@@ -929,9 +926,9 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
               </div>
             </div>
 
-            {draft.outputMode === "builder" ? (
+            {draft.output.mode === "builder" ? (
               <div className="grid min-w-0 gap-3 p-3">
-                {draft.outputFields.map((field, index) => (
+                {draft.output.fields.map((field, index) => (
                   <OutputFieldCard
                     key={field.id}
                     field={field}
@@ -941,7 +938,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
                     onDelete={() => deleteOutputField(field.id)}
                   />
                 ))}
-                {draft.outputFields.length === 0 ? (
+                {draft.output.fields.length === 0 ? (
                   <div className="rounded-md border border-dashed border-book-border/60 px-3 py-5 text-center">
                     <p className="text-sm font-medium text-book-text-main">{t("settingsPrompt.outputFieldsEmpty")}</p>
                     <p className="mt-1 text-small text-book-text-muted">{t("settingsPrompt.outputFieldsEmptyHint")}</p>
@@ -949,12 +946,6 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
                       <Plus size={13} />{t("settingsPrompt.addOutputField")}
                     </BookButton>
                   </div>
-                ) : null}
-                {outputFieldMissingDescription ? (
-                  <p role="alert" className="text-small text-warning">{t("settingsPrompt.outputFieldDescriptionRequired")}</p>
-                ) : null}
-                {outputFieldMissingName ? (
-                  <p role="alert" className="text-small text-error">{t("settingsPrompt.outputFieldNameRequired")}</p>
                 ) : null}
                 {!validContract && contractError ? (
                   <p role="alert" className="text-small text-error">{contractError}</p>
@@ -976,8 +967,8 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
                   {t("settingsPrompt.outputContractJson")}
                   <textarea
                     className="pyqt-input min-h-64 w-full resize-y font-mono text-small"
-                    value={draft.outputContract}
-                    onChange={(event) => setDraft((current) => ({ ...current, outputContract: event.target.value }))}
+                    value={draft.output.json}
+                    onChange={(event) => setDraft((current) => ({ ...current, output: { mode: "advanced", json: event.target.value } }))}
                     disabled={!configReady || working}
                     spellCheck={false}
                     placeholder={t("settingsPrompt.outputContractPlaceholder")}
@@ -992,15 +983,15 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
             <details className="border-t border-book-border/35 px-3 py-2.5">
               <summary className="cursor-pointer text-small font-medium text-book-text-main">{t("settingsPrompt.outputSampleSection")}</summary>
               <div className="mt-3 grid min-w-0 gap-2.5">
-                {draft.outputMode === "builder" && outputDefinitions.length > 0 ? (
+                {draft.output.mode === "builder" && outputDefinitions.length > 0 ? (
                   <BookButton
                     variant="ghost"
                     size="sm"
                     className="justify-self-start"
-                    disabled={working || !hasValidDraft}
-                    onClick={() => setSample(JSON.stringify(sampleForSchema(parseConfig(draft).output_contract?.schema ?? (outputDefinitions.length === 1 ? outputDefinitions[0].schema : { anyOf: outputDefinitions.map((item) => item.schema) })), null, 2))}
+                    disabled={working || checkingSample || !hasValidDraft}
+                    onClick={generateSample}
                   >
-                    {t("settingsPrompt.generateOutputSample")}
+                    {sampleAction === "generate" && <LoadingSpinner size="sm" />}{t("settingsPrompt.generateOutputSample")}
                   </BookButton>
                 ) : null}
                 <label className="grid min-w-0 gap-1.5 text-small text-book-text-sub">
@@ -1016,7 +1007,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <BookButton variant="secondary" size="sm" onClick={() => void checkSample()} disabled={!configReady || working || checkingSample || !hasValidDraft || (!hasCustomOutput && outputDefinitions.length === 0) || !sample.trim()}>
-                    {checkingSample && <LoadingSpinner size="sm" />}{t("settingsPrompt.checkOutputSample")}
+                    {sampleAction === "check" && <LoadingSpinner size="sm" />}{t("settingsPrompt.checkOutputSample")}
                   </BookButton>
                 </div>
                 {sampleError && <div role="alert" className="min-w-0 text-small text-error">
@@ -1047,9 +1038,7 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
                 </span>
               ) : null}
             </div>
-            {previewError ? (
-              <p role="alert" className="px-3 py-2 text-small text-error">{previewError}</p>
-            ) : (
+            {!previewError && (
               <pre aria-live="polite" className="max-h-80 min-h-16 overflow-auto whitespace-pre-wrap break-words px-3 py-3 font-mono text-small leading-relaxed text-book-text-main [overflow-wrap:anywhere]">
                 {preview || t("settingsPrompt.assemblyPreviewEmpty")}
               </pre>
@@ -1076,12 +1065,12 @@ export const PromptAssemblyPanel: React.FC<PromptAssemblyPanelProps> = ({
                 {t("settingsPrompt.assemblyRequiresEnabledBlock")}
               </span>
             ) : null}
-            {draft.blocks.some((block) => !block.value.trim()) ? (
+            {draft.blocks.some((block) => block.enabled && !block.value.trim()) ? (
               <button type="button" className="min-w-0 text-left text-small text-error sm:flex-1" onClick={() => setEditorTab("instructions")}>
                 {t("settingsPrompt.assemblyRequiresBlockContent")}
               </button>
             ) : null}
-            {!validContract || outputFieldMissingName || outputFieldMissingDescription ? <button type="button" className="min-w-0 text-left text-small text-error" onClick={() => setEditorTab("output")}>{t("settingsPrompt.completeOutputFields")}</button> : null}
+            {!validContract ? <button type="button" className="min-w-0 text-left text-small text-error" onClick={() => setEditorTab("output")}>{t("settingsPrompt.completeOutputFields")}</button> : null}
             <div className="flex min-w-0 flex-wrap gap-2 sm:ml-auto">
               <BookButton variant="secondary" size="sm" onClick={() => void reset()} disabled={!configReady || working}>
                 {resetting ? <LoadingSpinner size="sm" /> : <RotateCcw size={13} />}

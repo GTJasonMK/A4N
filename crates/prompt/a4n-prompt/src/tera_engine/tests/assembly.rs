@@ -97,6 +97,47 @@ fn rejects_unavailable_variables_and_invalid_custom_templates() {
 }
 
 #[test]
+fn disabled_drafts_do_not_block_rendering_and_are_validated_when_enabled() {
+    let engine = TeraPromptEngine::with_defaults(vec![make_entry("base", "Base")]).unwrap();
+    let mut snapshot = PromptAssemblySnapshot {
+        call_key: "test.call".into(),
+        prompt_name: "base".into(),
+        config: PromptAssemblyConfig {
+            output_contract: None,
+            blocks: vec![
+                PromptAssemblyBlock {
+                    id: "active".into(),
+                    title: String::new(),
+                    kind: PromptAssemblyBlockKind::Custom,
+                    value: "可用说明".into(),
+                    enabled: true,
+                },
+                PromptAssemblyBlock {
+                    id: "draft".into(),
+                    title: "未完成内容".into(),
+                    kind: PromptAssemblyBlockKind::Custom,
+                    value: String::new(),
+                    enabled: false,
+                },
+            ],
+        },
+        source: PromptAssemblySource::Global,
+    };
+    assert_eq!(
+        engine
+            .render_assembled(&snapshot, &HashMap::new(), None)
+            .unwrap(),
+        "可用说明"
+    );
+    snapshot.config.blocks[1].enabled = true;
+    assert!(
+        engine
+            .render_assembled(&snapshot, &HashMap::new(), None)
+            .is_err()
+    );
+}
+
+#[test]
 fn renders_nested_variable_blocks() {
     let engine = TeraPromptEngine::with_defaults(vec![make_entry("base", "Base")]).unwrap();
     let snapshot = PromptAssemblySnapshot {

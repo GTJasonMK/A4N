@@ -71,7 +71,9 @@ try {
   await browser.url(origin + "/settings#prompt-assembly");
   await openPrompt();
   await snapshot("default", await browser.$('[role="tablist"]'));
+  await (await input((await panel().$$("article"))[0], "分区名称")).setValue("我的首帧任务");
   await click(await button("展开为可编辑分区"));
+  assert.equal(await (await input((await panel().$$("article"))[0], "分区名称")).getValue(), "我的首帧任务");
   const before = (await panel().$$("article")).length;
   assert(before >= 1);
   const sectionPicker = await browser.$('[role="combobox"][aria-label="添加分区"]');
@@ -95,6 +97,11 @@ try {
   const disabled = (await panel().$$("article")).at(-1);
   await (await input(disabled, "具体说明", "textarea")).setValue("此分区已停用，不能进入实际请求。");
   await click(await disabled.$('input[type="checkbox"]'));
+  await choose(sectionPicker, "自定义分区");
+  const incomplete = (await panel().$$("article")).at(-1);
+  await click(await incomplete.$('input[type="checkbox"]'));
+  assert.equal(await button("保存").isEnabled(), true, "Inactive blank drafts must not block saving");
+  await (await input(incomplete, "具体说明", "textarea")).setValue("{{");
   await snapshot("sections", added);
   checks.push("named sections: convert, add, edit, reorder, delete, disable");
   await tab("参考资料");
@@ -104,9 +111,11 @@ try {
   const required = await browser.$('section[aria-label="功能需要的结果"]');
   assert.match(await required.getText(), /画面列表/);
   const guide = await input(required, "画面列表的填写说明", "textarea");
+  assert.equal((await required.$$("textarea")).length, 1, "Collapsed fields must not create hidden inputs");
   await guide.setValue("仅填写当前目标片段的首帧，不要生成其他画面。");
   const nested = await required.$("summary=展开内部字段");
   await click(nested);
+  await browser.waitUntil(async () => (await required.$$("textarea")).length > 1, { timeout: 5000 });
   assert.match(await required.getText(), /图片生成提示词/);
   await (await input(required, "图片生成提示词的填写说明", "textarea")).setValue("写清人物姿态、空间关系和光线。");
   await snapshot("required-output", await required.$("h5"));
@@ -122,6 +131,7 @@ try {
   await click(sampleSummary);
   await click(await button("生成一份样例"));
   const sample = await input(await panel(), "模型输出样例 JSON", "textarea");
+  await browser.waitUntil(async () => (await sample.getValue()).includes('"result"'), { timeout: 10000 });
   const parsedSample = JSON.parse(await sample.getValue());
   assert(parsedSample.result.frames[0].frame_prompt);
   assert(Array.isArray(parsedSample.创作说明));
@@ -159,6 +169,10 @@ try {
   const restoredExtra = (await panel().$$("article"))[0];
   assert.equal(await (await input(restoredExtra, "字段名称")).getValue(), "创作说明");
   assert.equal(await restoredExtra.$('input[type="checkbox"]').isSelected(), false);
+  await click(await button("高级 JSON 设置"));
+  assert.equal(await button("保存").isEnabled(), false, "Switching editor modes must not mark unchanged JSON as dirty");
+  await click(await button("改用字段清单"));
+  assert.equal(await button("保存").isEnabled(), false);
   await tab("预览");
   const preview = await panel().getText();
   assert.match(preview, /## 我的检查步骤/);
@@ -171,6 +185,25 @@ try {
   await browser.keys("ArrowRight");
   assert.equal(await browser.$('[role="tab"]=参考资料').getAttribute("aria-selected"), "true");
   checks.push("keyboard tab navigation");
+  await tab("任务与要求");
+  const firstSection = (await panel().$$("article"))[0];
+  const firstContent = await input(firstSection, "具体说明", "textarea");
+  const savedContent = await firstContent.getValue();
+  await fill(firstContent, "{{ 1 | a4n_unknown_filter }}");
+  await browser.waitUntil(async () => (await browser.$("body").getText()).includes("无法预览"), { timeout: 10000 });
+  await save();
+  await browser.refresh(); await openPrompt();
+  const repairContent = await input((await panel().$$("article"))[0], "具体说明", "textarea");
+  assert.equal(await repairContent.getValue(), "{{ 1 | a4n_unknown_filter }}");
+  assert.match(await browser.$("body").getText(), /“我的首帧任务”无法预览/);
+  await tab("预览");
+  await click(await button("修改这个分区"));
+  await browser.waitUntil(async () => browser.execute((element) => document.activeElement === element, repairContent), { timeout: 5000 });
+  await snapshot("repairable-preview-error", repairContent);
+  await fill(repairContent, savedContent);
+  await save();
+  assert.doesNotMatch(await browser.$("body").getText(), /无法预览/);
+  checks.push("saved preview failures remain editable after reload and recover after correction");
   await writeFile(`${output}/report.json`, JSON.stringify({ success: true, checks, screenshots }, null, 2));
 } catch (error) {
   if (browser) { await browser.saveScreenshot(`${output}/failure.png`); await writeFile(`${output}/failure.txt`, await browser.$("body").getText()); }

@@ -10,19 +10,19 @@ export const PromptSectionEditor: React.FC<{
   index: number;
   count: number;
   summary: PromptAssemblySummary;
-  source: PromptAssemblyTemplateSource | undefined;
+  source?: PromptAssemblyTemplateSource;
   projectContextEnabled: boolean;
   disabled: boolean;
   onChange: (update: Partial<PromptAssemblyBlock>) => void;
   onMove: (offset: -1 | 1) => void;
   onDelete: () => void;
-  onConvert: () => void;
+  onConvert?: () => void;
 }> = ({ block, index, count, summary, source, projectContextEnabled, disabled, onChange, onMove, onDelete, onConvert }) => {
   const { t } = useI18n();
   const contentRef = useRef<HTMLTextAreaElement>(null);
   const variables = [...summary.variables, ...(projectContextEnabled ? summary.project_context_variables : [])];
   const actionClass = "a4n-touch-target inline-flex size-9 shrink-0 items-center justify-center rounded border border-book-border/45 text-book-text-muted disabled:opacity-40";
-  return <article className={`min-w-0 rounded-md border border-book-border/45 p-3 ${block.enabled ? "" : "opacity-60"}`} aria-label={t("settingsPrompt.promptSectionNumber", { number: index + 1 })}>
+  return <article id={`prompt-section-${block.id}`} className={`min-w-0 rounded-md border border-book-border/45 p-3 ${block.enabled ? "" : "opacity-60"}`} aria-label={t("settingsPrompt.promptSectionNumber", { number: index + 1 })}>
     <header className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
       <label className="flex min-w-0 items-center gap-2 text-small text-book-text-sub">
         <input type="checkbox" checked={block.enabled} disabled={disabled} onChange={(event) => onChange({ enabled: event.target.checked })} />

@@ -1,4 +1,31 @@
 import type { CustomOutputContract, PromptOutputDefinition } from "../../../api/generated/host";
+import { canonicalJson } from "../../../utils/contentHash";
+import { asJsonRecord } from "../../../utils/jsonRecord";
+
+export type OutputEditorDraft = {
+  mode: "builder";
+  fields: OutputFieldDraft[];
+  definitions: PromptOutputDefinition[];
+  customized: boolean;
+} | { mode: "advanced"; json: string };
+
+export const parseOutputDraft = (draft: OutputEditorDraft): CustomOutputContract | null => {
+  if (draft.mode === "builder") return buildOutputContract(draft.fields, draft.definitions, draft.customized);
+  const value: unknown = draft.json.trim() ? JSON.parse(draft.json) : null;
+  if (value === null) return null;
+  const contract = asJsonRecord(value);
+  if (!contract || !("schema" in contract) || !asJsonRecord(contract.projection)) {
+    throw new Error("完整输出设置必须包含字段格式和结果映射。");
+  }
+  return contract as unknown as CustomOutputContract;
+};
+
+export const loadOutputDraft = (contract: CustomOutputContract | null, defaults: PromptOutputDefinition[]): OutputEditorDraft => {
+  const definitions = definitionsFromContract(contract, defaults);
+  const fields = contractToSimpleFields(contract, definitions);
+  return fields ? { mode: "builder", fields, definitions, customized: contract !== null }
+    : { mode: "advanced", json: JSON.stringify(contract, null, 2) };
+};
 
 export type OutputFieldType = "text" | "number" | "boolean" | "text_list";
 export interface OutputFieldDraft {
@@ -13,9 +40,7 @@ export const newOutputField = (): OutputFieldDraft => ({
   id: crypto.randomUUID(), name: "", description: "", type: "text", required: true,
 });
 
-export const objectSchema = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown> : {};
+export const objectSchema = (value: unknown): Record<string, unknown> => asJsonRecord(value) ?? {};
 
 // Visit schema nodes only: fields named "description" and const/enum payloads are data.
 const mapSchema = (raw: unknown, edit: (schema: Record<string, unknown>) => unknown): unknown => {
@@ -75,11 +100,6 @@ export const buildOutputContract = (
   };
 };
 
-const canonical = (value: unknown): string => JSON.stringify(value, (_, item) =>
-  item && typeof item === "object" && !Array.isArray(item)
-    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item,
-);
-
 export const contractToSimpleFields = (
   contract: CustomOutputContract | null, definitions: PromptOutputDefinition[],
 ): OutputFieldDraft[] | null => {
@@ -99,7 +119,7 @@ export const contractToSimpleFields = (
       type, required: required.includes(name) });
   }
   try {
-    return canonical(buildOutputContract(fields, definitions, true)) === canonical(contract) ? fields : null;
+    return canonicalJson(buildOutputContract(fields, definitions, true)) === canonicalJson(contract) ? fields : null;
   } catch {
     return null;
   }
@@ -124,31 +144,53 @@ export const definitionsFromContract = (
         ? { ...node, $ref: "#" + ref.slice(prefix.length) } : node;
     }) };
   });
-  return restored.every((item, index) => canonical(withoutDescriptions(item.schema)) === canonical(withoutDescriptions(definitions[index].schema)))
+  return restored.every((item, index) => canonicalJson(withoutDescriptions(item.schema)) === canonicalJson(withoutDescriptions(definitions[index].schema)))
     ? restored : definitions;
 };
 
-export const sampleForSchema = (raw: unknown, root: unknown = raw, depth = 0): unknown => {
-  if (depth > 12) return null;
-  const schema = objectSchema(raw);
-  if (typeof schema.$ref === "string" && schema.$ref.startsWith("#/")) {
-    const target = schema.$ref.slice(2).split("/").reduce<unknown>((value, segment) =>
-      Array.isArray(value) ? value[Number(segment)] : objectSchema(value)[segment.replace(/~1/g, "/").replace(/~0/g, "~")], root);
-    return sampleForSchema(target, root, depth + 1);
-  }
-  if ("const" in schema) return schema.const;
-  if (Array.isArray(schema.enum)) return schema.enum[0];
-  const alternatives = schema.anyOf ?? schema.oneOf;
-  if (Array.isArray(alternatives)) return sampleForSchema(alternatives[0], root, depth + 1);
-  const type = Array.isArray(schema.type) ? schema.type.find((item) => item !== "null") : schema.type;
-  if (type === "object" || schema.properties) {
-    return Object.fromEntries(Object.entries(objectSchema(schema.properties)).map(([key, value]) =>
-      [key, sampleForSchema(value, root, depth + 1)]));
-  }
-  if (type === "array") return Array.from({ length: Math.max(1, Math.min(Number(schema.minItems) || 1, 20)) }, () =>
-    sampleForSchema(schema.items, root, depth + 1));
-  if (type === "boolean") return true;
-  if (type === "number" || type === "integer") return typeof schema.minimum === "number" ? Math.max(schema.minimum, 1) : 1;
-  if (type === "null") return null;
-  return "示例内容";
+export const sampleForSchema = async (raw: unknown): Promise<unknown> => {
+  const message = "当前格式无法自动生成符合要求的样例，请手动填写。";
+  let remaining = 2048;
+  const build = (rawNode: unknown, depth: number): unknown => {
+    if (--remaining < 0 || depth > 32 || rawNode === false) throw new Error(message);
+    const schema = objectSchema(rawNode);
+    if (typeof schema.$ref === "string") {
+      if (schema.$ref === "#") return build(raw, depth + 1);
+      if (!schema.$ref.startsWith("#/")) throw new Error(message);
+      const target = schema.$ref.slice(2).split("/").reduce<unknown>((value, segment) =>
+        Array.isArray(value) ? value[Number(segment)] : objectSchema(value)[segment.replace(/~1/g, "/").replace(/~0/g, "~")], raw);
+      if (target === undefined) throw new Error(message);
+      return build(target, depth + 1);
+    }
+    if ("const" in schema) return schema.const;
+    if (Array.isArray(schema.enum)) return schema.enum[0];
+    const alternatives = schema.anyOf ?? schema.oneOf;
+    if (Array.isArray(alternatives)) return build(alternatives[0], depth + 1);
+    const type = Array.isArray(schema.type) ? schema.type.find((item) => item !== "null") ?? "null" : schema.type;
+    if (type === "object" || schema.properties) {
+      return Object.fromEntries(Object.entries(objectSchema(schema.properties)).map(([key, value]) =>
+        [key, build(value, depth + 1)]));
+    }
+    if (type === "array") {
+      const length = Math.max(Number(schema.minItems) || 0, Math.min(Number(schema.maxItems ?? 1), 1));
+      if (!Number.isSafeInteger(length) || length > remaining) throw new Error(message);
+      return Array.from({ length }, () => build(schema.items, depth + 1));
+    }
+    if (type === "boolean") return true;
+    if (type === "number" || type === "integer") {
+      const minimum = typeof schema.minimum === "number" ? schema.minimum : -Infinity;
+      const maximum = typeof schema.maximum === "number" ? schema.maximum : Infinity;
+      const value = Math.max(minimum, Math.min(maximum, 1));
+      return type === "integer" ? Math.floor(value) : value;
+    }
+    if (type === "null") return null;
+    const length = Math.max(Number(schema.minLength) || 0, Math.min(Number(schema.maxLength ?? 4), 4));
+    if (!Number.isSafeInteger(length) || length > 100_000) throw new Error(message);
+    return "示例内容".repeat(Math.ceil(length / 4)).slice(0, length);
+  };
+  const sample = build(raw, 0);
+  const { default: Ajv2020 } = await import("ajv/dist/2020");
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(raw as object);
+  if (JSON.stringify(sample).length > 100_000 || !validate(sample)) throw new Error(message);
+  return sample;
 };

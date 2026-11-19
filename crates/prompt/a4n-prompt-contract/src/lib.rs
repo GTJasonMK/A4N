@@ -134,7 +134,7 @@ impl PromptAssemblyConfig {
             if !ids.insert(block.id.as_str()) {
                 return Err(format!("提示词装配模块 ID 重复：{}", block.id));
             }
-            if block.value.trim().is_empty() {
+            if block.enabled && block.value.trim().is_empty() {
                 return Err(format!("提示词装配模块 {} 内容不能为空", block.id));
             }
             if block.value.len() > 100_000 {

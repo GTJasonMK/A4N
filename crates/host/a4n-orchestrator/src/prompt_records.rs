@@ -189,7 +189,7 @@ impl OrchestratorContext {
             name == PROJECT_CONTEXT_ROOT && project_context_available
                 || variables.iter().any(|variable| variable == name)
         };
-        for block in &config.blocks {
+        for block in config.blocks.iter().filter(|block| block.enabled) {
             match block.kind {
                 PromptAssemblyBlockKind::Template => {
                     let required = if block.value == prompt_name {
@@ -265,9 +265,16 @@ impl OrchestratorContext {
         prompt_name: &str,
         project_id: Option<i64>,
     ) -> Result<PromptAssemblySnapshot, AppError> {
-        self.resolve_prompt_assembly_snapshot_with_variables(call_key, prompt_name, project_id)
-            .await
-            .map(|(snapshot, _)| snapshot)
+        let (snapshot, variables) = self
+            .resolve_prompt_assembly_snapshot_with_variables(call_key, prompt_name, project_id)
+            .await?;
+        self.validate_prompt_assembly_config(
+            &snapshot.config,
+            prompt_name,
+            &variables,
+            project_id,
+        )?;
+        Ok(snapshot)
     }
 
     async fn resolve_prompt_assembly_snapshot_with_variables(
@@ -288,7 +295,6 @@ impl OrchestratorContext {
             let config = serde_json::from_value(value).map_err(|error| {
                 AppError::InvalidArgument(format!("项目提示词装配配置无效：{error}"))
             })?;
-            self.validate_prompt_assembly_config(&config, prompt_name, &variables, project_id)?;
             return Ok((
                 PromptAssemblySnapshot {
                     call_key: call_key.into(),
@@ -306,7 +312,6 @@ impl OrchestratorContext {
             let config = serde_json::from_value(value).map_err(|error| {
                 AppError::InvalidArgument(format!("全局提示词装配配置无效：{error}"))
             })?;
-            self.validate_prompt_assembly_config(&config, prompt_name, &variables, project_id)?;
             return Ok((
                 PromptAssemblySnapshot {
                     call_key: call_key.into(),
@@ -519,15 +524,20 @@ impl OrchestratorContext {
         let (snapshot, variables) = self
             .resolve_prompt_assembly_snapshot_with_variables(&call_key, &prompt_name, project_id)
             .await?;
+        let is_preview = preview_config.is_some();
         let preview_config = preview_config.unwrap_or_else(|| snapshot.config.clone());
-        if preview_config != snapshot.config {
-            self.validate_prompt_assembly_config(
-                &preview_config,
-                &prompt_name,
-                &variables,
-                project_id,
-            )?;
-        }
+        let validation = self.validate_prompt_assembly_config(
+            &preview_config,
+            &prompt_name,
+            &variables,
+            project_id,
+        );
+        let mut preview_error = if is_preview {
+            validation?;
+            None
+        } else {
+            validation.err().map(|error| error.to_string())
+        };
         let preview_snapshot = PromptAssemblySnapshot {
             config: preview_config,
             ..snapshot.clone()
@@ -547,30 +557,34 @@ impl OrchestratorContext {
             })
             .transpose()?;
         if let Some(value) = &projected_output {
+            let mut matched = output_definitions.is_empty();
             for definition in &output_definitions {
                 let validator =
                     a4n_domain::json_contract::OutputSchemaValidator::new(&definition.schema)
                         .map_err(AppError::ConfigError)?;
                 if validator.validate(value).is_ok() {
+                    matched = true;
                     break;
                 }
-                if Some(definition) == output_definitions.last() {
-                    return Err(AppError::InvalidArgument(
-                        "样例缺少当前环节必需的输出字段，或字段类型不正确".into(),
-                    ));
-                }
+            }
+            if !matched {
+                return Err(AppError::InvalidArgument(
+                    "样例缺少当前环节必需的输出字段，或字段类型不正确".into(),
+                ));
             }
         }
         let mut template_sources = Vec::new();
-        {
+        if preview_error.is_none() {
             let mut seen = HashSet::new();
             for block in &preview_snapshot.config.blocks {
                 if block.kind != PromptAssemblyBlockKind::Template || !seen.insert(&block.value) {
                     continue;
                 }
-                let entry = self
-                    .prompt_entry_for_execution(context, &block.value)
-                    .await?;
+                let entry = match self.prompt_entry_for_execution(context, &block.value).await {
+                    Ok(entry) => entry,
+                    Err(AppError::NotFound(_)) if !block.enabled => continue,
+                    Err(error) => return Err(error),
+                };
                 let content = if let Some(project_id) = project_id {
                     let identity = normalize_project_override_identity(project_id, &block.value)
                         .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
@@ -588,20 +602,34 @@ impl OrchestratorContext {
             }
         }
         let project_context = self.prompt_project_context_value(project_id).await?;
-        let preview_variables = self.prompt_assembly_preview_variables(
-            &preview_snapshot.config,
-            &variables,
-            project_id,
-            &project_context,
-        )?;
-        let rendered_preview = self
-            .render_prompt_snapshot_validated(
-                context,
-                &preview_snapshot,
-                &preview_variables,
-                project_id,
-            )
-            .await?;
+        let rendered_preview = if preview_error.is_none() {
+            let result = async {
+                let preview_variables = self.prompt_assembly_preview_variables(
+                    &preview_snapshot.config,
+                    &variables,
+                    project_id,
+                    &project_context,
+                )?;
+                self.render_prompt_snapshot_validated(
+                    context,
+                    &preview_snapshot,
+                    &preview_variables,
+                    project_id,
+                )
+                .await
+            }
+            .await;
+            match result {
+                Ok(rendered) => rendered,
+                Err(error) if !is_preview => {
+                    preview_error = Some(error.to_string());
+                    String::new()
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            String::new()
+        };
         Ok(PromptAssemblyOutput {
             config: snapshot.config,
             template_sources,
@@ -609,6 +637,7 @@ impl OrchestratorContext {
             source: snapshot.source,
             project_context,
             rendered_preview,
+            preview_error,
             projected_output,
         })
     }
@@ -626,7 +655,9 @@ impl OrchestratorContext {
                 PromptAssemblyBlockKind::Template => {
                     self.prompt_template_variable_access_paths(&block.value, project_id)?
                 }
-                PromptAssemblyBlockKind::Variable => continue,
+                PromptAssemblyBlockKind::Variable => {
+                    vec![block.value.split('.').map(str::to_string).collect()]
+                }
                 PromptAssemblyBlockKind::Custom => {
                     a4n_prompt::variables::template_variable_access_paths(&block.value).map_err(
                         |error| {

@@ -1850,6 +1850,7 @@ export interface SavePromptAssemblyInput {
 export interface PromptAssemblyOutput {
   config: PromptAssemblyConfig;
   output_definitions: PromptOutputDefinition[];
+  preview_error: string | null;
   project_context: unknown;
   projected_output: unknown;
   rendered_preview: string;
