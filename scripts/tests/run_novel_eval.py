@@ -22,7 +22,7 @@ from novel_eval.dataset import EvaluationError, canonical, dataset_summary, load
 from novel_eval.evidence import RunStore, failure_category, reuse_completed_stages, save_json, validate_continuation_source
 from novel_eval.production import Production, RustDriver, require_isolated_database
 from novel_eval.report import dispatch_metadata, markdown, report
-from novel_eval.runner import METHODS, Experiment, estimate, matrix, relayed_models
+from novel_eval.runner import METHODS, Experiment, estimate, inapplicable_reason, matrix, relayed_models
 from novel_eval.materialize import attach_corpus, import_validated, materialize
 from novel_eval.environment import IsolatedEnvironment, copy_evaluation_environment, evaluation_build_paths
 from novel_eval.rollout import run_rollouts
@@ -132,6 +132,8 @@ def recover_rows(store):
             value = read_json(store.directory / stage["artifact"])
             require(fingerprint(value) == stage["sha256"], "结果证据被改动")
             row.update(value, status="completed")
+        elif stage and (reason := inapplicable_reason(store, row)):
+            row.update(status="not_applicable", reason=reason)
         elif stage:
             status = stage["status"]
             if stage.get("error_type") == "JudgeUnavailable":

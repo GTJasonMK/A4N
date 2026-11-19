@@ -17,6 +17,7 @@ from .evidence import save_json
 
 
 DRIVER_TEST = "chapter_generation::application::novel_evaluation::novel_evaluation_driver"
+FULL_CONTEXT_BUDGET_ERROR = "完整前文超出共同上下文预算"
 
 
 def require_isolated_database(value):
@@ -343,7 +344,7 @@ def raw_context(rows: list[dict], byte_limit: int, *, complete=False, recent=Tru
         size = len(line.encode()) + 1
         if used + size > byte_limit:
             if complete:
-                raise EvaluationError("完整前文超出共同上下文预算")
+                raise EvaluationError(FULL_CONTEXT_BUDGET_ERROR)
             break
         selected.append((line, row["id"]))
         used += size

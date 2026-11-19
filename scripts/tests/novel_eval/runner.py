@@ -13,13 +13,23 @@ from .dataset import EvaluationError, canonical, decode_json, fingerprint, publi
 from .judge import (alignment_request, answer_semantics_request, pair_consensus, pair_request, validate_alignment,
                     validate_answer_semantics, validate_writing, writing_request)
 from .metrics import grade_answer, retrieval_metrics
-from .production import chat_request, labeled_passages, map_evidence, raw_context
+from .production import FULL_CONTEXT_BUDGET_ERROR, chat_request, labeled_passages, map_evidence, raw_context
 from .evidence import failure_category
 
 
 MAIN = ("B0", "B1", "B2", "M", "O")
 ABLATIONS = ("A_single", "A_raw", "A_time")
 METHODS = (*MAIN, "L", *ABLATIONS)
+
+
+def inapplicable_reason(store, row):
+    if row["method"] != "L":
+        return None
+    failure = store.first_failure("result/" + row["key"])
+    if not failure or failure["stage"] != "context/" + row["case_id"] + "/L":
+        return None
+    cause = store.state["stages"].get(failure["stage"], {})
+    return FULL_CONTEXT_BUDGET_ERROR if cause.get("error") == FULL_CONTEXT_BUDGET_ERROR else None
 
 
 class JudgeUnavailable(EvaluationError):
@@ -365,8 +375,9 @@ class Experiment:
             except JudgeUnavailable as error:
                 row.update(status="pending_evaluation", error=self.store.redact(error))
             except EvaluationError as error:
-                if row["method"] == "L" and "完整前文超出" in str(error):
-                    row.update(status="not_applicable", reason="完整前文超出共同上下文预算")
+                reason = inapplicable_reason(self.store, row)
+                if reason:
+                    row.update(status="not_applicable", reason=reason)
                 else:
                     row.update(status="failed", error=self.store.redact(error))
             except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:

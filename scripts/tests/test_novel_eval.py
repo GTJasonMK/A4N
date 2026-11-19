@@ -207,6 +207,36 @@ class NovelDatasetTest(unittest.TestCase):
         with self.assertRaisesRegex(EvaluationError, "完整前文超出"):
             raw_context(rows, 20, complete=True)
 
+    def test_full_context_over_budget_stays_inapplicable_for_all_repeats_and_report_replay(self):
+        store = RunStore(self.scratch(), {})
+        self.addCleanup(store.close)
+        case = self.data["cases"]["urban_short:25"]
+        driver = Mock()
+        experiment = Experiment(self.data, [case], store, driver, mode="live", repeats=3,
+            context_bytes=1, methods=["L"])
+        store.stage("experiment-matrix", {}, lambda: copy.deepcopy(experiment.results))
+        rows = experiment.run()
+        self.assertEqual([row["status"] for row in rows], ["not_applicable"] * 3)
+        self.assertEqual([row["status"] for row in run_novel_eval.recover_rows(store)], ["not_applicable"] * 3)
+        self.assertEqual(store.state["dispatched_calls"], 0)
+        driver.call.assert_not_called()
+        self.assertEqual(store.state["stages"]["context/urban_short:25/L"]["status"], "failed")
+
+    def test_full_context_budget_text_outside_context_stage_is_a_failure(self):
+        for method in ("L", "B2"):
+            with self.subTest(method=method):
+                store = RunStore(self.scratch(), {})
+                self.addCleanup(store.close)
+                case = self.data["cases"]["urban_short:25"]
+                driver = Mock()
+                experiment = Experiment(self.data, [case], store, driver, mode="live", repeats=3,
+                    context_bytes=48000, methods=[method])
+                experiment.execute = Mock(side_effect=EvaluationError("完整前文超出共同上下文预算"))
+                store.stage("experiment-matrix", {}, lambda: copy.deepcopy(experiment.results))
+                self.assertEqual([row["status"] for row in experiment.run()], ["failed"] * 3)
+                self.assertEqual([row["status"] for row in run_novel_eval.recover_rows(store)], ["failed"] * 3)
+                driver.call.assert_not_called()
+
     def test_isolation_marker_in_password_cannot_authorize_a_production_database(self):
         require_isolated_database("postgres://user:password@localhost/novel_eval_run")
         for value in ("postgres://novel_eval:password@localhost/production", "postgres://user:novel_eval@localhost/production", "postgres://u:p@localhost/production?application_name=novel_eval"):
