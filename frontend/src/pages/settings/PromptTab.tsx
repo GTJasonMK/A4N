@@ -11,7 +11,6 @@ import { extractErrorMessage } from "../../api";
 import {
   promptList,
   promptListCategories,
-  promptLoadDefaults,
   promptReset,
   promptUpdate,
   type CategoryInfo,
@@ -40,9 +39,7 @@ export const PromptTab: React.FC = () => {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [reloadingDefaults, setReloadingDefaults] = useState(false);
   const [draftTransitioning, setDraftTransitioning] = useState(false);
-  const [projectOverrideBusy, setProjectOverrideBusy] = useState(false);
   const mountedRef = useRef(true);
   const dirtyRef = useRef(false);
   const draftRef = useRef(draft);
@@ -58,12 +55,10 @@ export const PromptTab: React.FC = () => {
   const refreshSeqRef = useRef(0);
   const saveSeqRef = useRef(0);
   const resetSeqRef = useRef(0);
-  const defaultsSeqRef = useRef(0);
   const refreshEntryRef = useRef(false);
   const refreshBusyRef = useRef(false);
   const saveBusyRef = useRef(false);
   const resetBusyRef = useRef(false);
-  const defaultsBusyRef = useRef(false);
   const draftTransitionRef = useRef(false);
 
   useEffect(() => {
@@ -73,12 +68,10 @@ export const PromptTab: React.FC = () => {
       refreshSeqRef.current += 1;
       saveSeqRef.current += 1;
       resetSeqRef.current += 1;
-      defaultsSeqRef.current += 1;
       refreshEntryRef.current = false;
       refreshBusyRef.current = false;
       saveBusyRef.current = false;
       resetBusyRef.current = false;
-      defaultsBusyRef.current = false;
     };
   }, []);
 
@@ -104,10 +97,8 @@ export const PromptTab: React.FC = () => {
     setDirty(nextDirty);
   }, []);
 
-  const refresh = useCallback(async (
-    options: { preserveDraft?: boolean } = {},
-  ): Promise<PromptEntry[] | null> => {
-    if (refreshBusyRef.current) return null;
+  const refresh = useCallback(async (): Promise<void> => {
+    if (refreshBusyRef.current) return;
     const requestSeq = refreshSeqRef.current + 1;
     const requestEditVersion = editVersionRef.current;
     refreshSeqRef.current = requestSeq;
@@ -120,14 +111,12 @@ export const PromptTab: React.FC = () => {
         promptList(),
         promptListCategories(),
       ]);
-      if (!mountedRef.current || refreshSeqRef.current !== requestSeq) return null;
-      const preserveDraft = options.preserveDraft ?? false;
-      if (!preserveDraft && dirtyRef.current && editVersionRef.current !== requestEditVersion) {
+      if (!mountedRef.current || refreshSeqRef.current !== requestSeq) return;
+      if (dirtyRef.current && editVersionRef.current !== requestEditVersion) {
         addToast(tRef.current("settingsPrompt.draftKept"), "info");
-        return null;
+        return;
       }
       const failures: unknown[] = [];
-      const refreshedPrompts = listResult.status === "fulfilled" ? listResult.value : null;
       if (listResult.status === "fulfilled") {
         const prompts = listResult.value;
         setItems(prompts);
@@ -150,14 +139,12 @@ export const PromptTab: React.FC = () => {
       failures.forEach((error) =>
         addToast(extractErrorMessage(error, tRef.current("settingsPrompt.loadFailed")), "error"),
       );
-
-      return refreshedPrompts;
     } finally {
       if (refreshSeqRef.current === requestSeq) refreshBusyRef.current = false;
       if (mountedRef.current && refreshSeqRef.current === requestSeq)
         setLoading(false);
     }
-  }, [addToast, markClean, syncDirtyToContent, writeDraft]);
+  }, [addToast]);
 
   useEffect(() => {
     void refresh();
@@ -177,9 +164,7 @@ export const PromptTab: React.FC = () => {
     refreshBusyRef.current ||
     saveBusyRef.current ||
     resetBusyRef.current ||
-    defaultsBusyRef.current ||
-    draftTransitionRef.current ||
-    projectOverrideBusy;
+    draftTransitionRef.current;
   const ensurePromptListCurrent = () => {
     if (!loadingRef.current && !promptListErrorRef.current) return true;
     addToast(
@@ -190,7 +175,7 @@ export const PromptTab: React.FC = () => {
     );
     return false;
   };
-  useDirty("settings-prompt-editor", dirty || projectOverrideBusy, undefined, () => !isPromptOperationBusy());
+  useDirty("settings-prompt-editor", dirty, undefined, () => !isPromptOperationBusy());
 
   const handleCategoryChange = async (nextCategory: string): Promise<boolean> => {
     if (isPromptOperationBusy()) return false;
@@ -219,15 +204,6 @@ export const PromptTab: React.FC = () => {
 
   const selected = useMemo(
     () => items.find((p) => p.name === selectedName) ?? null,
-    [items, selectedName],
-  );
-  const reverseDependencies = useMemo(
-    () =>
-      selectedName
-        ? items
-            .filter((prompt) => prompt.dependencies.includes(selectedName))
-            .map((prompt) => prompt.name)
-        : [],
     [items, selectedName],
   );
 
@@ -407,68 +383,7 @@ export const PromptTab: React.FC = () => {
         setResetting(false);
     }
   };
-
-  const handleLoadDefaults = async () => {
-    if (isPromptOperationBusy()) return;
-    defaultsBusyRef.current = true;
-    if (!(await confirmDiscardDraft(t("settingsPrompt.loadDefaults")))) {
-      defaultsBusyRef.current = false;
-      return;
-    }
-    if (!mountedRef.current) {
-      defaultsBusyRef.current = false;
-      return;
-    }
-    const ok = await confirmDialog({
-      title: t("settingsPrompt.loadDefaultsTitle"),
-      message: t("settingsPrompt.loadDefaultsMessage"),
-      confirmText: t("settingsPrompt.reloadDefaults"),
-      dialogType: "warning",
-    });
-    if (!ok) {
-      defaultsBusyRef.current = false;
-      return;
-    }
-    if (!mountedRef.current) {
-      defaultsBusyRef.current = false;
-      return;
-    }
-    if (dirtyRef.current) discardDraftToSavedState();
-    const requestSeq = defaultsSeqRef.current + 1;
-    const requestEditVersion = editVersionRef.current;
-    defaultsSeqRef.current = requestSeq;
-    setReloadingDefaults(true);
-    try {
-      const loadedCount = await promptLoadDefaults();
-      if (!mountedRef.current || defaultsSeqRef.current !== requestSeq) return;
-      const successMessage =
-        loadedCount > 0
-          ? t("settingsPrompt.defaultsLoaded", { count: loadedCount })
-          : t("settingsPrompt.defaultsAlreadyLoaded");
-      addToast(successMessage, "success");
-      if (editVersionRef.current === requestEditVersion) markClean();
-      void refresh({ preserveDraft: true }).then((refreshed) => {
-        if (!mountedRef.current || defaultsSeqRef.current !== requestSeq) return;
-        if (!refreshed) {
-          addToast(t("settingsPrompt.refreshFailed"), "error");
-          return;
-        }
-        if (dirtyRef.current && editVersionRef.current !== requestEditVersion) {
-          addToast(t("settingsPrompt.keepDraft", { message: successMessage }), "info");
-        }
-      });
-    } catch (err) {
-      if (!mountedRef.current || defaultsSeqRef.current !== requestSeq) return;
-      addToast(extractErrorMessage(err, t("settingsPrompt.loadDefaultsFailed")), "error");
-    } finally {
-      if (defaultsSeqRef.current === requestSeq)
-        defaultsBusyRef.current = false;
-      if (mountedRef.current && defaultsSeqRef.current === requestSeq)
-        setReloadingDefaults(false);
-    }
-  };
-
-  const mutationBusy = loading || saving || resetting || reloadingDefaults || projectOverrideBusy;
+  const mutationBusy = loading || saving || resetting;
   const selectionBusy = mutationBusy || draftTransitioning;
 
   return (
@@ -488,9 +403,7 @@ export const PromptTab: React.FC = () => {
         keyword={keyword}
         loading={loading}
         mutationBusy={mutationBusy || draftTransitioning}
-        reloadingDefaults={reloadingDefaults}
         onKeywordChange={setKeyword}
-        onLoadDefaults={() => void handleLoadDefaults()}
         onRefresh={() => void handleRefresh()}
       />
 
@@ -514,7 +427,6 @@ export const PromptTab: React.FC = () => {
 
         <PromptEditorPanel
           prompt={selected}
-          reverseDependencies={reverseDependencies}
           draft={draft}
           dirty={dirty}
           saving={saving}
@@ -527,7 +439,6 @@ export const PromptTab: React.FC = () => {
           }}
           onSave={() => void handleSave()}
           onReset={() => void handleReset()}
-          onProjectOverrideBusyChange={setProjectOverrideBusy}
         />
       </div>
     </div>

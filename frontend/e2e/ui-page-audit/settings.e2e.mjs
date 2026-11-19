@@ -36,52 +36,6 @@ function createPageFixtures() {
   });
 }
 
-async function openPromptAssembly({ failures = [], deferred = [], extraCall = false, blockLimit = false } = {}) {
-  await browser.setWindowSize(1440, 1000);
-  const fixtures = {
-    prompt_assembly_save: null,
-    prompt_assembly_reset: null,
-  };
-  if (extraCall) {
-    const base = seed.invoke.prompt_assembly_list[0];
-    fixtures.prompt_assembly_list = [base, {
-      ...base,
-      call_key: "OtherService.custom_generation",
-    }];
-  }
-  if (blockLimit) {
-    const base = seed.invoke.prompt_assembly_list[0];
-    fixtures.prompt_assembly_list = [{
-      ...base,
-      project_context_variables: ["project_info.title"],
-    }];
-    fixtures.prompt_assembly_get = {
-      ...seed.invoke.prompt_assembly_get,
-      config: {
-        blocks: Array.from({ length: 64 }, (_, index) => ({
-          id: `assembly-block-${index + 1}`,
-          kind: "custom",
-          value: `已确认模块 ${index + 1}`,
-          enabled: true,
-        })),
-      },
-      project_context: { title: "雾港来信" },
-    };
-  }
-  const query = new URLSearchParams({
-    "ui-run": String(Date.now()),
-    "ui-fixtures": JSON.stringify(fixtures),
-  });
-  if (failures.length > 0) query.set("ui-fail", JSON.stringify(failures));
-  for (const command of deferred) query.append("ui-defer", command);
-  await browser.url(`/settings?${query}#prompt-assembly`);
-  const region = await $(".a4n-settings-content");
-  await region.waitForDisplayed();
-  const selectedPrompt = await region.$("main h3");
-  await browser.waitUntil(async () => (await selectedPrompt.getText()).includes("灵感对话"));
-  return region;
-}
-
 async function openAdminUsers() {
   await browser.setWindowSize(1440, 1000);
   const query = new URLSearchParams({
@@ -95,14 +49,13 @@ async function openAdminUsers() {
   return region;
 }
 
-async function openPromptTabWithFailures(failures = [], deferred = []) {
+async function openPromptTabWithFailures(failures = []) {
   await browser.setWindowSize(1440, 1000);
   const query = new URLSearchParams({
     "ui-run": String(Date.now()),
-    "ui-fixtures": JSON.stringify({ prompt_load_defaults: 2 }),
+    "ui-fixtures": JSON.stringify({}),
   });
   if (failures.length > 0) query.set("ui-fail", JSON.stringify(failures));
-  for (const command of deferred) query.append("ui-defer", command);
   await browser.url(`/settings?${query}#prompt`);
   const region = await $(".a4n-settings-content");
   await region.waitForDisplayed();
@@ -126,32 +79,11 @@ async function openPageSessionWithFailures(failures) {
   return bar;
 }
 
-async function selectOtherAssemblyCall(main) {
-  await main.$('button[role="combobox"][aria-label="模型调用"]').click();
-  const listbox = await $('[role="listbox"]');
-  await listbox.waitForDisplayed();
-  const option = await $('//div[@role="option" and contains(normalize-space(.), "custom generation")]');
-  await option.waitForDisplayed();
-  await option.click();
-}
-
-async function waitForAssemblyPreview(content, previousReadCount) {
-  await browser.waitUntil(() => browser.execute((expected) => {
-    const requested = window.__uiAudit.requests.filter((item) => item.command === "prompt_assembly_get")
-      .slice(expected.previousReadCount)
-      .some((item) => item
-      && item.body.input?.preview_config?.blocks.some((block) => block.value === expected.content));
-    const updating = [...document.querySelectorAll("span")]
-      .some((element) => element.textContent?.trim() === "更新中");
-    return requested && !updating;
-  }, { content, previousReadCount }), { timeout: 5000, timeoutMsg: "The edited assembly preview did not finish" });
-}
-
 const pages = [
   ["S01-model-services", "llm"],
   ["S05-web-search", "web-search"], ["S06-agent-skills", "agent"], ["S07-prompts", "prompt"],
   ["S08-themes", "theme"], ["S09-backup", "advanced"], ["S10-admin", "admin"],
-  ["S17-queue", "queue"], ["S18-analytics", "logs"], ["S19-prompt-assembly", "prompt-assembly"],
+  ["S17-queue", "queue"], ["S18-analytics", "logs"],
   ["S20-account", "about"],
 ];
 
@@ -211,7 +143,7 @@ describe("Settings pages with populated records", () => {
         report.push({ id, tab, file, ...state });
         assert.equal(state.width, width);
         assert.equal(state.overflow, 0);
-        if (tab === "prompt-assembly") {
+        if (tab === "prompt") {
           assert(
             state.verticalScroll.some((element) => element.tag === "ul"),
             `The prompt list must scroll at ${width}px`,
@@ -219,14 +151,14 @@ describe("Settings pages with populated records", () => {
         }
         assert.deepEqual(state.unexpected, []);
         assert.deepEqual(state.errors, []);
-        const clippedItems = await browser.execute(() => [...document.querySelectorAll(".a4n-settings-content aside li")]
-          .filter((item) => item.getBoundingClientRect().right > item.closest("aside").getBoundingClientRect().right + 1)
+        const clippedItems = await browser.execute(() => [...document.querySelectorAll("[data-prompt-list] li")]
+          .filter((item) => item.getBoundingClientRect().right > item.closest("[data-prompt-list]").getBoundingClientRect().right + 1)
           .map((item) => item.textContent));
         assert.deepEqual(clippedItems, [], "Configuration list cards must fit inside their rail");
       }
-      if (tab === "prompt-assembly") {
+      if (tab === "prompt") {
         const target = await browser.execute(() => {
-          const list = document.querySelector(".a4n-settings-content aside ul");
+          const list = document.querySelector("[data-prompt-list]");
           if (!list) throw new Error("Prompt list is missing");
           const rect = list.getBoundingClientRect();
           list.scrollTop = 0;
@@ -251,32 +183,25 @@ describe("Settings pages with populated records", () => {
         }]);
         await browser.releaseActions();
         await browser.waitUntil(
-          () => browser.execute(() => document.querySelector(".a4n-settings-content aside ul")?.scrollTop > 0),
+          () => browser.execute(() => document.querySelector("[data-prompt-list]")?.scrollTop > 0),
           { timeout: 2000, timeoutMsg: "Touch swipe did not scroll the prompt list" },
         );
       }
     });
   }
 
-  it("S19-prompt-assembly switches prompts without leaving the settings page", async () => {
+  it("S19-prompt-paragraphs switches prompts without leaving the settings page", async () => {
     await browser.setWindowSize(900, 1000);
     await browser.url("/");
-    await browser.url("/settings#prompt-assembly");
+    await browser.url("/settings#prompt");
     const region = await $(".a4n-settings-content");
     await region.waitForDisplayed();
-    const promptTitle = await region.$("main h3");
+    const promptTitle = await region.$("[data-prompt-editor] h3");
     await browser.waitUntil(async () => (await promptTitle.getText()).includes("灵感对话"));
-    const selects = await region.$$('button[role="combobox"]');
-    assert.equal(selects.length, 4, "Assembly controls must use the themed select component");
-    const modelCall = await region.$('button[role="combobox"][aria-label="模型调用"]');
-    await modelCall.click();
-    await $('[role="listbox"]').waitForDisplayed();
-    await browser.keys("Escape");
-    await browser.waitUntil(() => browser.execute(() => document.querySelector('[role="listbox"]') == null));
-
-    const search = await region.$('input[type="search"]');
+    await region.$("[data-prompt-editor] textarea").waitForDisplayed();
+    const search = await region.$('input[aria-label="按名称 / 标题 / 描述搜索"]');
     await search.setValue("蓝图");
-    const blueprint = await $("//aside//button[contains(normalize-space(.), '蓝图生成')]");
+    const blueprint = await region.$("[data-prompt-list]").$("button*=蓝图生成");
     await blueprint.waitForDisplayed();
     await blueprint.click();
     await browser.waitUntil(async () => (await promptTitle.getText()).includes("蓝图生成"));
@@ -289,7 +214,7 @@ describe("Settings pages with populated records", () => {
     assert.equal(state.overflow, 0);
     assert.deepEqual(state.unexpected, []);
     assert.deepEqual(state.errors, []);
-    await browser.saveScreenshot(`${output}/${phase}-S19-prompt-assembly-selection.png`);
+    await browser.saveScreenshot(`${output}/${phase}-S19-prompt-paragraphs-selection.png`);
   });
 
   it("UX-2313 saves theme appearance when the theme directory read fails", async () => {
@@ -329,217 +254,6 @@ describe("Settings pages with populated records", () => {
     assert.equal(requests.at(-1)?.body.input.appearance, nextAppearance);
     assert((await region.getText()).includes("Injected theme directory failure"));
     report.push({ id: "UX-2313", appearanceSaved: nextAppearance, themeListErrorVisible: true });
-  });
-
-  it("UX-1710 retries the prompt assembly directory after a failed read", async () => {
-    const region = await openPromptAssembly({
-      failures: [
-        { command: "prompt_assembly_list", status: 503, message: "Injected assembly directory failure" },
-        { command: "prompt_assembly_list", status: 503, message: "Injected assembly directory failure" },
-      ],
-    });
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.getText()).includes("Injected assembly directory failure"));
-    assert.equal((await main.getText()).includes("该提示词没有已注册的模型调用"), false);
-    const error = await main.$('[role="alert"]');
-    const readsBeforeRetry = await browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "prompt_assembly_list").length);
-    await browser.execute(() => { window.__uiAudit.failNext = []; });
-    await error.$("button").click();
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-    const readsAfterRetry = await browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "prompt_assembly_list").length);
-    assert.equal(readsAfterRetry, readsBeforeRetry + 1);
-  });
-
-  it("UX-1711 retries the configuration read without exposing an unknown draft", async () => {
-    const region = await openPromptAssembly({
-      failures: [
-        { command: "prompt_assembly_get", status: 503, message: "Injected initial assembly read failure" },
-        { command: "prompt_assembly_get", status: 503, message: "Injected initial assembly read failure" },
-      ],
-    });
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.getText()).includes("Injected initial assembly read failure"));
-    assert.equal(await main.$('input[aria-label="启用模块"]').isExisting(), false);
-    assert.equal(await main.$('button*=自定义模板').isExisting(), false);
-    await browser.execute(() => { window.__uiAudit.failNext = []; });
-    await main.$('[role="alert"] button').click();
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-  });
-
-  it("UX-1712 clears the old call configuration when the new scope read fails", async () => {
-    const region = await openPromptAssembly({ extraCall: true });
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-    await browser.execute(() => window.__uiAudit.failNext.push({
-      command: "prompt_assembly_get", status: 503, message: "Injected alternate call read failure",
-    }));
-    await selectOtherAssemblyCall(main);
-    await browser.waitUntil(async () => (await main.getText()).includes("Injected alternate call read failure"));
-    assert.equal(await main.$('input[aria-label="启用模块"]').isExisting(), false);
-    assert.equal(await main.$('button*=自定义模板').isExisting(), false);
-    const request = await browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "prompt_assembly_get").at(-1));
-    assert.equal(request.body.input.call_key, "OtherService.custom_generation");
-    await main.$('[role="alert"] button').click();
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-  });
-
-  it("UX-1713 hides the previous configuration while the selected call is loading", async () => {
-    const region = await openPromptAssembly({ extraCall: true });
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-    await browser.execute(() => window.__uiAudit.deferred.push("prompt_assembly_get"));
-    await selectOtherAssemblyCall(main);
-    await browser.waitUntil(() => browser.execute(() => window.__uiAudit.pending.some((item) => item.command === "prompt_assembly_get")));
-    assert.equal(await main.$('input[aria-label="启用模块"]').isExisting(), false);
-    assert.equal(await main.$('button*=自定义模板').isExisting(), false);
-    await browser.execute(() => {
-      const index = window.__uiAudit.pending.findIndex((item) => item.command === "prompt_assembly_get");
-      const [request] = window.__uiAudit.pending.splice(index, 1);
-      request.resolve(Response.json(window.__uiAudit.fixtures.prompt_assembly_get));
-    });
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-  });
-
-  it("UX-1714 commits a successful save locally when its follow-up read fails", async () => {
-    const region = await openPromptAssembly();
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-    const addCustom = await main.$('button*=自定义模板');
-    await addCustom.click();
-    const custom = await main.$('textarea[aria-label="输入自定义 Tera 模板"]');
-    await custom.waitForDisplayed();
-    const previousReadCount = await browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "prompt_assembly_get").length);
-    await custom.setValue("只使用已经确认的事实。");
-    await waitForAssemblyPreview("只使用已经确认的事实。", previousReadCount);
-    await browser.saveScreenshot(`${output}/${phase}-UX-1714-before-save.png`);
-    await browser.execute(() => window.__uiAudit.failNext.push({
-      command: "prompt_assembly_get", status: 503, message: "Injected save follow-up read failure",
-    }));
-    await main.$('//button[normalize-space(.)="保存"]').click();
-    await browser.waitUntil(async () => (await main.getText()).includes("Injected save follow-up read failure"));
-    assert.equal(await custom.getValue(), "只使用已经确认的事实。");
-    assert.equal(await main.$('//button[normalize-space(.)="保存"]').isEnabled(), false);
-    await browser.waitUntil(() => browser.execute(() => document.body.innerText.includes("调用装配已保存")));
-    assert.equal((await main.getText()).includes("全局配置"), true);
-    await browser.saveScreenshot(`${output}/${phase}-UX-1714-read-error.png`);
-  });
-
-  it("UX-1715 invalidates a reset configuration when the follow-up read fails", async () => {
-    const region = await openPromptAssembly();
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-    await browser.execute(() => window.__uiAudit.failNext.push({
-      command: "prompt_assembly_get", status: 503, message: "Injected reset follow-up read failure",
-    }));
-    await main.$('//button[normalize-space(.)="恢复此范围默认值"]').click();
-    await browser.waitUntil(async () => (await main.getText()).includes("Injected reset follow-up read failure"));
-    assert.equal(await main.$('input[aria-label="启用模块"]').isExisting(), false);
-    await browser.waitUntil(() => browser.execute(() => document.body.innerText.includes("已移除该范围的自定义装配")));
-    await main.$('[role="alert"] button').click();
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-  });
-
-  it("UX-2151 releases assembly save before the background scope read completes", async () => {
-    const region = await openPromptAssembly();
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-    await main.$('button*=自定义模板').click();
-    const custom = await main.$('textarea[aria-label="输入自定义 Tera 模板"]');
-    await custom.setValue("保存后立即释放编辑器。");
-    await browser.execute(() => window.__uiAudit.deferred.push("prompt_assembly_get"));
-    await main.$('//button[normalize-space(.)="保存"]').click();
-    await browser.waitUntil(() => browser.execute(() => window.__uiAudit.requests.some((item) => item.command === "prompt_assembly_save")));
-    await browser.waitUntil(() => browser.execute(() => window.__uiAudit.pending.some((item) => item.command === "prompt_assembly_get")));
-    await browser.waitUntil(async () => (await custom.isEnabled()) === true);
-    assert.equal((await browser.$("body").getText()).includes("调用装配已保存"), true);
-    await browser.execute(() => {
-      const audit = window.__uiAudit;
-      const pending = audit.pending.find((item) => item.command === "prompt_assembly_get");
-      pending.resolve(Response.json(audit.fixtures.prompt_assembly_get));
-      audit.pending = audit.pending.filter((item) => item !== pending);
-      audit.deferred = audit.deferred.filter((command) => command !== "prompt_assembly_get");
-    });
-  });
-
-  it("UX-1716 explains save gates and starts custom modules empty", async () => {
-    const region = await openPromptAssembly();
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-    const enabled = await main.$('input[aria-label="启用模块"]');
-    await enabled.click();
-    await browser.waitUntil(async () => (await main.getText()).includes("至少启用一个模块才能保存"));
-    assert.equal(await main.$('//button[normalize-space(.)="保存"]').isEnabled(), false);
-    await enabled.click();
-    await main.$('button[role="combobox"][aria-label="提示词模板"]').click();
-    await $('//div[@role="option" and contains(normalize-space(.), "自定义模板")]').click();
-    const custom = await main.$('textarea[aria-label="输入自定义 Tera 模板"]');
-    await custom.waitForDisplayed();
-    assert.equal(await custom.getValue(), "");
-    assert.equal((await main.getText()).includes("每个模块都必须填写内容"), true);
-    assert.equal(await main.$('//button[normalize-space(.)="保存"]').isEnabled(), false);
-    await custom.setValue("已确认的自定义内容");
-    await main.$('//button[contains(@class, "pyqt-btn-secondary") and contains(normalize-space(.), "自定义模板")]').click();
-    await browser.waitUntil(async () => (await main.$$('textarea[aria-label="输入自定义 Tera 模板"]')).length === 2);
-    const updatedCustomFields = await main.$$('textarea[aria-label="输入自定义 Tera 模板"]');
-    assert.equal(await updatedCustomFields[1].getValue(), "");
-    assert.equal(await main.$('//button[normalize-space(.)="保存"]').isEnabled(), false);
-  });
-
-  it("UX-1717 labels the assembly project selector as a project scope", async () => {
-    const region = await openPromptAssembly();
-    const scope = await region.$('button[role="combobox"][aria-label="项目范围"]');
-    await browser.waitUntil(async () => await scope.isEnabled());
-    await scope.click();
-    await $('//div[@role="option" and contains(normalize-space(.), "雾港来信")]').click();
-    await browser.waitUntil(() => browser.execute(() => window.__uiAudit.requests.some((item) =>
-      item.command === "prompt_assembly_get" && item.body.input.project_id === 1)));
-    const request = await browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "prompt_assembly_get").at(-1));
-    assert.equal(request.body.input.project_id, 1);
-  });
-
-  it("UX-1718 explains that prompt selection is blocked while save is in flight", async () => {
-    const region = await openPromptAssembly();
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.$('input[aria-label="启用模块"]').isExisting()) === true);
-    await main.$('button*=自定义模板').click();
-    const previousReadCount = await browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "prompt_assembly_get").length);
-    await main.$('textarea[aria-label="输入自定义 Tera 模板"]').setValue("只使用已经确认的事实。");
-    await waitForAssemblyPreview("只使用已经确认的事实。", previousReadCount);
-    await browser.execute(() => window.__uiAudit.deferred.push("prompt_assembly_save"));
-    await main.$('//button[normalize-space(.)="保存"]').click();
-    await browser.waitUntil(() => browser.execute(() => window.__uiAudit.pending.some((item) => item.command === "prompt_assembly_save")));
-    await $("//aside//button[contains(normalize-space(.), '蓝图生成')]").click();
-    await browser.waitUntil(() => browser.execute(() => document.body.innerText.includes("操作仍在进行")));
-    assert.equal((await main.$("h3").getText()).includes("灵感对话"), true);
-    await browser.execute(() => {
-      const index = window.__uiAudit.pending.findIndex((item) => item.command === "prompt_assembly_save");
-      const [request] = window.__uiAudit.pending.splice(index, 1);
-      window.__uiAudit.fixtures.prompt_assembly_get.config = request.body.input.config;
-      window.__uiAudit.fixtures.prompt_assembly_get.source = "global";
-      request.resolve(Response.json(null));
-    });
-    await browser.waitUntil(() => browser.execute(() => document.body.innerText.includes("调用装配已保存")));
-    assert.equal((await main.$("h3").getText()).includes("灵感对话"), true);
-  });
-
-  it("UX-2529 explains why project context cannot be added at the assembly limit", async () => {
-    const region = await openPromptAssembly({ blockLimit: true });
-    const main = await region.$("main");
-    await browser.waitUntil(async () => (await main.getText()).includes("最多包含 64 个模块"));
-    const scope = await main.$('button[role="combobox"][aria-label="项目范围"]');
-    await browser.waitUntil(async () => scope.isEnabled());
-    await scope.click();
-    await $("//div[@role='option' and contains(normalize-space(.), '雾港来信')]").click();
-    const contextField = await main.$('input[aria-label="项目标题"]');
-    await contextField.waitForDisplayed();
-    await contextField.click();
-    await browser.waitUntil(async () => (await browser.$("body").getText()).includes("请先删除模块再添加"));
-    assert.equal(await contextField.isSelected(), false);
-    assert.equal(
-      await main.$('.//button[contains(@class, "pyqt-btn-secondary") and normalize-space(.)="自定义模板"]').isEnabled(),
-      false,
-    );
-    report.push({ id: "UX-2529", moduleLimitExplained: true, contextBlockUnchanged: true });
   });
 
   it("UX-2314 reports a model-list failure and reloads before opening a model draft", async () => {
@@ -638,33 +352,27 @@ describe("Settings pages with populated records", () => {
     report.push({ id: "UX-2316-invite-regression", createCommandSentWithListReadError: true });
   });
 
-  it("UX-2315 regression: load default prompts while the prompt list is unreadable", async () => {
-    const region = await openPromptTabWithFailures([], ["prompt_load_defaults"]);
-    await region.$('textarea[aria-label="灵感对话"]').waitForDisplayed();
+  it("UX-2315 regression: refresh prompts after a failed list read", async () => {
+    const region = await openPromptTabWithFailures();
+    const paragraph = await region.$('[data-prompt-editor] textarea');
+    await paragraph.waitForDisplayed();
     await browser.execute(() => window.__uiAudit.failNext.push({
       command: "prompt_list", status: 503, message: "Injected prompt directory failure",
     }));
     await region.$('button[aria-label="刷新提示词"]').click();
     await browser.waitUntil(async () => (await region.getText()).includes("Injected prompt directory failure"));
     await region.$('button[aria-label="刷新提示词"]').waitForEnabled();
-    const promptReadsBeforeDefaults = await browser.execute(() =>
+    assert.equal(await paragraph.isEnabled(), false, "Stale prompt data must not be editable after a failed read");
+    const promptReadsBeforeRetry = await browser.execute(() =>
       window.__uiAudit.requests.filter((item) => item.command === "prompt_list").length,
     );
-    await region.$('button[aria-haspopup="menu"]').click();
-    await $('[role="menuitem"]*=载入默认模板').click();
-    const confirmation = await $('[role="dialog"]');
-    await confirmation.waitForDisplayed();
-    await confirmation.$("button=重新载入").click();
-    await browser.waitUntil(() => browser.execute(() => window.__uiAudit.pending.some((item) => item.command === "prompt_load_defaults")));
-    assert.equal(await browser.execute(() => window.__uiAudit.requests.some((item) => item.command === "prompt_load_defaults")), true);
-    await browser.execute(() => {
-      const pending = window.__uiAudit.pending.find((item) => item.command === "prompt_load_defaults");
-      pending.resolve(Response.json(2));
-    });
+    await region.$('button[aria-label="刷新提示词"]').click();
     await browser.waitUntil(() => browser.execute((count) =>
       window.__uiAudit.requests.filter((item) => item.command === "prompt_list").length > count,
-    promptReadsBeforeDefaults));
-    report.push({ id: "UX-2315-regression", loadDefaultsCommandSentWithListReadError: true });
+    promptReadsBeforeRetry));
+    await paragraph.waitForEnabled();
+    assert(!(await region.getText()).includes("Injected prompt directory failure"));
+    report.push({ id: "UX-2315-regression", refreshRecoveredFromReadError: true });
   });
 
   it("UX-1726 recovers an initial Page authorization failure from the waiting session", async () => {

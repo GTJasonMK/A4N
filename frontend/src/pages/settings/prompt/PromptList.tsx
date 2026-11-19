@@ -10,7 +10,6 @@ interface PromptListProps {
   loading: boolean;
   disabled?: boolean;
   unavailable?: boolean;
-  maxHeightClassName?: string;
   selectedName: string | null;
   onSelect: (name: string) => void;
 }
@@ -20,7 +19,6 @@ export const PromptList: React.FC<PromptListProps> = ({
   loading,
   disabled = false,
   unavailable = false,
-  maxHeightClassName = "max-h-48 md:max-h-none",
   selectedName,
   onSelect,
 }) => {
@@ -77,7 +75,7 @@ export const PromptList: React.FC<PromptListProps> = ({
       <ul
         ref={listRef}
         data-prompt-list
-        className={`a4n-flat-surface custom-scrollbar divide-y divide-book-border/35 overflow-y-auto overflow-x-hidden md:min-h-0 md:flex-1 ${maxHeightClassName}`}
+        className="a4n-flat-surface custom-scrollbar max-h-48 divide-y divide-book-border/35 overflow-y-auto overflow-x-hidden md:max-h-none md:min-h-0 md:flex-1"
       >
         {loading && prompts.length === 0 && (
           <li className="flex items-center gap-2 p-3 text-xs text-book-text-muted">

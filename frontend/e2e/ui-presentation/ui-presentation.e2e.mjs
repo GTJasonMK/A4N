@@ -147,17 +147,9 @@ const setPromptSnapshot = (prompts, categories = promptCategories) => browser.ex
   window.__uiAudit.fixtures.prompt_list = items;
   window.__uiAudit.fixtures.prompt_list_categories = nextCategories;
 }, prompts, categories);
-const openPromptMenuItem = async (menuIndex, label) => {
-  const triggers = await $$("section.a4n-settings-content button[aria-label='更多操作']");
-  assert.ok(triggers.length > menuIndex, `Missing prompt action menu ${menuIndex}`);
-  await triggers[menuIndex].click();
-  const item = await $(`//div[@role="menu"]//button[normalize-space()="${label}"]`);
-  await item.waitForDisplayed();
-  return item;
-};
 const beginPromptReset = async () => {
   await deferUiCommand("prompt_reset");
-  await (await openPromptMenuItem(1, "恢复默认内容")).click();
+  await $('//button[normalize-space()="恢复默认内容"]').click();
   await $('//button[normalize-space()="重置"]').click();
   await waitForUiCommand("prompt_reset");
   assert.equal(await $("section.a4n-settings-content ul button").isEnabled(), false);
@@ -765,27 +757,7 @@ describe("UI presentation and workspace continuity", () => {
     assert.equal(await $("section.a4n-settings-content button[aria-haspopup='dialog']").isEnabled(), false);
     await browser.setWindowSize(1440, 900);
 
-    const toolbarDefaults = await openPromptMenuItem(0, "载入默认模板");
-    assert.equal(await toolbarDefaults.getAttribute("aria-disabled"), "true");
-    const beforeDisabledClick = (await commands()).filter((cmd) => cmd === "prompt_load_defaults").length;
-    await toolbarDefaults.click();
-    assert.equal((await commands()).filter((cmd) => cmd === "prompt_load_defaults").length, beforeDisabledClick);
-    await browser.keys("Escape");
-
-    const toolbarTrigger = (await $$("section.a4n-settings-content button[aria-label='更多操作']"))[0];
-    await toolbarTrigger.execute((element) => element.focus());
-    await browser.keys("Enter");
-    await $("[role='menu']").waitForDisplayed();
-    await browser.keys("Enter");
-    assert.equal((await commands()).filter((cmd) => cmd === "prompt_load_defaults").length, beforeDisabledClick);
-    await browser.keys("Escape");
-
-    const editorReset = await openPromptMenuItem(1, "恢复默认内容");
-    assert.equal(await editorReset.getAttribute("aria-disabled"), "true");
-    const beforeResetClick = (await commands()).filter((cmd) => cmd === "prompt_reset").length;
-    await editorReset.click();
-    assert.equal((await commands()).filter((cmd) => cmd === "prompt_reset").length, beforeResetClick);
-    await browser.keys("Escape");
+    assert.equal(await $('//button[normalize-space()="恢复默认内容"]').isEnabled(), false);
 
     const olderContent = original;
     await replaceInput(editor, olderContent);
@@ -832,37 +804,6 @@ describe("UI presentation and workspace continuity", () => {
 
     await replaceInput(editor, "默认提示词内容");
     await browser.waitUntil(async () => !(await settingsDraftIsDirty()));
-  });
-
-  it("refreshes newly loaded defaults without replacing a concurrent prompt draft", async () => {
-    await openSettingsWithFixtures("prompt", {
-      prompt_list: [storyPrompt("当前写作内容")],
-      prompt_list_categories: promptCategories.slice(0, 1),
-    });
-    await deferUiCommand("prompt_load_defaults");
-    await (await openPromptMenuItem(0, "载入默认模板")).click();
-    await $('//button[normalize-space()="重新载入"]').click();
-    await waitForUiCommand("prompt_load_defaults");
-
-    const editor = $("textarea");
-    assert.equal(await editor.isEnabled(), true);
-    assert.equal(await $("section.a4n-settings-content ul button").isEnabled(), false);
-    assert.equal(await $("section.a4n-settings-content button[aria-label='刷新提示词']").isEnabled(), false);
-    const laterDraft = "默认模板载入期间的写作草稿";
-    await replaceInput(editor, laterDraft);
-    const addedPrompt = {
-      ...imagePrompt(), name: "outline_prompt", title: "缺失的默认模板", category: "outline",
-      path: "prompts/writing/outline.md",
-    };
-    await setPromptSnapshot(
-      [storyPrompt("当前写作内容"), imagePrompt(), addedPrompt],
-      [...promptCategories, { key: "outline", label: "大纲", description: "大纲提示词", order: 3 }],
-    );
-    await resolveUiCommand("prompt_load_defaults", 2);
-
-    await $('//button[.//div[normalize-space()="缺失的默认模板"]]').waitForDisplayed();
-    assert.equal(await editor.getValue(), laterDraft);
-    assert.equal(await settingsDraftIsDirty(), true);
   });
 
   it("keeps unsent Agent drafts with their thread", async () => {

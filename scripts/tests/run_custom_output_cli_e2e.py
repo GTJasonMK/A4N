@@ -49,6 +49,15 @@ def main():
                 result = checked(cli, ["task", "get", handle["task_id"], "--attempt", str(handle["attempt"])], name + " result")[0]["data"]
                 assert result["handle"]["status"] == "completed", result
 
+            prompts = call("prompt_list", {}, raw=True)
+            template = next(item for item in prompts if item["name"] == "blueprint_stage_system")
+            paragraph = "分段编辑验收：保留人物选择的因果依据。"
+            edited_template = template["content"] + "\n\n" + paragraph
+            saved_template = call("prompt_update", {"name": template["name"], "content": edited_template})
+            assert saved_template["content"] == edited_template
+            assert next(item for item in call("prompt_list", {}, raw=True) if item["name"] == template["name"])["content"] == edited_template
+            report["checks"].append("plain prompt paragraphs save and reload as the exact submitted template")
+
             project = checked(cli, ["project", "create", "--title", "自定义输出隔离验证",
                 "--project-type", "novel_long", "--use-context"], "project")[0]["data"]
             project_id = project["id"]
@@ -99,6 +108,11 @@ def main():
                 if row["body"].get("model") == "a4n-custom-structured"]
             assert len(requests) == 6, {"expected_provider_requests": 6, "actual": len(requests)}
             assert all(request["response_format"]["json_schema"]["schema"] == contract["schema"] for request in requests)
+            assert all(any(paragraph in message["content"] for message in request["messages"] if message["role"] == "system") for request in requests[:4])
+            reset_template = checked(cli, ["call", "prompt_reset", "--args", "-", "--allow-destructive"],
+                "restore isolated prompt template", json.dumps({"name": template["name"]}))[0]["data"]
+            assert reset_template["content"] == template["content"]
+            report["checks"].append("all four blueprint stages use the edited paragraph in their actual model requests, then reset restores the original")
             report["checks"].append("the actual Provider receives the custom native schema for every stage")
 
             guided_scope = {"call_key": "OutlineService.regenerate_part_outline", "prompt_name": "part_outline_single", "project_id": project_id}

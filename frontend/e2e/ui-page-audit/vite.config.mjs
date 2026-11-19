@@ -119,6 +119,6 @@ export default mergeConfig(base, {
   cacheDir: "node_modules/.vite-ui-page-audit",
   resolve: { dedupe: ["react", "react-dom"] },
   optimizeDeps: {
-    include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "@xyflow/react", "lucide-react", "react-router-dom", "zustand", "ajv"],
+    include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "@xyflow/react", "lucide-react", "react-router-dom", "zustand"],
   },
 });

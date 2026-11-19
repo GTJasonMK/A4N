@@ -1,18 +1,14 @@
 import React from "react";
-import { DownloadCloud, Loader2, RotateCcw, Search } from "lucide-react";
-import { LoadingSpinner } from "../../../components/ui/LoadingSpinner";
+import { Loader2, RotateCcw, Search } from "lucide-react";
 import { BookIconButton } from "../../../components/ui/BookButton";
 import { BookInput } from "../../../components/ui/BookInput";
-import { Dropdown } from "../../../components/ui/Dropdown";
 import { useI18n } from "../../../i18n";
 
 interface PromptToolbarProps {
   keyword: string;
   loading: boolean;
   mutationBusy: boolean;
-  reloadingDefaults: boolean;
   onKeywordChange: (keyword: string) => void;
-  onLoadDefaults: () => void;
   onRefresh: () => void;
 }
 
@@ -20,9 +16,7 @@ export const PromptToolbar: React.FC<PromptToolbarProps> = ({
   keyword,
   loading,
   mutationBusy,
-  reloadingDefaults,
   onKeywordChange,
-  onLoadDefaults,
   onRefresh,
 }) => {
   const { t } = useI18n();
@@ -50,25 +44,6 @@ export const PromptToolbar: React.FC<PromptToolbarProps> = ({
       <Loader2 size={14} className={loading ? "animate-spin" : "hidden"} />
       {!loading && <RotateCcw size={14} />}
     </BookIconButton>
-    {reloadingDefaults ? (
-      <span
-        className="inline-flex h-10 w-10 items-center justify-center text-book-text-muted sm:h-8 sm:w-8"
-        title={t("settingsPrompt.loadingDefaults")}
-      >
-        <LoadingSpinner size="sm" />
-      </span>
-    ) : (
-      <Dropdown
-        items={[
-          {
-            label: t("settingsPrompt.loadDefaults"),
-            icon: <DownloadCloud size={12} />,
-            disabled: mutationBusy,
-            onClick: onLoadDefaults,
-          },
-        ]}
-      />
-    )}
   </div>
   );
 };

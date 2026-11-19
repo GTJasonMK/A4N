@@ -30,9 +30,6 @@ const WebSearchTab = lazy(() =>
 const PromptTab = lazy(() =>
   import("./PromptTab").then((module) => ({ default: module.PromptTab })),
 );
-const PromptAssemblyTab = lazy(() =>
-  import("./PromptAssemblyTab").then((module) => ({ default: module.PromptAssemblyTab })),
-);
 const ThemeTab = lazy(() =>
   import("./ThemeTab").then((module) => ({ default: module.ThemeTab })),
 );
@@ -69,7 +66,7 @@ export const SettingsPage: React.FC = () => {
   const [lastTab, setLastTab] = usePersistedTab<TabId>("a4n:settings:tab", "llm", TAB_IDS);
   const location = useLocation();
   const navigate = useNavigate();
-  const requestedHash = location.hash.slice(1);
+  const requestedHash = location.hash === "#prompt-assembly" ? "prompt" : location.hash.slice(1);
   const requestedTab = visibleTabIds.find((id) => id === requestedHash)
     ?? (requestedHash === "admin" ? "admin" : undefined);
   const tab = requestedHash === "admin" && user?.role !== "admin"
@@ -185,13 +182,12 @@ export const SettingsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (requestedTab) {
-      if (requestedTab !== lastTab) setLastTab(requestedTab);
-    } else {
-      if (lastTab !== tab) setLastTab(tab);
+    const nextTab = requestedTab ?? tab;
+    if (lastTab !== nextTab) setLastTab(nextTab);
+    if (location.hash !== `#${tab}`) {
       navigate({ pathname: location.pathname, search: location.search, hash: `#${tab}` }, { replace: true });
     }
-  }, [lastTab, location.pathname, location.search, navigate, requestedTab, setLastTab, tab]);
+  }, [lastTab, location.hash, location.pathname, location.search, navigate, requestedTab, setLastTab, tab]);
 
   return (
     <div className="h-full w-full flex flex-col bg-book-bg">
@@ -277,7 +273,6 @@ export const SettingsPage: React.FC = () => {
               {tab === "agent" && <AgentTab />}
               {tab === "web-search" && <WebSearchTab />}
               {tab === "prompt" && <PromptTab />}
-              {tab === "prompt-assembly" && <PromptAssemblyTab />}
               {tab === "theme" && <ThemeTab />}
               {tab === "queue" && <QueueTab />}
               {tab === "advanced" && <AdvancedTab />}

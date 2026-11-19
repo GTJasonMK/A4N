@@ -15,7 +15,8 @@ const output = fileURLToPath(new URL(
   import.meta.url,
 ));
 const widths = [1440, 1024, 900, 390];
-const minPromptEditorHeight = 240;
+const minPromptEditorHeight = 112;
+const promptEditor = '[data-prompt-editor] textarea';
 const report = { phase, runId, setupComplete: false, visualReview: "pending", planned: [], screenshots: [], tests: [] };
 const prompt = seed.invoke.prompt_list.find((item) => item.name === "blueprint");
 const pendingTaskIndex = seed.invoke.list_pending_tasks.map(({
@@ -133,11 +134,11 @@ async function openPrompt() {
   await begin("prompt");
   const item = await $('.a4n-settings-content').$(`button*=${prompt.title}`);
   await click(item, `选择提示词 ${prompt.name}`);
-  await $(`textarea[aria-label=${JSON.stringify(prompt.title)}]`).waitForDisplayed();
+  await $(promptEditor).waitForDisplayed();
 }
 
 async function assertPromptEditorHeight(width) {
-  const { height } = await $(`textarea[aria-label=${JSON.stringify(prompt.title)}]`).getSize();
+  const { height } = await $(promptEditor).getSize();
   assert(height >= minPromptEditorHeight, `Primary prompt editor collapsed to ${height}px at ${width}px`);
 }
 
@@ -337,45 +338,22 @@ describe("Settings detail pages and complete dialog workflows", function () {
 
   workflow("SD01-prompt-editor edits, saves and protects a second draft", async () => {
     await openPrompt();
-    await openDetails("高级工具");
-    await openDetails("依赖图 / 反向依赖");
-    const directions = await browser.execute(() => {
-      const panel = [...document.querySelectorAll("details")].find((item) =>
-        item.querySelector("summary")?.textContent.includes("依赖图"),
-      );
-      const grid = panel?.querySelector(".grid");
-      if (!grid) throw new Error("提示词依赖图没有展开");
-      return [...grid.children].map((column) => {
-        const label = column.firstElementChild;
-        return {
-          text: label?.textContent.trim(),
-          direction: [...(label?.querySelectorAll("svg") ?? [])].map((icon) =>
-            icon.classList.contains("lucide-arrow-right") ? "right"
-              : icon.classList.contains("lucide-arrow-left") ? "left" : "other",
-          ),
-          iconsHidden: [...(label?.querySelectorAll("svg") ?? [])].every((icon) => icon.getAttribute("aria-hidden") === "true"),
-        };
-      });
-    });
-    assert.deepEqual(directions, [
-      { text: "此模板依赖", direction: ["right"], iconsHidden: true },
-      { text: "依赖此模板", direction: ["left"], iconsHidden: true },
-    ]);
-    await capture("dependency-directions", { anchor: '//summary[contains(normalize-space(),"依赖图")]' });
     await capture("selected-content", {
-      anchor: `textarea[aria-label=${JSON.stringify(prompt.title)}]`,
+      anchor: promptEditor,
       verify: assertPromptEditorHeight,
     });
-    const editor = await $(`textarea[aria-label=${JSON.stringify(prompt.title)}]`);
-    const content = prompt.content + "\n\n界面审查：保留原文证据，再推进人物选择。";
+    const editor = await $(promptEditor);
+    const originalParagraph = await editor.getValue();
+    const content = originalParagraph + "\n界面审查：保留原文证据，再推进人物选择。";
+    const savedContent = prompt.content.replace(originalParagraph, content);
     await editor.setValue(content);
     step("修改正文，等待保存");
-    await capture("dirty-content", { anchor: `textarea[aria-label=${JSON.stringify(prompt.title)}]` });
+    await capture("dirty-content", { anchor: promptEditor });
     await defer("prompt_update");
     await click(await button("保存"), "提交提示词正文");
     const request = await pending("prompt_update");
-    assert.deepEqual(request.input, { name: prompt.name, content });
-    const saved = { ...prompt, content, is_modified: true, version: "ui-details-saved" };
+    assert.deepEqual(request.input, { name: prompt.name, content: savedContent });
+    const saved = { ...prompt, content: savedContent, is_modified: true, version: "ui-details-saved" };
     await respond("prompt_update", saved, {
       fixtures: { prompt_list: seed.invoke.prompt_list.map((item) => item.name === prompt.name ? saved : item) },
     });
@@ -428,9 +406,11 @@ describe("Settings detail pages and complete dialog workflows", function () {
     assert.equal(new URL(await browser.getUrl()).hash, "#prompt");
     assert.equal(await dialog("未保存修改").isExisting(), false);
     await capture("save-blocked-navigation");
-    await respond("prompt_update", { ...prompt, content: savedDuringLeave, is_modified: true, version: "ui-details-leave-save" }, {
+    const contentDuringLeave = savedContent.replace(content, savedDuringLeave);
+    assert.equal(saveRequest.input.content, contentDuringLeave);
+    await respond("prompt_update", { ...prompt, content: contentDuringLeave, is_modified: true, version: "ui-details-leave-save" }, {
       fixtures: { prompt_list: seed.invoke.prompt_list.map((item) => item.name === prompt.name
-        ? { ...item, content: savedDuringLeave, is_modified: true, version: "ui-details-leave-save" }
+        ? { ...item, content: contentDuringLeave, is_modified: true, version: "ui-details-leave-save" }
         : item) },
     });
     await browser.waitUntil(async () => browser.execute(() =>
@@ -447,133 +427,6 @@ describe("Settings detail pages and complete dialog workflows", function () {
       return toast.left < title.right && toast.right > title.left && toast.top < title.bottom && toast.bottom > title.top;
     });
     assert.equal(toastCoversTitle, false, "The mobile save confirmation must not cover the active page title");
-  });
-
-  workflow("SD02-prompt-history opens versions and compares the selected pair", async () => {
-    await openPrompt();
-    await openDetails("高级工具");
-    await openDetails("版本历史");
-    await $('.a4n-settings-content').$('button*=最新版本').waitForDisplayed();
-    await capture("history", { anchor: '//summary[contains(normalize-space(),"版本历史")]' });
-    await click(await $('.a4n-settings-content').$('button*=最新版本'), "选择最新版本");
-    await click(await $('.a4n-settings-content').$('button*=历史版本 1'), "选择一个历史版本");
-    await defer("prompt_version_diff");
-    await click(await button("对比已选版本"), "对比选定版本");
-    const request = await pending("prompt_version_diff");
-    assert.equal(request.input.name, prompt.name);
-    assert.deepEqual(request.input.version_a, seed.invoke.prompt_version_history[0].version);
-    assert.deepEqual(request.input.version_b, seed.invoke.prompt_version_history[1].version);
-    await respond("prompt_version_diff", seed.invoke.prompt_version_diff);
-    await browser.waitUntil(async () => (await $('.a4n-settings-content').getText()).includes("ui-commit-003"));
-    await capture("version-diff", { anchor: '//summary[contains(normalize-space(),"版本历史")]' });
-  });
-
-  workflow("SD03-prompt-override keeps scope and command feedback stable (UX-2532/2533)", async () => {
-    await openPrompt();
-    await openDetails("高级工具");
-    await openDetails("项目独立版本");
-    await choose(await $('button[aria-label="选择使用独立提示词的项目"]'), seed.invoke.list_projects.items[0].title);
-    await button("更新为当前内容").waitForDisplayed();
-    await capture("existing-override", {
-      anchor: '//summary[contains(normalize-space(),"项目独立版本")]',
-      verify: assertPromptEditorHeight,
-    });
-    await defer("prompt_set_project_override");
-    await click(await button("更新为当前内容"), "提交当前保存内容为项目独立版本");
-    await dialog("更新项目独立版本").waitForDisplayed();
-    await capture("override-confirmation");
-    await click(await dialog("更新项目独立版本").$('button=更新'), "确认更新独立版本");
-    const request = await pending("prompt_set_project_override");
-    assert.deepEqual(request.input, { project_id: 1, name: prompt.name, content: prompt.content });
-    await button("正在保存…").waitForDisplayed();
-    await click(await $('nav').$("button=高级配置"), "项目覆盖写入 pending 时切换设置分区");
-    await browser.waitUntil(async () => (await $("body").getText()).includes("操作仍在进行"));
-    assert.equal(new URL(await browser.getUrl()).hash, "#prompt");
-    const projectSelector = await $('button[aria-label="选择使用独立提示词的项目"]');
-    assert.equal(await projectSelector.isEnabled(), false, "The target project must not change during its override write");
-    await click(await summary("高级工具"), "收起正在执行项目覆盖的高级工具");
-    await openDetails("高级工具");
-    await openDetails("项目独立版本");
-    await button("正在保存…").waitForDisplayed();
-    assert.equal(await projectSelector.isEnabled(), false, "Reopening advanced tools must preserve the operation owner");
-    const overrides = seed.invoke.prompt_list_project_overrides.map((item) =>
-      item.prompt_name === prompt.name ? { ...item, updated_at: "2026-09-25T09:00:00Z" } : item);
-    await browser.execute(() => window.__uiAudit.failNext.push({
-      command: "prompt_list_project_overrides",
-      status: 503,
-      message: "项目覆盖回读失败",
-    }));
-    await respond("prompt_set_project_override", null, { fixtures: { prompt_list_project_overrides: overrides } });
-    await browser.waitUntil(async () => (await $("body").getText()).includes("项目独立版本已更新"));
-    const overrideDetails = await summary("项目独立版本").parentElement();
-    await browser.waitUntil(async () => (await overrideDetails.getText()).includes("项目覆盖回读失败"));
-    await click(await overrideDetails.$("button*=重试"), "重试项目覆盖列表回读");
-    await button("更新为当前内容").waitForEnabled();
-    const block = await summary("项目独立版本").parentElement();
-    await openMenu(block);
-    await click(await menuItem("恢复全局内容"), "恢复所选项目的全局提示词");
-    await dialog("移除项目独立版本").waitForDisplayed();
-    await capture("remove-override-confirmation");
-    await defer("prompt_remove_project_override");
-    await click(await dialog("移除项目独立版本").$('button=移除'), "确认移除项目独立版本");
-    const remove = await pending("prompt_remove_project_override");
-    assert.deepEqual(remove.input, { project_id: 1, name: prompt.name });
-    await respond("prompt_remove_project_override", null, {
-      fixtures: { prompt_list_project_overrides: overrides.filter((item) => item.prompt_name !== prompt.name) },
-    });
-    await button("使用当前内容").waitForDisplayed();
-    await capture("global-restored", { anchor: '//summary[contains(normalize-space(),"项目独立版本")]' });
-  });
-
-  workflow("SD04-prompt-validation retains results when advanced tools are collapsed (UX-2534)", async () => {
-    await openPrompt();
-    await openDetails("高级工具");
-    await openDetails("变量校验");
-    const variables = await $('textarea[placeholder="如：title, chapter_number, character_name"]');
-    await variables.setValue("project_title,chapter_summary");
-    await defer("prompt_validate_variables");
-    await click(await button("校验"), "检查不完整的变量列表");
-    const validation = await pending("prompt_validate_variables");
-    assert.deepEqual(validation.input, {
-      template_name: prompt.name,
-      variables: ["project_title", "chapter_summary"],
-    });
-    await click(await summary("高级工具"), "校验请求 pending 时收起高级工具");
-    await openDetails("高级工具");
-    await openDetails("变量校验");
-    const validateButton = await (await summary("变量校验").parentElement()).$("button");
-    await validateButton.waitForDisplayed();
-    assert.equal(await validateButton.isEnabled(), false, "The validation request must remain active after collapsing advanced tools");
-    await respond("prompt_validate_variables", seed.invoke.prompt_validate_variables);
-    await undefer("prompt_validate_variables");
-    await browser.waitUntil(async () => (await $('.a4n-settings-content').getText()).includes("缺失:") || (await $('.a4n-settings-content').getText()).includes("缺失："));
-    await capture("missing-variables", {
-      anchor: '//summary[contains(normalize-space(),"变量校验")]',
-      verify: assertPromptEditorHeight,
-    });
-    await setFixtures({ prompt_validate_variables: [] });
-    await variables.setValue("project_title,chapter_summary,protagonist_goal");
-    await click(await button("校验"), "检查完整变量列表");
-    await browser.waitUntil(async () => (await summary("变量校验").parentElement().getText()).includes("所有占位符已覆盖"));
-    await openDetails("渲染对照");
-    await choose(await $('button[aria-label="渲染时使用的项目上下文"]'), seed.invoke.list_projects.items[0].title);
-    const renderBlock = await summary("渲染对照").parentElement();
-    const values = { project_title: "雾港来信", chapter_summary: "主角进入旧船坞寻找证据。", protagonist_goal: "查明失踪航线。" };
-    await renderBlock.$("textarea").setValue(JSON.stringify(values, null, 2));
-    await defer("prompt_render");
-    await click(await button("直接渲染"), "渲染已保存模板");
-    const direct = await pending("prompt_render");
-    assert.deepEqual(direct.input, { project_id: 1, template_name: prompt.name, variables: values });
-    await respond("prompt_render", seed.invoke.prompt_render);
-    await renderBlock.$("pre").waitForDisplayed();
-    await capture("direct-render", { anchor: '//summary[contains(normalize-space(),"渲染对照")]' });
-    await defer("prompt_render_ab");
-    await click(await button("当前/原始对照"), "比较当前保存版与原始模板");
-    const comparison = await pending("prompt_render_ab");
-    assert.deepEqual(comparison.input, direct.input);
-    await respond("prompt_render_ab", seed.invoke.prompt_render_ab);
-    await browser.waitUntil(async () => (await renderBlock.getText()).includes("原始模板："));
-    await capture("render-comparison", { anchor: '//summary[contains(normalize-space(),"渲染对照")]' });
   });
 
   workflow("SD28-prompt-list uses immediate selection scrolling for reduced motion", async () => {
@@ -652,42 +505,34 @@ describe("Settings detail pages and complete dialog workflows", function () {
     }
   });
 
-  workflow("SD29-prompt-assembly preserves list and editor layout", async () => {
-    await begin("prompt-assembly");
-    await $('.a4n-settings-content main h3').waitForDisplayed();
-    await browser.waitUntil(async () => browser.execute(() => {
-      const main = document.querySelector(".a4n-settings-content main");
-      return [...(main?.querySelectorAll("label") ?? [])].some((label) =>
-        label.textContent.trim().startsWith("模型调用"),
-      );
-    }));
+  workflow("SD29-prompt-paragraphs preserves list and editor layout", async () => {
+    await begin("prompt");
+    await $(promptEditor).waitForDisplayed();
     const inspectLayout = async () => browser.execute(() => {
       const list = document.querySelector("[data-prompt-list]");
-      const editor = document.querySelector(".a4n-settings-content main");
+      const editor = document.querySelector("[data-prompt-editor]");
       if (!(list instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
-        throw new Error("提示词装配列表或编辑区不可用");
+        throw new Error("提示词列表或编辑区不可用");
       }
-      const callField = [...editor.querySelectorAll("label")].find((label) =>
-        label.textContent.trim().startsWith("模型调用"),
-      );
-      if (!callField) throw new Error("提示词装配的模型调用字段不可用");
+      const firstParagraph = editor.querySelector("textarea");
+      if (!firstParagraph) throw new Error("提示词没有直接显示可编辑段落");
       const listRect = list.getBoundingClientRect();
       const editorRect = editor.getBoundingClientRect();
-      const callControlRect = callField.getBoundingClientRect();
+      const firstParagraphRect = firstParagraph.getBoundingClientRect();
       return {
         width: innerWidth,
         viewportHeight: innerHeight,
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         list: { left: listRect.left, right: listRect.right, bottom: listRect.bottom },
         editor: { left: editorRect.left, top: editorRect.top, width: editorRect.width },
-        callControlBottom: callControlRect.bottom,
+        firstParagraphTop: firstParagraphRect.top,
         listScrollHeight: list.scrollHeight,
         listClientHeight: list.clientHeight,
         scrollHintVisible: Boolean(document.querySelector("[data-prompt-scroll-hint]")),
       };
     });
 
-    await capture("assembly-desktop", {
+    await capture("paragraphs-desktop", {
       viewports: [1440],
       verify: async () => {
         const layout = await inspectLayout();
@@ -695,18 +540,18 @@ describe("Settings detail pages and complete dialog workflows", function () {
         assert.ok(layout.editor.width > 300, "Desktop editor must retain usable width");
       },
     });
-    await capture("assembly-mobile", {
+    await capture("paragraphs-mobile", {
       viewports: [390],
       verify: async () => {
         const layout = await inspectLayout();
         assert.equal(layout.width, 390);
         assert.equal(layout.overflow, 0);
         assert.ok(layout.editor.top > layout.list.bottom, "Mobile editor must follow the prompt list");
-        assert.ok(layout.callControlBottom <= layout.viewportHeight, "The primary assembly control must enter the mobile first view");
+        assert.ok(layout.firstParagraphTop < layout.viewportHeight, "An editable paragraph must enter the mobile first view");
         assert.ok(layout.listScrollHeight > layout.listClientHeight, "Mobile prompt list must remain scrollable");
         assert.equal(layout.scrollHintVisible, true, "Scrollable mobile prompt list must expose its continuation cue");
-        step("收起模板列表后首屏显示模型调用控件", {
-          callControlBottom: layout.callControlBottom,
+        step("首屏直接显示可编辑段落", {
+          firstParagraphTop: layout.firstParagraphTop,
           viewportHeight: layout.viewportHeight,
           listOverflow: layout.listScrollHeight - layout.listClientHeight,
           scrollHintVisible: layout.scrollHintVisible,
