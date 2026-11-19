@@ -422,8 +422,6 @@ export const settingsPrompt = {
   searchPlaceholder: "Search by name / title / description",
   refresh: "Refresh prompts",
   noMatchingPrompts: "No matching prompts in this category",
-  untitledPrompt: "Untitled prompt",
-  noDescription: "No description",
   customized: "Customized",
   itemCount: "{count} items",
   scrollHint: "Scroll down to see more prompts",

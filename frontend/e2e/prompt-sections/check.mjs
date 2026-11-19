@@ -63,7 +63,7 @@ try {
   await browser.$('input[type="password"]').setValue(process.env.A4N_EVAL_PASSWORD);
   await browser.$('button[type="submit"]').click();
   await browser.$(".a4n-home-content").waitForDisplayed({ timeout: 20000 });
-  await browser.url(origin + "/settings#prompt-assembly");
+  await browser.url(origin + "/settings#prompt");
   await openPrompt();
   await browser.waitUntil(async () => new URL(await browser.getUrl()).hash === "#prompt");
   assert.equal((await browser.$("nav").$$("button=提示词")).length, 1);
@@ -72,7 +72,7 @@ try {
   assert(original.length > 1, "Prompt must open as paragraphs immediately");
   assert.equal(await button("保存").isEnabled(), false);
   await snapshot("default", await editor().$("h3"));
-  checks.push("one prompt entry opens editable paragraphs directly, including old settings links");
+  checks.push("one prompt entry opens editable paragraphs directly");
 
   const changed = original[0] + "\n分段编辑验收：按当前片段编写首帧。";
   await fill((await paragraphs())[0].$("textarea"), changed);

@@ -55,24 +55,6 @@ impl TeraPromptEngine {
                 .map_err(|e| AppError::Internal(anyhow::anyhow!("模板编译失败: {e}")))?;
         }
 
-        let changed_updates = updates
-            .iter()
-            .zip(current_entries.iter())
-            .filter(|((_, content), current)| current.content != **content)
-            .map(|((name, content), _)| (name.clone(), content.clone()))
-            .collect::<Vec<_>>();
-        if !changed_updates.is_empty()
-            && let Some(store) = &self.git_store
-        {
-            let message = format!("{author}: 批量更新提示词 {} 个", changed_updates.len());
-            let store_clone = store.clone();
-            tokio::task::spawn_blocking(move || {
-                store_clone.commit_prompts(&changed_updates, &message)
-            })
-            .await
-            .map_err(|e| AppError::Internal(anyhow::anyhow!("git commit task 失败: {e}")))??;
-        }
-
         let now = chrono::Utc::now().naive_utc();
         let mut next_entries = self.entries.read().clone();
         let mut next_version_log = self.version_log.read().clone();
@@ -96,7 +78,7 @@ impl TeraPromptEngine {
                 .push(prev_version);
             entry.version = bump_version(&entry.version);
             entry.content = content.clone();
-            entry.is_modified = true;
+            entry.is_modified = *content != self.original_content(name)?;
             entry.modified_at = now;
         }
 
@@ -109,6 +91,24 @@ impl TeraPromptEngine {
                     .ok_or_else(|| Self::prompt_not_found(name))
             })
             .collect::<Result<Vec<_>, _>>()?;
+
+        let changed_updates = updates
+            .iter()
+            .zip(current_entries.iter())
+            .filter(|((_, content), current)| current.content != **content)
+            .map(|((name, content), _)| (name.clone(), content.clone()))
+            .collect::<Vec<_>>();
+        if !changed_updates.is_empty()
+            && let Some(store) = &self.git_store
+        {
+            let message = format!("{author}: 批量更新提示词 {} 个", changed_updates.len());
+            let store_clone = store.clone();
+            tokio::task::spawn_blocking(move || {
+                store_clone.commit_prompts(&changed_updates, &message)
+            })
+            .await
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("git commit task 失败: {e}")))??;
+        }
 
         *self.entries.write() = next_entries;
         *self.version_log.write() = next_version_log;

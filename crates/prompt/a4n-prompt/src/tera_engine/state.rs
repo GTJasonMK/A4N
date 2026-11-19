@@ -62,6 +62,14 @@ impl TeraPromptEngine {
     pub(super) fn prompt_not_found(name: &str) -> AppError {
         AppError::NotFound(format!("提示词不存在：{name}"))
     }
+
+    pub(super) fn original_content(&self, name: &str) -> Result<String, AppError> {
+        self.original_contents
+            .read()
+            .get(name)
+            .cloned()
+            .ok_or_else(|| AppError::Internal(anyhow::anyhow!("提示词缺少原始内容：{name}")))
+    }
 }
 
 impl Default for TeraPromptEngine {

@@ -29,6 +29,7 @@ impl TeraPromptEngine {
 
         let author = normalize_prompt_update_author(author)?;
         let planned_version = bump_version(&current.version);
+        let is_modified = content != self.original_content(name)?;
 
         let mut staged_tera = self.tera.read().clone();
         staged_tera
@@ -66,9 +67,9 @@ impl TeraPromptEngine {
                 .entry(name.to_string())
                 .or_default()
                 .push(prev_version);
-            entry.version = bump_version(&entry.version);
-            entry.content = content.clone();
-            entry.is_modified = true;
+            entry.version = planned_version;
+            entry.content = content;
+            entry.is_modified = is_modified;
             entry.modified_at = chrono::Utc::now().naive_utc();
             entry.clone()
         };

@@ -16,11 +16,7 @@ impl TeraPromptEngine {
                 .cloned()
                 .ok_or_else(|| Self::prompt_not_found(name))?
         };
-        let orig_content = {
-            let originals = self.original_contents.read();
-            originals.get(name).cloned()
-        }
-        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("提示词缺少原始内容：{name}")))?;
+        let orig_content = self.original_content(name)?;
 
         let mut staged_tera = self.tera.read().clone();
         staged_tera
@@ -43,7 +39,7 @@ impl TeraPromptEngine {
             .map_err(|e| AppError::Internal(anyhow::anyhow!("git commit task 失败: {e}")))??;
         }
 
-        {
+        let result = {
             let mut entries = self.entries.write();
             let entry = entries
                 .get_mut(name)
@@ -64,12 +60,9 @@ impl TeraPromptEngine {
             entry.content = orig_content;
             entry.is_modified = false;
             entry.modified_at = chrono::Utc::now().naive_utc();
-        }
+            entry.clone()
+        };
         *self.tera.write() = staged_tera;
-        self.entries
-            .read()
-            .get(name)
-            .cloned()
-            .ok_or_else(|| Self::prompt_not_found(name))
+        Ok(result)
     }
 }

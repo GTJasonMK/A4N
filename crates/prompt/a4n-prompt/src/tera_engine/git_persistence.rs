@@ -32,12 +32,7 @@ impl TeraPromptEngine {
                     AppError::Internal(anyhow::anyhow!("Git 提示词模板编译失败 {}: {e}", name))
                 })?;
 
-            let original_content = self
-                .original_contents
-                .read()
-                .get(&name)
-                .cloned()
-                .ok_or_else(|| AppError::Internal(anyhow::anyhow!("提示词缺少原始内容：{name}")))?;
+            let original_content = self.original_content(&name)?;
 
             let (base_version, base_modified_at) = {
                 let entries = self.entries.read();
@@ -81,10 +76,7 @@ impl TeraPromptEngine {
                 entry.is_modified = latest_content != original_content;
                 entry.modified_at = current_modified_at;
             }
-            self.tera
-                .write()
-                .add_raw_template(&name, &latest_content)
-                .map_err(|e| AppError::Internal(anyhow::anyhow!("模板编译失败: {e}")))?;
+            *self.tera.write() = staged_tera;
             if !version_log.is_empty() {
                 self.version_log.write().insert(name, version_log);
             }

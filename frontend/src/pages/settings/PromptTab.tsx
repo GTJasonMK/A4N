@@ -55,7 +55,6 @@ export const PromptTab: React.FC = () => {
   const refreshSeqRef = useRef(0);
   const saveSeqRef = useRef(0);
   const resetSeqRef = useRef(0);
-  const refreshEntryRef = useRef(false);
   const refreshBusyRef = useRef(false);
   const saveBusyRef = useRef(false);
   const resetBusyRef = useRef(false);
@@ -68,7 +67,6 @@ export const PromptTab: React.FC = () => {
       refreshSeqRef.current += 1;
       saveSeqRef.current += 1;
       resetSeqRef.current += 1;
-      refreshEntryRef.current = false;
       refreshBusyRef.current = false;
       saveBusyRef.current = false;
       resetBusyRef.current = false;
@@ -160,7 +158,6 @@ export const PromptTab: React.FC = () => {
   );
 
   const isPromptOperationBusy = () =>
-    refreshEntryRef.current ||
     refreshBusyRef.current ||
     saveBusyRef.current ||
     resetBusyRef.current ||
@@ -266,7 +263,6 @@ export const PromptTab: React.FC = () => {
 
   const handleRefresh = async () => {
     if (isPromptOperationBusy()) return;
-    refreshEntryRef.current = true;
     draftTransitionRef.current = true;
     setDraftTransitioning(true);
     try {
@@ -275,10 +271,8 @@ export const PromptTab: React.FC = () => {
       if (dirtyRef.current) {
         discardDraftToSavedState();
       }
-      if (!mountedRef.current) return;
       await refresh();
     } finally {
-      refreshEntryRef.current = false;
       draftTransitionRef.current = false;
       setDraftTransitioning(false);
     }
@@ -292,7 +286,7 @@ export const PromptTab: React.FC = () => {
     const requestSeq = saveSeqRef.current + 1;
     const requestEditVersion = editVersionRef.current;
     const requestName = selected.name;
-    const requestLabel = selected.title || t("settingsPrompt.prompt");
+    const requestLabel = selected.title;
     const requestDraft = draft;
     saveSeqRef.current = requestSeq;
     saveBusyRef.current = true;
@@ -334,7 +328,7 @@ export const PromptTab: React.FC = () => {
     if (!ensurePromptListCurrent()) return;
     if (!selected) return;
     const requestName = selected.name;
-    const requestLabel = selected.title || t("settingsPrompt.prompt");
+    const requestLabel = selected.title;
     resetBusyRef.current = true;
     const ok = await confirmDialog({
       title: t("settingsPrompt.resetTitle"),

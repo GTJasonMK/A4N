@@ -422,8 +422,6 @@ export const settingsPrompt = {
   searchPlaceholder: "按名称 / 标题 / 描述搜索",
   refresh: "刷新提示词",
   noMatchingPrompts: "该分类下没有匹配的提示词",
-  untitledPrompt: "未命名提示词",
-  noDescription: "暂无说明",
   customized: "已自定义",
   itemCount: "{count} 项",
   scrollHint: "向下滚动查看更多提示词",

@@ -92,6 +92,60 @@ fn update_with_identical_content_is_noop() {
         "旧内容"
     );
 }
+
+#[test]
+fn saving_default_content_clears_customization_for_single_and_batch_updates() {
+    for batch in [false, true] {
+        let store = Arc::new(MemoryPromptVersionStore::default());
+        let engine = TeraPromptEngine::with_defaults(vec![make_entry("greeting", "默认内容")])
+            .unwrap()
+            .with_git_store(store.clone())
+            .unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            engine
+                .update("greeting", "自定义内容".into(), "author")
+                .await
+                .unwrap();
+            let restored = if batch {
+                engine
+                    .update_many(vec![("greeting".into(), "默认内容".into())], "author", true)
+                    .await
+                    .unwrap()
+                    .remove(0)
+            } else {
+                engine
+                    .update("greeting", "默认内容".into(), "author")
+                    .await
+                    .unwrap()
+            };
+            assert!(
+                !restored.is_modified,
+                "default text must not be customized (batch={batch})"
+            );
+            assert_eq!(restored.content, "默认内容");
+            let restarted =
+                TeraPromptEngine::with_defaults(vec![make_entry("greeting", "默认内容")])
+                    .unwrap()
+                    .with_git_store(store.clone())
+                    .unwrap();
+            assert!(!restarted.get("greeting").unwrap().is_modified);
+            let imported = engine
+                .update_many(
+                    vec![("greeting".into(), "更新后的默认内容".into())],
+                    "import",
+                    false,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                imported.len(),
+                1,
+                "default content must remain eligible for default imports"
+            );
+        });
+    }
+}
 #[test]
 fn update_rejects_blank_content_and_blank_author_without_mutating_runtime_prompt() {
     let engine = TeraPromptEngine::with_defaults(vec![make_entry("greeting", "旧内容")]).unwrap();
@@ -145,6 +199,47 @@ fn update_with_git_failure_does_not_mutate_runtime_prompt() {
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].message, "原始版本");
     assert_eq!(history[0].content_snapshot, "旧内容");
+}
+
+#[test]
+fn batch_with_git_failure_does_not_mutate_runtime_prompts_or_history() {
+    let store = Arc::new(MemoryPromptVersionStore::default());
+    store.fail_commits();
+    let originals = [("first", "第一份原文"), ("second", "第二份原文")];
+    let engine = TeraPromptEngine::with_defaults(
+        originals
+            .iter()
+            .map(|(name, content)| make_entry(name, content))
+            .collect(),
+    )
+    .unwrap()
+    .with_git_store(store)
+    .unwrap();
+    let error = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(
+            engine.update_many(
+                originals
+                    .iter()
+                    .map(|(name, _)| (name.to_string(), "新的内容".into()))
+                    .collect(),
+                "author",
+                true,
+            ),
+        )
+        .expect_err("failed persistence must not publish staged prompts");
+    assert!(error.to_string().contains("IO 错误"));
+    for (name, original) in originals {
+        let entry = engine.get(name).unwrap();
+        assert_eq!(entry.content, original);
+        assert_eq!(entry.version, "1.0");
+        assert!(!entry.is_modified);
+        assert_eq!(
+            engine.render(name, &HashMap::new(), None).unwrap(),
+            original
+        );
+        assert_eq!(engine.version_history(name).unwrap().len(), 1);
+    }
 }
 
 #[test]

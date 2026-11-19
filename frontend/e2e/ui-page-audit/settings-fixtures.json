@@ -356,44 +356,6 @@
         "dependencies": ["writing", "character_discovery"], "is_modified": false, "path": "prompts/galgame/script_adaptation.md", "tags": ["galgame", "branch"], "used_by": ["GalgameService.adapt"], "version": "ui-v1"
       }
     ],
-    "prompt_assembly_list": [
-      {
-        "call_key": "OrchestratorContext.prepare_inspiration_request_validated",
-        "prompt_name": "inspiration",
-        "variables": ["project_title"],
-        "project_context_variables": ["project_info.title"],
-        "available_templates": [{ "name": "inspiration", "title": "灵感对话" }]
-      }
-    ],
-    "prompt_assembly_get": {
-      "config": {
-        "blocks": [{ "id": "assembly-block-1", "title": "", "kind": "template", "value": "inspiration", "enabled": true }],
-        "output_contract": null
-      },
-      "template_sources": [{ "name": "inspiration", "title": "灵感对话", "content": "围绕 {{ project_title }} 帮助作者完善故事灵感。" }],
-      "output_definitions": [],
-      "project_context": {},
-      "projected_output": null,
-      "rendered_preview": "项目：雾港来信",
-      "preview_error": null,
-      "source": "system_default"
-    },
-    "prompt_version_history": [
-      { "version": "ui-commit-003", "author": "林知微", "timestamp": "2026-09-25T06:10:00Z", "message": "补充人物目标、航道限制与最后一段航线的线索约束" },
-      { "version": "ui-commit-002", "author": "陈望舟", "timestamp": "2026-09-24T10:20:00Z", "message": "调整蓝图阶段输出顺序，保留已经确定的家庭关系" },
-      { "version": "ui-commit-001", "author": "系统模板", "timestamp": "2026-08-01T03:00:00Z", "message": "初始模板" }
-    ],
-    "prompt_version_diff": "--- ui-commit-001\n+++ ui-commit-003\n@@ -1,3 +1,5 @@\n 项目：{{ project_title }}\n-根据灵感生成故事蓝图。\n+主角目标：{{ protagonist_goal }}\n+每个转折必须来自此前的行动或线索。\n+无法确认的信息写为待定，不替作者决定重大设定。",
-    "prompt_list_project_overrides": [
-      { "prompt_name": "blueprint", "updated_at": "2026-09-24T10:20:00Z" },
-      { "prompt_name": "writing", "updated_at": "2026-09-25T06:10:00Z" }
-    ],
-    "prompt_validate_variables": ["protagonist_goal"],
-    "prompt_render": "# 故事蓝图\n\n项目：雾港来信\n主角目标：查明父亲失踪的真相，并决定是否驶向海图缺失的航线。\n\n主角得到的是一封信，而不是已经证实的答案。她先向港务处核对寄件时间，发现登记记录与潮汐表不符。为了确认信件来源，她必须进入旧船坞，面对不愿再次提起往事的修船师。\n\n每个转折都由一次行动带来新信息：核对登记、寻找旧船、修复罗盘、最终出海。对航线终点暂不下定论，保留作者进一步选择的空间。",
-    "prompt_render_ab": {
-      "current": "当前已保存模板：项目《雾港来信》。主角先核对信件与潮汐表，再进入旧船坞寻找证据。每个转折都由人物行动产生，未知的航线终点保持待定。\n\n人物必须承担出海选择的代价；不要用突然出现的外部信息解决最后的冲突。",
-      "original": "原始模板：根据项目《雾港来信》的灵感对话生成故事蓝图，包含世界观、角色、主线、主题与结局设想。\n\n输出按现有蓝图结构组织。"
-    },
     "get_queue_stats": {
       "llm_queue": { "running": 1, "waiting": 1 }, "image_queue": { "running": 0, "waiting": 1 }, "video_queue": { "running": 1, "waiting": 0 },
       "embedding_queue": { "running": 0, "waiting": 0 }, "background_queue": { "running": 0, "waiting": 0 },

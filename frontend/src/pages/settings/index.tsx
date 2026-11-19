@@ -66,7 +66,7 @@ export const SettingsPage: React.FC = () => {
   const [lastTab, setLastTab] = usePersistedTab<TabId>("a4n:settings:tab", "llm", TAB_IDS);
   const location = useLocation();
   const navigate = useNavigate();
-  const requestedHash = location.hash === "#prompt-assembly" ? "prompt" : location.hash.slice(1);
+  const requestedHash = location.hash.slice(1);
   const requestedTab = visibleTabIds.find((id) => id === requestedHash)
     ?? (requestedHash === "admin" ? "admin" : undefined);
   const tab = requestedHash === "admin" && user?.role !== "admin"

@@ -147,14 +147,7 @@ impl TeraPromptEngine {
         project_id: Option<i64>,
     ) -> Result<(String, String), AppError> {
         let current = self.render(template_name, variables, project_id)?;
-        let original_content = self
-            .original_contents
-            .read()
-            .get(template_name)
-            .cloned()
-            .ok_or_else(|| {
-                AppError::Internal(anyhow::anyhow!("提示词缺少原始内容：{template_name}"))
-            })?;
+        let original_content = self.original_content(template_name)?;
         let mut context = Context::new();
         for (key, value) in variables {
             context.insert(key, value);

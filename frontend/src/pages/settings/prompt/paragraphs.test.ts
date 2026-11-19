@@ -14,6 +14,10 @@ describe("prompt paragraph editing", () => {
       "{% if topic %}\n第一段。\n\n第二段。\n{% endif %}",
       "{# 说明\n\n更多说明 #}",
       "{{\n\n topic\n}}",
+      "{% if\n\n topic %}\n第一段。\n\n第二段。\n{% endif %}",
+      "{% raw %}\n示例：{% endif %}\n\n保留原样。\n{% endraw %}",
+      '{{ "第一行 }}\n\n第二行" }}',
+      "```text\n{% if topic %}\n正文。\n```\n\n块外正文。\n{% endif %}",
     ]) {
       const source = "开头。\n\n" + block + "\n\n结尾。";
       const paragraphs = splitPromptParagraphs(source);

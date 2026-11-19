@@ -104,14 +104,14 @@ export const PromptList: React.FC<PromptListProps> = ({
                 }`}
               >
                 <div className="mb-0.5 break-words font-medium">
-                  {prompt.title || t("settingsPrompt.untitledPrompt")}
+                  {prompt.title}
                 </div>
                 <div
                   className={`break-words text-small ${
                     isSelected ? "text-book-primary" : "text-book-text-muted"
                   }`}
                 >
-                  {prompt.description || t("settingsPrompt.noDescription")}
+                  {prompt.description}
                 </div>
                 {prompt.is_modified ? (
                   <div

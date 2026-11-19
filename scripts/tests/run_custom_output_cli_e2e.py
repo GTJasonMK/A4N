@@ -109,6 +109,16 @@ def main():
             assert len(requests) == 6, {"expected_provider_requests": 6, "actual": len(requests)}
             assert all(request["response_format"]["json_schema"]["schema"] == contract["schema"] for request in requests)
             assert all(any(paragraph in message["content"] for message in request["messages"] if message["role"] == "system") for request in requests[:4])
+            mixed_template = '```text\n{% if topic %}\n正文。\n```\n\n块外正文。\n{% endif %}\n\n{% raw %}\n示例：{% endif %}\n\n保留原样。\n{% endraw %}\n\n{{ "第一行 }}\n\n第二行" }}'
+            call("prompt_update", {"name": template["name"], "content": mixed_template})
+            mixed_render = call("prompt_render", {"template_name": template["name"], "project_id": None, "variables": {"topic": True}})
+            assert "块外正文。" in mixed_render and "示例：{% endif %}" in mixed_render and "第一行 }}\n\n第二行" in mixed_render
+            report["checks"].append("mixed code blocks, raw examples and quoted template delimiters save and render through the real engine")
+            restored_by_edit = call("prompt_update", {"name": template["name"], "content": template["content"]})
+            assert restored_by_edit["content"] == template["content"] and not restored_by_edit["is_modified"]
+            assert not next(item for item in call("prompt_list", {}, raw=True) if item["name"] == template["name"])["is_modified"]
+            assert call("prompt_update", {"name": template["name"], "content": edited_template})["is_modified"]
+            report["checks"].append("saving the original text clears customization in both the save result and the reloaded list")
             reset_template = checked(cli, ["call", "prompt_reset", "--args", "-", "--allow-destructive"],
                 "restore isolated prompt template", json.dumps({"name": template["name"]}))[0]["data"]
             assert reset_template["content"] == template["content"]

@@ -1,15 +1,20 @@
-export type {
-  AbRenderResult as PromptRenderAbResult,
-  CategoryInfo,
-  ProjectPromptOverrideSummary,
-  PromptEntrySummary as PromptEntry,
-  PromptVersionSummary as PromptVersion,
-} from "./generated/host";
-export * from "./prompt/render";
-export * from "./prompt/queries";
-export * from "./prompt/mutations";
-export * from "./prompt/registry";
-export * from "./prompt/versions";
-export * from "./prompt/overrides";
-export * from "./prompt/ab";
-export * from "./prompt/assembly";
+import { apiInvoke } from "./index";
+import type { CategoryInfo, PromptEntrySummary, UpdatePromptInput } from "./generated/host";
+
+export type { CategoryInfo, PromptEntrySummary as PromptEntry } from "./generated/host";
+
+export async function promptList(): Promise<PromptEntrySummary[]> {
+  return apiInvoke<PromptEntrySummary[]>("prompt_list");
+}
+
+export async function promptListCategories(): Promise<CategoryInfo[]> {
+  return apiInvoke<CategoryInfo[]>("prompt_list_categories");
+}
+
+export async function promptUpdate(input: UpdatePromptInput): Promise<PromptEntrySummary> {
+  return apiInvoke<PromptEntrySummary>("prompt_update", { input });
+}
+
+export async function promptReset(name: string): Promise<PromptEntrySummary> {
+  return apiInvoke<PromptEntrySummary>("prompt_reset", { name });
+}
