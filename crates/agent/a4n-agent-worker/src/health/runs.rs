@@ -143,9 +143,10 @@ async fn apply_runtime_control(
     ) {
         runtime.cancel_agent_run_tree(run_id).await;
     }
+    runtime.trigger_agent_worker();
     if action == a4n_api_contract::agent::AgentControlAction::Cancel {
         runtime.remove_agent_runtime_snapshot_tree(run_id).await;
+        a4n_agent_runtime::engine::cancel_stopped_owned_tasks(runtime).await?;
     }
-    runtime.trigger_agent_worker();
     Ok(())
 }

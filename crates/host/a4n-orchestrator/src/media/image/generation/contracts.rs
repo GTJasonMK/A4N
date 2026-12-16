@@ -17,6 +17,7 @@ pub(crate) use a4n_image_host_contract::{
 #[derive(Debug, Clone)]
 pub enum ImageGenerationWorkflowBinding {
     Owned,
+    ReuseCompleted,
     Attached {
         workflow_run_id: i64,
     },

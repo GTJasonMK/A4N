@@ -92,6 +92,7 @@ forbidden_contract_dependency = lambda do |dependency|
     a4n-model-discovery
     a4n-orchestrator
     a4n-prompt
+    a4n-prompt-engine
     a4n-prompt-git
     a4n-rag-core
     a4n-rag-index
@@ -128,6 +129,17 @@ end
     "#{package_name} capability client dependencies",
     clients,
     allowlist_pairs.call(package_name == "a4n-orchestrator" ? "orchestrator-client" : "runtime-client", package_name),
+  )
+end
+
+if packages.key?("a4n-host-assembly")
+  core_worker_clients = workspace_dependency_pairs.call("a4n-host-assembly") do |dependency, _kind|
+    dependency.end_with?("-worker-client") && dependency != "a4n-worker-client"
+  end
+  compare_exact.call(
+    "a4n-host-assembly core Worker client dependencies",
+    core_worker_clients,
+    allowlist_pairs.call("host-core-worker-client", "a4n-host-assembly"),
   )
 end
 

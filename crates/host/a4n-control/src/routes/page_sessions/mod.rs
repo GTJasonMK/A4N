@@ -3,7 +3,7 @@ use super::auth::authenticated_user;
 use super::error::ApiError;
 use super::validate_positive_id;
 use crate::state::ServerState;
-use a4n_api_contract::command_manifest::command_manifest;
+use a4n_api_contract::command_manifest::{command_descriptor, command_manifest};
 use a4n_api_contract::page::{
     PAGE_SESSION_PROTOCOL_VERSION, PageAttachResponse, PageAuthorization, PageCommandAvailability,
     PageCommandManifest, PageContext, PageNavigationInput, PageOperationInput, PageOperationStatus,

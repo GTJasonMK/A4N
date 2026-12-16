@@ -95,15 +95,12 @@ macro_rules! insert_project_scoped_mapped_import_rows {
     }};
 }
 
-pub(super) async fn import_package_rows<Importer>(
+pub(super) async fn import_package_rows(
     user_id: i64,
     txn: &DatabaseTransaction,
     package: &DatabaseProjectFamilyImportPackage,
-    media_importer: &mut Importer,
-) -> Result<(Vec<novel_project::Model>, ImportIdMaps), ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<(Vec<novel_project::Model>, ImportIdMaps), ProjectFamilyImportError> {
     let mut maps = ImportIdMaps::default();
     let root_project = insert_root_project(txn, user_id, package, &mut maps).await?;
     insert_text_core(txn, package, &mut maps).await?;
@@ -116,12 +113,12 @@ where
     Ok((imported_projects, maps))
 }
 
-pub(super) async fn insert_media_project_rows<Importer: ProjectFamilyMediaFileImporter>(
+pub(super) async fn insert_media_project_rows(
     user_id: i64,
     txn: &DatabaseTransaction,
     package: &DatabaseProjectFamilyImportPackage,
     maps: &mut ImportIdMaps,
-    media_importer: &mut Importer,
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
 ) -> Result<(), ProjectFamilyImportError> {
     insert_visual_plan_rows(user_id, txn, package, maps).await?;
     authoring::insert_authoring_document_rows(txn, package, maps).await?;

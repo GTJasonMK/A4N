@@ -28,6 +28,8 @@ pub use intent::{
     insert_file_artifact_cleanup_intent, insert_generation_artifact_unbind_intent,
     insert_generation_provider_job_cleanup_intent,
     insert_generation_staging_artifact_delete_intent, insert_project_deletion_cleanup_intent,
+    lock_file_artifact_cleanup_reservation, lock_file_artifact_cleanup_reservation_for_paths,
+    reserve_file_artifact_cleanup,
 };
 pub use retention::purge_completed_cleanup_audits;
 pub use transitions::{

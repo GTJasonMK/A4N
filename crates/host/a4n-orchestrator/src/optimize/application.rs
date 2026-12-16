@@ -33,9 +33,9 @@ use crate::{GenerationTaskAccessError, GenerationTaskStart};
 use a4n_domain::collaboration::ProjectAccessRole;
 
 use super::{
-    OptimizationAgentPermissions, OptimizationPatch, OptimizeChatGenerationApplicationContext,
-    OptimizePatchGenerationApplicationContext, apply_optimization_patches_to_content,
-    optimization_agent_variables, optimization_analysis_variables, optimization_content_hash,
+    OptimizationAgentPermissions, OptimizationPatch, OptimizePatchGenerationApplicationContext,
+    apply_optimization_patches_to_content, optimization_agent_variables,
+    optimization_analysis_variables, optimization_content_hash,
 };
 
 pub struct PrepareOptimizeAnalysisApplicationInput<'a> {
@@ -945,17 +945,13 @@ impl OptimizeChatGenerationApplicationPort for OrchestratorContext {
     async fn run_chat_generation(
         &self,
         prompt_renderer: &dyn PromptRenderer,
-        agent_max_output_tokens: Option<usize>,
         user_id: i64,
         input: StartOptimizeChatGenerationInput,
         handle: GenerationTaskHandle,
     ) -> Result<(), String> {
         OrchestratorContext::run_optimize_chat_generation_task(
             self,
-            OptimizeChatGenerationApplicationContext {
-                prompt_renderer,
-                agent_max_output_tokens,
-            },
+            prompt_renderer,
             user_id,
             input,
             handle,

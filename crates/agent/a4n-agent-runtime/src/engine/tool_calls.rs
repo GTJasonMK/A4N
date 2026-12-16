@@ -319,13 +319,6 @@ pub(crate) async fn execute_tool_call(
     }
 }
 
-pub fn is_correctable_tool_error(error: &AppError) -> bool {
-    matches!(
-        error,
-        AppError::InvalidArgument(_) | AppError::NotFound(_) | AppError::Forbidden(_)
-    )
-}
-
 async fn execute_tool_call_inner(
     execution_context: ToolCallContext<'_>,
     call: &ToolCall,
@@ -852,30 +845,4 @@ pub(crate) async fn request_approval_if_needed(
         )
         .await?;
     Ok(true)
-}
-
-pub async fn append_tool_observation(
-    message_application: &dyn a4n_agent_runtime_contract::AgentWorkerMessageApplicationPort,
-    claimed: &AgentWorkerRun,
-    execution: &AgentExecutionSnapshot,
-    call: &ToolCall,
-    value: Value,
-    messages: &mut Vec<ChatMessage>,
-    latest_message_id: &AtomicI64,
-) -> Result<(), AppError> {
-    let value = observation::from_result(execution.id, &call.name, value)?;
-    let persisted_message = message_application
-        .append_tool_message(
-            claimed,
-            execution.id,
-            &call.name,
-            Some(&call.id),
-            value.clone(),
-        )
-        .await?;
-    history::advance_message_watermark(latest_message_id, persisted_message.id);
-    let mut tool_message = ChatMessage::new(MessageRole::Tool, serde_json::to_string(&value)?);
-    tool_message.tool_call_id = Some(call.id.clone());
-    messages.push(tool_message);
-    Ok(())
 }

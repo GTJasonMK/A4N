@@ -2,7 +2,11 @@ use a4n_manga_record_worker_contract::MANGA_RECORD_WORKER_ID;
 use a4n_worker_contract::WorkerEnvelope;
 pub(super) use a4n_worker_contract::WorkerFailure;
 
-pub(super) fn validate_request<T: serde::Serialize>(
+pub(super) fn serialization_error(error: serde_json::Error) -> WorkerFailure {
+    WorkerFailure::internal(error.to_string())
+}
+
+pub(super) fn validate_request<T>(
     request: &WorkerEnvelope<T>,
     operation: &str,
 ) -> Result<(), WorkerFailure> {

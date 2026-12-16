@@ -9,6 +9,7 @@ const packageOverview = (overrides: Partial<PackageOverview> = {}): PackageOverv
   package_id: "manga",
   required: false,
   installation: "installed",
+  installed_version: null,
   host_state: "enabled",
   health: "healthy",
   status_version: 4,

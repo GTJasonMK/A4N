@@ -3,7 +3,7 @@ use super::*;
 const CREATE_ANALYSIS_ASSEMBLY_CALL_KEY: &str = "OptimizeService.create_analysis_session";
 
 pub(in crate::optimize) struct AnalysisSessionPromptBundle {
-    pub(in crate::optimize) analysis_prompt: String,
+    pub(in crate::optimize) analysis_prompt: a4n_domain::prompt::PromptDefinition,
     pub(in crate::optimize) context_manifest: String,
     pub(in crate::optimize) user_message: String,
     pub(in crate::optimize) permissions: OptimizationAgentPermissions,
@@ -57,7 +57,7 @@ impl OrchestratorContext {
             .map(ToOwned::to_owned);
         let prompt_vars = self.build_analysis_prompt_variables(variables)?;
         let analysis_prompt = prompt_renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 assembly_call_key,
                 "content_optimization",
                 &prompt_vars,

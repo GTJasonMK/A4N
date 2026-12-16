@@ -1330,7 +1330,7 @@ fn doctor_and_local_migrate_report_missing_local_prerequisites() {
 }
 
 #[test]
-fn doctor_reports_a_healthy_local_environment_and_strict_warnings_fail() {
+fn doctor_reports_a_healthy_local_environment_without_requiring_qdrant_for_core() {
     let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
 
     let temp = TempDir::new().unwrap();
@@ -1385,21 +1385,21 @@ fn doctor_reports_a_healthy_local_environment_and_strict_warnings_fail() {
         )
         .env("A4N_JWT_SECRET", "doctor-test-secret")
         .env_remove("A4N_QDRANT_URL")
+        .env("A4N_DATA_DIR", temp.path().join("data"))
         .env("A4N_SOURCE_ROOT", &source_root)
         .args(["doctor", "--strict"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(7));
-    let error = agent_error(&output);
-    assert_eq!(error["error"]["code"], "doctor_failed");
-    assert_eq!(error["error"]["details"]["errors"], 0);
-    assert_eq!(error["error"]["details"]["warnings"], 1);
+    let report = success_data(&output);
+    assert_eq!(report["healthy"], true);
+    assert_eq!(report["errors"], 0);
+    assert_eq!(report["warnings"], 0);
     assert!(
-        error["error"]["details"]["checks"]
+        report["checks"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|check| check["name"] == "qdrant" && check["status"] == "warning")
+            .all(|check| check["name"] != "qdrant")
     );
     server_thread.join().unwrap();
     database_thread.join().unwrap();
@@ -3645,4 +3645,61 @@ fn get_log_level_reads_the_runtime_filter_through_the_command_manifest() {
     assert_eq!(requests.len(), 1);
     assert!(requests[0].starts_with("POST /api/commands/get_log_level "));
     assert_eq!(request_json_body(&requests[0]), json!({}));
+}
+
+#[test]
+fn registry_package_cli_routes_discovery_and_explicit_resume_without_exposing_bundle_urls() {
+    let temp = TempDir::new().unwrap();
+    let config = temp.path().join("cli.json");
+    let available = json!({"core_version": "0.1.0", "target": "x86_64-unknown-linux-gnu", "expires_at": 2000000000_u64,
+        "packages": [{"package_id": "video", "version": "1.0.0", "dependencies": ["ai-workflow"]}]});
+    let installed =
+        json!({"operation_id": "video-install-1", "packages": ["video"], "version": "1.0.0"});
+    let (server, server_thread) = spawn_json_replies(vec![available.clone(), installed.clone()]);
+    write_config(&config, &server);
+    let output = cli(&temp, &config)
+        .args(["package", "available", "--refresh"])
+        .output()
+        .unwrap();
+    assert_eq!(success_data(&output), available);
+    let output = cli(&temp, &config)
+        .args([
+            "package",
+            "install",
+            "video",
+            "--version",
+            "1.0.0",
+            "--operation-id",
+            "video-install-1",
+            "--resume",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(success_data(&output), installed);
+    let requests = server_thread.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("POST /api/commands/list_available_packages "));
+    assert_eq!(
+        request_json_body(&requests[0]),
+        json!({"input": {"refresh": true}})
+    );
+    assert!(requests[1].starts_with("POST /api/commands/install_registry_package "));
+    assert_eq!(
+        request_json_body(&requests[1]),
+        json!({"input": {
+            "package_id": "video", "version": "1.0.0", "operation_id": "video-install-1", "resume": true,
+        }})
+    );
+    let output = cli(&temp, &config)
+        .args(["package", "install", "video", "--version", "1.0.0"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        agent_error(&output)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--yes")
+    );
 }

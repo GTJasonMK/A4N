@@ -8,7 +8,7 @@ use super::*;
 use a4n_domain::project::{OptimizationSessionRecord, OptimizationTurnRecord};
 use a4n_error::AppError;
 use a4n_llm_provider_contract::provider::MessageRole;
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use chrono::Utc;
 use serde_json::json;
 use std::path::Path;

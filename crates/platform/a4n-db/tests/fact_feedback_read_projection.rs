@@ -1,5 +1,5 @@
 use a4n_db::{
-    fact_feedback::feedback_changes,
+    fact_feedback::{feedback_changes, recent_feedback_changes},
     project::{CreateProjectRecordInput, create_project_record},
 };
 use a4n_db_models::models::project::material_fact_change;
@@ -107,12 +107,7 @@ async fn full_feedback_changes(
     db: &DatabaseConnection,
     project_id: i64,
 ) -> Vec<material_fact_change::Model> {
-    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
-    material_fact_change::Entity::find()
-        .filter(material_fact_change::Column::ProjectId.eq(project_id))
-        .filter(material_fact_change::Column::MaterialKind.ne("chapter_feedback"))
-        .order_by_desc(material_fact_change::Column::Id)
-        .all(db)
+    feedback_changes(db, project_id)
         .await
         .expect("baseline changes must load")
 }
@@ -137,19 +132,21 @@ async fn benchmark_fact_feedback_summary_projection() {
     let project_id = create_fixture(&db).await;
     let expected = summary_bytes(full_feedback_changes(&db, project_id).await);
     let actual = serde_json::to_vec(
-        &feedback_changes(&db, project_id)
+        &recent_feedback_changes(&db, project_id, 100)
             .await
             .expect("optimized changes must load"),
     )
     .expect("optimized summary must serialize");
-    assert_eq!(
-        actual, expected,
-        "optimized latest changes must preserve summary bytes"
+    assert!(
+        actual == expected,
+        "optimized latest changes must preserve summary bytes: actual={}, expected={}",
+        actual.len(),
+        expected.len()
     );
 
     for _ in 0..2 {
         let _ = summary_bytes(full_feedback_changes(&db, project_id).await);
-        let _ = feedback_changes(&db, project_id)
+        let _ = recent_feedback_changes(&db, project_id, 100)
             .await
             .expect("optimized warmup must load");
     }
@@ -161,15 +158,20 @@ async fn benchmark_fact_feedback_summary_projection() {
         baseline_samples.push(started.elapsed().as_secs_f64() * 1_000.0);
         let started = Instant::now();
         let optimized = serde_json::to_vec(
-            &feedback_changes(&db, project_id)
+            &recent_feedback_changes(&db, project_id, 100)
                 .await
                 .expect("optimized sample must load"),
         )
         .expect("optimized sample must serialize");
         optimized_samples.push(started.elapsed().as_secs_f64() * 1_000.0);
-        assert_eq!(optimized, baseline);
+        assert!(
+            optimized == baseline,
+            "sample summary bytes differ: actual={}, expected={}",
+            optimized.len(),
+            baseline.len()
+        );
     }
-    let optimized_rows = feedback_changes(&db, project_id)
+    let optimized_rows = recent_feedback_changes(&db, project_id, 100)
         .await
         .expect("optimized rows must load");
     let bytes = serde_json::to_vec(&optimized_rows)

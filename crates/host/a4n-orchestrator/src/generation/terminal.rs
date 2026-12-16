@@ -31,7 +31,7 @@ use super::events::{
     GenerationDurableCommit, GenerationSessionError, GenerationSessionRegistry,
     GenerationTaskSession, apply_committed_envelope_to_snapshot, now_ms,
 };
-use super::stream::REASONING_STREAM_ID;
+use super::stream::{PREVIEW_STREAM_PREFIX, REASONING_STREAM_ID};
 
 const TERMINAL_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_millis(250),
@@ -426,7 +426,10 @@ impl GenerationTerminalCoordinator {
                         let (mut descriptor, progress_events) = write_result(&tx)
                             .await
                             .map_err(GenerationTerminalError::Completion)?;
-                        append_reasoning_hash(&mut descriptor, &candidate.snapshot.streams);
+                        append_auxiliary_stream_hashes(
+                            &mut descriptor,
+                            &candidate.snapshot.streams,
+                        );
                         validate_batch_summary_presence(
                             &candidate.snapshot,
                             descriptor.batch_summary.as_ref(),
@@ -935,25 +938,27 @@ fn validate_batch_summary_presence(
     }
 }
 
-fn append_reasoning_hash(descriptor: &mut CompletionDescriptor, streams: &[TextStreamSnapshot]) {
-    let Some(stream) = streams
-        .iter()
-        .find(|stream| stream.stream_id == REASONING_STREAM_ID)
-    else {
-        return;
-    };
-    if descriptor
-        .final_text_hashes
-        .iter()
-        .any(|hash| hash.stream_id == stream.stream_id)
-    {
-        return;
+fn append_auxiliary_stream_hashes(
+    descriptor: &mut CompletionDescriptor,
+    streams: &[TextStreamSnapshot],
+) {
+    for stream in streams.iter().filter(|stream| {
+        stream.stream_id == REASONING_STREAM_ID
+            || stream.stream_id.starts_with(PREVIEW_STREAM_PREFIX)
+    }) {
+        if descriptor
+            .final_text_hashes
+            .iter()
+            .any(|hash| hash.stream_id == stream.stream_id)
+        {
+            continue;
+        }
+        descriptor.final_text_hashes.push(StreamTextHash {
+            stream_id: stream.stream_id.clone(),
+            utf8_bytes: stream.next_offset,
+            sha256: stream.sha256.clone(),
+        });
     }
-    descriptor.final_text_hashes.push(StreamTextHash {
-        stream_id: stream.stream_id.clone(),
-        utf8_bytes: stream.next_offset,
-        sha256: stream.sha256.clone(),
-    });
 }
 
 fn committed_terminal_events(
@@ -1116,8 +1121,8 @@ mod tests {
             sha256: "a".repeat(64),
         };
 
-        append_reasoning_hash(&mut descriptor, std::slice::from_ref(&stream));
-        append_reasoning_hash(&mut descriptor, std::slice::from_ref(&stream));
+        append_auxiliary_stream_hashes(&mut descriptor, std::slice::from_ref(&stream));
+        append_auxiliary_stream_hashes(&mut descriptor, std::slice::from_ref(&stream));
 
         assert_eq!(descriptor.final_text_hashes.len(), 1);
         assert_eq!(
@@ -1125,5 +1130,33 @@ mod tests {
             REASONING_STREAM_ID
         );
         assert_eq!(descriptor.final_text_hashes[0].utf8_bytes, 7);
+    }
+
+    #[test]
+    fn completion_hashes_cover_previews_without_inventing_business_hashes() {
+        let mut descriptor = CompletionDescriptor {
+            result_ref: None,
+            final_text_hashes: Vec::new(),
+            final_usage: None,
+            finish_reason: Some(GenerationFinishReason::Stop),
+            summary: None,
+            batch_summary: None,
+        };
+        let streams =
+            ["preview.turn", "preview.turn.correction", "raw_json"].map(|id| TextStreamSnapshot {
+                stream_id: id.into(),
+                text: "候选".into(),
+                next_offset: 6,
+                sha256: "a".repeat(64),
+            });
+        append_auxiliary_stream_hashes(&mut descriptor, &streams);
+        append_auxiliary_stream_hashes(&mut descriptor, &streams);
+        assert_eq!(descriptor.final_text_hashes.len(), 2);
+        assert!(
+            descriptor
+                .final_text_hashes
+                .iter()
+                .all(|hash| hash.stream_id.starts_with(PREVIEW_STREAM_PREFIX))
+        );
     }
 }

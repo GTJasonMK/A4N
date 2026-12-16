@@ -26,7 +26,7 @@ const BUILTIN_SKILLS: &[BuiltinSkill] = &[
         id: "a4n-agent-planning",
         name: "Agent 任务规划",
         description: "拆解多步骤目标，按事实、动作、审批和验证组织执行。",
-        version: "1.0.0",
+        version: "2.0.0",
         capabilities: &["*"],
         content: include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -37,7 +37,7 @@ const BUILTIN_SKILLS: &[BuiltinSkill] = &[
         id: "a4n-novel-writing",
         name: "小说写作",
         description: "围绕章节事实、人物声音、因果和叙事一致性进行创作检查。",
-        version: "1.0.0",
+        version: "2.0.0",
         capabilities: &[
             MAIN_AGENT_CAPABILITY,
             GENERAL_AGENT_CAPABILITY,
@@ -52,7 +52,7 @@ const BUILTIN_SKILLS: &[BuiltinSkill] = &[
         id: "a4n-visual-direction",
         name: "视觉导演",
         description: "围绕镜头、空间轴线、动作连续性和可剪辑性设计视觉方案。",
-        version: "1.0.0",
+        version: "2.0.0",
         capabilities: &[CANVAS_AGENT_CAPABILITY, DIRECTOR_AGENT_CAPABILITY],
         content: include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),

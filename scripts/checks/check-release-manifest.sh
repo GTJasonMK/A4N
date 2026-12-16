@@ -50,7 +50,7 @@ ruby scripts/release_manifest.rb generate \
 ruby scripts/release_manifest.rb verify \
     --package-root "$tmp_dir" \
     --manifest "$tmp_dir/release-manifest.json"
-for invalid_services in missing empty unknown duplicate; do
+for invalid_services in missing unknown duplicate; do
     ruby -rjson -e '
       manifest = JSON.parse(File.read(ARGV.fetch(0)))
       case ARGV.fetch(2)
@@ -69,11 +69,93 @@ for invalid_services in missing empty unknown duplicate; do
     fi
     rg -q 'manifest services|--services' "$tmp_dir/invalid-services.log"
 done
-worker_count="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV.fetch(0))).fetch("workers").length' "$tmp_dir/release-manifest.json")"
-[[ "$worker_count" -eq 30 ]] || {
-    echo "release manifest does not declare all 30 worker roles" >&2
-    exit 1
-}
+core_manifest="$tmp_dir/release-manifest-core.json"
+ruby scripts/release_manifest.rb generate \
+    --package-root "$tmp_dir" \
+    --target linux-x86_64 \
+    --package a4n-tauri \
+    --package-set core \
+    --output "$core_manifest"
+ruby scripts/release_manifest.rb verify \
+    --package-root "$tmp_dir" \
+    --manifest "$core_manifest"
+ruby -rjson -e '
+  data = JSON.parse(File.read(ARGV.fetch(0)))
+  abort "core package closure is not explicit" unless data.fetch("capability_packages").sort == ["export", "novel-management", "platform", "export-render"].sort
+  abort "core frontend closure is not explicit" unless data.fetch("frontend").sort == ["export", "novel"].sort
+  abort "core package does not select only the export service" unless data.fetch("services") == ["export"]
+  abort "core package does not select the platform and novel worker closure" unless data.fetch("workers").length == 24
+  abort "core package did not reduce tool set" unless data.fetch("tools").length == 30
+  abort "core package unexpectedly ships ONNX Runtime" if data.fetch("runtime_files").any? { |entry| entry.fetch("name").include?("onnxruntime") }
+' "$core_manifest"
+for package_set in vector-rag vector-rag,embedding-api vector-rag,embedding-local; do
+    selected_manifest="$tmp_dir/release-manifest-$package_set.json"
+    ruby scripts/release_manifest.rb generate \
+        --package-root "$tmp_dir" --target linux-x86_64 --package a4n-tauri \
+        --package-set "$package_set" --output "$selected_manifest"
+    ruby scripts/release_manifest.rb verify --package-root "$tmp_dir" --manifest "$selected_manifest"
+    ruby -rjson -e '
+      manifest = JSON.parse(File.read(ARGV.fetch(0)))
+      abort "wrong ONNX closure" unless manifest.fetch("runtime_files").any? { |entry| entry.fetch("name") == "libonnxruntime.so.1" } == ARGV.fetch(1).end_with?("embedding-local")
+    ' "$selected_manifest" "$package_set"
+done
+printf 'fixture Qdrant\n' > "$tmp_dir/bin/services/qdrant"
+external_manifest="$tmp_dir/release-manifest-external-qdrant.json"
+managed_manifest="$tmp_dir/release-manifest-local-qdrant.json"
+ruby scripts/release_manifest.rb generate \
+    --package-root "$tmp_dir" --target linux-x86_64 --package a4n-tauri \
+    --package-set vector-rag --output "$external_manifest"
+ruby scripts/release_manifest.rb generate \
+    --package-root "$tmp_dir" --target linux-x86_64 --package a4n-tauri \
+    --package-set vector-rag,qdrant-local --output "$managed_manifest"
+ruby scripts/release_manifest.rb verify --package-root "$tmp_dir" --manifest "$managed_manifest"
+ruby -rjson -e '
+  external, local = ARGV.map { |path| JSON.parse(File.read(path)) }
+  abort "external storage profile ships Qdrant" if external.fetch("runtime_files").any? { |file| file.fetch("name") == "qdrant" }
+  abort "local storage profile omits Qdrant" unless local.fetch("runtime_files").count { |file| file.fetch("name") == "qdrant" } == 1
+  abort "program was registered as a shared library" if local.fetch("shared_libraries").include?("qdrant")
+  local.fetch("capability_packages").delete("qdrant-local")
+  File.write(ARGV.last, JSON.generate(local))
+' "$external_manifest" "$managed_manifest"
+if ruby scripts/release_manifest.rb verify --package-root "$tmp_dir" --manifest "$managed_manifest" >"$tmp_dir/unowned-qdrant.log" 2>&1; then
+    die "unowned Qdrant passed manifest verification"
+fi
+rg -q 'external binaries' "$tmp_dir/unowned-qdrant.log"
+rm "$tmp_dir/bin/services/qdrant"
+local_manifest="$tmp_dir/release-manifest-vector-rag,embedding-local.json"
+for invalid_runtime in core-extra local-missing; do
+    ruby -rjson -e '
+      core, local = ARGV.take(2).map { |path| JSON.parse(File.read(path)) }
+      runtime = local.fetch("runtime_files").find { |entry| entry.fetch("name") == "libonnxruntime.so.1" }
+      abort "local embedding manifest omits ONNX Runtime" unless runtime
+      if ARGV.fetch(3) == "core-extra"
+        core.fetch("runtime_files") << runtime
+        manifest = core
+      else
+        local.fetch("runtime_files").delete(runtime)
+        manifest = local
+      end
+      File.write(ARGV.fetch(2), JSON.generate(manifest))
+    ' "$core_manifest" "$local_manifest" "$tmp_dir/invalid-runtime.json" "$invalid_runtime"
+    if ruby scripts/release_manifest.rb verify --package-root "$tmp_dir" \
+        --manifest "$tmp_dir/invalid-runtime.json" >"$tmp_dir/invalid-runtime.log" 2>&1; then
+        die "invalid runtime closure unexpectedly passed: $invalid_runtime"
+    fi
+    rg -q 'ONNX Runtime' "$tmp_dir/invalid-runtime.log"
+done
+mv "$tmp_dir/bin/services/libonnxruntime.so.1" "$tmp_dir/runtime.backup"
+if ruby scripts/release_manifest.rb generate \
+    --package-root "$tmp_dir" --target linux-x86_64 --package a4n-tauri \
+    --package-set embedding-local --output "$local_manifest" >"$tmp_dir/missing-runtime.log" 2>&1; then
+    die "local embedding package without ONNX Runtime unexpectedly generated"
+fi
+rg -q 'missing libonnxruntime.so.1' "$tmp_dir/missing-runtime.log"
+mv "$tmp_dir/runtime.backup" "$tmp_dir/bin/services/libonnxruntime.so.1"
+ruby -rjson -e '
+  manifest, catalog = ARGV.map { |path| JSON.parse(File.read(path)) }
+  abort "release manifest does not declare the catalog workers" unless
+    manifest.fetch("workers").sort == catalog.map { |worker| worker.fetch("name") }.sort
+' "$tmp_dir/release-manifest.json" crates/process/a4n-process-catalog/worker-catalog.json
 ruby -rjson -e '
   libraries = JSON.parse(File.read(ARGV.fetch(0))).fetch("shared_libraries")
   expected = %w[liba4n_db.so libstd-d1237ef7159db0a2.so]
@@ -95,6 +177,16 @@ ruby scripts/release_manifest.rb verify \
     --package-root "$server_tmp" \
     --manifest "$server_tmp/release-manifest.json"
 (cd "$server_tmp" && sha256sum -c release-manifest.sha256 >/dev/null)
+ruby scripts/release_manifest.rb generate \
+    --package-root "$server_tmp" --target linux-x86_64 --package a4n-server \
+    --package-set core --output "$server_tmp/release-manifest-core.json"
+ruby scripts/release_manifest.rb verify \
+    --package-root "$server_tmp" --manifest "$server_tmp/release-manifest-core.json"
+ruby -rjson -e '
+  manifest = JSON.parse(File.read(ARGV.fetch(0)))
+  abort "Core Server is duplicated as a tool" if manifest.fetch("tools").any? { |entry| entry.fetch("name") == "a4n-server" }
+  abort "Core Server carries ONNX Runtime" if manifest.fetch("runtime_files").any? { |entry| entry.fetch("name").include?("onnxruntime") }
+' "$server_tmp/release-manifest-core.json"
 
 printf 'tampered\n' >> "$tmp_dir/bin/$export_sidecar_binary"
 if (cd "$tmp_dir" && sha256sum -c release-manifest.sha256 >/dev/null 2>&1); then

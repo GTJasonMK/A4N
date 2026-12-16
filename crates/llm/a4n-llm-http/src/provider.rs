@@ -1,4 +1,5 @@
 mod config;
+#[cfg(test)]
 mod native;
 mod request;
 mod streaming;

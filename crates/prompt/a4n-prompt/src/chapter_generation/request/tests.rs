@@ -9,7 +9,7 @@ fn moves_outline_and_context_into_manifest() {
     let request = build_chapter_generation_request(
         42,
         3,
-        "写作系统提示词".to_string(),
+        a4n_domain::prompt::PromptDefinition::text("写作系统提示词".into()),
         "## 当前任务\n第3章：追踪线索",
         Some("上一章结尾：主角发现旧信封"),
     )
@@ -62,7 +62,7 @@ fn required_story_context_is_preserved_or_rejected_instead_of_cutting_out_the_mi
     let mut request = build_chapter_generation_request(
         42,
         5,
-        "写作系统提示词".to_string(),
+        a4n_domain::prompt::PromptDefinition::text("写作系统提示词".into()),
         &outline,
         Some(&context),
     )

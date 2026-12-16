@@ -20,6 +20,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/tests"))
 from run_export_worker_runtime_e2e import service_request, start_process, stop_process
 
+LOCAL_EMBEDDING = next(entry for entry in json.loads(
+    (ROOT / "crates/process/a4n-process-catalog/service-catalog.json").read_text()
+) if entry["name"] == "embedding-local")
+LOCAL_IDENTITY = {"provider_id": "local", "service_id": "fastembed", "provider_revision": 1,
+                  "adapter": "fastembed", "api_key_required": False, "limits": {},
+                  "text_options": {"reasoning_replay": False, "prompt_cache_options": False, "native_json_schema": False}}
+
 
 def resources(pid):
     status = dict(line.split(":", 1) for line in (Path("/proc") / str(pid) / "status").read_text().splitlines())
@@ -29,7 +36,7 @@ def resources(pid):
 
 def envelope(payload, request_id):
     request = service_request(payload, request_id=request_id)
-    request["capability_version"] = "embedding-v5"
+    request["capability_version"] = LOCAL_EMBEDDING["capability_version"]
     return request
 
 
@@ -85,7 +92,7 @@ def verify_file_lifecycle(port, token, model, cache, output):
     repo = cache / ("models--" + model["model_code"].replace("/", "--"))
     assert repo.resolve().is_relative_to(cache.resolve())
     reference = json.loads((output / "vectors-1.json").read_text())
-    payload = {"backend": "fastembed", "model": model["name"], "dimension": model["dimension"],
+    payload = {"identity": LOCAL_IDENTITY, "model": model["name"], "dimension": model["dimension"],
                "batch_size": 32, "texts": fixture_texts(1)}
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
     checks = []
@@ -176,6 +183,7 @@ def main():
     parser.add_argument("--service", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--report-dir", type=Path, required=True)
+    parser.add_argument("--runtime-dir", type=Path, help="runtime libraries shipped with the supplied Release service")
     parser.add_argument("--model", default="BGESmallZHV15")
     parser.add_argument("--download", action="store_true", help="explicitly download the test model when it is missing")
     parser.add_argument("--verify-files", action="store_true", help="verify batch changes, cancellation, download/delete and restored test files after measurement")
@@ -196,16 +204,19 @@ def main():
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     token = secrets.token_urlsafe(32)
-    ort = Path.home() / ".local/share/a4n/onnxruntime" / (ROOT / "tools/onnxruntime/VERSION").read_text().strip()
-    env = {key: value for key, value in os.environ.items() if not key.startswith("A4N_")}
-    env.update({"A4N_EMBEDDING_SERVICE_ADDR": f"127.0.0.1:{port}", "A4N_SIDECAR_AUTH_TOKEN": token,
-                "A4N_EMBEDDING_SERVICE_LOG": "warn", "A4N_EMBEDDING_CACHE_DIR": str(cache),
-                "A4N_ONNXRUNTIME_ROOT": str(ort), "ORT_DYLIB_PATH": str(ort / "lib/libonnxruntime.so")})
-    env["LD_LIBRARY_PATH"] = os.pathsep.join(value for value in [str(ort / "lib"), env.get("LD_LIBRARY_PATH")] if value)
+    runtime_dir = args.runtime_dir or Path.home() / ".local/share/a4n/onnxruntime" / (
+        ROOT / "tools/onnxruntime/VERSION").read_text().strip() / "lib"
+    runtime_dir = runtime_dir.resolve()
+    if not (runtime_dir / "libonnxruntime.so.1").is_file():
+        parser.error("runtime directory must contain libonnxruntime.so.1")
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("A4N_", "ORT_"))}
+    env.update({LOCAL_EMBEDDING["addr_env"]: f"127.0.0.1:{port}", "A4N_SIDECAR_AUTH_TOKEN": token,
+                "A4N_EMBEDDING_LOCAL_SERVICE_LOG": "warn", "A4N_EMBEDDING_CACHE_DIR": str(cache)})
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(value for value in [str(runtime_dir), env.get("LD_LIBRARY_PATH")] if value)
     process = None
     report = {"success": False, "binary_sha256": hashlib.sha256(service.read_bytes()).hexdigest(), "metrics": []}
     try:
-        process = start_process("embedding", [str(service)], env=env, cwd=state, log_path=output / "service.log")
+        process = start_process(LOCAL_EMBEDDING["name"], [str(service)], env=env, cwd=state, log_path=output / "service.log")
         deadline = time.monotonic() + 15
         while True:
             if process.process.poll() is not None:
@@ -249,7 +260,7 @@ def main():
                     try:
                         for index in range(args.requests):
                             value, elapsed = rpc(client, token, "/embedding/embed_texts",
-                                {"backend": "fastembed", "model": args.model, "dimension": model["dimension"],
+                                {"identity": LOCAL_IDENTITY, "model": args.model, "dimension": model["dimension"],
                                  "batch_size": 32, "texts": texts}, f"embed-{text_count}-{client_number}-{index}")
                             assert value["identity"]["dimension"] == model["dimension"], value["identity"]
                             assert len(value["embeddings"]) == text_count

@@ -5,6 +5,7 @@ pub(crate) use a4n_scene_host_contract::{
     SceneProfileSyncApplicationPort, SceneProfileSyncHostPort, SceneProfileSyncProgress,
 };
 mod application;
+pub(crate) use application::prompt_output_schema;
 mod contracts;
 mod mapping;
 mod rules;

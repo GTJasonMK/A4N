@@ -1,9 +1,9 @@
 use super::super::{AgentApplication, AgentWorkerRun};
 use crate::agent::agent_db_error_to_app;
 use a4n_agent_runtime_contract::AgentWorkerActivationApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerRunLeaseRequest;
 use a4n_db::agent;
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerRunLeaseRequest;
 
 impl AgentApplication {
     pub(crate) async fn mark_turn_active(&self, claimed: &AgentWorkerRun) -> Result<(), AppError> {

@@ -4,19 +4,20 @@ use super::*;
 
 use super::fingerprints::{
     blueprint_generation_input_fingerprint, blueprint_refinement_input_fingerprint,
-    chapter_generation_input_fingerprint, image_generation_input_fingerprint,
-    image_generation_operation_kind, image_generation_target_id,
-    inspiration_generation_input_fingerprint, optimize_analysis_generation_input_fingerprint,
-    optimize_chat_generation_input_fingerprint, optimize_patch_generation_input_fingerprint,
-    outline_generation_input_fingerprint, outline_generation_operation_kind,
-    outline_generation_target_id, portrait_generation_input_fingerprint,
-    portrait_generation_operation_kind, portrait_generation_target_id,
-    video_generation_business_key, video_generation_input_fingerprint, video_generation_target_id,
+    chapter_generation_input_fingerprint, image_generation_operation_kind,
+    image_generation_target_id, inspiration_generation_input_fingerprint,
+    optimize_analysis_generation_input_fingerprint, optimize_chat_generation_input_fingerprint,
+    optimize_patch_generation_input_fingerprint, outline_generation_input_fingerprint,
+    outline_generation_operation_kind, outline_generation_target_id,
+    portrait_generation_input_fingerprint, portrait_generation_operation_kind,
+    portrait_generation_target_id, video_generation_business_key,
+    video_generation_input_fingerprint, video_generation_target_id,
 };
 use super::read_subscribe::generation_task_handle;
 
 pub(super) struct RootGenerationTaskReservationInput<'a> {
     pub(super) requested_by_user_id: i64,
+    pub(super) initiator_package_id: Option<a4n_api_contract::package::PackageId>,
     pub(super) meta: &'a GenerationStartRequestMeta,
     pub(super) business_key_json: Value,
     pub(super) input_fingerprint_json: Value,
@@ -77,6 +78,7 @@ impl GenerationApplication {
         {
             return Ok(GenerationTaskStart {
                 handle,
+                created,
                 should_run: false,
             });
         }
@@ -86,6 +88,7 @@ impl GenerationApplication {
         if !created && snapshot.status != GenerationTaskStatus::Reserved {
             return Ok(GenerationTaskStart {
                 handle,
+                created,
                 should_run: false,
             });
         }
@@ -166,12 +169,14 @@ impl GenerationApplication {
         if !Arc::ptr_eq(&registered, &session) {
             return Ok(GenerationTaskStart {
                 handle,
+                created,
                 should_run: false,
             });
         }
 
         Ok(GenerationTaskStart {
             handle,
+            created,
             should_run: true,
         })
     }
@@ -211,6 +216,7 @@ impl GenerationApplication {
     ) -> Result<GenerationTaskStart, GenerationTaskAccessError> {
         let RootGenerationTaskReservationInput {
             requested_by_user_id,
+            initiator_package_id,
             meta,
             business_key_json,
             input_fingerprint_json,
@@ -225,6 +231,8 @@ impl GenerationApplication {
         let reservation = a4n_db::generation::reserve_generation_task(
             self.connection(),
             ReserveGenerationTaskInput {
+                initiator_package_id: initiator_package_id
+                    .map(|package| package.as_str().to_string()),
                 requested_by_user_id,
                 start_request_id: meta.start_request_id.clone(),
                 business_key_json,
@@ -260,6 +268,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "chapter_generation",
@@ -291,6 +300,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "inspiration_generation",
@@ -316,12 +326,14 @@ impl GenerationApplication {
         &self,
         user_id: i64,
         input: &a4n_api_contract::chapter_visual_plan::StartVisualPlanPromptGenerationInput,
+        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
     ) -> Result<GenerationTaskStart, GenerationTaskAccessError> {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
+            initiator_package_id,
             meta: &input.meta,
             business_key_json: serde_json::json!({"version":1,"task_kind":"director_segment_prompt","project_id":input.project_id,"record_id":input.record_id,"segment_id":input.segment_id}),
-            input_fingerprint_json: serde_json::json!({"project_id":input.project_id,"source_chapter_id":input.source_chapter_id,"record_id":input.record_id,"expected_revision":input.expected_revision,"segment_id":input.segment_id,"user_description":input.user_description}),
+            input_fingerprint_json: input.input_fingerprint_json(),
             task_kind: TaskKind::LlmCall,
             priority: TaskPriority::High,
             delivery_mode: GenerationDeliveryMode::Stream,
@@ -351,6 +363,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1, "task_kind": "chapter_shooting_script",
                 "project_id": input.project_id, "source_chapter_id": input.source_chapter_id,
@@ -382,6 +395,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "outline_generation",
@@ -420,6 +434,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "portrait_generation",
@@ -446,9 +461,10 @@ impl GenerationApplication {
         &self,
         user_id: i64,
         input: &StartImageGenerationInput,
+        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
     ) -> Result<GenerationTaskStart, GenerationTaskAccessError> {
         let operation_kind = image_generation_operation_kind(&input.operation);
-        let fingerprint = image_generation_input_fingerprint(input);
+        let fingerprint = input.input_fingerprint_json();
         let batch_policy = matches!(
             &input.operation,
             ImageGenerationOperation::Batch { .. }
@@ -457,6 +473,7 @@ impl GenerationApplication {
         .then_some(BatchCommitPolicy::BestEffort);
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
+            initiator_package_id,
             meta: &input.meta,
             business_key_json: serde_json::json!({
                 "version": 1,
@@ -493,6 +510,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: video_generation_business_key(
                 input.project_id,
                 operation_kind,
@@ -580,6 +598,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "blueprint_mutation",
@@ -612,6 +631,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "optimization_chat",
@@ -643,6 +663,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "optimization_analysis",
@@ -674,6 +695,7 @@ impl GenerationApplication {
         self.reserve_root_generation_task(RootGenerationTaskReservationInput {
             requested_by_user_id: user_id,
             meta: &input.meta,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "optimization_patch",
@@ -709,6 +731,7 @@ impl GenerationApplication {
                     "漫画流水线缺少 generation start meta".to_string(),
                 )
             })?,
+            initiator_package_id: None,
             business_key_json: serde_json::json!({
                 "version": 1,
                 "task_kind": "manga_pipeline",

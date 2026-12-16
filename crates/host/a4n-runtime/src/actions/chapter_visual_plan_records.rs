@@ -1,6 +1,7 @@
 mod generation;
 mod read;
 mod write;
+pub(crate) use generation::start_visual_plan_prompt_generation_with_origin;
 
 pub use generation::{
     preview_visual_plan_point_generation, read_visual_plan_prompt_candidate,

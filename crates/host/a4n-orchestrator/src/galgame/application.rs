@@ -1,6 +1,10 @@
-use a4n_api_contract::galgame::{GalgamePipelineStatusSummary, GalgameProgressReporter};
+use a4n_api_contract::galgame::{
+    GalgamePipelineStatusSummary, GalgameProgressReporter, StartGalgamePipelineInput,
+};
 use a4n_domain::project::ProjectKind;
 use a4n_error::AppError;
+use a4n_galgame_host_contract::pipeline::validate_galgame_pipeline_stage_range;
+use a4n_galgame_host_contract::pipeline::{GalgamePipelineRecordsPort, GalgamePipelineRunRequest};
 use a4n_prompt::rendering::PromptRenderer;
 
 use crate::{
@@ -9,35 +13,16 @@ use crate::{
 };
 use a4n_domain::collaboration::ProjectAccessRole;
 
+use super::pipeline::run::GalgamePipelineHost;
 use super::{
-    GALGAME_PIPELINE_WORKFLOW_KIND, GalgameAssetPlan, GalgamePipelineRunOptions,
-    GalgamePipelineStartStage, GalgameScriptDetail, galgame_pipeline_workflow_run_input,
+    GALGAME_PIPELINE_WORKFLOW_KIND, GalgamePipelineStartStage, GalgameScriptDetail,
+    galgame_pipeline_workflow_run_input,
 };
 
-pub struct GalgamePipelineApplicationInput {
-    pub project_id: i64,
-    pub task_id: String,
-    pub start_from_stage: Option<GalgamePipelineStartStage>,
-    pub resume_from_checkpoint: bool,
-    pub stop_after: Option<a4n_api_contract::galgame::GalgamePipelineStopAfter>,
-    pub progress_reporter: Option<GalgameProgressReporter>,
-}
-
-fn validate_galgame_pipeline_stage_range(
-    start_from_stage: Option<GalgamePipelineStartStage>,
-    stop_after: Option<a4n_api_contract::galgame::GalgamePipelineStopAfter>,
-) -> Result<(), AppError> {
-    use a4n_api_contract::galgame::GalgamePipelineStopAfter;
-
-    let last_stage = match stop_after {
-        Some(GalgamePipelineStopAfter::BranchDesign) => GalgamePipelineStartStage::BranchDesign,
-        Some(GalgamePipelineStopAfter::Script) => GalgamePipelineStartStage::PersistScript,
-        None => GalgamePipelineStartStage::AssetGeneration,
-    };
-    if start_from_stage.is_some_and(|stage| stage.order() > last_stage.order()) {
-        return Err(AppError::InvalidArgument("开始阶段不能晚于结束阶段".into()));
-    }
-    Ok(())
+pub(super) struct GalgamePipelineApplicationInput<'a> {
+    pub(super) request: StartGalgamePipelineInput,
+    pub(super) progress_reporter: Option<GalgameProgressReporter>,
+    pub(super) records: &'a dyn GalgamePipelineRecordsPort,
 }
 
 fn should_continue_completed_galgame_run(
@@ -66,74 +51,6 @@ impl OrchestratorContext {
             .map(|_| ())
     }
 
-    pub async fn get_galgame_script_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-    ) -> Result<Option<GalgameScriptDetail>, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Viewer)
-            .await?;
-        self.find_script_detail(project_id).await
-    }
-
-    pub async fn plan_galgame_assets_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-    ) -> Result<GalgameAssetPlan, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.plan_galgame_assets(project_id).await
-    }
-
-    pub async fn run_galgame_asset_generation_for_user_validated(
-        &self,
-        host_port: &dyn super::GalgameAssetGenerationHostPort,
-        user_id: i64,
-        input: super::RunGalgameAssetGenerationInput,
-    ) -> Result<super::GalgameAssetGenerationSummary, AppError> {
-        self.verify_galgame_project_access(user_id, input.project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.run_galgame_asset_generation_validated(host_port, user_id, input)
-            .await
-    }
-
-    pub async fn run_galgame_pipeline_for_user_validated(
-        &self,
-        user_id: i64,
-        input: GalgamePipelineApplicationInput,
-        prompt_renderer: &dyn PromptRenderer,
-    ) -> Result<Option<GalgameScriptDetail>, AppError> {
-        self.verify_galgame_project_access(user_id, input.project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.ensure_story_graph_regeneration_safe(input.project_id)
-            .await?;
-        self.run_galgame_pipeline_validated(input, prompt_renderer)
-            .await
-    }
-
-    pub async fn prepare_galgame_pipeline_preview_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        start_from_stage: Option<GalgamePipelineStartStage>,
-        resume_from_checkpoint: bool,
-        stop_after: Option<a4n_api_contract::galgame::GalgamePipelineStopAfter>,
-        prompt_renderer: &dyn PromptRenderer,
-    ) -> Result<Vec<super::GalgamePipelinePreviewRequest>, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.prepare_galgame_pipeline_preview_validated(
-            user_id,
-            project_id,
-            start_from_stage,
-            resume_from_checkpoint,
-            stop_after,
-            prompt_renderer,
-        )
-        .await
-    }
-
     pub async fn cancel_galgame_pipeline_for_user_validated(
         &self,
         user_id: i64,
@@ -142,128 +59,6 @@ impl OrchestratorContext {
         self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
             .await?;
         self.cancel_galgame_pipeline_validated(project_id).await
-    }
-
-    pub async fn insert_galgame_line_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        input: super::InsertGalgameLineInput,
-    ) -> Result<super::GalgameLine, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        super::read_models::galgame_line_from_record(
-            self.insert_galgame_line(project_id, input).await?,
-        )
-    }
-
-    pub async fn update_galgame_line_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        input: super::UpdateGalgameLineInput,
-    ) -> Result<super::GalgameLine, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        super::read_models::galgame_line_from_record(
-            self.update_galgame_line(project_id, input).await?,
-        )
-    }
-
-    pub async fn update_galgame_scene_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        input: super::UpdateGalgameSceneInput,
-    ) -> Result<super::GalgameScene, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        super::read_models::galgame_scene_from_record(
-            self.update_galgame_scene(project_id, input).await?,
-        )
-    }
-
-    pub async fn update_galgame_choices_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        input: super::UpdateGalgameChoicesInput,
-    ) -> Result<Vec<super::GalgameChoice>, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        Ok(self
-            .update_galgame_choices(project_id, input)
-            .await?
-            .into_iter()
-            .map(super::read_models::galgame_choice_from_record)
-            .collect())
-    }
-
-    pub async fn reorder_galgame_lines_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        input: super::ReorderGalgameLinesInput,
-    ) -> Result<Vec<super::GalgameLine>, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.reorder_galgame_lines(project_id, input)
-            .await?
-            .into_iter()
-            .map(super::read_models::galgame_line_from_record)
-            .collect()
-    }
-
-    pub async fn delete_galgame_line_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        line_id: i64,
-    ) -> Result<(), AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.delete_galgame_line(project_id, line_id).await
-    }
-
-    pub async fn bind_galgame_media_for_user_validated(
-        &self,
-        user_id: i64,
-        input: super::BindGalgameMediaInput,
-    ) -> Result<super::GalgameMediaBindingSummary, AppError> {
-        self.verify_galgame_project_access(user_id, input.project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.bind_galgame_media_validated(input).await
-    }
-
-    pub async fn unbind_galgame_media_for_user_validated(
-        &self,
-        user_id: i64,
-        input: super::UnbindGalgameMediaInput,
-    ) -> Result<u64, AppError> {
-        self.verify_galgame_project_access(user_id, input.project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.unbind_galgame_media_validated(input).await
-    }
-
-    pub async fn import_galgame_audio_for_user_validated(
-        &self,
-        host_port: &dyn a4n_api_contract::media::MediaAudioProbeHostPort,
-        user_id: i64,
-        input: super::ImportGalgameAudioInput,
-    ) -> Result<super::GalgameMediaBindingSummary, AppError> {
-        self.verify_galgame_project_access(user_id, input.project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.import_galgame_audio_validated(host_port, input).await
-    }
-
-    pub async fn run_export_galgame_webgal_for_user_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-    ) -> Result<a4n_api_contract::export::ExportFileData, AppError> {
-        self.verify_galgame_project_access(user_id, project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.run_export_galgame_webgal_validated(project_id).await
     }
 
     pub async fn get_galgame_pipeline_status_for_user_validated(
@@ -304,12 +99,25 @@ impl OrchestratorContext {
         ))
     }
 
-    pub async fn run_galgame_pipeline_validated(
+    pub(super) async fn run_galgame_pipeline_for_user_validated(
         &self,
-        input: GalgamePipelineApplicationInput,
+        user_id: i64,
+        input: GalgamePipelineApplicationInput<'_>,
         prompt_renderer: &dyn PromptRenderer,
     ) -> Result<Option<GalgameScriptDetail>, AppError> {
+        let GalgamePipelineApplicationInput {
+            request: input,
+            progress_reporter,
+            records,
+        } = input;
+        self.verify_galgame_project_access(user_id, input.project_id, ProjectAccessRole::Editor)
+            .await?;
         validate_galgame_pipeline_stage_range(input.start_from_stage, input.stop_after)?;
+        if input.start_from_stage != Some(GalgamePipelineStartStage::AssetGeneration) {
+            records
+                .ensure_regeneration_safe(user_id, input.project_id)
+                .await?;
+        }
         let project = self
             .project_by_id(input.project_id)
             .await?
@@ -373,20 +181,19 @@ impl OrchestratorContext {
             self.begin_or_resume_workflow_run_validated(workflow_input)
                 .await?
         };
-        let result = self
-            .run_pipeline(
-                project.id,
-                prompt_renderer,
-                GalgamePipelineRunOptions {
-                    workflow_run_id: workflow_run.id,
-                    task_id: Some(input.task_id),
-                    progress_reporter: input.progress_reporter,
-                    resume_from_checkpoint: input.resume_from_checkpoint,
-                    start_from_stage: input.start_from_stage,
-                    stop_after: input.stop_after,
-                },
-            )
-            .await;
+        let request = GalgamePipelineRunRequest {
+            workflow_run_id: workflow_run.id,
+            root_project_id,
+            source_snapshot_id,
+            input,
+        };
+        let host = GalgamePipelineHost {
+            service: self,
+            request: &request,
+            prompt_renderer,
+            progress_reporter: progress_reporter.as_ref(),
+        };
+        let result = records.run_pipeline(user_id, &request, &host).await;
         self.finalize_workflow_result(workflow_run.id, result, "Galgame 管线")
             .await
     }

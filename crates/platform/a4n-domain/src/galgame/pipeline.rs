@@ -86,3 +86,7 @@ impl GalgamePipelineStartStage {
         }
     }
 }
+pub const GALGAME_PIPELINE_WORKFLOW_KIND: &str = "galgame_pipeline";
+pub const CHECKPOINT_SCENES: &str = "scenes";
+pub const CHECKPOINT_LINES_STAGED: &str = "lines_staged";
+pub const CHECKPOINT_VISUAL_PLAN: &str = "visual_plan";

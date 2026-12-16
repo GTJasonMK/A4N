@@ -34,8 +34,10 @@ pub use delegations::{
     create_user_delegation, fail_child_delegation, update_delegation,
 };
 mod executions;
+mod generation_binding;
 pub(crate) use executions::create_execution_on;
 pub use executions::{create_execution_for_run_lease, update_execution_for_run_lease};
+pub use generation_binding::bind_owned_generation;
 mod inbox;
 pub use inbox::{
     claim_inbox, consume_inbox, consume_inbox_with_message, enqueue_inbox, release_inbox_claim,

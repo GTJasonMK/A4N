@@ -12,6 +12,6 @@ pub use tokens::{
     verify_media_token_for_path,
 };
 pub use users::{
-    change_user_password, get_current_user, login_user, oauth2_callback_login, register_user,
-    require_existing_user_or_bootstrap_admin, update_user_profile,
+    BootstrapAdmin, change_user_password, get_current_user, login_user, oauth2_callback_login,
+    register_user, require_existing_user_or_bootstrap_admin, update_user_profile,
 };

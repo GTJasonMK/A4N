@@ -1,12 +1,9 @@
 use std::sync::Arc;
 
-use a4n_canvas_contract::{CanvasOutputNodeApplicationInput, CanvasOutputNodeApplicationPort};
+use a4n_canvas_contract::CanvasNodeTarget;
 use a4n_db::{
     DatabaseConnection,
-    canvas::{
-        CanvasEdgeRecordInput, CanvasGraphRecordDocument, CanvasGraphRecordInput,
-        CanvasNodeRecordInput,
-    },
+    canvas::{CanvasEdgeRecordInput, CanvasGraphRecordInput, CanvasNodeRecordInput},
     project::{CreateCanvasProjectParams, create_canvas_project_record},
 };
 use a4n_db_models::models::{
@@ -21,169 +18,7 @@ use serde_json::{Value, json};
 
 use crate::{OrchestratorContext, test_support::TestOrchestratorBuilder};
 
-use super::{
-    contracts::{CanvasOutputDataType, CanvasOutputNodeExecutionInput},
-    input::{collect_canvas_output_value, validate_canvas_output_value},
-};
-
-#[test]
-fn canvas_output_input_reads_connected_refs_and_rejects_hidden_config() {
-    let mut image_source = test_node(1, "ImageInputNode", json!({"generated_image_id": 999}));
-    image_source.ref_type = Some("generated_image".to_string());
-    image_source.ref_id = Some(91);
-    let output_node = test_node(2, "ImageOutputNode", json!({}));
-    let document = test_document(
-        vec![image_source, output_node.clone()],
-        vec![test_edge(1, 2, "image", "image")],
-    );
-
-    let output = collect_canvas_output_value(
-        &output_node,
-        &document,
-        None,
-        CanvasOutputDataType::Image,
-        "ImageOutputNode",
-        false,
-    )
-    .expect("图片输出输入应解析成功");
-
-    assert_eq!(output.generated_image_id, Some(91));
-    assert_eq!(output.source_node_ids, vec![1]);
-
-    let hidden_source = test_node(3, "ImageInputNode", json!({"generated_image_id": 92}));
-    let hidden_output = test_node(4, "ImageOutputNode", json!({}));
-    let hidden_document = test_document(
-        vec![hidden_source, hidden_output.clone()],
-        vec![test_edge(3, 4, "image", "image")],
-    );
-    let hidden = collect_canvas_output_value(
-        &hidden_output,
-        &hidden_document,
-        None,
-        CanvasOutputDataType::Image,
-        "ImageOutputNode",
-        false,
-    )
-    .expect("隐藏 config 不应作为输出值");
-    let error =
-        validate_canvas_output_value(&hidden, CanvasOutputDataType::Image, "ImageOutputNode")
-            .expect_err("隐藏 config 必须被拒绝");
-    assert!(error.contains("缺少图片输入"));
-}
-
-#[test]
-fn canvas_output_input_requires_current_workflow_checkpoint_for_operation_source() {
-    let source = test_node(1, "ImageProbeNode", json!({"media_asset_id": 91}));
-    let output_node = test_node(2, "ImageOutputNode", json!({}));
-    let document = test_document(
-        vec![source, output_node.clone()],
-        vec![test_edge(1, 2, "image", "image")],
-    );
-
-    let error = collect_canvas_output_value(
-        &output_node,
-        &document,
-        None,
-        CanvasOutputDataType::Image,
-        "ImageOutputNode",
-        false,
-    )
-    .expect_err("未运行的操作节点不能回落到 config");
-    assert!(error.contains("当前 workflow checkpoint"));
-
-    let checkpoint = test_checkpoint(31, 1, json!({"media_asset_id": 91}));
-    let output = collect_canvas_output_value(
-        &output_node,
-        &document,
-        Some(&[checkpoint]),
-        CanvasOutputDataType::Image,
-        "ImageOutputNode",
-        false,
-    )
-    .expect("当前 workflow checkpoint 应可作为输出输入");
-    assert_eq!(output.media_asset_id, Some(91));
-}
-
-#[test]
-fn canvas_output_hidden_video_and_audio_config_is_rejected() {
-    let video_source = test_node(
-        1,
-        "VideoInputNode",
-        json!({"generated_video_id": 91, "video_id": 92}),
-    );
-    let video_output = test_node(2, "VideoOutputNode", json!({}));
-    let video_document = test_document(
-        vec![video_source, video_output.clone()],
-        vec![test_edge(1, 2, "video", "video")],
-    );
-    let output = collect_canvas_output_value(
-        &video_output,
-        &video_document,
-        None,
-        CanvasOutputDataType::Video,
-        "VideoOutputNode",
-        true,
-    )
-    .expect("隐藏视频 config 不应成为输出值");
-    assert_eq!(output.generated_video_id, None);
-
-    let audio_source = test_node(3, "AudioInputNode", json!({"media_asset_id": 93}));
-    let audio_output = test_node(4, "AudioOutputNode", json!({}));
-    let audio_document = test_document(
-        vec![audio_source, audio_output.clone()],
-        vec![test_edge(3, 4, "audio", "audio")],
-    );
-    let output = collect_canvas_output_value(
-        &audio_output,
-        &audio_document,
-        None,
-        CanvasOutputDataType::Audio,
-        "AudioOutputNode",
-        false,
-    )
-    .expect("隐藏音频 config 不应成为输出值");
-    let error =
-        validate_canvas_output_value(&output, CanvasOutputDataType::Audio, "AudioOutputNode")
-            .expect_err("隐藏 media_asset_id 必须被拒绝");
-    assert!(error.contains("缺少音频输入"));
-}
-
-#[test]
-fn canvas_video_output_only_consumes_video_target_port() {
-    let mut source = test_node(1, "VideoInputNode", json!({}));
-    source.ref_type = Some("generated_video".to_string());
-    source.ref_id = Some(91);
-    let output_node = test_node(2, "VideoOutputNode", json!({}));
-    let wrong_port = test_document(
-        vec![source.clone(), output_node.clone()],
-        vec![test_edge(1, 2, "video", "context")],
-    );
-    let output = collect_canvas_output_value(
-        &output_node,
-        &wrong_port,
-        None,
-        CanvasOutputDataType::Video,
-        "VideoOutputNode",
-        true,
-    )
-    .expect("非 video 端口应被忽略");
-    assert_eq!(output.generated_video_id, None);
-
-    let video_port = test_document(
-        vec![source, output_node.clone()],
-        vec![test_edge(1, 2, "video", "video")],
-    );
-    let output = collect_canvas_output_value(
-        &output_node,
-        &video_port,
-        None,
-        CanvasOutputDataType::Video,
-        "VideoOutputNode",
-        true,
-    )
-    .expect("video 端口应被读取");
-    assert_eq!(output.generated_video_id, Some(91));
-}
+use crate::canvas::test_support::run_result_node;
 
 #[tokio::test]
 async fn canvas_output_application_persists_text_image_audio_and_video_artifacts() {
@@ -273,17 +108,20 @@ async fn canvas_output_application_persists_text_image_audio_and_video_artifacts
             .iter()
             .find(|node| node.node_kind == node_kind)
             .expect("输出节点应存在");
-        let summary = context
-            .run_output(CanvasOutputNodeApplicationInput {
-                user_id: 1,
+        let summary = run_result_node(
+            &context,
+            &database,
+            CanvasNodeTarget {
                 project_id: project.id,
                 graph_id: document.graph.id,
-                shared_run: None,
                 node_id: node.id,
-                mode: "single_node".to_string(),
-            })
-            .await
-            .expect("输出节点 application 应成功");
+            },
+            document.graph.version,
+            &node.node_kind,
+            None,
+        )
+        .await
+        .expect("输出节点 application 应成功");
         let persisted_node = canvas_node::Entity::find_by_id(node.id)
             .one(database.as_ref())
             .await
@@ -336,8 +174,7 @@ async fn canvas_output_application_marks_workflow_failed_when_artifact_is_missin
     )
     .await
     .expect("测试项目应创建成功");
-    let image = insert_generated_image(database.as_ref(), project.id).await;
-    let mut document = context
+    let document = context
         .save_canvas_graph_record(
             project.id,
             CanvasGraphRecordInput {
@@ -347,12 +184,7 @@ async fn canvas_output_application_marks_workflow_failed_when_artifact_is_missin
                 graph_kind: Some("video_studio".to_string()),
                 viewport_json: None,
                 nodes: vec![
-                    referenced_record_node(
-                        "image-source",
-                        "ImageInputNode",
-                        "generated_image",
-                        image.id,
-                    ),
+                    record_node("image-source", "GenerateImageNode", json!({})),
                     record_node("image-output", "ImageOutputNode", json!({})),
                 ],
                 edges: vec![record_edge(
@@ -366,29 +198,31 @@ async fn canvas_output_application_marks_workflow_failed_when_artifact_is_missin
         )
         .await
         .expect("测试画布应保存成功");
-    document
+    let source = document
         .nodes
-        .iter_mut()
-        .find(|node| node.node_kind == "ImageInputNode")
-        .expect("图片源节点应存在")
-        .ref_id = Some(i64::MAX);
+        .iter()
+        .find(|node| node.node_kind == "GenerateImageNode")
+        .expect("图片源节点应存在");
     let node = document
         .nodes
         .iter()
         .find(|node| node.node_kind == "ImageOutputNode")
         .expect("图片输出节点应存在");
 
-    let summary = context
-        .run_canvas_output_node_validated(CanvasOutputNodeExecutionInput {
+    let summary = run_result_node(
+        &context,
+        &database,
+        CanvasNodeTarget {
             project_id: project.id,
             graph_id: document.graph.id,
-            node,
-            document: &document,
-            shared_run: None,
-            mode: "single_node",
-        })
-        .await
-        .expect("产物缺失应返回持久化后的 failed summary");
+            node_id: node.id,
+        },
+        document.graph.version,
+        &node.node_kind,
+        Some(source.id),
+    )
+    .await
+    .expect("产物缺失应返回持久化后的 failed summary");
     let run = workflow_run::Entity::find_by_id(summary.workflow_run_id)
         .one(database.as_ref())
         .await
@@ -407,6 +241,9 @@ async fn canvas_output_application_marks_workflow_failed_when_artifact_is_missin
 
 async fn setup_context() -> (Arc<DatabaseConnection>, OrchestratorContext) {
     let database = Arc::new(a4n_migration::test_support::connect_test_database().await);
+    a4n_db::package::ensure_host_package_states(database.as_ref(), &["canvas".into()])
+        .await
+        .unwrap();
     crate::test_support::create_test_user(database.as_ref()).await;
     let context = TestOrchestratorBuilder::new(Arc::clone(&database))
         .build()
@@ -559,89 +396,5 @@ fn record_edge_with_role(
         target_port: target_port.to_string(),
         role: role.to_string(),
         config_json: None,
-    }
-}
-
-fn test_document(
-    nodes: Vec<a4n_domain::canvas::CanvasNodeRecord>,
-    edges: Vec<a4n_domain::canvas::CanvasEdgeRecord>,
-) -> CanvasGraphRecordDocument {
-    let now = chrono::Utc::now().naive_utc();
-    CanvasGraphRecordDocument {
-        graph: a4n_domain::canvas::CanvasGraphRecord {
-            id: 10,
-            project_id: 20,
-            name: "测试画布".to_string(),
-            graph_kind: "video_studio".to_string(),
-            version: 1,
-            viewport_json: None,
-            created_at: now,
-            updated_at: now,
-        },
-        nodes,
-        edges,
-        text_assets: Vec::new(),
-    }
-}
-
-fn test_node(
-    id: i64,
-    kind: &str,
-    config_json: serde_json::Value,
-) -> a4n_domain::canvas::CanvasNodeRecord {
-    let now = chrono::Utc::now().naive_utc();
-    a4n_domain::canvas::CanvasNodeRecord {
-        id,
-        graph_id: 10,
-        node_kind: kind.to_string(),
-        ref_type: None,
-        ref_id: None,
-        config_json,
-        position_json: json!({"x": 0, "y": 0}),
-        state: "ready".to_string(),
-        created_at: now,
-        updated_at: now,
-    }
-}
-
-fn test_edge(
-    source_node_id: i64,
-    target_node_id: i64,
-    source_port: &str,
-    target_port: &str,
-) -> a4n_domain::canvas::CanvasEdgeRecord {
-    a4n_domain::canvas::CanvasEdgeRecord {
-        id: source_node_id * 100 + target_node_id,
-        graph_id: 10,
-        source_node_id,
-        target_node_id,
-        source_port: source_port.to_string(),
-        target_port: target_port.to_string(),
-        role: "context".to_string(),
-        config_json: json!({}),
-    }
-}
-
-fn test_checkpoint(
-    workflow_run_id: i64,
-    node_id: i64,
-    artifacts_json: serde_json::Value,
-) -> a4n_db::workflow::WorkflowCheckpointSummary {
-    let now = chrono::Utc::now().to_rfc3339();
-    a4n_db::workflow::WorkflowCheckpointSummary {
-        id: node_id,
-        workflow_run_id,
-        step_key: format!("canvas_node:{node_id}"),
-        step_order: 0,
-        status: "completed".to_string(),
-        input_fingerprint_sha256: None,
-        input_fingerprint_json: None,
-        checkpoint_json: None,
-        artifacts_json: Some(artifacts_json),
-        generation_run_ids_json: None,
-        error_message: None,
-        created_at: now,
-        updated_at: chrono::Utc::now().to_rfc3339(),
-        completed_at: Some(chrono::Utc::now().to_rfc3339()),
     }
 }

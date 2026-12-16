@@ -2,6 +2,28 @@
 
 use super::*;
 
+impl OrchestratorContext {
+    pub(crate) async fn generation_task_initiator_package_id(
+        &self,
+        task_id: &str,
+        attempt: u32,
+    ) -> Result<Option<String>, AppError> {
+        a4n_db::generation::generation_task_initiator_package_id(
+            self.generation.connection(),
+            task_id,
+            attempt,
+        )
+        .await
+        .map_err(|error| match error {
+            GenerationTaskPersistenceError::NotFound(message) => AppError::NotFound(message),
+            GenerationTaskPersistenceError::InvalidArgument(message) => {
+                AppError::InvalidArgument(message)
+            }
+            other => AppError::Internal(other.into()),
+        })
+    }
+}
+
 impl GenerationApplication {
     pub(in crate::context) fn model_progress_session(
         &self,
@@ -180,24 +202,6 @@ impl GenerationApplication {
             target_table,
             target_ids,
             message,
-        )
-        .await
-        .map_err(generation_error)
-    }
-
-    pub(super) async fn generation_run_exists_for_target_output(
-        &self,
-        target_table: &str,
-        target_id: i64,
-        step_key: &str,
-        response_output: &str,
-    ) -> Result<bool, AppError> {
-        a4n_db::generation::generation_run_exists_for_target_output(
-            self.connection(),
-            target_table,
-            target_id,
-            step_key,
-            response_output,
         )
         .await
         .map_err(generation_error)

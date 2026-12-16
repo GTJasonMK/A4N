@@ -49,6 +49,7 @@ impl PersistentTaskQueue {
             workflow,
             cancel_token,
             None,
+            None,
         )
         .await
     }
@@ -61,9 +62,17 @@ impl PersistentTaskQueue {
         workflow: Option<TaskWorkflowContext>,
         cancel_token: CancellationToken,
         llm_limit: Option<a4n_domain::task_queue::LlmConcurrencyLimit>,
+        task_scope: Option<&str>,
     ) -> Result<RunningTask, AppError> {
         let task_id = self
-            .submit_internal(task_type, priority, project_id, None, workflow.as_ref())
+            .submit_scoped(
+                task_type,
+                priority,
+                project_id,
+                None,
+                workflow.as_ref(),
+                task_scope,
+            )
             .await?;
         let mut guard = self.submitted_task_guard(task_id.clone());
         let permit = match llm_limit {

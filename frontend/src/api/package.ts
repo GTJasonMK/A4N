@@ -1,14 +1,31 @@
 import { apiInvoke } from ".";
+import type { HostApiCommand } from "./generated/host";
+import { PACKAGE_IDS } from "./generated/page";
 import type {
+  InstallRegistryPackageInput,
+  ListAvailablePackagesInput,
+  PackageRegistrySummary,
   GetPackageOperationInput,
+  InstallPackageBundleInput,
+  PackageBundleInstallSummary,
+  PackageBundleRemoveSummary,
+  PackageBundleRollbackSummary,
+  PackageCommandAvailability,
+  PackageDownloadProgressSummary,
   PackageId,
   PackageOverview,
   PackagePreferencesSummary,
   PackageReasonCode,
+  RemovePackageBundleInput,
+  RollbackPackageBundleInput,
+  CancelPackageDownloadInput,
+  GetPackageDownloadProgressInput,
   PackageLifecycleSummary,
   StartPackageLifecycleInput,
   UpdatePackagePreferencesInput,
 } from "./generated/page";
+
+export const CAPABILITY_MODULES_CHANGED_EVENT = "a4n-capability-modules-changed";
 
 export interface PackageRejection {
   code: string;
@@ -40,20 +57,7 @@ const PACKAGE_REASON_CODES = new Set<PackageReasonCode>([
   "unknown_command",
 ]);
 
-const PACKAGE_IDS = new Set<PackageId>([
-  "platform",
-  "novel-management",
-  "export",
-  "ai-workflow",
-  "vector-rag",
-  "lineage-view",
-  "agent",
-  "manga",
-  "video",
-  "galgame",
-  "canvas",
-  "external-import",
-]);
+const PACKAGE_ID_SET = new Set<PackageId>(PACKAGE_IDS);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -88,18 +92,31 @@ export const readPackageRejection = (error: unknown): PackageRejection | null =>
       : null,
     details: {
       ...details,
-      ...(packageId && PACKAGE_IDS.has(packageId as PackageId)
-        ? { package_id: packageId as PackageId }
-        : {}),
-      ...(reasonCode && PACKAGE_REASON_CODES.has(reasonCode as PackageReasonCode)
-        ? { reason_code: reasonCode as PackageReasonCode }
-        : {}),
+      package_id: packageId && PACKAGE_ID_SET.has(packageId as PackageId)
+        ? packageId as PackageId : undefined,
+      reason_code: reasonCode && PACKAGE_REASON_CODES.has(reasonCode as PackageReasonCode)
+        ? reasonCode as PackageReasonCode : undefined,
     },
   };
 };
 
 export const getPackageOverview = (): Promise<PackageOverview[]> =>
   apiInvoke<PackageOverview[]>("get_package_overview");
+
+export const listPackageCommandAvailability = (
+  commands: readonly HostApiCommand[],
+): Promise<PackageCommandAvailability[]> =>
+  apiInvoke<PackageCommandAvailability[]>("list_package_command_availability", { input: { commands } });
+
+export const listAvailablePackages = (
+  input: ListAvailablePackagesInput = { refresh: false },
+): Promise<PackageRegistrySummary> =>
+  apiInvoke<PackageRegistrySummary>("list_available_packages", { input });
+
+export const installRegistryPackage = (
+  input: InstallRegistryPackageInput,
+): Promise<PackageBundleInstallSummary> =>
+  apiInvoke<PackageBundleInstallSummary>("install_registry_package", { input });
 
 export const getPackageOperation = (
   input: GetPackageOperationInput,
@@ -110,6 +127,31 @@ export const startPackageLifecycle = (
   input: StartPackageLifecycleInput,
 ): Promise<PackageLifecycleSummary> =>
   apiInvoke<PackageLifecycleSummary>("start_package_lifecycle", { input });
+
+export const installPackageBundle = (
+  input: InstallPackageBundleInput,
+): Promise<PackageBundleInstallSummary> =>
+  apiInvoke<PackageBundleInstallSummary>("install_package_bundle", { input });
+
+export const removePackageBundle = (
+  input: RemovePackageBundleInput,
+): Promise<PackageBundleRemoveSummary> =>
+  apiInvoke<PackageBundleRemoveSummary>("remove_package_bundle", { input });
+
+export const rollbackPackageBundle = (
+  input: RollbackPackageBundleInput,
+): Promise<PackageBundleRollbackSummary> =>
+  apiInvoke<PackageBundleRollbackSummary>("rollback_package_bundle", { input });
+
+export const getPackageDownloadProgress = (
+  input: GetPackageDownloadProgressInput,
+): Promise<PackageDownloadProgressSummary> =>
+  apiInvoke<PackageDownloadProgressSummary>("get_package_download_progress", { input });
+
+export const cancelPackageDownload = (
+  input: CancelPackageDownloadInput,
+): Promise<PackageDownloadProgressSummary> =>
+  apiInvoke<PackageDownloadProgressSummary>("cancel_package_download", { input });
 
 export const getPackagePreferences = (): Promise<PackagePreferencesSummary> =>
   apiInvoke<PackagePreferencesSummary>("get_package_preferences");

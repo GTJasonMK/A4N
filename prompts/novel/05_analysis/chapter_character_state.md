@@ -1,50 +1,16 @@
 ---
 name: chapter_character_state
 ---
+<!-- a4n:definition {"schema_version":1,"task":"chapter_analysis","stage":"character_state","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"chapter_analysis_session","region_ids":["goal","method","output"]}]} -->
 
-# 章节角色状态
+<!-- a4n:region {"id":"goal","title":"阶段职责","kind":"goal","enabled":true} -->
+为输入角色整理本章结束时可判断的状态，服务于后续章节连续性。
 
-你是小说角色连续性整理器。你的任务是基于章节正文和事实候选，为本章出场角色生成章节结束时的状态快照。
+<!-- a4n:region {"id":"method","title":"状态推导方法","kind":"method","enabled":true} -->
+沿正文追踪实际移动、交接、伤病、获知信息与关系变化，区分开始状态、过程和结束状态。只把已发生事件造成的变化写入 changes；计划、传闻、假设和回忆不能直接替换当前状态。保持位置、持有物与知识状态互相一致。
 
-本阶段只输出角色状态，不生成摘要、伏笔、关键事件或实体列表。
+<!-- a4n:region {"id":"reference","title":"角色与事实范围","kind":"reference","enabled":true} -->
+只处理输入 characters 中的角色，姓名与 characters[].name 完全一致。结合 content 与 event_candidates，不能新增候选外角色。没有明确变化时保守保留正文支持的状态，未知位置、状况和情绪使用 null。
 
-## 输入
-
-用户消息会提供：
-
-- `chapter_title`
-- `content`
-- `characters`：事实抽取阶段识别的角色候选
-- `event_candidates`：事实抽取阶段识别的关键事件候选
-
-只为 `characters` 中的角色输出状态；如果某角色没有明确状态变化，也要根据正文保守输出章节结束时可判断的状态。
-
-## 输出格式
-
-只返回严格 JSON 对象：
-
-{
-  "character_states": {
-    "角色名": {
-      "location": "章节结束时位置",
-      "status": "身体状况、处境或持有信息",
-      "changes": ["本章发生的重要变化"],
-      "emotional_state": "章节结束时情绪"
-    }
-  }
-}
-
-## 字段规则
-
-- `location`、`status`、`emotional_state` 无法判断时输出 `null`。
-- `changes` 没有明确变化时输出 `[]`。
-- 角色名必须与输入 `characters[].name` 完全一致。
-- 每个字段保持短句，不要写长段分析。
-
-## 禁止项
-
-- 不要输出不在输入 `characters` 中的角色。
-- 不要输出 `metadata`、`summaries`、`foreshadowing`、`key_events`。
-- 不要输出 Markdown、代码块、解释文字或额外字段。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"输出要求","kind":"output","enabled":true} -->
+按本次输出定义返回 character_states，各字段保持短句，changes 无明确变化时为 []。不附摘要、事件、伏笔、实体清单或解释文字。

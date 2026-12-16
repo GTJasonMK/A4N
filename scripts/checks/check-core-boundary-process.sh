@@ -31,20 +31,20 @@ if rg -n 'pub trait GalgamePipeline(Application|Execution|Preview|Read|Cancellat
 fi
 
 if ! rg -n 'pub trait GalgamePipelineExecutionApplicationPort' \
-    crates/host/a4n-api-contract/src/galgame.rs || \
+    crates/galgame/a4n-galgame-host-contract/src/pipeline.rs || \
    ! rg -n 'pub trait GalgamePipelinePreviewApplicationPort' \
-    crates/host/a4n-api-contract/src/galgame.rs || \
+    crates/galgame/a4n-galgame-host-contract/src/pipeline.rs || \
    ! rg -n 'pub trait GalgamePipelineReadApplicationPort' \
     crates/host/a4n-api-contract/src/galgame.rs || \
    ! rg -n 'pub trait GalgamePipelineCancellationApplicationPort' \
     crates/host/a4n-api-contract/src/galgame.rs; then
-    printf 'Galgame pipeline split contracts are missing from the API contract\n' >&2
+    printf 'Galgame pipeline split contracts are missing from their owning crates\n' >&2
     exit 1
 fi
 
 if ! rg -n 'pub struct GalgamePipelinePreviewStep' \
-    crates/host/a4n-api-contract/src/galgame.rs; then
-    printf 'Galgame pipeline preview contract is missing from the API contract\n' >&2
+    crates/galgame/a4n-galgame-host-contract/src/pipeline.rs; then
+    printf 'Galgame pipeline preview contract is missing from the Host contract\n' >&2
     exit 1
 fi
 
@@ -62,12 +62,15 @@ if ! rg -n 'pub struct GalgamePipelineProgressUpdate|pub type GalgameProgressRep
 fi
 
 if rg -n '\.orchestrator\(\)|OrchestratorContext|actions::access' \
+    crates/host/a4n-runtime/src/actions/manga_pipeline.rs \
     crates/host/a4n-runtime/src/actions/manga_pipeline; then
     printf 'Runtime Manga pipeline actions must consume split Manga pipeline ports\n' >&2
     exit 1
 fi
 
-if ! rg -n 'manga_pipeline_execution_application\(\)' \
+if ! rg -U -n 'manga_pipeline_execution_application\(\)\s*\.run_task\(' \
+    crates/host/a4n-runtime/src/actions/manga_pipeline.rs || \
+   ! rg -U -n 'manga_pipeline_preview_application\(\)\s*\.preflight\(' \
     crates/host/a4n-runtime/src/actions/manga_pipeline/execution.rs || \
    ! rg -n 'manga_pipeline_preview_application\(\)' \
     crates/host/a4n-runtime/src/actions/manga_pipeline/preview.rs || \
@@ -99,35 +102,16 @@ if ! rg -n 'pub struct MangaPipelinePreviewStep' \
     exit 1
 fi
 
-if rg -n 'pub trait MangaRecord(Application|Read|Mutation)ApplicationPort|pub use .*MangaRecord(Application|Read|Mutation)ApplicationPort' \
+if rg -n 'pub (trait|use).*MangaRecord(Editing)?ApplicationPort' \
     crates/host/a4n-orchestrator/src/manga; then
     printf 'Manga record application ports must not be owned or re-exported by the orchestrator facade\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'pub trait MangaRecord(Read|Mutation)ApplicationPort' \
-    crates/host/a4n-api-contract/src/manga.rs; then
-    printf 'Manga record read/mutation contracts are missing from the API contract\n' >&2
     exit 1
 fi
 
 if rg -n '\.orchestrator\(\)|OrchestratorContext' \
     crates/host/a4n-runtime/src/actions/manga_records/records.rs \
     crates/host/a4n-runtime/src/actions/manga_records/optimization; then
-    printf 'Runtime Manga record actions must consume Manga record read/mutation ports\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'manga_record_(read|mutation)_application\(\)' \
-    crates/host/a4n-runtime/src/actions/manga_records/records.rs \
-    crates/host/a4n-runtime/src/actions/manga_records/optimization; then
-    printf 'Runtime Manga record actions must route through Manga record read/mutation ports\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'pub trait MangaRecord(Read|Mutation)ApplicationPort' \
-    crates/host/a4n-api-contract/src/manga.rs; then
-    printf 'Manga record read/mutation contracts are missing from the API contract\n' >&2
+    printf 'Runtime Manga record actions must consume Manga record ports\n' >&2
     exit 1
 fi
 
@@ -370,7 +354,7 @@ if rg -n '\.orchestrator\(\)|OrchestratorContext' \
     exit 1
 fi
 
-if ! rg -n 'galgame_record_mutation_application\(\)' \
+if ! rg -n 'galgame_script_application\(\)' \
     crates/host/a4n-runtime/src/actions/galgame_records/mutations.rs || \
    ! rg -n 'galgame_media_mutation_application\(\)' \
     crates/host/a4n-runtime/src/actions/galgame_records/media/binding.rs \
@@ -379,13 +363,13 @@ if ! rg -n 'galgame_record_mutation_application\(\)' \
     exit 1
 fi
 
-if rg -n 'pub trait Galgame(Record|Media)MutationApplicationPort|pub use .*Galgame(Record|Media)MutationApplicationPort' \
+if rg -n 'pub (trait|use).*Galgame(Script|MediaMutation)ApplicationPort' \
     crates/host/a4n-orchestrator/src/galgame; then
     printf 'Galgame mutation ports must not be owned or re-exported by the orchestrator facade\n' >&2
     exit 1
 fi
 
-if ! rg -n 'pub trait Galgame(Record|Media)MutationApplicationPort' \
+if ! rg -n 'pub trait Galgame(Script|MediaMutation)ApplicationPort' \
     crates/host/a4n-api-contract/src/galgame.rs; then
     printf 'Galgame record/media mutation contracts are missing from the API contract\n' >&2
     exit 1
@@ -437,7 +421,7 @@ if rg -n 'state\.orchestrator\(\)\.start_package_lifecycle' \
     exit 1
 fi
 
-if ! rg -n 'package_read_application\(\)\.owned_services\(package_id\)' \
+if ! rg -n 'package_read_application\(\)\.owned_processes\(package_id\)' \
     crates/host/a4n-runtime/src/actions/package.rs; then
     printf 'Runtime package service startup must consume PackageReadApplicationPort\n' >&2
     exit 1
@@ -455,7 +439,7 @@ if ! rg -U -n 'package_read_application\(\)\s*\.\s*has_workload\(package_id\)' \
     exit 1
 fi
 
-if ! rg -U -n 'package_read_application\(\)\s*\.\s*services_safe_to_stop\(package_id\)' \
+if ! rg -U -n 'package_read_application\(\)\s*\.\s*processes_safe_to_stop\(package_id\)' \
     crates/host/a4n-runtime/src/actions/package.rs; then
     printf 'Runtime package service shutdown checks must consume PackageReadApplicationPort\n' >&2
     exit 1
@@ -491,8 +475,10 @@ if rg -U -n 'state\s*\.\s*orchestrator\(\)\s*\.\s*pending_package_lifecycle_oper
     exit 1
 fi
 
-if ! rg -n 'package_read_application\(\)\.enabled_services\(\)' \
-    crates/host/a4n-runtime/src/state/app/bootstrap.rs; then
+if ! rg -n 'start_required_package_processes\(&state\)' \
+    crates/host/a4n-runtime/src/state/app/bootstrap.rs || \
+    ! rg -n 'package_read_application\(\)\.overview\(\)' \
+    crates/host/a4n-runtime/src/actions/package.rs; then
     printf 'Runtime package startup service discovery must consume PackageReadApplicationPort\n' >&2
     exit 1
 fi

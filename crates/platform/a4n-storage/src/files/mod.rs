@@ -14,4 +14,5 @@ pub use path_lifecycle::{
 };
 pub use persistence::{
     data_file_record_facts, inspect_data_file_facts, persist_created_media_file, promote_data_file,
+    staged_media_destination,
 };

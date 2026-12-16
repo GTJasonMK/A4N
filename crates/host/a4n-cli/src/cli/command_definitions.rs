@@ -285,6 +285,24 @@ enum TaskCommand {
 enum PackageCommand {
     /// 查看 Host 功能包状态和健康度
     Overview,
+    /// 从受信任签名索引查看可安装功能包
+    Available {
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// 从受信任签名索引安装指定版本
+    Install {
+        package_id: String,
+        #[arg(long)]
+        version: String,
+        /// 继续同一 operation-id 的已取消下载
+        #[arg(long, requires = "operation_id")]
+        resume: bool,
+        #[arg(long)]
+        operation_id: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
     /// 查询命令的实时包准入结果；可重复提供 --command
     Availability {
         #[arg(long = "command")]
@@ -292,12 +310,53 @@ enum PackageCommand {
     },
     /// 查询一个生命周期操作
     Operation { operation_id: String },
+    /// 查询 bundle 下载进度
+    DownloadProgress { operation_id: String },
+    /// 取消 bundle 下载
+    CancelDownload {
+        operation_id: String,
+        #[arg(long)]
+        yes: bool,
+    },
     /// 查看当前用户的功能包导航偏好
     Preferences,
     /// 更新当前用户隐藏的可选功能包
     SetPreferences {
         #[arg(long = "hidden-package")]
         hidden_packages: Vec<String>,
+    },
+    /// 从离线 bundle 安装功能包
+    InstallBundle {
+        /// 离线 bundle 根目录，必须包含 package-manifest.json
+        bundle_path: Option<std::path::PathBuf>,
+        /// 远程 bundle URL
+        #[arg(long)]
+        url: Option<String>,
+        /// 远程 bundle SHA-256
+        #[arg(long)]
+        sha256: Option<String>,
+        /// 幂等操作 ID；重试同一请求时复用
+        #[arg(long)]
+        operation_id: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 从安装锁移除可选功能包
+    RemoveBundle {
+        package_id: String,
+        /// 幂等操作 ID；重试同一请求时复用
+        #[arg(long)]
+        operation_id: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 回滚最近一次功能包安装或更新
+    RollbackBundle {
+        package_id: String,
+        #[arg(long)]
+        operation_id: Option<String>,
+        #[arg(long)]
+        yes: bool,
     },
     /// 启用功能包
     Enable {

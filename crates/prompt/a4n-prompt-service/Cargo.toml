@@ -7,8 +7,8 @@ license.workspace = true
 [dependencies]
 a4n-config = { workspace = true }
 a4n-error = { workspace = true, default-features = false }
-a4n-prompt = { workspace = true }
 a4n-prompt-contract = { workspace = true }
+a4n-prompt-engine = { workspace = true }
 a4n-prompt-git = { workspace = true }
 a4n-sidecar-bootstrap = { workspace = true }
 a4n-service-protocol = { workspace = true }
@@ -21,4 +21,5 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+a4n-prompt = { workspace = true }
 a4n-test-support = { workspace = true }

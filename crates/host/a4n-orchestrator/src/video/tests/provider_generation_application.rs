@@ -12,6 +12,7 @@ use std::sync::{
 
 use a4n_api_contract::video::{
     GenerateChapterVideoInput, GenerateReferenceMediaVideoInput, ReferenceMediaVideoInput,
+    VideoProviderExecutionApplicationPort,
 };
 use a4n_db_models::models::{ai::generated_video, generation::generation_run, user::user};
 use a4n_domain::media::GeneratedMediaArtifactFile;
@@ -27,8 +28,8 @@ use a4n_video_host_contract::{
     ChapterVideoGenerationHostPort, ChapterVideoImageInput, ChapterVideoPreviewHostPort,
     PersistedVideoResult, ReferenceMediaVideoGenerationHostPort,
     ReferenceMediaVideoPreviewHostPort, ResolvedChapterVideoImageInputs, VideoCancellationHandle,
-    VideoGenerationProgressPort, VideoProviderRequestBody, VideoProviderRequestInput,
-    VideoProviderResultTarget,
+    VideoGenerationProgressPort, VideoProviderHostPort, VideoProviderPollingPort,
+    VideoProviderRequestBody, VideoProviderRequestInput, VideoProviderResultTarget,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -38,20 +39,44 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::test_support::TestOrchestratorBuilder;
-use crate::video::{
-    GenerateChapterVideosBatchInput, SEEDANCE2_VIDEO_BACKEND, VideoGenerationProgress,
-};
-use a4n_video_host_contract::VideoProviderHostPort;
+use crate::video::{SEEDANCE2_VIDEO_BACKEND, VideoGenerationProgress};
+use a4n_video_host_contract::preparation::ValidateChapterVideosInput;
 
 use super::*;
 
 #[derive(Default)]
 struct TestVideoProviderHost {
+    polled_jobs: Mutex<Vec<String>>,
+    poll_state: Mutex<Option<VideoJobState>>,
     persist_calls: AtomicUsize,
     remove_calls: AtomicUsize,
     fail_persist: bool,
     cancel_on_persist: Option<CancellationToken>,
     interrupt_on_persist: Option<Arc<a4n_db::DatabaseConnection>>,
+}
+
+#[async_trait]
+impl VideoProviderPollingPort for TestVideoProviderHost {
+    async fn poll_video_job(
+        &self,
+        _project_id: i64,
+        _workflow_run_id: i64,
+        canvas_job: bool,
+        _config: &VideoProviderConfig,
+        job_id: &str,
+        _cancel_token: &VideoCancellationHandle,
+    ) -> Result<VideoJobState, AppError> {
+        assert!(!canvas_job);
+        self.polled_jobs.lock().unwrap().push(job_id.to_string());
+        self.poll_state
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| AppError::InvalidState {
+                current: "poll".to_string(),
+                operation: "模拟供应商查询失败".to_string(),
+            })
+    }
 }
 
 #[async_trait]
@@ -65,20 +90,6 @@ impl VideoProviderHostPort for TestVideoProviderHost {
             content_type: "video/mp4".to_string(),
             sha256: "provider-gen-sha256".to_string(),
             byte_size: 8,
-        })
-    }
-
-    async fn poll_video_job(
-        &self,
-        _project_id: i64,
-        _workflow_run_id: i64,
-        _config: &VideoProviderConfig,
-        _job_id: &str,
-        _cancel_token: &VideoCancellationHandle,
-    ) -> Result<VideoJobState, AppError> {
-        Err(AppError::InvalidState {
-            current: "poll".to_string(),
-            operation: "定向测试不应进入轮询".to_string(),
         })
     }
 
@@ -334,12 +345,29 @@ impl ChapterVideoPreviewHostPort for RejectingChapterHost {
     }
 }
 
-fn seedance_config(id: i64) -> VideoProviderConfig {
+pub(super) fn seedance_config(id: i64) -> VideoProviderConfig {
+    let provider = a4n_domain::provider_access::builtin_providers()
+        .into_iter()
+        .find(|provider| provider.id == "doubao")
+        .unwrap();
+    let service = provider
+        .services
+        .iter()
+        .find(|service| {
+            service.adapter == a4n_domain::provider_access::ModelAdapter::Seedance2Video
+        })
+        .unwrap();
+    let mut identity = a4n_test_support::provider_http::provider_identity(
+        SEEDANCE2_VIDEO_BACKEND,
+        "http://127.0.0.1:47645",
+    );
+    identity.provider_id = provider.id.clone();
+    identity.service_id = service.id.clone();
+    identity.api_key_required = service.api_key_required;
+    identity.limits = service.limits.clone();
+    identity.text_options = service.text_options.clone();
     VideoProviderConfig {
-        identity: a4n_test_support::provider_http::provider_identity(
-            SEEDANCE2_VIDEO_BACKEND,
-            "http://127.0.0.1:47645",
-        ),
+        identity,
         id,
         name: "Seedance 测试配置".to_string(),
         backend: SEEDANCE2_VIDEO_BACKEND.to_string(),
@@ -358,6 +386,28 @@ fn seedance_config(id: i64) -> VideoProviderConfig {
         is_default: true,
         pricing: Default::default(),
     }
+}
+
+pub(super) async fn seed_video_connection(db: &a4n_db::DatabaseConnection) {
+    use a4n_db::config::provider_access::{ConnectionWrite, insert_connection};
+    use sea_orm::TransactionTrait;
+    let config = seedance_config(42);
+    let tx = db.begin().await.unwrap();
+    insert_connection(
+        &tx,
+        ConnectionWrite {
+            id: config.identity.connection_id.unwrap(),
+            owner_user_id: None,
+            provider_id: &config.identity.provider_id,
+            name: "视频夹具连接",
+            base_url: config.base_url.as_deref().unwrap(),
+            credential_ciphertext: None,
+            version: 1,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 fn long_reference_prompt() -> String {
@@ -695,6 +745,7 @@ async fn setup_project_chapter() -> (
 ) {
     let database = Arc::new(setup_db().await);
     let owner_id = ensure_owner_user(database.as_ref()).await;
+    seed_video_connection(database.as_ref()).await;
     let context = TestOrchestratorBuilder::new(Arc::clone(&database))
         .build()
         .await;
@@ -882,6 +933,78 @@ async fn reference_media_generate_persists_completed_video() {
 }
 
 #[tokio::test]
+async fn reference_media_poll_errors_preserve_job_for_manual_resume() {
+    use a4n_domain::video_workflow::{VIDEO_STATUS_COMPLETED, VIDEO_STATUS_INTERRUPTED};
+
+    let (database, context, owner_id, project_id, chapter_id) = setup_project_chapter().await;
+    let plan = insert_reference_media_segment_plan(database.as_ref(), project_id, chapter_id).await;
+    let host = TestReferenceMediaHost {
+        return_empty_bytes: true,
+        ..Default::default()
+    };
+    let video = context
+        .run_reference_media_video_generation_validated(
+            &host,
+            GenerateReferenceMediaVideoInput {
+                user_id: owner_id,
+                project_id,
+                chapter_id,
+                input: reference_media_input(plan.id),
+            },
+            &mut empty_progress(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(video.status, VIDEO_STATUS_INTERRUPTED);
+    assert_eq!(video.provider_job_id.as_deref(), Some("job-async-1"));
+    assert!(video.error_message.unwrap().contains("连续 3 次查询失败"));
+    assert_eq!(
+        *host.provider.polled_jobs.lock().unwrap(),
+        ["job-async-1"; 3]
+    );
+    assert_eq!(host.provider.persist_calls.load(Ordering::SeqCst), 0);
+    let workflow_key = format!("video_provider_job:{}", video.id);
+    let interrupted =
+        a4n_db::workflow::latest_workflow_run_by_business_key(database.as_ref(), &workflow_key)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        interrupted.status,
+        crate::workflow::WORKFLOW_STATUS_INTERRUPTED
+    );
+    assert!(interrupted.can_resume);
+
+    *host.provider.poll_state.lock().unwrap() =
+        Some(VideoJobState::Completed(VideoGenerationResult {
+            bytes: vec![1, 2, 3, 4, 5, 6, 7, 8],
+            format: "mp4".to_string(),
+            provider_job_id: Some("job-async-1".to_string()),
+            metadata: json!({"backend": SEEDANCE2_VIDEO_BACKEND}),
+        }));
+    let completed = context
+        .poll_provider_job(owner_id, video.id, &host.provider)
+        .await
+        .unwrap();
+    assert_eq!(completed.id, video.id);
+    assert_eq!(completed.status, VIDEO_STATUS_COMPLETED);
+    assert_eq!(
+        *host.provider.polled_jobs.lock().unwrap(),
+        ["job-async-1"; 4]
+    );
+    assert_eq!(host.provider.persist_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(host.submit_calls.load(Ordering::SeqCst), 1);
+    let finished =
+        a4n_db::workflow::latest_workflow_run_by_business_key(database.as_ref(), &workflow_key)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(finished.id, interrupted.id);
+    assert_eq!(finished.status, crate::workflow::WORKFLOW_STATUS_COMPLETED);
+    assert!(!finished.can_resume);
+}
+
+#[tokio::test]
 async fn video_provider_terminal_status_updates_existing_workflow() {
     let (database, context, _owner_id, project_id, chapter_id) = setup_project_chapter().await;
     let video = context
@@ -909,6 +1032,10 @@ async fn video_provider_terminal_status_updates_existing_workflow() {
         })
         .await
         .expect("创建 provider 视频记录");
+    context
+        .save_video_execution(video.id, &seedance_config(42))
+        .await
+        .unwrap();
     let video = context
         .mark_generated_video_job_and_prompt_validated(
             video.id,
@@ -946,6 +1073,50 @@ async fn video_provider_terminal_status_updates_existing_workflow() {
     .expect("provider workflow 应存在");
     assert_eq!(workflow.status, crate::workflow::WORKFLOW_STATUS_COMPLETED);
     assert!(!workflow.can_resume);
+}
+
+#[tokio::test]
+async fn canvas_provider_poll_requires_resuming_the_owning_workflow() {
+    let (database, context, owner_id, project_id, _) = setup_project_chapter().await;
+    let video = a4n_db::video::read_models::create_generated_video_record(
+        database.as_ref(),
+        a4n_domain::media::CreateGeneratedVideoRecordDraftInput {
+            project_id,
+            chapter_id: None,
+            video_type: a4n_domain::video_workflow::VIDEO_TYPE_CANVAS.to_string(),
+            workflow_mode: Some(a4n_domain::video_workflow::WORKFLOW_MODE_CANVAS_VIDEO.to_string()),
+            prompt: "Canvas video".to_string(),
+            negative_prompt: None,
+            model: "test".to_string(),
+            width: 1280,
+            height: 720,
+            duration_secs: 1.0,
+            fps: 24,
+            source_video_id: None,
+            source_image_id: None,
+            provider_job_id: Some("original-job".to_string()),
+            metadata_json: Some(
+                json!({"canvas": {"graph_id": 1, "node_id": 2, "workflow_run_id": 42}}),
+            ),
+        },
+    )
+    .await
+    .unwrap();
+
+    let error = context
+        .poll_provider_job(owner_id, video.id, &TestVideoProviderHost::default())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("所属画布工作流 #42"), "{error}");
+    assert!(
+        a4n_db::workflow::latest_workflow_run_by_business_key(
+            database.as_ref(),
+            &format!("video_provider_job:{}", video.id)
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
 }
 
 #[tokio::test]
@@ -1215,12 +1386,15 @@ async fn chapter_batch_validation_rejects_invalid_inputs_and_accepts_existing_ca
     let plan = insert_ready_segment_plan(database.as_ref(), project_id, chapter_id).await;
 
     let empty = context
-        .validate_chapter_video_batch_prompts(&GenerateChapterVideosBatchInput {
-            user_id: owner_id,
-            project_id,
-            chapter_id,
-            prompt_ids: Vec::new(),
-        })
+        .video_preparation
+        .validate_chapter_videos(
+            owner_id,
+            ValidateChapterVideosInput {
+                project_id,
+                chapter_id,
+                prompt_ids: Vec::new(),
+            },
+        )
         .await
         .expect_err("空批量应失败");
     assert!(empty.to_string().contains("至少需要选择一条视频提示词"));
@@ -1228,12 +1402,15 @@ async fn chapter_batch_validation_rejects_invalid_inputs_and_accepts_existing_ca
     let p1 = insert_ready_video_prompt(database.as_ref(), project_id, chapter_id, plan.id, 1, None)
         .await;
     let duplicate = context
-        .validate_chapter_video_batch_prompts(&GenerateChapterVideosBatchInput {
-            user_id: owner_id,
-            project_id,
-            chapter_id,
-            prompt_ids: vec![p1.id, p1.id],
-        })
+        .video_preparation
+        .validate_chapter_videos(
+            owner_id,
+            ValidateChapterVideosInput {
+                project_id,
+                chapter_id,
+                prompt_ids: vec![p1.id, p1.id],
+            },
+        )
         .await
         .expect_err("重复 id 应失败");
     assert!(duplicate.to_string().contains("不能重复"));
@@ -1251,12 +1428,15 @@ async fn chapter_batch_validation_rejects_invalid_inputs_and_accepts_existing_ca
     .await
     .expect("更新 running 状态");
     let running_err = context
-        .validate_chapter_video_batch_prompts(&GenerateChapterVideosBatchInput {
-            user_id: owner_id,
-            project_id,
-            chapter_id,
-            prompt_ids: vec![running.id],
-        })
+        .video_preparation
+        .validate_chapter_videos(
+            owner_id,
+            ValidateChapterVideosInput {
+                project_id,
+                chapter_id,
+                prompt_ids: vec![running.id],
+            },
+        )
         .await
         .expect_err("running 提示词应失败");
     assert!(running_err.to_string().contains("正在运行"));
@@ -1277,12 +1457,15 @@ async fn chapter_batch_validation_rejects_invalid_inputs_and_accepts_existing_ca
     )
     .await;
     let bound_ids = context
-        .validate_chapter_video_batch_prompts(&GenerateChapterVideosBatchInput {
-            user_id: owner_id,
-            project_id,
-            chapter_id,
-            prompt_ids: vec![bound.id],
-        })
+        .video_preparation
+        .validate_chapter_videos(
+            owner_id,
+            ValidateChapterVideosInput {
+                project_id,
+                chapter_id,
+                prompt_ids: vec![bound.id],
+            },
+        )
         .await
         .expect("已有候选的视频提示词仍可继续生成新候选");
     assert_eq!(bound_ids, vec![bound.id]);
@@ -1299,12 +1482,15 @@ async fn chapter_batch_validation_accepts_ready_provider_prompts() {
         insert_ready_video_prompt(database.as_ref(), project_id, chapter_id, plan.id, 2, None)
             .await;
     let ids = context
-        .validate_chapter_video_batch_prompts(&GenerateChapterVideosBatchInput {
-            user_id: owner_id,
-            project_id,
-            chapter_id,
-            prompt_ids: vec![first.id, second.id],
-        })
+        .video_preparation
+        .validate_chapter_videos(
+            owner_id,
+            ValidateChapterVideosInput {
+                project_id,
+                chapter_id,
+                prompt_ids: vec![first.id, second.id],
+            },
+        )
         .await
         .expect("boundary_frames completed 提示词应通过批量门禁");
     assert_eq!(ids, vec![first.id, second.id]);

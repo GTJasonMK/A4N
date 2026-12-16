@@ -10,6 +10,10 @@ pub const IMAGE_TYPE_VIDEO_STORYBOARD_FRAME: &str = "video_storyboard_frame";
 pub const IMAGE_TYPE_DIRECTOR_STORYBOARD_FRAME: &str = "director_storyboard_frame";
 pub const IMAGE_TYPE_VIDEO_TAIL_FRAME: &str = "video_tail_frame";
 
+pub fn image_generation_step_key(command: &str) -> String {
+    format!("image_generation.{command}")
+}
+
 pub const IMAGE_GENERATION_SOURCE_VIDEO_BOUNDARY_FRAME_PROMPT: &str = "video_boundary_frame_prompt";
 pub const IMAGE_GENERATION_SOURCE_VIDEO_FIRST_FRAME_PROMPT: &str = "video_first_frame_prompt";
 pub const IMAGE_GENERATION_SOURCE_VIDEO_STORYBOARD_PROMPT: &str = "video_storyboard_prompt";

@@ -194,6 +194,9 @@ pub(crate) fn args_get_model_usage_request() -> Value {
 pub(crate) fn args_get_package_operation() -> Value {
     strict_typed_input_schema::<crate::package::GetPackageOperationInput>()
 }
+pub(crate) fn args_get_package_download_progress() -> Value {
+    strict_typed_input_schema::<crate::package::GetPackageDownloadProgressInput>()
+}
 pub(crate) fn args_get_task_history() -> Value {
     typed_schema::<crate::task::GetTaskHistoryInput>()
 }
@@ -276,6 +279,24 @@ pub(crate) fn args_set_log_level() -> Value {
 }
 pub(crate) fn args_start_package_lifecycle() -> Value {
     strict_typed_input_schema::<crate::package::StartPackageLifecycleInput>()
+}
+pub(crate) fn args_install_package_bundle() -> Value {
+    strict_typed_input_schema::<crate::package::InstallPackageBundleInput>()
+}
+pub(crate) fn args_list_available_packages() -> Value {
+    strict_typed_input_schema::<crate::package::ListAvailablePackagesInput>()
+}
+pub(crate) fn args_install_registry_package() -> Value {
+    strict_typed_input_schema::<crate::package::InstallRegistryPackageInput>()
+}
+pub(crate) fn args_remove_package_bundle() -> Value {
+    strict_typed_input_schema::<crate::package::RemovePackageBundleInput>()
+}
+pub(crate) fn args_rollback_package_bundle() -> Value {
+    strict_typed_input_schema::<crate::package::RollbackPackageBundleInput>()
+}
+pub(crate) fn args_cancel_package_download() -> Value {
+    strict_typed_input_schema::<crate::package::CancelPackageDownloadInput>()
 }
 pub(crate) fn args_update_embedding_config() -> Value {
     config_typed_input_schema::<crate::config::UpdateEmbeddingInput>()
@@ -435,6 +456,21 @@ pub(crate) fn result_package_command_availability() -> Value {
 }
 pub(crate) fn result_package_lifecycle() -> Value {
     typed_schema::<crate::package::PackageLifecycleSummary>()
+}
+pub(crate) fn result_package_bundle_install() -> Value {
+    typed_schema::<crate::package::PackageBundleInstallSummary>()
+}
+pub(crate) fn result_package_registry() -> Value {
+    typed_schema::<crate::package::PackageRegistrySummary>()
+}
+pub(crate) fn result_package_bundle_remove() -> Value {
+    typed_schema::<crate::package::PackageBundleRemoveSummary>()
+}
+pub(crate) fn result_package_bundle_rollback() -> Value {
+    typed_schema::<crate::package::PackageBundleRollbackSummary>()
+}
+pub(crate) fn result_package_download_progress() -> Value {
+    typed_schema::<crate::package::PackageDownloadProgressSummary>()
 }
 pub(crate) fn result_package_overview() -> Value {
     typed_schema::<Vec<crate::package::PackageOverview>>()

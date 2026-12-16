@@ -114,6 +114,7 @@ async fn state() -> (
     )
     .await
     .unwrap();
+    state.complete_host_startup().await.unwrap();
     let owner = a4n_db::auth::create_user_summary(
         &db,
         "media-owner",

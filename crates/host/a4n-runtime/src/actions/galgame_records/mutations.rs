@@ -13,7 +13,7 @@ pub async fn update_galgame_line(
     input: UpdateGalgameLineInput,
 ) -> Result<GalgameLine, String> {
     state
-        .galgame_record_mutation_application()
+        .galgame_script_application()
         .update_line(user_id, project_id, input)
         .await
         .map_err(|err| err.to_string())
@@ -26,7 +26,7 @@ pub async fn insert_galgame_line(
     input: InsertGalgameLineInput,
 ) -> Result<GalgameLine, String> {
     state
-        .galgame_record_mutation_application()
+        .galgame_script_application()
         .insert_line(user_id, project_id, input)
         .await
         .map_err(|err| err.to_string())
@@ -39,7 +39,7 @@ pub async fn update_galgame_scene(
     input: UpdateGalgameSceneInput,
 ) -> Result<GalgameScene, String> {
     state
-        .galgame_record_mutation_application()
+        .galgame_script_application()
         .update_scene(user_id, project_id, input)
         .await
         .map_err(|err| err.to_string())
@@ -52,7 +52,7 @@ pub async fn delete_galgame_line(
     input: DeleteGalgameLineInput,
 ) -> Result<(), String> {
     state
-        .galgame_record_mutation_application()
+        .galgame_script_application()
         .delete_line(user_id, project_id, input)
         .await
         .map_err(|err| err.to_string())
@@ -65,7 +65,7 @@ pub async fn reorder_galgame_lines(
     input: ReorderGalgameLinesInput,
 ) -> Result<Vec<GalgameLine>, String> {
     state
-        .galgame_record_mutation_application()
+        .galgame_script_application()
         .reorder_lines(user_id, project_id, input)
         .await
         .map_err(|err| err.to_string())
@@ -78,7 +78,7 @@ pub async fn update_galgame_choices(
     input: UpdateGalgameChoicesInput,
 ) -> Result<Vec<GalgameChoice>, String> {
     state
-        .galgame_record_mutation_application()
+        .galgame_script_application()
         .update_choices(user_id, project_id, input)
         .await
         .map_err(|err| err.to_string())

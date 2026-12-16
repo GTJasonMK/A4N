@@ -18,10 +18,15 @@ pub async fn sync_scene_rag_records(
     let trace_id =
         crate::sidecar_clients::scene_rag_sync_operation_trace_id(project_id, trace_source)?;
     crate::sidecar_clients::scope_rag_operation_trace(trace_id, async move {
+        let revision = state
+            .rag_ingest()
+            .project_revision(project_id)
+            .await
+            .map_err(|error| error.to_string())?;
         let expected = expected_scene_rag_records(state, project_id).await?;
         sync_data_type_records(
             state,
-            project_id,
+            revision,
             SCENE_RAG_DATA_TYPES,
             expected.into_records(),
         )

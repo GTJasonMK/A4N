@@ -300,7 +300,7 @@ if ! rg -n 'pub trait ProjectAssetGraphApplicationPort' crates/host/a4n-api-cont
     exit 1
 fi
 
-if rg -n '\b(a4n_orchestrator|OrchestratorContext|ProjectFamilyPackage|VideoStudioProjectPackage|ImportMediaPayload|MediaFileEntry)\b' \
+if rg -n '\b(a4n_db|a4n_orchestrator|OrchestratorContext|VideoStudioProjectPackage|ImportMediaPayload)\b' \
     crates/host/a4n-runtime/src/actions/project_transfer; then
     printf 'Runtime project transfer actions must consume the pure project-transfer contract, not package models or the orchestrator facade\n' >&2
     exit 1

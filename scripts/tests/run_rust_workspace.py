@@ -54,6 +54,7 @@ def build_test_workers(env: dict[str, str], report_dir: Path) -> dict[str, str]:
     binary_packages = {entry["binary"] for entry in workers}
     binary_packages.add("a4n-control")
     binary_packages.add("a4n-edge")
+    binary_packages.add("a4n-demo-sidecar")
     package_args = [
         item
         for package in sorted(binary_packages)
@@ -96,6 +97,9 @@ def build_test_workers(env: dict[str, str], report_dir: Path) -> dict[str, str]:
     binaries["A4N_EDGE_BINARY"] = ensure_executable(
         debug_dir / f"a4n-edge{binary_suffix}", "a4n-edge"
     )
+    binaries["A4N_DEMO_SIDECAR_BIN"] = ensure_executable(
+        debug_dir / f"a4n-demo-sidecar{binary_suffix}", "a4n-demo-sidecar"
+    )
     return binaries
 
 
@@ -119,11 +123,18 @@ def run_workspace(env: dict[str, str], report_dir: Path) -> int:
         "--report-dir",
         str(report_dir / "database"),
         "--timeout",
-        "7200",
+        "10800",
         "--",
         "bash",
         "-c",
-        "set -euo pipefail; cargo run --locked -p a4n-migration; exec cargo test --locked --workspace --all-targets --no-fail-fast --features a4n-runtime/embedded-transforms -- --test-threads=1",
+        """set -euo pipefail
+cargo run --locked -p a4n-migration
+cargo test --locked --workspace --all-targets --no-fail-fast --features a4n-runtime/embedded-transforms -- --test-threads=1
+cargo test --locked -p a4n-tauri --lib --features embedded-capabilities -- --test-threads=1
+cargo test --locked -p a4n-service-manager --lib -- --ignored --test-threads=1
+cargo test --locked -p a4n-media-processing-core --test ffmpeg_smoke -- --ignored --test-threads=1
+cargo test --locked -p a4n-rag-index --test qdrant_live -- --ignored --test-threads=1
+exec cargo test --locked --workspace --doc --features a4n-runtime/embedded-transforms -- --test-threads=1""",
     ]
     return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
 

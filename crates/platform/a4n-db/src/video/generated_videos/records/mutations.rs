@@ -9,6 +9,7 @@ use crate::video::{
     VideoDbError, normalize_optional_video_record_text, required_video_record_text,
 };
 use a4n_domain::media::UpdateGeneratedVideoRecordInput;
+use a4n_domain::video_workflow::is_assembly_clip_video_type;
 
 pub async fn update_generated_video_record<C>(
     db: &C,
@@ -23,7 +24,19 @@ where
         .await?
         .ok_or_else(|| VideoDbError::NotFound("视频不存在".to_string()))?;
     let tx = db.begin().await?;
-    crate::generation::require_project_owner_lifecycle_active(&tx, initial.project_id).await?;
+    let edits_assembly_source = is_assembly_clip_video_type(&initial.video_type)
+        && (input.prompt.is_some()
+            || input.negative_prompt.is_some()
+            || input.clear_negative_prompt);
+    if edits_assembly_source {
+        crate::generation::require_project_owner_lifecycle_active_for_update(
+            &tx,
+            initial.project_id,
+        )
+        .await?;
+    } else {
+        crate::generation::require_project_owner_lifecycle_active(&tx, initial.project_id).await?;
+    }
     let mut query = generated_video::Entity::find_by_id(video_id);
     if tx.get_database_backend() != DbBackend::Sqlite {
         query = query.lock_exclusive();
@@ -40,7 +53,11 @@ where
     if input
         .expected_updated_at
         .as_deref()
-        .is_some_and(|expected| expected.trim() != video.updated_at.to_string())
+        .is_some_and(|expected| {
+            let expected = expected.trim();
+            expected != video.updated_at.and_utc().to_rfc3339()
+                && expected != video.updated_at.to_string()
+        })
     {
         return Err(VideoDbError::InvalidArgument(
             "视频记录已被其他操作修改，请刷新后重试".to_string(),
@@ -49,6 +66,11 @@ where
     if video.status == a4n_domain::video_workflow::VIDEO_STATUS_RUNNING {
         return Err(VideoDbError::InvalidArgument(
             "视频生成中，不能编辑视频记录".to_string(),
+        ));
+    }
+    if edits_assembly_source && super::generated_video_is_pushed_source(&tx, &video).await? {
+        return Err(VideoDbError::InvalidArgument(
+            "该视频片段已推送到成片后处理，不能修改".to_string(),
         ));
     }
     validate_video_metadata_update_preserves_system_fields(

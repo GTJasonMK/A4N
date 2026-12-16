@@ -12,6 +12,11 @@ impl AgentApplication {
         run_id: i64,
         execution_id: i64,
     ) -> Result<Option<AgentExternalTaskWaitSnapshot>, AppError> {
+        if run_id <= 0 || execution_id <= 0 {
+            return Err(AppError::InvalidArgument(
+                "Agent wait 的 run_id 和 execution_id 必须大于 0".into(),
+            ));
+        }
         let Some(wait) = agent::external_task_wait(self.executor(), run_id, execution_id)
             .await
             .map_err(agent_db_error_to_app)?
@@ -85,26 +90,11 @@ impl AgentApplication {
 
 #[async_trait::async_trait]
 impl AgentExternalTaskWaitApplicationPort for AgentApplication {
-    async fn external_task_waits(
-        &self,
-        after_run_id: i64,
-    ) -> Result<Vec<AgentExternalTaskWaitSnapshot>, AppError> {
-        AgentApplication::external_task_waits(self, after_run_id).await
-    }
-
     async fn external_task_wait(
         &self,
         run_id: i64,
         execution_id: i64,
     ) -> Result<Option<AgentExternalTaskWaitSnapshot>, AppError> {
         AgentApplication::external_task_wait(self, run_id, execution_id).await
-    }
-
-    async fn wake_external_task_wait(
-        &self,
-        run_id: i64,
-        execution_id: i64,
-    ) -> Result<(), AppError> {
-        AgentApplication::wake_external_task_wait(self, run_id, execution_id).await
     }
 }

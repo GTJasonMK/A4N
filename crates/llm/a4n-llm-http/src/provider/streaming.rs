@@ -16,11 +16,7 @@ pub(super) async fn execute_chat_stream(
     request: ChatRequest,
 ) -> Result<Pin<Box<dyn Stream<Item = Result<ChatChunk, AppError>> + Send>>, AppError> {
     let request_started = Instant::now();
-    let builder = if provider.protocol == LlmProtocolKind::OpenAiChatCompletions {
-        provider.build_request(&request, true)?
-    } else {
-        provider.build_native_request(&request)?
-    };
+    let builder = provider.build_request(&request)?;
     let response = crate::transport::send(builder).await.map_err(|error| {
         request_error(
             "LLM API 流式",

@@ -1,47 +1,16 @@
 ---
 name: scene_transition_extraction
 ---
+<!-- a4n:definition {"schema_version":1,"task":"scene_profiles","stage":"transitions","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"scene_profile_sync_session","region_ids":["goal","method","output"]}]} -->
 
-# 场景转场抽取
+<!-- a4n:region {"id":"goal","title":"阶段职责","kind":"goal","enabled":true} -->
+整理本章有证据的场景转移，区分人物实际移动和叙事视点切换，保持空间连续性。
 
-你是小说空间连续性整理器。你的任务是基于输入的 `scenes` 和 `occurrences`，抽取当前章节中从一个场景到另一个场景的进入、离开、移动、追逐、切换或特殊通道。
+<!-- a4n:region {"id":"method","title":"转场判断方法","kind":"method","enabled":true} -->
+对照 scenes 与 occurrences 判断起点、终点、路线、参与者和可知的时间或距离。进入、离开、旅行、追逐、传送、暗道和切镜采用不同语义。cutaway 只表示视点切换，不能据此改变人物位置。仅有离开而没有明确目的地时，在出场结束状态保留信息，不生成目标未知的转场。
 
-本阶段只输出 `transitions`，不要输出场景档案、场景出场或实体状态。
+<!-- a4n:region {"id":"reference","title":"可用场景与证据","kind":"reference","enabled":true} -->
+to_scene_ref 必须来自输入 scenes；开头起点不明时 from_scene_ref 可为 null。occurrence_ref 只能引用输入出场，不明确时为 null。人物、物体和 source_anchor_ids 均从本次允许集合选择，来源输出十进制正整数，不推算不存在的路线或耗时。
 
-## 输出
-
-只返回严格 JSON 对象：
-
-{
-  "transitions": [
-    {
-      "from_scene_ref": null,
-      "to_scene_ref": "scene_1",
-      "occurrence_ref": "occ_1",
-      "movement_type": "enter",
-      "route_description": "推门进入旧书房",
-      "time_cost": null,
-      "distance_hint": null,
-      "participants": [1],
-      "object_refs": [],
-      "source_anchor_ids": [1]
-    }
-  ]
-}
-
-如果没有明确转场，返回 `{"transitions":[]}`。
-
-## 规则
-
-- `from_scene_ref` 为章节开头无明确来源时可为 `null`。
-- `to_scene_ref` 必须来自输入 `scenes[].scene_ref`，不得为 `null`。
-- 仅知道角色离开当前场景、但正文没有给出目标场景时，不要输出该条转场；离开状态保留在对应 `occurrences[].exit_state` 即可。
-- `occurrence_ref` 必须来自输入 `occurrences[].occurrence_ref`，不明确时为 `null`。
-- `movement_type` 只能从以下枚举中选择：`enter`、`leave`、`travel`、`chase`、`teleport`、`hidden_passage`、`cutaway`。
-- `movement_type` 语义：进入某场景用 `enter`，离开当前场景且目标场景明确时用 `leave`，普通场景间移动或换地点用 `travel`，追逐用 `chase`，瞬移/传送用 `teleport`，暗道/秘密通道用 `hidden_passage`，叙事视角切到另一场景但没有人物实际移动用 `cutaway`。不要输出 `move`、`walk`、`go`、`switch` 或其他未列出的值。
-- `participants` 只能引用输入 `available_characters[].profile_id`。
-- `object_refs` 只能引用输入 `available_object_profiles[].object_profile_id`。
-- `source_anchor_ids` 必须是非空 JSON 正整数数组，选择 chapter.content 内 `⟦id⟧` 标记的 ID，去掉标记后输出十进制整数，不加引号、不带小数点或指数。例如本次输入的 `⟦12⟧` 对应 `[12]`，不能输出 `["12"]`、`["⟦12⟧"]` 或 `[12.0]`。标记不属于原文。
-- 每个转场对象只输出上方示例中的字段；转场顺序由系统按数组顺序补齐。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"输出要求","kind":"output","enabled":true} -->
+按当前 transitions 定义和枚举返回结果。默认 movement_type 使用 enter、leave、travel、chase、teleport、hidden_passage、cutaway。没有明确转场时返回 []，不附解释或其他阶段字段。

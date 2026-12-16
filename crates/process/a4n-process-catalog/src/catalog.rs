@@ -10,7 +10,7 @@ pub fn stateful_worker_catalog() -> Result<Vec<StatefulWorkerCatalogEntry>, serd
     serde_json::from_str(include_str!("../worker-catalog.json"))
 }
 
-fn embedded_service_catalog() -> &'static [ServiceCatalogEntry] {
+pub(crate) fn embedded_service_catalog() -> &'static [ServiceCatalogEntry] {
     static CATALOG: OnceLock<Vec<ServiceCatalogEntry>> = OnceLock::new();
     CATALOG
         .get_or_init(|| service_catalog().expect("embedded service catalog must be valid"))
@@ -31,7 +31,7 @@ pub fn service_catalog_entry_for_capability_version_ref(
         .find(|entry| entry.capability_version == capability_version)
 }
 
-fn embedded_stateful_worker_catalog() -> &'static [StatefulWorkerCatalogEntry] {
+pub(crate) fn embedded_stateful_worker_catalog() -> &'static [StatefulWorkerCatalogEntry] {
     static CATALOG: OnceLock<Vec<StatefulWorkerCatalogEntry>> = OnceLock::new();
     CATALOG
         .get_or_init(|| {

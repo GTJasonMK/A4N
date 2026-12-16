@@ -14,10 +14,12 @@ embedded-capabilities = [
     "embedded-rag-index",
     "embedded-media-providers",
 ]
-embedded-transforms = ["dep:a4n-media-processing-core", "dep:a4n-export-core", "dep:a4n-import-core"]
-embedded-prompt-git = ["dep:a4n-prompt-git"]
-embedded-llm-provider = []
-local-embedding = ["dep:a4n-embedding-fastembed"]
+embedded-transforms = ["dep:a4n-media-processing-core", "dep:a4n-export-core", "dep:a4n-import-core", "embedded-prompt"]
+embedded-prompt = ["dep:a4n-prompt-engine"]
+embedded-prompt-git = ["embedded-prompt", "dep:a4n-prompt-git"]
+embedded-llm-provider = ["dep:a4n-llm-http"]
+embedded-embedding = ["dep:a4n-embedding-providers"]
+local-embedding = ["embedded-embedding", "dep:a4n-embedding-fastembed"]
 embedded-rag-index = ["dep:a4n-rag-index"]
 embedded-media-providers = [
     "dep:a4n-image-providers",
@@ -25,7 +27,7 @@ embedded-media-providers = [
 ]
 
 [dependencies]
-a4n-agent-runtime = { workspace = true }
+a4n-agent-runtime-core = { workspace = true }
 a4n-agent-runtime-contract = { workspace = true }
 a4n-artifact-media-contract = { workspace = true }
 a4n-api-contract = { workspace = true }
@@ -60,18 +62,19 @@ a4n-novel-host-contract = { workspace = true }
 a4n-queue = { workspace = true }
 a4n-prompt = { workspace = true }
 a4n-prompt-client = { workspace = true }
+a4n-prompt-contract = { workspace = true }
+a4n-prompt-engine = { workspace = true, features = ["embedded"], optional = true }
 a4n-prompt-git = { workspace = true, optional = true }
 a4n-llm-context = { workspace = true }
 a4n-llm-client = { workspace = true }
 a4n-llm-sidecar-contract = { workspace = true }
 a4n-llm-config = { workspace = true }
-a4n-llm-http = { workspace = true }
+a4n-llm-http = { workspace = true, optional = true }
 a4n-media = { workspace = true }
 a4n-media-client = { workspace = true }
 a4n-media-contract = { workspace = true }
 a4n-media-processing-core = { workspace = true, optional = true }
-a4n-migration = { workspace = true }
-a4n-embedding-providers = { workspace = true }
+a4n-embedding-providers = { workspace = true, optional = true }
 a4n-embedding-fastembed = { workspace = true, optional = true }
 a4n-archive-core = { workspace = true }
 a4n-embedding-client = { workspace = true }
@@ -104,6 +107,8 @@ a4n-video-host-contract = { workspace = true }
 a4n-video-sidecar-contract = { workspace = true }
 a4n-video-providers = { workspace = true, optional = true }
 a4n-worker-contract = { workspace = true }
+a4n-worker-client = { workspace = true }
+a4n-worker-runtime = { workspace = true }
 
 anyhow = { workspace = true }
 async-trait = { workspace = true }
@@ -118,7 +123,7 @@ reqwest = { workspace = true, features = ["json", "multipart", "stream"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-tera = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["process"] }
 tokio-util = { workspace = true }
 libc = { workspace = true }
@@ -126,13 +131,13 @@ url = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 uuid = { workspace = true }
-zip = { workspace = true, features = ["deflate"] }
+# Host also accepts user-supplied theme ZIPs.
+zip = { workspace = true, features = ["deflate", "zstd"] }
 
 [dev-dependencies]
 a4n-media-processing-core = { workspace = true }
+a4n-migration = { workspace = true }
 a4n-db-models = { workspace = true }
-a4n-db = { workspace = true }
-a4n-prompt = { workspace = true, features = ["test-support"] }
+a4n-db = { workspace = true, features = ["project-family-transfer"] }
 a4n-test-support = { workspace = true }
-tempfile = { workspace = true }
 sea-orm = { workspace = true }

@@ -394,8 +394,9 @@ END $$;
 
 #[cfg(test)]
 mod tests {
-    use super::UP_SQL;
+    use super::{MIGRATION_NAME, UP_SQL};
     use sea_orm::{ConnectionTrait, Statement};
+    use sea_orm_migration::MigratorTrait;
 
     #[test]
     fn migration_recanonicalizes_post_cleanup_snapshot_writes() {
@@ -419,7 +420,14 @@ mod tests {
 
     #[tokio::test]
     async fn migration_rebuilds_the_current_snapshot_from_formal_rows() {
-        let db = crate::test_support::connect_test_database().await;
+        let db = crate::test_support::connect_unmigrated_test_database().await;
+        let preceding_migrations = crate::migrator::Migrator::migrations()
+            .iter()
+            .position(|migration| migration.name() == MIGRATION_NAME)
+            .expect("blueprint snapshot migration must be registered");
+        crate::migrator::Migrator::up(&db, Some(preceding_migrations as u32))
+            .await
+            .expect("historical blueprint schema must be installed");
         db.execute_unprepared(
             r#"
 INSERT INTO "user" (

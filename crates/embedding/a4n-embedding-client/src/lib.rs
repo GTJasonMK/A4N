@@ -1,17 +1,19 @@
 //! Typed client for the embedding sidecar service.
 
 use a4n_embedding_contract::{
-    EMBEDDING_CAPABILITY_VERSION, EMBEDDING_SERVICE_NAME, EmbedTextsOutput, EmbedTextsPayload,
-    EmbeddingModelDownloadInfoSummary, EmbeddingModelPayload, LocalEmbeddingModelSummary,
+    EmbedTextsOutput, EmbedTextsPayload, EmbeddingModelDownloadInfoSummary, EmbeddingModelPayload,
+    LocalEmbeddingModelSummary,
 };
 use a4n_service_client::{
     HttpClientFactory, HttpSidecarTransport, ServiceClient, ServiceClientConfig,
     ServiceClientResult,
 };
 use a4n_service_protocol::{
-    CapabilityTaskEvent, EMBEDDING_EMBED_TEXTS_PATH, EMBEDDING_MODEL_DELETE_PATH,
-    EMBEDDING_MODEL_DOWNLOAD_EVENTS_PATH, EMBEDDING_MODEL_DOWNLOAD_INFO_PATH,
-    EMBEDDING_MODELS_PATH, ServiceHealth, ServiceRequest, ServiceResponse, sidecar_resource_policy,
+    CapabilityTaskEvent, EMBEDDING_EMBED_TEXTS_PATH, EMBEDDING_LOCAL_SERVICE_NAME,
+    EMBEDDING_MODEL_DELETE_PATH, EMBEDDING_MODEL_DOWNLOAD_EVENTS_PATH,
+    EMBEDDING_MODEL_DOWNLOAD_INFO_PATH, EMBEDDING_MODELS_PATH, EMBEDDING_SERVICE_NAME,
+    ServiceHealth, ServiceRequest, ServiceResponse, expected_capability_version_for_service,
+    sidecar_resource_policy,
 };
 use async_trait::async_trait;
 #[cfg(any(test, feature = "test-support"))]
@@ -23,15 +25,31 @@ pub struct HttpEmbeddingClient {
 
 impl HttpEmbeddingClient {
     pub fn new(base_url: impl Into<String>) -> Self {
-        Self {
-            transport: HttpSidecarTransport::new(base_url, service_client_config()),
-        }
+        Self::for_service(base_url, EMBEDDING_SERVICE_NAME)
+    }
+
+    pub fn local(base_url: impl Into<String>) -> Self {
+        Self::for_service(base_url, EMBEDDING_LOCAL_SERVICE_NAME)
     }
 
     pub fn new_with_auth_token(base_url: impl Into<String>, token: impl Into<String>) -> Self {
+        Self::new(base_url).with_auth_token(token)
+    }
+
+    pub fn with_auth_token(mut self, token: impl Into<String>) -> Self {
+        self.transport = self.transport.with_auth_token(token);
+        self
+    }
+
+    fn for_service(base_url: impl Into<String>, service: &'static str) -> Self {
+        let config = ServiceClientConfig::new(
+            service,
+            expected_capability_version_for_service(service).expect("registered embedding service"),
+            sidecar_resource_policy(service)
+                .expect("embedding service must have a resource policy"),
+        );
         Self {
-            transport: HttpSidecarTransport::new(base_url, service_client_config())
-                .with_auth_token(token),
+            transport: HttpSidecarTransport::new(base_url, config),
         }
     }
 
@@ -56,15 +74,6 @@ impl HttpEmbeddingClient {
         );
         self
     }
-}
-
-fn service_client_config() -> ServiceClientConfig {
-    ServiceClientConfig::new(
-        EMBEDDING_SERVICE_NAME,
-        EMBEDDING_CAPABILITY_VERSION,
-        sidecar_resource_policy(EMBEDDING_SERVICE_NAME)
-            .expect("embedding service must have a resource policy"),
-    )
 }
 
 #[async_trait]

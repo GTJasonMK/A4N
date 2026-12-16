@@ -11,7 +11,8 @@ pub struct Model {
     pub action: String,
     pub state: String,
     pub requested_version: Option<String>,
-    pub requested_by_user_id: i64,
+    pub requested_manifest_sha256: Option<String>,
+    pub requested_by_user_id: Option<i64>,
     pub status_version: i64,
     pub reason_code: Option<String>,
     #[sea_orm(column_type = "Text")]

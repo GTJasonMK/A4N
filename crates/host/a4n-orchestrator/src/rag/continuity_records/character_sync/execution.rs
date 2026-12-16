@@ -38,10 +38,19 @@ async fn sync_character_rag_records(
         .iter()
         .map(|(_, _, record)| record.chunk_id.clone())
         .collect::<Vec<_>>();
-    let mut sync = match RagSyncContext::for_ids(context, project_id, &ids).await {
+    let sync = async {
+        let revision = context
+            .rag_project_revision(project_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        RagSyncContext::for_ids(context, revision, &ids)
+            .await
+            .map_err(|error| error.to_string())
+    }
+    .await;
+    let mut sync = match sync {
         Ok(sync) => sync,
         Err(error) => {
-            let error = error.to_string();
             return (
                 0,
                 records
@@ -92,7 +101,7 @@ async fn sync_character_rag_records(
             .map(|(_, _, prepared)| prepared)
             .collect::<Vec<_>>();
         match context
-            .store_prepared_rag_records(project_id, prepared)
+            .store_prepared_rag_records(sync.revision, prepared)
             .await
         {
             Ok(()) => indexed_count += labels.len(),

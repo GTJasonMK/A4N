@@ -10,12 +10,20 @@ pub use crate::actions::{
     generation_tasks, image_generation, image_records, import_analysis, import_file,
     import_reverse, import_review, inspiration_records, logging, manga_pipeline, manga_records,
     media_authoring, model_usage, notifications, oauth, object_profile_records, optimize,
-    outline_records, package, portrait_generation, portrait_records, profile_materials,
+    outline_records, portrait_generation, portrait_records, profile_materials,
     project_collaboration, project_duplication, project_records, project_status, project_transfer,
     prompt_records, rag_search, scene_profile_records, scene_profile_sync, settings_all,
     shooting_script_records, source_sync, storage_paths, task_records, theme, video_generation,
     video_prompts, video_records,
 };
+
+pub mod package {
+    pub use crate::actions::package::*;
+    pub use a4n_process_catalog::{
+        PackageStore, SignedFrontendModule, capability_package_catalog,
+        capability_package_entry_ref as capability_package_entry,
+    };
+}
 
 pub mod chapter_analysis {
     pub use crate::workflow::{

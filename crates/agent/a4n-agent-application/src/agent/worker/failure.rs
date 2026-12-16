@@ -1,8 +1,8 @@
 use super::super::{AgentApplication, AgentWorkerRun};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerFailureApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerFailureRequest;
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerFailureRequest;
 
 impl AgentApplication {
     pub(super) async fn fail_claimed_run(

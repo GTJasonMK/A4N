@@ -14,15 +14,14 @@ pub mod collaboration;
 pub mod config;
 pub mod cost;
 pub mod embedding;
+mod error_conversions;
 pub mod fact_feedback;
 pub mod galgame;
 pub mod generation;
-pub mod hash;
 pub mod image;
 pub mod import_reverse;
 pub mod import_review;
 pub mod inspiration;
-pub mod json_contract;
 pub mod llm;
 pub mod manga;
 pub mod media;
@@ -42,6 +41,7 @@ pub mod rag;
 pub mod scene_profile;
 pub mod shooting_script;
 pub mod snapshot;
+pub mod source_markers;
 pub mod source_spans;
 pub mod source_sync;
 pub mod task_queue;
@@ -54,12 +54,12 @@ pub mod video_transfer;
 pub mod video_workflow;
 pub mod workflow;
 
+pub use a4n_prompt_value_contract::{content, hash, json_contract, prompt, source_text_hash};
 pub use canvas::{
     CanvasFrameKind, CanvasNodeRefKind, GeneratedMediaReference, GeneratedMediaReferenceParseError,
     canvas_cache_key, canvas_transfer_runtime_identity_key, clear_canvas_transfer_runtime_identity,
     parse_canvas_cache_key, parse_generated_media_reference,
 };
-pub use hash::source_text_hash;
 pub use image::{DEFAULT_IMAGE_SIZES, ImageSize, default_image_sizes, validate_image_sizes};
 pub use llm::{
     DEFAULT_LLM_MAX_CONTEXT_TOKENS, DEFAULT_LLM_MAX_OUTPUT_TOKENS, LLM_RESERVED_REQUEST_OPTION_KEYS,

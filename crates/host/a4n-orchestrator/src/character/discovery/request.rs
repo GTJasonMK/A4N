@@ -32,7 +32,7 @@ pub(super) async fn build_character_discovery_request(
         .collect::<Result<Vec<_>, _>>()
         .map_err(AppError::InvalidArgument)?;
     let system_prompt = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "character::discovery::request::build_character_discovery_request",
             CHARACTER_DISCOVERY_KIND,
             &HashMap::new(),
@@ -82,12 +82,16 @@ pub(super) async fn build_character_discovery_request(
     .map_err(AppError::InvalidArgument)?
     .with_json_schema_response_format(
         CHARACTER_DISCOVERY_KIND,
-        a4n_domain::json_contract::array_output_contract_schema(
-            &character_discovery_payload(json!({}))["output_contract"],
-        )
-        .map_err(AppError::InvalidArgument)?,
+        character_discovery_output_schema()?,
         false,
     )
+}
+
+pub(in crate::character) fn character_discovery_output_schema() -> Result<Value, AppError> {
+    a4n_domain::json_contract::array_output_contract_schema(
+        &character_discovery_payload(json!({}))["output_contract"],
+    )
+    .map_err(AppError::InvalidArgument)
 }
 
 pub(super) fn build_character_discovery_manifest_user_prompt() -> Result<String, AppError> {

@@ -58,10 +58,7 @@ pub fn image_generation_workflow_fingerprint(
     })
 }
 
-/// 单张图片生成 step key。
-pub fn image_generation_step_key(command: &str) -> String {
-    format!("image_generation.{command}")
-}
+pub use a4n_domain::image::image_generation_step_key;
 
 /// 单张图片生成 exclusive workflow business key。
 pub fn image_generation_workflow_business_key(

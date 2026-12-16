@@ -3,9 +3,15 @@
 use std::collections::HashMap;
 
 use chrono::NaiveDateTime;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub mod request;
+
+pub use a4n_prompt_value_contract::prompt::{
+    PromptDefinition, PromptMessageDefinition, PromptMessageRole, PromptMessageSource,
+    PromptRegion, PromptRegionImport, PromptRegionKind, PromptRequestKind, PromptRequestParameters,
+};
 
 pub mod rendering {
     use a4n_error::AppError;
@@ -29,11 +35,18 @@ pub mod rendering {
             variables: &HashMap<String, Value>,
             project_id: Option<i64>,
         ) -> Result<String, AppError>;
+
+        async fn render_request_definition(
+            &self,
+            _call_key: &str,
+            _template_name: &str,
+            _variables: &HashMap<String, Value>,
+            _project_id: Option<i64>,
+        ) -> Result<a4n_prompt_value_contract::prompt::PromptDefinition, AppError>;
     }
 }
 
 pub const PROMPT_SERVICE_NAME: &str = "prompt";
-pub const PROMPT_RENDER_CAPABILITY_VERSION: &str = "prompt-render-v9";
 pub const PROMPT_SERVICE_ADDR_ENV: &str = "A4N_PROMPT_SERVICE_ADDR";
 pub const PROMPT_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47641";
 
@@ -57,98 +70,6 @@ pub struct PromptEntry {
     pub path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PromptAssemblyConfig {
-    pub blocks: Vec<PromptAssemblyBlock>,
-    #[serde(default)]
-    pub output_contract: Option<a4n_domain::json_contract::CustomOutputContract>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PromptAssemblyBlock {
-    pub id: String,
-    #[serde(default)]
-    pub title: String,
-    pub kind: PromptAssemblyBlockKind,
-    pub value: String,
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PromptAssemblyBlockKind {
-    Template,
-    Variable,
-    Custom,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PromptAssemblySource {
-    SystemDefault,
-    Global,
-    Project,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PromptAssemblySnapshot {
-    pub call_key: String,
-    pub prompt_name: String,
-    pub config: PromptAssemblyConfig,
-    pub source: PromptAssemblySource,
-}
-
-impl PromptAssemblyConfig {
-    pub fn system_default(prompt_name: impl Into<String>) -> Self {
-        Self {
-            output_contract: None,
-            blocks: vec![PromptAssemblyBlock {
-                id: "primary".into(),
-                title: String::new(),
-                kind: PromptAssemblyBlockKind::Template,
-                value: prompt_name.into(),
-                enabled: true,
-            }],
-        }
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        if let Some(contract) = &self.output_contract {
-            contract.validate()?;
-        }
-        if self.blocks.is_empty() || self.blocks.len() > 64 {
-            return Err("提示词装配必须包含 1 到 64 个模块".into());
-        }
-        let mut ids = std::collections::HashSet::new();
-        let mut enabled = false;
-        for block in &self.blocks {
-            if block.title.chars().count() > 120 || block.title.chars().any(char::is_control) {
-                return Err("分区名称不能超过 120 个字或包含换行等控制字符".into());
-            }
-            if block.id.trim().is_empty() || block.id.chars().any(char::is_control) {
-                return Err("提示词装配模块 ID 不能为空或包含控制字符".into());
-            }
-            if !ids.insert(block.id.as_str()) {
-                return Err(format!("提示词装配模块 ID 重复：{}", block.id));
-            }
-            if block.enabled && block.value.trim().is_empty() {
-                return Err(format!("提示词装配模块 {} 内容不能为空", block.id));
-            }
-            if block.value.len() > 100_000 {
-                return Err(format!("提示词装配模块 {} 超过长度限制", block.id));
-            }
-            enabled |= block.enabled;
-        }
-        if !enabled {
-            return Err("提示词装配至少需要启用一个模块".into());
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromptCategory {
@@ -167,7 +88,21 @@ pub struct PromptEmptyPayload {}
 pub struct PromptRenderPayload {
     pub template_name: String,
     pub variables: HashMap<String, Value>,
-    pub assembly: PromptAssemblySnapshot,
+    pub definition_override: Option<PromptDefinition>,
+    pub resolve_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptRenderResolvedPayload {
+    pub definition: PromptDefinition,
+    pub variables: HashMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptValidateSourcesPayload {
+    pub sources: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,7 +115,7 @@ pub struct PromptRenderAbPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromptRenderOutput {
-    pub rendered: String,
+    pub definition: PromptDefinition,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,10 +126,31 @@ pub struct PromptNamePayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct PromptDescriptionsPayload {
+    pub names: Vec<String>,
+    pub resolve_imports: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptDescription {
+    pub default_definition: PromptDefinition,
+    pub assembly_call_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptDescriptionsOutput {
+    pub prompts: HashMap<String, PromptDescription>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PromptUpdatePayload {
     pub name: String,
     pub content: String,
     pub author: String,
+    pub expected_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -230,26 +186,6 @@ pub struct PromptValidateOutput {
 pub struct PromptRenderAbOutput {
     pub current: String,
     pub original: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PromptSetProjectOverridePayload {
-    pub name: String,
-    pub content: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PromptHydrateOverridesPayload {
-    pub overrides: Vec<PromptHydrateOverride>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PromptHydrateOverride {
-    pub name: String,
-    pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -305,10 +241,6 @@ mod tests {
         .expect_err("unknown prompt payload fields must fail");
         assert!(unknown.to_string().contains("unknown field `legacy_name`"));
 
-        serde_json::from_value::<PromptSetProjectOverridePayload>(serde_json::json!({
-            "name": "writing"
-        }))
-        .expect_err("set payload must require content");
         serde_json::from_value::<PromptNamePayload>(serde_json::json!({
             "name": "writing",
             "content": "legacy"
@@ -322,7 +254,5 @@ mod tests {
             "template_name": "writing"
         }))
         .expect_err("validate payload must provide variables");
-        serde_json::from_value::<PromptHydrateOverridesPayload>(serde_json::json!({}))
-            .expect_err("hydrate payload must provide overrides");
     }
 }

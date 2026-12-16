@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use a4n_error::AppError;
-use a4n_llm_context::{LlmContextManifest, context_aware_system_user_request};
+use a4n_llm_context::{LlmContextManifest, context_aware_prompt_request};
 use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext, UsageInfo};
 use a4n_prompt::rendering::PromptRenderer;
 
@@ -20,26 +20,16 @@ async fn build_video_prompt_request(
     manifest: LlmContextManifest,
     temperature: f32,
 ) -> Result<ChatRequest, AppError> {
-    let stage = prompt_renderer
-        .render_prompt_for_call(
+    let definition = prompt_renderer
+        .render_request_definition(
             VIDEO_PROMPT_ASSEMBLY_CALL_KEY,
             prompt_name,
             variables,
             Some(project_id),
         )
         .await?;
-    let system = prompt_renderer
-        .render_prompt_for_call(
-            VIDEO_PROMPT_ASSEMBLY_CALL_KEY,
-            "video_prompt_session",
-            &HashMap::new(),
-            Some(project_id),
-        )
-        .await?;
-    // 来源已按镜头裁剪；较长的固定阶段规则应先于变化的段落，供同阶段复用。
-    let system = format!("{}\n\n[阶段指令]\n{}", system.trim(), stage.trim());
     Ok(
-        context_aware_system_user_request(system, manifest, Some(temperature), None)?
+        context_aware_prompt_request(definition, manifest, Some(temperature), None)?
             .with_prompt_assembly_key(VIDEO_PROMPT_ASSEMBLY_CALL_KEY)
             .with_json_schema_response_format(
                 prompt_name,
@@ -144,6 +134,19 @@ mod tests {
         struct Renderer(&'static str);
         #[async_trait::async_trait]
         impl PromptRenderer for Renderer {
+            async fn render_request_definition(
+                &self,
+                call_key: &str,
+                name: &str,
+                variables: &std::collections::HashMap<String, serde_json::Value>,
+                project_id: Option<i64>,
+            ) -> Result<a4n_domain::prompt::PromptDefinition, a4n_error::AppError> {
+                Ok(a4n_domain::prompt::PromptDefinition::text(
+                    self.render_prompt_for_call(call_key, name, variables, project_id)
+                        .await?,
+                ))
+            }
+
             async fn render_prompt(
                 &self,
                 name: &str,
@@ -166,10 +169,10 @@ mod tests {
         let vars = HashMap::new();
         let mut requests = Vec::new();
         for (name, content, version) in [
-            ("stage_a", "镜头甲原文", "v1"),
-            ("stage_a", "镜头乙原文", "v1"),
-            ("stage_b", "镜头甲原文", "v1"),
-            ("stage_a", "镜头甲原文", "v2"),
+            ("chapter_video_segment_plan", "镜头甲原文", "v1"),
+            ("chapter_video_segment_plan", "镜头乙原文", "v1"),
+            ("chapter_video_frame_prompts", "镜头甲原文", "v1"),
+            ("chapter_video_segment_plan", "镜头甲原文", "v2"),
         ] {
             let renderer = Renderer(version);
             let source = crate::video::ChapterVideoSourceContext {

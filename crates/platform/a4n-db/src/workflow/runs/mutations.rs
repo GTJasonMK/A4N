@@ -126,6 +126,33 @@ pub async fn upsert_workflow_run_summary(
         .and_then(|run| workflow_run_summary(run).map_err(WorkflowWriteError::from))
 }
 
+/// Persist routing provenance before exposing a run to an optional caller.
+pub async fn upsert_workflow_run_summary_with_initiator(
+    db: &impl crate::DbExecutor,
+    input: UpsertWorkflowRunInput,
+    initiator: Option<&str>,
+) -> Result<WorkflowRunSummary, WorkflowWriteError> {
+    let tx = db.begin().await.map_err(WorkflowWriteError::Database)?;
+    let run = upsert_workflow_run_in_transaction(&tx, input).await?;
+    let run = if run.initiator_package_id.as_deref() == initiator {
+        run
+    } else if run.initiator_package_id.is_some() {
+        return Err(WorkflowWriteError::InvalidData(
+            "Workflow 调用来源不能清除或改绑".into(),
+        ));
+    } else {
+        let mut active: workflow_run::ActiveModel = run.into();
+        active.initiator_package_id = Set(initiator.map(str::to_string));
+        active
+            .update(&tx)
+            .await
+            .map_err(WorkflowWriteError::Database)?
+    };
+    let summary = workflow_run_summary(run)?;
+    tx.commit().await.map_err(WorkflowWriteError::Database)?;
+    Ok(summary)
+}
+
 pub async fn resume_or_upsert_workflow_run(
     db: &impl crate::DbExecutor,
     input: UpsertWorkflowRunInput,
@@ -321,6 +348,9 @@ pub async fn upsert_workflow_run_in_transaction<C: ConnectionTrait>(
     let now = Utc::now().naive_utc();
     let existing =
         locked_latest_workflow_run_by_business_key_model(tx, &input.business_key).await?;
+    if input.status == WORKFLOW_STATUS_RUNNING {
+        require_workflow_package_admission(tx, &input.workflow_kind).await?;
+    }
     if let Some(existing) = existing.as_ref()
         && workflow_fingerprint_matches(
             existing.input_fingerprint_json.as_ref(),
@@ -413,6 +443,7 @@ pub async fn upsert_workflow_run_in_transaction<C: ConnectionTrait>(
         id: NotSet,
         business_key: Set(input.business_key),
         workflow_kind: Set(input.workflow_kind),
+        initiator_package_id: Set(None),
         project_id: Set(input.project_id),
         root_project_id: Set(input.root_project_id),
         source_snapshot_id: Set(input.source_snapshot_id),
@@ -532,7 +563,7 @@ pub async fn resume_workflow_run(
     db: &impl crate::DbExecutor,
     workflow_run_id: i64,
 ) -> Result<workflow_run::Model, WorkflowWriteError> {
-    resume_workflow_run_inner(db, workflow_run_id, None).await
+    resume_workflow_run_inner(db, workflow_run_id, None, None).await
 }
 
 pub async fn resume_workflow_run_summary(
@@ -540,6 +571,16 @@ pub async fn resume_workflow_run_summary(
     workflow_run_id: i64,
 ) -> Result<WorkflowRunSummary, WorkflowWriteError> {
     resume_workflow_run(db, workflow_run_id)
+        .await
+        .and_then(|run| workflow_run_summary(run).map_err(WorkflowWriteError::from))
+}
+
+pub async fn resume_workflow_run_with_step_summary(
+    db: &impl crate::DbExecutor,
+    workflow_run_id: i64,
+    current_step_key: Option<&str>,
+) -> Result<WorkflowRunSummary, WorkflowWriteError> {
+    resume_workflow_run_inner(db, workflow_run_id, None, current_step_key)
         .await
         .and_then(|run| workflow_run_summary(run).map_err(WorkflowWriteError::from))
 }
@@ -555,7 +596,7 @@ pub async fn resume_workflow_run_with_active_task(
     active_task_id: &str,
 ) -> Result<workflow_run::Model, WorkflowWriteError> {
     let active_task_id = required_text(active_task_id.to_string(), "active_task_id")?;
-    resume_workflow_run_inner(db, workflow_run_id, Some(&active_task_id)).await
+    resume_workflow_run_inner(db, workflow_run_id, Some(&active_task_id), None).await
 }
 
 pub async fn resume_workflow_run_with_active_task_summary(
@@ -572,6 +613,7 @@ async fn resume_workflow_run_inner(
     db: &impl crate::DbExecutor,
     workflow_run_id: i64,
     active_task_id: Option<&str>,
+    current_step_key: Option<&str>,
 ) -> Result<workflow_run::Model, WorkflowWriteError> {
     validate_positive_i64(workflow_run_id, "workflow_run_id")?;
     let tx = db.begin().await.map_err(WorkflowWriteError::Database)?;
@@ -595,6 +637,7 @@ async fn resume_workflow_run_inner(
         None
     };
     let run = locked_workflow_run_by_id(&tx, workflow_run_id).await?;
+    require_workflow_package_admission(&tx, &run.workflow_kind).await?;
     if let (Some(active_task_id), Some(active_task)) = (active_task_id, active_task.as_ref()) {
         validate_and_bind_active_task(&tx, workflow_run_id, active_task_id, active_task).await?;
     }
@@ -608,13 +651,24 @@ async fn resume_workflow_run_inner(
             operation: "重复恢复工作流".to_string(),
         });
     }
-    ensure_workflow_status_transition(&run.status, WORKFLOW_STATUS_RUNNING, true)?;
+    a4n_domain::workflow::require_workflow_can_resume(
+        &run.status,
+        run.can_resume,
+        run.resume_block_reason.as_deref(),
+    )
+    .map_err(|operation| WorkflowWriteError::StatusConflict {
+        current: run.status.clone(),
+        operation,
+    })?;
     let mut active: workflow_run::ActiveModel = run.into();
     active.status = Set(WORKFLOW_STATUS_RUNNING.to_string());
     active.can_resume = Set(true);
     active.resume_block_reason = Set(None);
     active.error_message = Set(None);
     active.active_task_id = Set(active_task_id.map(ToString::to_string));
+    if let Some(step) = current_step_key {
+        active.current_step_key = Set(Some(required_text(step.to_string(), "current_step_key")?));
+    }
     active.updated_at = Set(Utc::now().naive_utc());
     active.completed_at = Set(None);
     let updated = active
@@ -623,6 +677,23 @@ async fn resume_workflow_run_inner(
         .map_err(WorkflowWriteError::Database)?;
     tx.commit().await.map_err(WorkflowWriteError::Database)?;
     Ok(updated)
+}
+
+async fn require_workflow_package_admission<C: ConnectionTrait>(
+    tx: &C,
+    workflow_kind: &str,
+) -> Result<(), WorkflowWriteError> {
+    if let Some(package) = a4n_capability_catalog::capability_workflow_owner(workflow_kind)
+        && let Some(reason) = crate::package::package_owner_admission_block(tx, package, false)
+            .await
+            .map_err(WorkflowWriteError::Database)?
+    {
+        return Err(WorkflowWriteError::StatusConflict {
+            current: format!("package_id={package} reason_code={reason}"),
+            operation: "登记工作流执行".to_string(),
+        });
+    }
+    Ok(())
 }
 
 async fn validate_and_bind_active_task(

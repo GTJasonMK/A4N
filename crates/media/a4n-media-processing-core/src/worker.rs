@@ -13,15 +13,7 @@ pub fn execute(roots: &MediaRoots, input: MediaExecuteInput) -> Result<MediaExec
         MediaExecuteInput::ProbeVideoProperties { input } => {
             let properties =
                 probe_video_properties(&roots.input(&input)?).map_err(|error| error.to_string())?;
-            Ok(MediaExecuteOutput::VideoProbeProperties {
-                width: properties.width,
-                height: properties.height,
-                duration_secs: properties.duration_secs,
-                fps: properties.fps,
-                codec_name: properties.codec_name,
-                profile: properties.profile,
-                has_b_frames: properties.has_b_frames,
-            })
+            Ok(MediaExecuteOutput::VideoProbeProperties(properties))
         }
         MediaExecuteInput::ProbeVideoHasAudio { input } => Ok(MediaExecuteOutput::HasAudio {
             has_audio: probe_video_has_audio(&roots.input(&input)?)

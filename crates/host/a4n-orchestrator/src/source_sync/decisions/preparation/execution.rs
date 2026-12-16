@@ -1,75 +1,73 @@
-use a4n_domain::source_sync::SourceSyncResolutionStrategy;
-use a4n_domain::source_sync::SourceSyncRunRecord;
-use a4n_error::AppError;
+use std::collections::HashSet;
 
-use super::context::PreparedSourceSyncDecisionContext;
-use super::plan::build_prepared_galgame_scene_regeneration_plan;
+use a4n_domain::source_sync::SourceSyncResolutionStrategy;
+use a4n_error::AppError;
+use a4n_galgame_host_contract::pipeline::GalgameSceneRegenerationRequest;
+
+use super::{context::PreparedSourceSyncDecisionContext, plan::SourceSyncSceneHost};
 use crate::OrchestratorContext;
-use crate::source_sync::contracts::{
-    RegenerateGalgameScenePayload, SourceSyncDecisionInput, SourceSyncExecutionContext,
-};
+use crate::source_sync::ApplySourceSyncApplicationInput;
+use crate::source_sync::contracts::RegenerateGalgameScenePayload;
 use crate::source_sync::decisions::payload::parse_decision_payload;
-use crate::source_sync::source_sync_db_error;
 
 pub(in crate::source_sync) async fn prepare_decision_execution_context(
     service: &OrchestratorContext,
-    run: &SourceSyncRunRecord,
-    decisions: &[SourceSyncDecisionInput],
-    execution_context: SourceSyncExecutionContext<'_>,
+    input: &ApplySourceSyncApplicationInput<'_>,
+    workflow_run_id: i64,
 ) -> Result<PreparedSourceSyncDecisionContext, AppError> {
-    let mut prepared = PreparedSourceSyncDecisionContext::default();
-    let galgame_execution = execution_context
-        .galgame
-        .ok_or_else(|| AppError::InvalidState {
-            current: "missing_galgame_execution_context".to_string(),
-            operation: SourceSyncResolutionStrategy::RegenerateScene
-                .as_str()
-                .to_string(),
-        })?;
-    let regenerate_conflict_ids = decisions
+    let mut scene_ids = HashSet::new();
+    let requests = input
+        .decisions
         .iter()
         .filter(|decision| decision.strategy == SourceSyncResolutionStrategy::RegenerateScene)
+        .map(|decision| {
+            let payload: RegenerateGalgameScenePayload =
+                parse_decision_payload(&decision.decision_payload_json)?;
+            if payload.galgame_scene_id <= 0 || !scene_ids.insert(payload.galgame_scene_id) {
+                return Err(AppError::InvalidArgument(format!(
+                    "局部重生成的 Galgame 场景无效或重复: {}",
+                    payload.galgame_scene_id
+                )));
+            }
+            Ok(GalgameSceneRegenerationRequest {
+                project_id: input.run.derived_project_id,
+                sync_run_id: input.run.id,
+                workflow_run_id,
+                conflict_id: decision.conflict_id,
+                scene_id: payload.galgame_scene_id,
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let conflict_ids = input
+        .decisions
+        .iter()
         .map(|decision| decision.conflict_id)
         .collect::<Vec<_>>();
-    let conflicts = a4n_db::source_sync::source_sync_conflict_records_for_decisions(
+    if conflict_ids.iter().collect::<HashSet<_>>().len() != conflict_ids.len() {
+        return Err(AppError::InvalidArgument("源同步决策包含重复冲突".into()));
+    }
+    a4n_db::source_sync::source_sync_conflicts_for_decisions(
         service.database.executor(),
-        run.id,
-        &regenerate_conflict_ids,
+        input.run.id,
+        &conflict_ids,
         "prepare_source_sync_decision",
     )
-    .await
-    .map_err(source_sync_db_error)?;
-    let speaker_profiles = service
-        .speaker_profiles_for_root_project(run.root_project_id)
-        .await?;
-    for decision in decisions {
-        if decision.strategy != SourceSyncResolutionStrategy::RegenerateScene {
-            continue;
-        }
-        let conflict =
-            conflicts
-                .get(&decision.conflict_id)
-                .ok_or_else(|| AppError::InvalidState {
-                    current: format!(
-                        "missing_source_sync_conflict_for_decision_{}",
-                        decision.conflict_id
-                    ),
-                    operation: "prepare_source_sync_decision".to_string(),
-                })?;
-        let payload: RegenerateGalgameScenePayload =
-            parse_decision_payload(&decision.decision_payload_json)?;
-        let plan = build_prepared_galgame_scene_regeneration_plan(
+    .await?;
+    let mut prepared = PreparedSourceSyncDecisionContext::default();
+    for request in requests {
+        let host = SourceSyncSceneHost {
             service,
-            run,
-            conflict,
-            &payload,
-            galgame_execution,
-            &speaker_profiles,
-        )
-        .await?;
+            run: &input.run,
+            request,
+            prompt_renderer: input.prompt_renderer,
+        };
+        let plan = input
+            .galgame
+            .regenerate_scene(input.user_id, request, &host)
+            .await?;
         prepared
             .galgame_scene_regeneration_plans
-            .insert(conflict.id, plan);
+            .insert(request.conflict_id, plan);
     }
     Ok(prepared)
 }

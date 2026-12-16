@@ -1,10 +1,14 @@
 mod delegation;
+mod generation_binding;
+mod host_state;
 mod memory;
 mod responses;
 mod runs;
 mod skills;
+mod task_wait;
 mod threads;
 mod tools;
+mod workflow_accounting;
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -12,15 +16,17 @@ use a4n_agent_application::agent::AgentApplication;
 use a4n_agent_runtime_contract::AgentWorkerToolReadApplicationPort;
 use a4n_agent_runtime_contract::{
     AGENT_APPROVAL_RESOLVE_OPERATION, AGENT_DELEGATION_REVIEW_OPERATION,
-    AGENT_DELEGATION_SPAWN_OPERATION, AGENT_EVENT_LIST_OPERATION, AGENT_MEMORY_CREATE_OPERATION,
-    AGENT_MEMORY_LIST_OPERATION, AGENT_MEMORY_RETRACT_OPERATION, AGENT_RUN_CONTROL_CHILD_OPERATION,
-    AGENT_RUN_CONTROL_OPERATION, AGENT_RUN_SEND_CHILD_OPERATION, AGENT_RUN_SEND_OPERATION,
-    AGENT_RUN_SHOW_OPERATION, AGENT_SKILL_LOAD_OPERATION, AGENT_SKILL_SEARCH_OPERATION,
-    AGENT_SKILL_SETTINGS_LIST_OPERATION, AGENT_SKILL_SETTINGS_UPDATE_OPERATION,
-    AGENT_THREAD_ARCHIVE_OPERATION, AGENT_THREAD_CREATE_OPERATION,
-    AGENT_THREAD_ENSURE_MAIN_OPERATION, AGENT_THREAD_FORK_OPERATION, AGENT_THREAD_LIST_OPERATION,
-    AGENT_THREAD_MESSAGES_OPERATION, AGENT_THREAD_SHOW_OPERATION, AGENT_THREAD_UPDATE_OPERATION,
-    AGENT_TOOL_DESCRIBE_OPERATION, AGENT_TOOL_SEARCH_OPERATION,
+    AGENT_DELEGATION_SPAWN_OPERATION, AGENT_EVENT_LIST_OPERATION,
+    AGENT_EXTERNAL_TASK_WAIT_READ_OPERATION, AGENT_GENERATION_CANCEL_READ_OPERATION,
+    AGENT_MEMORY_CREATE_OPERATION, AGENT_MEMORY_LIST_OPERATION, AGENT_MEMORY_RETRACT_OPERATION,
+    AGENT_RUN_CONTROL_CHILD_OPERATION, AGENT_RUN_CONTROL_OPERATION, AGENT_RUN_SEND_CHILD_OPERATION,
+    AGENT_RUN_SEND_OPERATION, AGENT_RUN_SHOW_OPERATION, AGENT_SKILL_LOAD_OPERATION,
+    AGENT_SKILL_SEARCH_OPERATION, AGENT_SKILL_SETTINGS_LIST_OPERATION,
+    AGENT_SKILL_SETTINGS_UPDATE_OPERATION, AGENT_THREAD_ARCHIVE_OPERATION,
+    AGENT_THREAD_CREATE_OPERATION, AGENT_THREAD_ENSURE_MAIN_OPERATION, AGENT_THREAD_FORK_OPERATION,
+    AGENT_THREAD_LIST_OPERATION, AGENT_THREAD_MESSAGES_OPERATION, AGENT_THREAD_SHOW_OPERATION,
+    AGENT_THREAD_UPDATE_OPERATION, AGENT_TOOL_DESCRIBE_OPERATION, AGENT_TOOL_SEARCH_OPERATION,
+    AGENT_WORKER_ID, AGENT_WORKFLOW_CANCEL_READ_OPERATION,
 };
 use a4n_api_contract::agent::{
     AgentApprovalApplicationPort, AgentDelegationApplicationPort, AgentEventReadApplicationPort,
@@ -30,9 +36,8 @@ use a4n_api_contract::agent::{
 };
 use a4n_error::AppError;
 use a4n_worker_contract::{
-    AGENT_HOST_COMMAND_OPERATION, AGENT_RUN_OPERATION, AGENT_WORKER_AUTH_HEADER,
-    WORKER_CAPABILITIES_PATH, WORKER_HEALTH_PATH, WORKER_SCHEMA_VERSION, WorkerCapabilities,
-    WorkerCapability, WorkerEnvelope, WorkerHealth, WorkerHealthStatus,
+    AGENT_WORKER_AUTH_HEADER, WORKER_CAPABILITIES_PATH, WORKER_HEALTH_PATH, WORKER_SCHEMA_VERSION,
+    WorkerCapabilities, WorkerCapability, WorkerEnvelope, WorkerHealth, WorkerHealthStatus,
 };
 use anyhow::anyhow;
 use axum::{
@@ -51,37 +56,8 @@ use self::responses::{WorkerFailure, app_error_failure, completed, failed, unaut
 const WORKER_ADDR_ENV: &str = "A4N_AGENT_WORKER_ADDR";
 const HEALTH_PATH: &str = WORKER_HEALTH_PATH;
 const CAPABILITIES_PATH: &str = WORKER_CAPABILITIES_PATH;
-const CAPABILITY_VERSION: &str = "agent-worker-v2";
-const WORKER_OPERATIONS: &[&str] = &[
-    AGENT_RUN_OPERATION,
-    AGENT_HOST_COMMAND_OPERATION,
-    AGENT_THREAD_ENSURE_MAIN_OPERATION,
-    AGENT_THREAD_CREATE_OPERATION,
-    AGENT_THREAD_FORK_OPERATION,
-    AGENT_THREAD_UPDATE_OPERATION,
-    AGENT_THREAD_ARCHIVE_OPERATION,
-    AGENT_THREAD_LIST_OPERATION,
-    AGENT_THREAD_SHOW_OPERATION,
-    AGENT_THREAD_MESSAGES_OPERATION,
-    AGENT_RUN_SHOW_OPERATION,
-    AGENT_EVENT_LIST_OPERATION,
-    AGENT_MEMORY_LIST_OPERATION,
-    AGENT_MEMORY_CREATE_OPERATION,
-    AGENT_MEMORY_RETRACT_OPERATION,
-    AGENT_APPROVAL_RESOLVE_OPERATION,
-    AGENT_DELEGATION_SPAWN_OPERATION,
-    AGENT_DELEGATION_REVIEW_OPERATION,
-    AGENT_SKILL_SETTINGS_LIST_OPERATION,
-    AGENT_SKILL_SETTINGS_UPDATE_OPERATION,
-    AGENT_SKILL_SEARCH_OPERATION,
-    AGENT_SKILL_LOAD_OPERATION,
-    AGENT_TOOL_SEARCH_OPERATION,
-    AGENT_TOOL_DESCRIBE_OPERATION,
-    AGENT_RUN_SEND_OPERATION,
-    AGENT_RUN_CONTROL_OPERATION,
-    AGENT_RUN_SEND_CHILD_OPERATION,
-    AGENT_RUN_CONTROL_CHILD_OPERATION,
-];
+
+include!(concat!(env!("OUT_DIR"), "/agent_capabilities.rs"));
 
 #[derive(Clone)]
 struct HealthState {
@@ -98,6 +74,42 @@ pub(crate) fn router(
     runtime: Arc<a4n_agent_runtime::AgentRuntimeState>,
 ) -> Router {
     Router::new()
+        .route(
+            "/v1/commands/agent.host.state",
+            axum::routing::post(host_state::request),
+        )
+        .route(
+            "/v1/commands/agent.generation.bind",
+            axum::routing::post(generation_binding::bind_generation),
+        )
+        .route(
+            "/v1/commands/agent.generation.cancel.read",
+            axum::routing::post(task_wait::generation_cancel_candidate),
+        )
+        .route(
+            "/v1/commands/agent.workflow.cancel.read",
+            axum::routing::post(task_wait::workflow_cancel_candidate),
+        )
+        .route(
+            "/v1/commands/agent.external_task_wait.read",
+            axum::routing::post(task_wait::external_task_wait),
+        )
+        .route(
+            "/v1/commands/agent.workflow.bind",
+            axum::routing::post(workflow_accounting::bind_workflow),
+        )
+        .route(
+            "/v1/commands/agent.workflow.node",
+            axum::routing::post(workflow_accounting::record_node),
+        )
+        .route(
+            "/v1/commands/agent.model.prepare",
+            axum::routing::post(workflow_accounting::prepare_model),
+        )
+        .route(
+            "/v1/commands/agent.model.record",
+            axum::routing::post(workflow_accounting::record_model),
+        )
         .route(HEALTH_PATH, get(healthz))
         .route(CAPABILITIES_PATH, get(capabilities))
         .route(
@@ -270,6 +282,43 @@ where
     Json(response).into_response()
 }
 
+async fn service_command<O, F, Fut>(
+    state: &HealthState,
+    headers: &HeaderMap,
+    request: WorkerEnvelope<Value>,
+    operation: &str,
+    command: F,
+) -> Response
+where
+    O: Serialize,
+    F: FnOnce(Arc<AgentApplication>, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<O, AppError>>,
+{
+    if !state.authorized(headers) {
+        return unauthorized();
+    }
+    let validate = request
+        .validate_worker_command(operation, AGENT_WORKER_ID, "agent worker")
+        .and_then(|()| {
+            if request.principal.kind != a4n_worker_contract::WorkerPrincipalKind::Service
+                || request.principal.subject != "runtime"
+            {
+                return Err(WorkerFailure::unauthorized(
+                    "Agent internal operations require the Host service principal",
+                ));
+            }
+            Ok(())
+        });
+    let response = match validate {
+        Ok(()) => match command(state.application.clone(), request.payload.clone()).await {
+            Ok(payload) => completed(&request, payload),
+            Err(error) => failed(&request, app_error_failure(error)),
+        },
+        Err(error) => failed(&request, error),
+    };
+    Json(response).into_response()
+}
+
 fn validate_user_request(
     request: &WorkerEnvelope<Value>,
     operation: &str,
@@ -333,11 +382,11 @@ async fn capabilities(State(state): State<HealthState>, headers: HeaderMap) -> R
     Json(WorkerCapabilities {
         schema_version: WORKER_SCHEMA_VERSION,
         worker_id: state.worker_id.to_string(),
-        capabilities: WORKER_OPERATIONS
+        capabilities: AGENT_CAPABILITIES
             .iter()
-            .map(|name| WorkerCapability {
-                name: (*name).to_string(),
-                version: CAPABILITY_VERSION.to_string(),
+            .map(|&name| WorkerCapability {
+                name: name.into(),
+                version: AGENT_CAPABILITY_VERSION.into(),
                 enabled: true,
             })
             .collect(),
@@ -358,6 +407,10 @@ impl HealthState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use a4n_agent_runtime_contract::{
+        AGENT_GENERATION_BIND_OPERATION, AGENT_MODEL_PREPARE_OPERATION,
+        AGENT_MODEL_RECORD_OPERATION, AGENT_WORKFLOW_BIND_OPERATION, AGENT_WORKFLOW_NODE_OPERATION,
+    };
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -397,14 +450,100 @@ mod tests {
         let application = Arc::new(AgentApplication::new(a4n_db::DbHandle::new(Arc::new(
             sea_orm::DatabaseConnection::Disconnected,
         ))));
-        let host = Arc::new(crate::host::HttpAgentRuntimeHost::new(
-            reqwest::Client::new(),
-            "http://127.0.0.1:1".into(),
-            TOKEN.into(),
-            application.clone(),
-        ));
+        let host = Arc::new(
+            crate::host::HttpAgentRuntimeHost::new(
+                "127.0.0.1:1".parse().unwrap(),
+                TOKEN,
+                application.clone(),
+            )
+            .unwrap(),
+        );
         let runtime = Arc::new(a4n_agent_runtime::AgentRuntimeState::new(host));
         router(WORKER_ID.into(), TOKEN.into(), application, runtime)
+    }
+
+    #[tokio::test]
+    async fn internal_operations_require_host_token_service_principal_and_valid_payload() {
+        use a4n_worker_contract::{WorkerLease, WorkerPrincipal, WorkerPrincipalKind};
+        for operation in [
+            a4n_agent_runtime_contract::AGENT_HOST_STATE_OPERATION,
+            AGENT_GENERATION_BIND_OPERATION,
+            AGENT_EXTERNAL_TASK_WAIT_READ_OPERATION,
+            AGENT_GENERATION_CANCEL_READ_OPERATION,
+            AGENT_WORKFLOW_CANCEL_READ_OPERATION,
+            AGENT_WORKFLOW_NODE_OPERATION,
+            AGENT_WORKFLOW_BIND_OPERATION,
+            AGENT_MODEL_PREPARE_OPERATION,
+            AGENT_MODEL_RECORD_OPERATION,
+        ] {
+            for (token, kind, subject, payload, expected_status, expected_code) in [
+                (
+                    None,
+                    WorkerPrincipalKind::Service,
+                    "runtime",
+                    serde_json::json!({}),
+                    StatusCode::UNAUTHORIZED,
+                    None,
+                ),
+                (
+                    Some(TOKEN),
+                    WorkerPrincipalKind::User,
+                    "1",
+                    serde_json::json!({}),
+                    StatusCode::OK,
+                    Some("unauthorized"),
+                ),
+                (
+                    Some(TOKEN),
+                    WorkerPrincipalKind::Service,
+                    "other",
+                    serde_json::json!({}),
+                    StatusCode::OK,
+                    Some("unauthorized"),
+                ),
+                (
+                    Some(TOKEN),
+                    WorkerPrincipalKind::Service,
+                    "runtime",
+                    serde_json::json!({"unknown": true}),
+                    StatusCode::OK,
+                    Some("invalid_request"),
+                ),
+            ] {
+                let envelope = WorkerEnvelope {
+                    schema_version: WORKER_SCHEMA_VERSION,
+                    request_id: "accounting".into(),
+                    trace_id: "accounting".into(),
+                    principal: WorkerPrincipal {
+                        kind,
+                        subject: subject.into(),
+                    },
+                    operation_id: operation.into(),
+                    idempotency_key: "accounting".into(),
+                    project_id: None,
+                    root_project_id: None,
+                    target_revision: None,
+                    runtime_config_snapshot_ref: None,
+                    lease: WorkerLease::control_request("agent-worker"),
+                    payload,
+                };
+                let mut request = Request::post(format!("/v1/commands/{operation}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&envelope).unwrap()))
+                    .unwrap();
+                if let Some(token) = token {
+                    request
+                        .headers_mut()
+                        .insert(AGENT_WORKER_AUTH_HEADER, token.parse().unwrap());
+                }
+                let response = test_router().oneshot(request).await.unwrap();
+                assert_eq!(response.status(), expected_status);
+                if let Some(code) = expected_code {
+                    let value = json_body(response).await;
+                    assert_eq!(value["error"]["code"], code, "{value}");
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -444,50 +583,29 @@ mod tests {
         let value = json_body(request(test_router(), CAPABILITIES_PATH, Some(TOKEN)).await).await;
         assert_eq!(value["worker_id"], WORKER_ID);
         assert_eq!(value["schema_version"], WORKER_SCHEMA_VERSION);
-        assert_eq!(
-            value["capabilities"],
-            serde_json::json!([
-                {
-                    "name": AGENT_RUN_OPERATION,
-                    "version": CAPABILITY_VERSION,
-                    "enabled": true
-                },
-                {
-                    "name": AGENT_HOST_COMMAND_OPERATION,
-                    "version": CAPABILITY_VERSION,
-                    "enabled": true
-                },
-                {"name": AGENT_THREAD_ENSURE_MAIN_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_THREAD_CREATE_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_THREAD_FORK_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_THREAD_UPDATE_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_THREAD_ARCHIVE_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_THREAD_LIST_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_THREAD_SHOW_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_THREAD_MESSAGES_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_RUN_SHOW_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_EVENT_LIST_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_MEMORY_LIST_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_MEMORY_CREATE_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_MEMORY_RETRACT_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_APPROVAL_RESOLVE_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_DELEGATION_SPAWN_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_DELEGATION_REVIEW_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_SKILL_SETTINGS_LIST_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_SKILL_SETTINGS_UPDATE_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_SKILL_SEARCH_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_SKILL_LOAD_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_TOOL_SEARCH_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_TOOL_DESCRIBE_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_RUN_SEND_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_RUN_CONTROL_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_RUN_SEND_CHILD_OPERATION, "version": CAPABILITY_VERSION, "enabled": true},
-                {"name": AGENT_RUN_CONTROL_CHILD_OPERATION, "version": CAPABILITY_VERSION, "enabled": true}
-            ])
-        );
         assert!(value.get("capability_version").is_none());
         let decoded: WorkerCapabilities =
             serde_json::from_value(value).expect("capabilities contract");
+        let catalog =
+            a4n_process_catalog::stateful_worker_catalog_entry_ref("agent-worker").unwrap();
+        assert_eq!(
+            decoded
+                .capabilities
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            catalog
+                .capabilities
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            decoded
+                .capabilities
+                .iter()
+                .all(|item| item.enabled && item.version == catalog.capability_version)
+        );
         decoded
             .validate()
             .expect("capabilities contract should validate");

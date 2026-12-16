@@ -12,7 +12,7 @@ use a4n_domain::image::{
 use a4n_domain::media::GeneratedImageRecord;
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use a4n_llm_provider_contract::provider::LlmProvider;
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -21,7 +21,6 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 
-use super::prompts::context::{video_context_character_names, video_profile_context};
 use super::prompts::records::PromptWorkflowRowsContext;
 use super::prompts::store::{NewChapterVideoPromptInput, PromptWorkflowMode, new_prompt_draft};
 use super::*;
@@ -277,6 +276,8 @@ pub(super) async fn insert_confirmed_visual_plan_and_shooting_script(
     (plan, script)
 }
 
+const VIDEO_TEST_CHAPTER_CONTENT: &str = "章节正文";
+
 pub(in crate::video) async fn insert_video_chapter_without_shooting_script(
     db: &DatabaseConnection,
     project_id: i64,
@@ -295,8 +296,8 @@ pub(in crate::video) async fn insert_video_chapter_without_shooting_script(
         outline_id: Set(None),
         chapter_number: Set(chapter_number),
         title: Set(Some(format!("视频章节 {chapter_number}"))),
-        content: Set("章节正文".to_string()),
-        word_count: Set(4),
+        content: Set(VIDEO_TEST_CHAPTER_CONTENT.to_string()),
+        word_count: Set(VIDEO_TEST_CHAPTER_CONTENT.chars().count() as i32),
         status: Set("draft".to_string()),
         summary: Set(None),
         style_tags: Set(None),
@@ -342,14 +343,19 @@ pub(in crate::video) async fn insert_video_chapter_without_shooting_script(
     let workflow_runs = (1..=TEST_WORKFLOW_RUN_POOL_SIZE).map(|slot| workflow_run::ActiveModel {
         id: Set(chapter.id * 100 + slot),
         business_key: Set(format!("video-test:{project_id}:{}:{slot}", chapter.id)),
-        workflow_kind: Set("chapter_video_prompt_generation".to_string()),
+        workflow_kind: Set(
+            a4n_video_host_contract::segment_plan::VIDEO_SEGMENT_PLAN_WORKFLOW_KIND.to_string(),
+        ),
+        initiator_package_id: Set(None),
         project_id: Set(Some(project_id)),
         root_project_id: Set(Some(root_project_id)),
         source_snapshot_id: Set(project.source_snapshot_id),
         scope_table: Set(Some("chapter".to_string())),
         scope_id: Set(Some(chapter.id)),
         chapter_id: Set(Some(chapter.id)),
-        mode: Set(Some("test".to_string())),
+        mode: Set(Some(
+            a4n_domain::video_prompt::WORKFLOW_MODE_SHARED_SEGMENT_PLAN.to_string(),
+        )),
         input_fingerprint_json: Set(None),
         status: Set("running".to_string()),
         current_step_key: Set(None),

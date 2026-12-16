@@ -61,10 +61,6 @@ impl ImageGenerationHostPort for RuntimeImageGenerationHostPort<'_> {
         input: ImageGenerationProviderInput,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<ImageGenerationProviderOutput, AppError> {
-        let mut input = input;
-        super::assemble_image_generation_request(self.state, input.project_id, &mut input.request)
-            .await
-            .map_err(host_error)?;
         let root_project_id = crate::actions::sidecar_root_project_id(self.state, input.project_id)
             .await
             .map_err(host_error)?;
@@ -76,7 +72,7 @@ impl ImageGenerationHostPort for RuntimeImageGenerationHostPort<'_> {
                 project_id: input.project_id,
                 key: "image_generation".to_string(),
                 title: "Image provider request".to_string(),
-                prompt_name: Some("image_generation_request".to_string()),
+                prompt_name: None,
                 note: None,
                 config: &input.config,
                 request: input.request.clone(),
@@ -84,10 +80,7 @@ impl ImageGenerationHostPort for RuntimeImageGenerationHostPort<'_> {
         )
         .await
         {
-            Ok(mut preview) => {
-                preview.prompt_assembly_key = Some("image_generation.provider".to_string());
-                preview.request
-            }
+            Ok(preview) => preview.request,
             Err(error) => {
                 tracing::warn!(backend = %input.config.backend, %error, "Could not capture image request snapshot");
                 None

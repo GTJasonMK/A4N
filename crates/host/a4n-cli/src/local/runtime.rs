@@ -53,9 +53,9 @@ pub(super) fn spawn_server(
     if let Some(root) = source_root {
         command.current_dir(root).env("A4N_PORTABLE_HOME", root);
     } else if let Some(root) = paths.state.parent() {
-        let data_dir = std::path::absolute(root.join("data"))
-            .with_context(|| format!("无法解析 local 数据目录: {}", root.display()))?;
-        command.current_dir(root).env("A4N_DATA_DIR", data_dir);
+        command
+            .current_dir(root)
+            .env("A4N_DATA_DIR", local_data_dir(None, paths)?);
     }
     if let Some(directory) = sidecar_bin_dir {
         command.env(SIDECAR_BIN_DIR_ENV, directory);
@@ -63,16 +63,17 @@ pub(super) fn spawn_server(
     if let Some(url) = qdrant_url {
         command.env("A4N_QDRANT_URL", url);
     } else {
-        command
-            .env_remove("A4N_QDRANT_URL")
-            .env_remove("A4N_QDRANT_COLLECTION");
+        command.env_remove("A4N_QDRANT_URL");
+    }
+    if !options.qdrant {
+        command.env("A4N_RAG_MANAGED_QDRANT", "0");
     }
     if std::env::var_os(RELEASE_MANIFEST_ENV).is_none()
         && let Some(path) = bundled_release_manifest()
     {
         command.env(RELEASE_MANIFEST_ENV, path);
     }
-    if options.managed_sidecars || options.full {
+    if options.full {
         configure_onnxruntime_environment(&mut command, sidecar_bin_dir)?;
     }
     command
@@ -106,54 +107,16 @@ pub(super) fn configure_onnxruntime_environment(
 }
 
 pub(super) fn onnxruntime_library_dir(sidecar_bin_dir: Option<&Path>) -> Result<PathBuf> {
-    if let Some(directory) = sidecar_bin_dir
-        && directory.join(onnxruntime_library_name()).is_file()
-    {
-        return Ok(directory.to_path_buf());
-    }
+    let mut bundled_dirs = sidecar_bin_dir
+        .into_iter()
+        .map(Path::to_path_buf)
+        .collect::<Vec<_>>();
     if let Ok(executable) = std::env::current_exe()
         && let Some(contents) = executable.parent().and_then(Path::parent)
     {
-        let resources = contents.join("Resources");
-        if resources.join(onnxruntime_library_name()).is_file() {
-            return Ok(resources);
-        }
+        bundled_dirs.push(contents.join("Resources"));
     }
-
-    let root = if let Some(root) = a4n_config::optional_non_empty_env_path("A4N_ONNXRUNTIME_ROOT")?
-    {
-        root
-    } else {
-        let data_home = match a4n_config::optional_non_empty_env_path("XDG_DATA_HOME")? {
-            Some(root) => root,
-            None => a4n_config::optional_non_empty_env_path("HOME")?
-                .map(|root| root.join(".local/share"))
-                .ok_or_else(|| {
-                    anyhow::anyhow!("无法确定 ONNX Runtime 目录；请设置 A4N_ONNXRUNTIME_ROOT")
-                })?,
-        };
-        data_home
-            .join("a4n/onnxruntime")
-            .join(onnxruntime_version())
-    };
-    let version_path = root.join("VERSION_NUMBER");
-    let version = fs::read_to_string(&version_path)
-        .with_context(|| format!("读取 ONNX Runtime 版本失败: {}", version_path.display()))?
-        .trim()
-        .to_string();
-    let library_dir = root.join("lib");
-    if version != onnxruntime_version() || !library_dir.join(onnxruntime_library_name()).is_file() {
-        bail!(
-            "缺少 ONNX Runtime {} 动态库: {}；请先运行 ./scripts/dev/setup-onnxruntime.sh",
-            onnxruntime_version(),
-            root.display()
-        );
-    }
-    Ok(library_dir)
-}
-
-pub(super) fn onnxruntime_version() -> &'static str {
-    include_str!("../../../../../tools/onnxruntime/VERSION").trim()
+    a4n_config::onnxruntime::library_dir(&bundled_dirs).map_err(Into::into)
 }
 
 pub(super) fn prepend_env_path(name: &str, directory: &Path) -> Result<OsString> {
@@ -168,34 +131,13 @@ pub(super) fn prepend_env_path(name: &str, directory: &Path) -> Result<OsString>
     std::env::join_paths(paths).with_context(|| format!("构造 {name} 失败"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(test)]
 pub(super) fn onnxruntime_library_name() -> &'static str {
-    "libonnxruntime.so.1"
+    a4n_config::onnxruntime::library_name()
 }
 
-#[cfg(target_os = "macos")]
-pub(super) fn onnxruntime_library_name() -> &'static str {
-    "libonnxruntime.dylib"
-}
-
-#[cfg(windows)]
-pub(super) fn onnxruntime_library_name() -> &'static str {
-    "onnxruntime.dll"
-}
-
-#[cfg(target_os = "linux")]
 pub(super) fn runtime_loader_path_var() -> &'static str {
-    "LD_LIBRARY_PATH"
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn runtime_loader_path_var() -> &'static str {
-    "DYLD_LIBRARY_PATH"
-}
-
-#[cfg(windows)]
-pub(super) fn runtime_loader_path_var() -> &'static str {
-    "PATH"
+    a4n_config::onnxruntime::loader_path_variable()
 }
 
 pub(super) fn spawn_qdrant(
@@ -236,14 +178,8 @@ pub(super) fn resolve_or_build_sidecars(source_root: Option<&Path>) -> Result<Pa
         && let Ok(executable) = std::env::current_exe()
         && let Some(parent) = executable.parent()
     {
-        let services = parent.join("services");
-        let directory = if services.is_dir() {
-            services
-        } else {
-            parent.to_path_buf()
-        };
-        validate_sidecar_directory(&directory)?;
-        return Ok(directory);
+        validate_sidecar_directory(parent)?;
+        return Ok(parent.to_path_buf());
     }
     let root = source_root.ok_or_else(|| {
         anyhow::anyhow!("未找到 managed sidecar 二进制；请设置 {SIDECAR_BIN_DIR_ENV}")
@@ -251,10 +187,9 @@ pub(super) fn resolve_or_build_sidecars(source_root: Option<&Path>) -> Result<Pa
     let directory = target_debug_dir(root)?;
     let mut command = Command::new("cargo");
     command.arg("build").arg("-q");
-    for service in a4n_process_catalog::service_catalog()? {
+    for service in core_service_catalog()? {
         command.arg("-p").arg(service.binary);
     }
-    configure_onnxruntime_environment(&mut command, None)?;
     let output = command
         .current_dir(root)
         .output()
@@ -270,7 +205,7 @@ pub(super) fn resolve_or_build_sidecars(source_root: Option<&Path>) -> Result<Pa
 }
 
 pub(super) fn validate_sidecar_directory(directory: &Path) -> Result<()> {
-    let missing = service_catalog()?
+    let missing = core_service_catalog()?
         .into_iter()
         .filter(|service| !directory.join(executable_name(&service.launcher)).is_file())
         .map(|service| service.name)
@@ -283,6 +218,30 @@ pub(super) fn validate_sidecar_directory(directory: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn core_service_catalog() -> Result<Vec<a4n_process_catalog::ServiceCatalogEntry>> {
+    let core =
+        a4n_process_catalog::resolve_capability_package_set(&[]).map_err(anyhow::Error::msg)?;
+    Ok(service_catalog()?
+        .into_iter()
+        .filter(|service| core.services.contains(&service.name))
+        .collect())
+}
+
+pub(super) fn local_data_dir(source_root: Option<&Path>, paths: &LocalPaths) -> Result<PathBuf> {
+    if source_root.is_some() {
+        return Ok(a4n_config::app_config_from_env()?.data_dir);
+    }
+    std::path::absolute(paths.state.parent().unwrap_or(Path::new(".")).join("data"))
+        .context("无法解析 local 数据目录")
+}
+
+pub(super) fn local_rag_installed(data_dir: &Path) -> Result<bool> {
+    let services = a4n_process_catalog::selected_service_names_for_installation(data_dir)
+        .map_err(anyhow::Error::msg)?
+        .unwrap_or_default();
+    Ok(services.contains("rag"))
 }
 
 pub(super) fn resolve_or_build_binary(
@@ -338,6 +297,9 @@ pub(super) fn source_root() -> Result<Option<PathBuf>> {
             return Ok(Some(path));
         }
         bail!("A4N_SOURCE_ROOT 不是 A4N workspace: {}", path.display());
+    }
+    if bundled_release_manifest().is_some() {
+        return Ok(None);
     }
     if let Ok(current) = std::env::current_dir() {
         for path in current.ancestors() {

@@ -804,7 +804,8 @@ async fn server_process_kill_before_image_record_commit_preserves_publication_in
         .join("projects")
         .join(project_id.to_string())
         .join("images");
-    let orphan_path = wait_for_file_with_prefix(&mut first, &images_dir, "imported_image_").await;
+    let orphan_path =
+        wait_for_final_file_with_prefix(&mut first, &images_dir, "imported_image_").await;
 
     stop_server(first);
     assert!(
@@ -999,7 +1000,7 @@ async fn server_process_recovers_profile_material_publication_and_primary_bindin
         .join(project_id.to_string())
         .join("images");
     let final_path =
-        wait_for_file_with_prefix(&mut first, &images_dir, "scene_material_profile_").await;
+        wait_for_final_file_with_prefix(&mut first, &images_dir, "scene_material_profile_").await;
 
     stop_server(first);
     assert!(
@@ -3570,6 +3571,7 @@ fn generation_reservation_input(
     task_kind: TaskKind,
 ) -> ReserveGenerationTaskInput {
     ReserveGenerationTaskInput {
+        initiator_package_id: None,
         requested_by_user_id: user_id,
         start_request_id,
         business_key_json: json!({
@@ -3999,7 +4001,11 @@ async fn wait_for_listener(child: &mut TestServer, addr: SocketAddr) {
     }
 }
 
-async fn wait_for_file_with_prefix(child: &mut TestServer, dir: &Path, prefix: &str) -> PathBuf {
+async fn wait_for_final_file_with_prefix(
+    child: &mut TestServer,
+    dir: &Path,
+    prefix: &str,
+) -> PathBuf {
     let started = Instant::now();
     loop {
         if let Ok(entries) = std::fs::read_dir(dir)
@@ -4008,7 +4014,7 @@ async fn wait_for_file_with_prefix(child: &mut TestServer, dir: &Path, prefix: &
                     && path
                         .file_name()
                         .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.starts_with(prefix))
+                        .is_some_and(|name| name.starts_with(prefix) && !name.ends_with(".part"))
             })
         {
             return path;

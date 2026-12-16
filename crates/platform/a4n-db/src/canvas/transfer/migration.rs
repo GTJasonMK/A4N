@@ -2,26 +2,24 @@ use std::collections::HashSet;
 
 use a4n_domain::project::ProjectRecord;
 use chrono::Utc;
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
 
+use super::import_project::import_video_studio_project_record_in;
 use super::types::{
     VideoStudioProjectImportError, VideoStudioProjectImportMediaFileWriter,
     VideoStudioProjectImportRows,
 };
-use crate::canvas::transfer::import_project::import_video_studio_project_record;
 
 /// Copy only the records that are owned by a canvas out of a derived video
 /// project. Chapter backed media and chapter generation rows are intentionally
 /// left in the source video project.
-pub async fn migrate_derived_video_canvas_project_record<Writer>(
-    db: &impl crate::DbExecutor,
+pub async fn migrate_derived_video_canvas_project_record(
+    txn: &DatabaseTransaction,
     source: &ProjectRecord,
     title: String,
     rows: super::types::VideoStudioProjectExportRows,
-    media_file_writer: &mut Writer,
-) -> Result<Option<i64>, VideoStudioProjectImportError>
-where
-    Writer: VideoStudioProjectImportMediaFileWriter,
-{
+    media_file_writer: &mut dyn VideoStudioProjectImportMediaFileWriter,
+) -> Result<Option<i64>, VideoStudioProjectImportError> {
     let mut rows = canvas_owned_rows(rows);
     if rows.canvas_graphs.is_empty()
         && rows.canvas_text_assets.is_empty()
@@ -44,11 +42,12 @@ where
     project.raw_blueprint = None;
     project.import_analysis_progress = None;
     project.export_config = None;
-    project.created_at = Utc::now().naive_utc();
-    project.updated_at = project.created_at;
+    let project_created_at = Utc::now().naive_utc();
+    project.created_at = project_created_at;
+    project.updated_at = project_created_at;
 
-    let id = import_video_studio_project_record(
-        db,
+    let id = import_video_studio_project_record_in(
+        txn,
         source.user_id,
         VideoStudioProjectImportRows {
             project,
@@ -67,17 +66,18 @@ where
             assembly_timelines: std::mem::take(&mut rows.assembly_timelines),
             assembly_clips: std::mem::take(&mut rows.assembly_clips),
         },
-        Utc::now().naive_utc(),
+        project_created_at,
         media_file_writer,
     )
     .await?;
 
-    if let Err(error) = copy_project_members(db, source, id).await {
-        use a4n_db_models::models::project::novel_project;
-        use sea_orm::EntityTrait;
-        novel_project::Entity::delete_by_id(id).exec(db).await?;
-        return Err(error);
-    }
+    copy_project_members(
+        txn,
+        source.root_project_id.unwrap_or(source.id),
+        id,
+        project_created_at,
+    )
+    .await?;
     Ok(Some(id))
 }
 
@@ -185,30 +185,17 @@ fn canvas_owned_rows(
 }
 
 async fn copy_project_members(
-    db: &impl crate::DbExecutor,
-    source: &ProjectRecord,
+    txn: &DatabaseTransaction,
+    source_project_id: i64,
     target_project_id: i64,
+    now: chrono::NaiveDateTime,
 ) -> Result<(), VideoStudioProjectImportError> {
-    use a4n_db_models::models::project::project_member;
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
-
-    let source_project_id = source.root_project_id.unwrap_or(source.id);
-    let members = project_member::Entity::find()
-        .filter(project_member::Column::ProjectId.eq(source_project_id))
-        .all(db)
-        .await?;
-    for member in members {
-        project_member::ActiveModel {
-            project_id: Set(target_project_id),
-            user_id: Set(member.user_id),
-            role: Set(member.role),
-            invited_by_user_id: Set(member.invited_by_user_id),
-            created_at: Set(Utc::now().naive_utc()),
-            updated_at: Set(Utc::now().naive_utc()),
-            ..Default::default()
-        }
-        .insert(db)
-        .await?;
-    }
+    txn.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO project_member(project_id, user_id, role, invited_by_user_id, created_at, updated_at) \
+         SELECT $1, user_id, role, invited_by_user_id, $3, $3 FROM project_member WHERE project_id=$2",
+        [target_project_id.into(), source_project_id.into(), now.into()],
+    ))
+    .await?;
     Ok(())
 }

@@ -5,6 +5,7 @@ use a4n_domain::prompt_language::PromptOutputLanguage;
 use a4n_progress::{ProgressPhaseKind, ProgressSeverity};
 use a4n_prompt::rendering::PromptRenderer;
 use a4n_video_contract::VideoSegmentExecutionRecipeV1;
+use a4n_video_host_contract::preparation::VideoPromptMaterialSource;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -12,13 +13,11 @@ use crate::generation::step_progress_state;
 
 use a4n_video::VideoDurationCapability;
 
-pub(super) const FRAME_SEGMENT_PLAN_CONTRACT_VERSION: &str = "video_execution_contract_v5";
-pub(super) const BOUNDARY_FRAME_PROMPT_CONTRACT_VERSION: &str = "boundary_frame_segment_local_v4";
-pub(super) const FIRST_FRAME_CHAIN_CONTRACT_VERSION: &str = "first_frame_chain_execution_v4";
-pub(super) const CHAT_VIDEO_CONTRACT_VERSION: &str = "chat_video_execution_v4";
-pub(super) const STORYBOARD_PROMPT_CONTRACT_VERSION: &str = "storyboard_execution_unit_v2";
-pub(super) const STORYBOARD_VIDEO_PROMPT_CONTRACT_VERSION: &str = "storyboard_execution_video_v2";
-pub(super) const FIRST_FRAME_CHAIN_INITIAL_FRAME_COUNT: usize = 1;
+pub(super) use a4n_video_contract::chapter_generation::FRAME_SEGMENT_PLAN_CONTRACT_VERSION;
+#[cfg(test)]
+pub(super) use a4n_video_contract::chapter_generation::{
+    CHAT_VIDEO_CONTRACT_VERSION, FIRST_FRAME_CHAIN_CONTRACT_VERSION,
+};
 pub(super) const VIDEO_PROMPT_CHECKPOINT_STAGE_CODE: &str = "video_prompt_checkpoint";
 
 #[derive(Debug, Clone)]
@@ -143,6 +142,7 @@ pub(crate) struct ChapterVideoPromptOptions {
 }
 
 pub(super) struct ChapterVideoPromptStageInput<'a, 'source> {
+    pub(super) user_id: i64,
     pub(super) project_id: i64,
     pub(super) chapter_id: i64,
     pub(super) workflow_mode: &'a str,
@@ -158,4 +158,14 @@ pub(super) struct ChapterVideoSourceContext<'a> {
     pub(super) content: &'a str,
     pub(super) summary: Option<&'a str>,
     pub(super) analysis: Option<&'a Value>,
+}
+
+impl<'a> From<ChapterVideoSourceContext<'a>> for VideoPromptMaterialSource<'a> {
+    fn from(source: ChapterVideoSourceContext<'a>) -> Self {
+        Self {
+            content: source.content.into(),
+            summary: source.summary.map(Into::into),
+            analysis: source.analysis.map(std::borrow::Cow::Borrowed),
+        }
+    }
 }

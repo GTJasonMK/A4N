@@ -1,5 +1,7 @@
 //! Pure validation and normalization for assembled video media facts.
 
+pub mod push;
+
 pub fn assembly_media_properties<I>(clips: I) -> Result<(i32, i32, i32, f32), String>
 where
     I: IntoIterator<Item = (i64, f32, i32, i32, i32)>,

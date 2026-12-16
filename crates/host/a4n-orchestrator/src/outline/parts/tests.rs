@@ -3,7 +3,7 @@ use std::path::Path;
 
 use a4n_domain::chapter::PartOutlineRecord;
 use a4n_llm_provider_contract::provider::MessageRole;
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use chrono::Utc;
 use serde_json::json;
 
@@ -82,7 +82,17 @@ async fn part_outline_request_moves_blueprint_and_previous_parts_into_manifest()
         .find(|message| matches!(message.role, MessageRole::User))
         .expect("user message should exist");
     assert!(
-        request.messages[0].content.contains("核心任务"),
+        request
+            .prompt_definition
+            .as_ref()
+            .unwrap()
+            .regions
+            .iter()
+            .any(
+                |region| region.kind == a4n_domain::prompt::PromptRegionKind::Goal
+                    && region.enabled
+                    && !region.content.trim().is_empty()
+            ),
         "an omitted optional optimization direction must still render the primary prompt"
     );
     assert!(user_message.content.contains("context_refs"));

@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::outline::chapter_contract::chapter_outline_generation_manifest_user_message;
 use crate::outline::context::part_context_json;
 use a4n_domain::source_text_hash as source_content_sha256;
-use a4n_llm_context::context_aware_system_user_request;
+use a4n_llm_context::context_aware_prompt_request;
 
 use super::super::contracts::{ChapterOutlineRequestInput, ContextAwareChapterOutlineRequestInput};
 use super::context::build_chapter_outline_context_manifest;
@@ -25,7 +25,7 @@ pub(in crate::outline::chapters) async fn build_chapter_outline_request(
         variables,
     } = input;
     let prompt_content = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             prompt_assembly_call_key,
             "outline",
             variables,
@@ -72,7 +72,7 @@ pub(in crate::outline::chapters) fn build_context_aware_chapter_outline_request(
     } = input;
     let dynamic_user_content_sha256 = source_content_sha256(&user_content);
     let manifest = build_chapter_outline_context_manifest(context, user_content)?;
-    Ok(context_aware_system_user_request(
+    Ok(context_aware_prompt_request(
         prompt_content,
         manifest,
         temperature,

@@ -182,18 +182,34 @@ async fn remote_egress_rejects_provider_secret_and_allows_content_without_it() {
     assert!(!error.message.contains("process-provider-secret"));
     assert!(!error.message.contains(&provider_base_url));
 
-    let allowed = collect_stream_events(
+    let missing_key = collect_stream_events(
         &client,
         gateway_remote_request_for_model(
-            "process-remote-content-request",
-            "process-remote-content-trace",
+            "process-remote-missing-key-request",
+            "process-remote-missing-key-trace",
             &provider_base_url,
             "process-fake-model",
             None,
-            ChatRequest::system_user("system", "remote content is explicit", None, Some(16)),
+            ChatRequest::system_user("system", "required key is missing", None, Some(16)),
         ),
     )
     .await;
+    assert_one_failed_terminal(&missing_key);
+
+    let mut secret_free_request = gateway_remote_request_for_model(
+        "process-remote-content-request",
+        "process-remote-content-trace",
+        &provider_base_url,
+        "process-fake-model",
+        None,
+        ChatRequest::system_user("system", "remote content is explicit", None, Some(16)),
+    );
+    secret_free_request
+        .payload
+        .provider
+        .identity
+        .api_key_required = false;
+    let allowed = collect_stream_events(&client, secret_free_request).await;
     assert_eq!(
         allowed.last().map(|event| &event.event_kind),
         Some(&CapabilityTaskEventKind::Completed)

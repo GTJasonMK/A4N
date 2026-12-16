@@ -4,18 +4,15 @@ use std::io::{Cursor, Read, Seek};
 use zip::ZipArchive;
 
 use crate::archive::{
-    decode_base64, encode_base64, read_json_manifest_entry, read_zip_entries_bytes,
+    decode_base64, read_json_manifest_entry, read_zip_entries_bytes,
     validate_zip_manifest_declared_files,
 };
 use crate::errors::ImportTransformError;
-use a4n_import_contract::{
-    ImportReadMediaPackageZipEntryOutput, ImportReadMediaPackageZipInput,
-    ImportReadMediaPackageZipOutput,
-};
+use a4n_import_contract::{ImportReadMediaPackageZipInput, ImportReadPackageZipOutput};
 
 pub fn read_media_package_zip(
     input: ImportReadMediaPackageZipInput,
-) -> Result<ImportReadMediaPackageZipOutput, ImportTransformError> {
+) -> Result<ImportReadPackageZipOutput, ImportTransformError> {
     let zip_bytes = decode_base64(input.package_label.clone(), &input.zip_bytes_base64)?;
     let (manifest, entries) = read_media_package_zip_bytes(
         &zip_bytes,
@@ -23,16 +20,7 @@ pub fn read_media_package_zip(
         input.package_label,
         input.manifest_label,
     )?;
-    Ok(ImportReadMediaPackageZipOutput {
-        manifest,
-        entries: entries
-            .into_iter()
-            .map(|(path, bytes)| ImportReadMediaPackageZipEntryOutput {
-                path,
-                bytes_base64: encode_base64(bytes),
-            })
-            .collect(),
-    })
+    Ok(ImportReadPackageZipOutput::from_entries(manifest, entries))
 }
 
 pub fn read_media_package_zip_bytes(

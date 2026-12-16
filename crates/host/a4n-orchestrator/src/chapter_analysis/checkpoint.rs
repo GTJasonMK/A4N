@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn restores_matching_chapter_analysis_checkpoint() {
-        let markers = SourceMarkerMap::from_ids(["ch1:s1:f1".to_string()]).unwrap();
+        let markers = SourceMarkerMap::from_ids_and_values(["ch1:s1:f1".to_string()], []).unwrap();
         let output = restored_chapter_analysis_stage_output(
             &serde_json::json!({"facts": [{"source_span_ids": ["ch1:s1:f1"]}]}),
             r##"{"facts":[{"source_span_ids":["#0"]}]}"##,
@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn rejects_mismatched_chapter_analysis_checkpoint_output() {
-        let markers = SourceMarkerMap::from_ids(["ch1:s1:f1".to_string()]).unwrap();
+        let markers = SourceMarkerMap::from_ids_and_values(["ch1:s1:f1".to_string()], []).unwrap();
         let error = restored_chapter_analysis_stage_output(
             &serde_json::json!({"facts": ["stale"]}),
             r#"{"facts":[]}"#,

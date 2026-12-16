@@ -48,7 +48,7 @@
     "binary": "a4n-agent-worker",
     "launcher": "a4n-agent-worker",
     "contract_version": "worker-schema-v6",
-    "capability_version": "agent-worker-v2",
+    "capability_version": "agent-worker-v11",
     "addr_env": "A4N_AGENT_WORKER_ADDR",
     "url_env": "A4N_AGENT_WORKER_URL",
     "default_addr": "127.0.0.1:47650",
@@ -63,7 +63,9 @@
       "agent_inbox",
       "agent_delegation",
       "agent_approval",
-      "agent_memory"
+      "agent_memory",
+      "workflow_run",
+      "generation_task_checkpoint"
     ],
     "write_scope": [
       "agent_thread",
@@ -80,6 +82,7 @@
     "capabilities": [
       "agent.run",
       "agent.host_command",
+      "agent.host.state",
       "agent.thread.ensure_main",
       "agent.thread.create",
       "agent.thread.fork",
@@ -100,19 +103,29 @@
       "agent.skill.settings.update",
       "agent.skill.search",
       "agent.skill.load",
+      "agent.tool.search",
+      "agent.tool.describe",
       "agent.run.send",
       "agent.run.control",
       "agent.run.send_child",
-      "agent.run.control_child"
+      "agent.run.control_child",
+      "agent.workflow.node",
+      "agent.workflow.bind",
+      "agent.generation.bind",
+      "agent.generation.cancel.read",
+      "agent.workflow.cancel.read",
+      "agent.external_task_wait.read",
+      "agent.model.prepare",
+      "agent.model.record"
     ],
     "dependencies": [
       "a4n-control",
       "a4n-migration"
     ],
     "migration": {
-      "current": "agent_runtime",
-      "min_compatible": "agent_runtime",
-      "max_compatible": "agent_runtime"
+      "current": "generation_initiator_package",
+      "min_compatible": "generation_initiator_package",
+      "max_compatible": "generation_initiator_package"
     }
   },
   {
@@ -157,20 +170,23 @@
     "kind": "stateful_worker",
     "binary": "a4n-artifact-media-worker",
     "launcher": "a4n-artifact-media-worker",
-    "contract_version": "artifact-media-v1",
-    "capability_version": "artifact-media-v1",
+    "contract_version": "artifact-media-v2",
+    "capability_version": "artifact-media-v2",
     "addr_env": "A4N_ARTIFACT_MEDIA_WORKER_ADDR",
     "url_env": "A4N_ARTIFACT_MEDIA_WORKER_URL",
     "default_addr": "127.0.0.1:47652",
     "local_only": true,
     "read_scope": [
+      "generated_image",
+      "generated_video",
       "image_publication",
-      "project_cleanup_outbox",
+      "file_artifact_cleanup",
       "media_artifact"
     ],
     "write_scope": [
+      "generated_video_descriptive_fields",
       "image_publication",
-      "project_cleanup_outbox",
+      "file_artifact_cleanup",
       "media_artifact"
     ],
     "capabilities": [
@@ -279,8 +295,8 @@
     "kind": "stateful_worker",
     "binary": "a4n-canvas-record-worker",
     "launcher": "a4n-canvas-record-worker",
-    "contract_version": "canvas-records-v1",
-    "capability_version": "canvas-records-v1",
+    "contract_version": "canvas-records-v11",
+    "capability_version": "canvas-records-v11",
     "addr_env": "A4N_CANVAS_RECORD_WORKER_ADDR",
     "url_env": "A4N_CANVAS_RECORD_WORKER_URL",
     "default_addr": "127.0.0.1:47677",
@@ -289,17 +305,36 @@
       "canvas_graph",
       "canvas_node",
       "canvas_edge",
-      "canvas_text_asset"
+      "canvas_text_asset",
+      "project",
+      "generated_image",
+      "generated_video",
+      "video_provider_execution",
+      "media_asset",
+      "workflow_run",
+      "workflow_checkpoint",
+      "file_artifact_cleanup"
     ],
     "write_scope": [
       "canvas_graph",
       "canvas_node",
       "canvas_edge",
-      "canvas_text_asset"
+      "canvas_text_output",
+      "canvas_text_artifact",
+      "canvas_video_generation_registration",
+      "canvas_video_file_publication",
+      "canvas_media_artifact",
+      "canvas_media_asset",
+      "canvas_media_provenance",
+      "canvas_media_binding"
     ],
+    "append_scope": ["file_artifact_cleanup"],
     "capabilities": [
       "canvas.graph.read",
-      "canvas.graph.mutation"
+      "canvas.graph.mutation",
+      "canvas.text.execution",
+      "canvas.node.preparation",
+      "canvas.media.publication"
     ],
     "dependencies": [
       "a4n-migration"
@@ -450,8 +485,8 @@
     "kind": "stateful_worker",
     "binary": "a4n-project-status-worker",
     "launcher": "a4n-project-status-worker",
-    "contract_version": "project-status-v3",
-    "capability_version": "project-status-v3",
+    "contract_version": "project-status-v4",
+    "capability_version": "project-status-v4",
     "addr_env": "A4N_PROJECT_STATUS_WORKER_ADDR",
     "url_env": "A4N_PROJECT_STATUS_WORKER_URL",
     "default_addr": "127.0.0.1:47662",
@@ -605,8 +640,8 @@
     "kind": "stateful_worker",
     "binary": "a4n-import-review-worker",
     "launcher": "a4n-import-review-worker",
-    "contract_version": "import-review-read-v2",
-    "capability_version": "import-review-read-v2",
+    "contract_version": "import-review-read-v3",
+    "capability_version": "import-review-read-v3",
     "addr_env": "A4N_IMPORT_REVIEW_READ_WORKER_ADDR",
     "url_env": "A4N_IMPORT_REVIEW_READ_WORKER_URL",
     "default_addr": "127.0.0.1:47665",
@@ -724,8 +759,8 @@
     "kind": "stateful_worker",
     "binary": "a4n-project-mutation-worker",
     "launcher": "a4n-project-mutation-worker",
-    "contract_version": "project-mutation-v1",
-    "capability_version": "project-mutation-v1",
+    "contract_version": "project-mutation-v2",
+    "capability_version": "project-mutation-v2",
     "addr_env": "A4N_PROJECT_MUTATION_WORKER_ADDR",
     "url_env": "A4N_PROJECT_MUTATION_WORKER_URL",
     "default_addr": "127.0.0.1:47669",
@@ -733,12 +768,16 @@
     "read_scope": [
       "project",
       "project_family",
-      "project_progress"
+      "project_progress",
+      "canvas_text_asset",
+      "canvas_text_asset_version"
     ],
     "write_scope": [
       "project",
       "project_family",
-      "project_progress"
+      "project_progress",
+      "canvas_text_asset",
+      "canvas_text_asset_version"
     ],
     "capabilities": [
       "project.mutation"
@@ -850,8 +889,8 @@
     "kind": "stateful_worker",
     "binary": "a4n-workflow-lifecycle-worker",
     "launcher": "a4n-workflow-lifecycle-worker",
-    "contract_version": "workflow-lifecycle-v2",
-    "capability_version": "workflow-lifecycle-v2",
+    "contract_version": "workflow-lifecycle-v3",
+    "capability_version": "workflow-lifecycle-v3",
     "addr_env": "A4N_WORKFLOW_LIFECYCLE_WORKER_ADDR",
     "url_env": "A4N_WORKFLOW_LIFECYCLE_WORKER_URL",
     "default_addr": "127.0.0.1:47678",
@@ -941,8 +980,8 @@
     "kind": "stateful_worker",
     "binary": "a4n-video-record-worker",
     "launcher": "a4n-video-record-worker",
-    "contract_version": "video-record-v5",
-    "capability_version": "video-record-v5",
+    "contract_version": "video-record-v30",
+    "capability_version": "video-record-v30",
     "addr_env": "A4N_VIDEO_RECORD_WORKER_ADDR",
     "url_env": "A4N_VIDEO_RECORD_WORKER_URL",
     "default_addr": "127.0.0.1:47675",
@@ -951,17 +990,42 @@
       "generated_video",
       "generated_image",
       "chapter",
-      "project"
+      "project",
+      "novel_blueprint",
+      "blueprint_character",
+      "protagonist_profile",
+      "scene_profile",
+      "object_profile",
+      "profile_primary_material",
+      "chapter_visual_plan",
+      "chapter_shooting_script",
+      "chapter_video_prompt",
+      "chapter_video_timeline",
+      "chapter_video_timeline_item",
+      "workflow_run",
+      "workflow_checkpoint",
+      "generation_task_checkpoint"
     ],
     "write_scope": [
-      "generated_video",
-      "generated_image"
+      "generated_video_assembly",
+      "generated_reference_media_video_import",
+      "chapter_video_prompt",
+      "generated_video_prompt_dependency",
+      "generated_image_prompt_dependency",
+      "generated_media_reference_cleanup",
+      "project_cleanup_outbox",
+      "video_provider_workflow_cancellation",
+      "video_prompt_generation_run",
+      "video_segment_plan_checkpoint",
+      "chapter_video_timeline",
+      "chapter_video_timeline_item"
     ],
     "capabilities": [
       "video.record.read",
       "video.record.mutation",
       "video.prompt.read",
-      "video.prompt.draft"
+      "video.prompt.draft",
+      "video.timeline"
     ],
     "dependencies": [
       "a4n-migration"
@@ -973,27 +1037,105 @@
     }
   },
   {
+    "name": "galgame-record-worker",
+    "kind": "stateful_worker",
+    "binary": "a4n-galgame-record-worker",
+    "launcher": "a4n-galgame-record-worker",
+    "contract_version": "galgame-record-v10",
+    "capability_version": "galgame-record-v10",
+    "addr_env": "A4N_GALGAME_RECORD_WORKER_ADDR",
+    "url_env": "A4N_GALGAME_RECORD_WORKER_URL",
+    "default_addr": "127.0.0.1:47680",
+    "local_only": true,
+    "read_scope": [
+      "project",
+      "project_member",
+      "project_source_snapshot",
+      "source_snapshot_chapter",
+      "text_anchor",
+      "protagonist_profile",
+      "media_authoring_document",
+      "galgame_script",
+      "galgame_scene",
+      "galgame_line",
+      "galgame_choice",
+      "galgame_story_graph",
+      "galgame_story_runtime_state",
+      "generation_spec",
+      "prompt_artifact",
+      "media_asset",
+      "media_binding",
+      "media_provenance",
+      "generated_image",
+      "character_portrait",
+      "file_artifact_cleanup"
+    ],
+    "write_scope": [
+      "galgame_branch_plan",
+      "galgame_scene",
+      "galgame_line",
+      "galgame_choice",
+      "galgame_story_graph",
+      "galgame_story_runtime_state",
+      "generation_spec",
+      "generation_spec_entity_ref",
+      "generation_spec_media_ref",
+      "generation_spec_text_anchor",
+      "prompt_artifact",
+      "galgame_media_asset",
+      "galgame_media_binding",
+      "galgame_media_provenance"
+    ],
+    "append_scope": ["file_artifact_cleanup"],
+    "capabilities": ["galgame.records"],
+    "dependencies": ["a4n-migration"],
+    "migration": {
+      "current": "source_sync_decision_history",
+      "min_compatible": "source_sync_decision_history",
+      "max_compatible": "source_sync_decision_history"
+    }
+  },
+  {
     "name": "manga-record-worker",
     "kind": "stateful_worker",
     "binary": "a4n-manga-record-worker",
     "launcher": "a4n-manga-record-worker",
-    "contract_version": "manga-record-v3",
-    "capability_version": "manga-record-v3",
+    "contract_version": "manga-record-v9",
+    "capability_version": "manga-record-v9",
     "addr_env": "A4N_MANGA_RECORD_WORKER_ADDR",
     "url_env": "A4N_MANGA_RECORD_WORKER_URL",
     "default_addr": "127.0.0.1:47676",
     "local_only": true,
     "read_scope": [
       "chapter_manga_prompt",
+      "manga_pipeline_artifact",
+      "workflow_run",
+      "workflow_checkpoint",
+      "generation_run",
+      "source_snapshot_chapter",
+      "standalone_comic_text_source",
+      "canvas_text_asset",
+      "canvas_text_asset_version",
+      "generated_image",
+      "character_portrait",
+      "media_authoring_document",
       "chapter",
-      "project"
+      "project",
+      "file_artifact_cleanup"
     ],
     "write_scope": [
-      "chapter_manga_prompt"
+      "chapter_manga_prompt",
+      "manga_pipeline_artifact",
+      "standalone_comic_chapter",
+      "project_source_snapshot",
+      "source_snapshot_chapter",
+      "standalone_comic_text_source"
     ],
+    "append_scope": ["file_artifact_cleanup"],
     "capabilities": [
       "manga.record.read",
-      "manga.pipeline.read"
+      "manga.pipeline.read",
+      "manga.record.mutation"
     ],
     "dependencies": [
       "a4n-migration"
@@ -1020,7 +1162,8 @@
       "attribute_event",
       "protagonist_behavior_record",
       "protagonist_deletion_mark",
-      "snapshot_reference"
+      "snapshot_reference",
+      "file_artifact_cleanup"
     ],
     "write_scope": [
       "protagonist_profile",
@@ -1029,6 +1172,7 @@
       "protagonist_deletion_mark",
       "snapshot_reference"
     ],
+    "append_scope": ["file_artifact_cleanup"],
     "capabilities": [
       "character.mutation",
       "character.overview",

@@ -6,18 +6,17 @@ use super::{
     types::{ProjectFamilyExportError, ProjectFamilyExportRows, ProjectFamilyTextCoreRows},
 };
 use a4n_domain::source_text_hash;
-use sea_orm::ConnectionTrait;
+use sea_orm::entity::prelude::async_trait::async_trait;
+use sea_orm::{ConnectionTrait, DbBackend, DbErr, ExecResult, QueryResult, Statement};
 use std::collections::{HashMap, HashSet};
 
-pub async fn project_family_export_rows<C>(
-    db: &C,
+pub async fn project_family_export_rows(
+    db: &dyn ConnectionTrait,
     root_project_id: i64,
     derived_project_ids: &[i64],
     derived_source_snapshot_ids: &[i64],
-) -> Result<ProjectFamilyExportRows, ProjectFamilyExportError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<ProjectFamilyExportRows, ProjectFamilyExportError> {
+    let db = &FamilyExportConnection(db);
     let root_project_ids = [root_project_id];
     let family_project_ids = std::iter::once(root_project_id)
         .chain(derived_project_ids.iter().copied())
@@ -315,4 +314,39 @@ where
         source_sync_conflicts: super::super::transfer::transfer_records(source_sync_conflicts)?,
         source_sync_decisions: super::super::transfer::transfer_records(source_sync_decisions)?,
     })
+}
+
+// SeaORM queries take a sized connection. Keep the caller's connection or
+// transaction without compiling the family query graph twice.
+struct FamilyExportConnection<'a>(&'a dyn ConnectionTrait);
+
+#[async_trait]
+impl ConnectionTrait for FamilyExportConnection<'_> {
+    fn get_database_backend(&self) -> DbBackend {
+        self.0.get_database_backend()
+    }
+
+    async fn execute(&self, statement: Statement) -> Result<ExecResult, DbErr> {
+        self.0.execute(statement).await
+    }
+
+    async fn execute_unprepared(&self, sql: &str) -> Result<ExecResult, DbErr> {
+        self.0.execute_unprepared(sql).await
+    }
+
+    async fn query_one(&self, statement: Statement) -> Result<Option<QueryResult>, DbErr> {
+        self.0.query_one(statement).await
+    }
+
+    async fn query_all(&self, statement: Statement) -> Result<Vec<QueryResult>, DbErr> {
+        self.0.query_all(statement).await
+    }
+
+    fn support_returning(&self) -> bool {
+        self.0.support_returning()
+    }
+
+    fn is_mock_connection(&self) -> bool {
+        self.0.is_mock_connection()
+    }
 }

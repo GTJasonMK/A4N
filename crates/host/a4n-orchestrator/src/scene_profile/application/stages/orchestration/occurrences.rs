@@ -35,11 +35,13 @@ pub(super) async fn run(
         output_contract(),
     )
     .await?;
-    request.max_tokens = Some(occurrence_output_budget(
-        scenes.len(),
-        request_context.text_anchors.len(),
-        context.state.llm_backend().capabilities().max_output_tokens,
-    ));
+    request.max_tokens = request.max_tokens.or_else(|| {
+        Some(occurrence_output_budget(
+            scenes.len(),
+            request_context.text_anchors.len(),
+            context.state.llm_backend().capabilities().max_output_tokens,
+        ))
+    });
     let step_key = scene_profile_stage_step_key(request_context, "occurrences");
     let step_order = scene_profile_stage_step_order(context.chapter_index, 1)?;
     let stage_progress = scene_stage_progress_spec(
@@ -61,7 +63,7 @@ pub(super) async fn run(
     Ok((request, output, parsed))
 }
 
-fn output_contract() -> Value {
+pub(in crate::scene_profile) fn output_contract() -> Value {
     json!({
         "format":"json_object", "required_root_field":"occurrences",
         "item_required_fields":["occurrence_ref","scene_ref","summary","characters","objects","key_events","entry_state","exit_state","source_anchor_ids"],

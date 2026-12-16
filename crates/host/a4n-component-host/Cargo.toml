@@ -15,6 +15,7 @@ stateful-workers = [
     "dep:a4n-blueprint-worker",
     "dep:a4n-asset-graph-worker",
     "dep:a4n-canvas-record-worker",
+    "dep:a4n-galgame-record-worker",
     "dep:a4n-foreshadowing-worker",
     "dep:a4n-object-profile-worker",
     "dep:a4n-scene-profile-worker",
@@ -42,6 +43,7 @@ all-services = [
     "service_prompt",
     "service_llm",
     "service_embedding",
+    "service_embedding_local",
     "service_rag",
     "service_image",
     "service_video",
@@ -52,6 +54,7 @@ all-services = [
 service_prompt = ["dep:a4n-prompt-service"]
 service_llm = ["dep:a4n-llm-gateway"]
 service_embedding = ["dep:a4n-embedding-service"]
+service_embedding_local = ["dep:a4n-embedding-local-service"]
 service_rag = ["dep:a4n-rag-service"]
 service_image = ["dep:a4n-image-service"]
 service_video = ["dep:a4n-video-service"]
@@ -70,6 +73,7 @@ a4n-outline-worker = { workspace = true, optional = true }
 a4n-blueprint-worker = { workspace = true, optional = true }
 a4n-asset-graph-worker = { workspace = true, optional = true }
 a4n-canvas-record-worker = { workspace = true, optional = true }
+a4n-galgame-record-worker = { workspace = true, optional = true }
 a4n-foreshadowing-worker = { workspace = true, optional = true }
 a4n-object-profile-worker = { workspace = true, optional = true }
 a4n-scene-profile-worker = { workspace = true, optional = true }
@@ -95,6 +99,7 @@ a4n-character-mutation-worker = { workspace = true, optional = true }
 a4n-prompt-service = { workspace = true, optional = true }
 a4n-llm-gateway = { workspace = true, optional = true }
 a4n-embedding-service = { workspace = true, optional = true }
+a4n-embedding-local-service = { workspace = true, optional = true }
 a4n-rag-service = { workspace = true, optional = true }
 a4n-image-service = { workspace = true, optional = true }
 a4n-video-service = { workspace = true, optional = true }

@@ -1,4 +1,5 @@
-use a4n_domain::embedding::embedding_provider_capabilities;
+use a4n_api_contract::package::PackageId;
+use a4n_domain::{embedding::embedding_provider_capabilities, provider_access::ModelAdapter};
 pub(super) use a4n_embedding_contract::{
     EmbedTextsOutput, EmbedTextsPayload, EmbeddingModelPayload,
 };
@@ -7,8 +8,34 @@ use a4n_embedding_provider_contract::{
 };
 use a4n_error::AppError;
 use a4n_provider_contract::EmbeddingProviderConfig;
+use a4n_service_protocol::{
+    EMBEDDING_CAPABILITY_VERSION, EMBEDDING_LOCAL_CAPABILITY_VERSION, ServiceRequest,
+};
 
 pub(super) use crate::dynamic_embedding::{positive_usize, required_text};
+
+pub(crate) fn embedding_package(adapter: ModelAdapter) -> PackageId {
+    if adapter == ModelAdapter::Fastembed {
+        PackageId::EmbeddingLocal
+    } else {
+        PackageId::EmbeddingApi
+    }
+}
+
+pub(super) fn embedding_request(
+    payload: EmbedTextsPayload,
+) -> Result<ServiceRequest<EmbedTextsPayload>, AppError> {
+    use crate::sidecar_clients::{
+        global_typed_provider_service_request, global_typed_service_request_without_secrets,
+        service_app_error,
+    };
+    if embedding_package(payload.identity.adapter) == PackageId::EmbeddingLocal {
+        global_typed_service_request_without_secrets(EMBEDDING_LOCAL_CAPABILITY_VERSION, payload)
+    } else {
+        global_typed_provider_service_request(EMBEDDING_CAPABILITY_VERSION, payload)
+    }
+    .map_err(service_app_error)
+}
 
 pub(super) fn embedding_connectivity_test_payload(
     model: &EmbeddingProviderConfig,

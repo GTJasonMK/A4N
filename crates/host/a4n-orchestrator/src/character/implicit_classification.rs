@@ -7,6 +7,7 @@ mod contracts;
 mod execution;
 mod output;
 mod request;
+pub(super) use request::classification_schema;
 #[cfg(test)]
 mod tests;
 

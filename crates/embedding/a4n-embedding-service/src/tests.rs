@@ -1,18 +1,12 @@
 use a4n_domain::ProviderError as AppError;
 use a4n_embedding_contract::EmbedTextsPayload;
-#[cfg(feature = "fastembed")]
-use a4n_embedding_contract::EmbeddingModelPayload;
+use a4n_embedding_sidecar::validate_embedding_request;
 use a4n_service_protocol::{
     EMBEDDING_CAPABILITY_VERSION, EMBEDDING_SERVICE_NAME, PROTOCOL_VERSION, ServiceErrorCode,
     ServiceRequest, ServiceResponse, ServiceStatus,
 };
 
 use crate::handlers::embedding::embedding_provider;
-#[cfg(feature = "fastembed")]
-use crate::handlers::models::required_model;
-#[cfg(feature = "fastembed")]
-use crate::protocol::service_error;
-use crate::protocol::validate_embedding_request;
 
 #[tokio::test]
 async fn local_hash_embedding_runs_inside_sidecar_contract() {
@@ -86,14 +80,14 @@ fn embedding_sidecar_rejects_zero_batch_size() {
 #[test]
 fn embedding_payload_rejects_removed_host_cache_path() {
     let error = serde_json::from_value::<EmbedTextsPayload>(serde_json::json!({
-        "backend": "local_hash",
+        "identity": a4n_test_support::provider_http::provider_identity("local_hash", ""),
         "model": "local-sha256-hash",
         "dimension": 64,
         "batch_size": 8,
         "cache_dir": "/host/private/cache",
         "texts": ["测试"]
     }))
-    .expect_err("embedding v2 must reject host filesystem paths");
+    .expect_err("embedding payload must reject host filesystem paths");
 
     assert!(error.to_string().contains("unknown field `cache_dir`"));
 }
@@ -101,27 +95,14 @@ fn embedding_payload_rejects_removed_host_cache_path() {
 #[test]
 fn embedding_payload_requires_batch_size() {
     let error = serde_json::from_value::<EmbedTextsPayload>(serde_json::json!({
-        "backend": "local_hash",
+        "identity": a4n_test_support::provider_http::provider_identity("local_hash", ""),
         "model": "local-sha256-hash",
         "dimension": 64,
         "texts": ["测试"]
     }))
-    .expect_err("embedding v4 requires an explicit batch_size");
+    .expect_err("embedding payload requires an explicit batch_size");
 
     assert!(error.to_string().contains("missing field `batch_size`"));
-}
-
-#[test]
-#[cfg(feature = "fastembed")]
-fn model_operation_requires_a_nonblank_model() {
-    let missing = serde_json::from_value::<EmbeddingModelPayload>(serde_json::json!({}))
-        .expect_err("model operation payload requires a model field");
-    assert!(missing.to_string().contains("missing field `model`"));
-
-    let blank =
-        serde_json::from_value::<EmbeddingModelPayload>(serde_json::json!({ "model": "  " }))
-            .expect("blank model is validated after deserialization");
-    assert!(required_model(blank).is_err());
 }
 
 #[test]
@@ -140,7 +121,7 @@ fn api_key_requires_local_user_secret_policy() {
     };
     let denied = service_request(payload);
     assert_eq!(
-        validate_embedding_request(&denied)
+        validate_embedding_request(EMBEDDING_SERVICE_NAME, &denied)
             .expect_err("deny-all request cannot carry an API key")
             .code,
         ServiceErrorCode::Unauthorized
@@ -148,20 +129,8 @@ fn api_key_requires_local_user_secret_policy() {
 
     let mut allowed = service_request(denied.payload);
     allowed.secret_policy = a4n_service_protocol::SecretForwardingPolicy::local_user_secret();
-    validate_embedding_request(&allowed).expect("local provider sidecar may receive user key");
-}
-
-#[test]
-#[cfg(feature = "fastembed")]
-fn service_error_redacts_secret_material() {
-    let message = service_error(AppError::Configuration(
-        "base_url=https://provider.example api_key=sk-test".to_string(),
-    ))
-    .message;
-    assert!(message.contains("base_url=[REDACTED]"));
-    assert!(message.contains("api_key=[REDACTED]"));
-    assert!(!message.contains("provider.example"));
-    assert!(!message.contains("sk-test"));
+    validate_embedding_request(EMBEDDING_SERVICE_NAME, &allowed)
+        .expect("local provider sidecar may receive user key");
 }
 
 #[test]

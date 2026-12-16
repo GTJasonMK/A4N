@@ -22,17 +22,10 @@ use std::collections::{HashMap, HashSet};
 
 use super::{VideoDbError, lock_generated_media_project};
 
-pub const TIMELINE_NATIVE_KIND: &str = "native";
-pub const TIMELINE_INSERTED_KIND: &str = "inserted";
-pub const TIMELINE_ACTIVE_STATUS: &str = "active";
-pub const TIMELINE_DELETED_STATUS: &str = "deleted";
-pub const TIMELINE_NEEDS_REANCHOR_STATUS: &str = "needs_reanchor";
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct VideoTimelineSnapshot {
-    pub timeline: VideoTimelineRecord,
-    pub items: Vec<VideoTimelineItemRecord>,
-}
+pub use a4n_domain::video_timeline::{
+    TIMELINE_ACTIVE_STATUS, TIMELINE_DELETED_STATUS, TIMELINE_INSERTED_KIND, TIMELINE_NATIVE_KIND,
+    TIMELINE_NEEDS_REANCHOR_STATUS, VideoTimelineSnapshotRecord as VideoTimelineSnapshot,
+};
 
 #[derive(Debug, Clone)]
 pub struct CommitInsertedTimelineItemInput {

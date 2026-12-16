@@ -70,7 +70,7 @@ struct DirectImagePlan {
     source_snapshot_id: Option<i64>,
     panel_id: Option<String>,
     metadata_json: Option<Value>,
-    workflow_run_id: Option<i64>,
+    workflow: ImageGenerationWorkflowBinding,
     command: String,
     file_extra: Option<String>,
     file_context: String,

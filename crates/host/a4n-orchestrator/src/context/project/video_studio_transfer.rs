@@ -1,16 +1,15 @@
 use a4n_api_contract::project::ProjectSummary;
-use a4n_db::canvas::{VideoStudioProjectImportMediaError, VideoStudioProjectImportMediaFileWriter};
 use a4n_error::AppError;
 use chrono::Utc;
 
 use super::super::OrchestratorContext;
 use crate::project::{
     CanvasProjectTransferApplicationPort, ExportCanvasProjectApplicationInput,
-    ExportedProjectPackage, ImportMediaPayload, ImportProjectPackageApplicationInput,
+    ExportedProjectPackage, ImportProjectPackageApplicationInput, ProjectPackageMediaWriter,
     ProjectPackageTransferError, ProjectPackageTransferHostPort,
     assemble_video_studio_export_package, import_result_with_file_rollback,
-    index_import_media_payload, media_file_key, project_package_export_input,
-    required_package_extension, validate_canvas_package_manifest, video_studio_export_media_files,
+    index_import_media_payload, project_package_export_input, validate_canvas_package_manifest,
+    video_studio_export_media_files,
 };
 use a4n_domain::collaboration::ProjectAccessRole;
 
@@ -58,14 +57,11 @@ impl OrchestratorContext {
         })
     }
 
-    pub(crate) async fn import_canvas_project_validated<Host>(
+    pub(crate) async fn import_canvas_project_validated(
         &self,
         input: ImportProjectPackageApplicationInput,
-        host_port: &mut Host,
-    ) -> Result<i64, ProjectPackageTransferError>
-    where
-        Host: ProjectPackageTransferHostPort + ?Sized,
-    {
+        host_port: &mut dyn ProjectPackageTransferHostPort,
+    ) -> Result<i64, ProjectPackageTransferError> {
         if input.package_bytes.is_empty() {
             return Err(ProjectPackageTransferError::Message(
                 "Canvas 项目包不能为空".to_string(),
@@ -101,10 +97,8 @@ impl OrchestratorContext {
             &provider_resolutions,
         );
         let import_result = {
-            let mut writer = VideoStudioImportMediaWriter {
-                host_port,
-                media_payload: &media_payload,
-            };
+            let mut writer =
+                ProjectPackageMediaWriter::new(host_port, &media_payload, "视频画布项目包媒体文件");
             self.canvas
                 .import_video_studio_package(
                     input.user_id,
@@ -145,48 +139,6 @@ impl CanvasProjectTransferApplicationPort for OrchestratorContext {
                     project_id
                 )))
             })
-    }
-}
-
-struct VideoStudioImportMediaWriter<'a, Host: ?Sized> {
-    host_port: &'a mut Host,
-    media_payload: &'a ImportMediaPayload,
-}
-
-impl<Host> VideoStudioProjectImportMediaFileWriter for VideoStudioImportMediaWriter<'_, Host>
-where
-    Host: ProjectPackageTransferHostPort + ?Sized,
-{
-    fn write_imported_media_file(
-        &mut self,
-        project_id: i64,
-        owner_kind: &str,
-        owner_id: i64,
-        field: &str,
-        folder: &str,
-        stem: &str,
-    ) -> Result<Option<String>, VideoStudioProjectImportMediaError> {
-        let key = media_file_key(owner_kind, owner_id, field);
-        let Some(entry) = self.media_payload.entries.get(&key) else {
-            return Ok(None);
-        };
-        let bytes = self
-            .media_payload
-            .bytes
-            .get(&entry.package_path)
-            .ok_or_else(|| {
-                VideoStudioProjectImportMediaError::Write(format!(
-                    "视频画布项目包缺少媒体内容: owner_kind={owner_kind}, owner_id={owner_id}, field={field}"
-                ))
-            })?;
-        let extension = required_package_extension(&entry.package_path)
-            .map_err(VideoStudioProjectImportMediaError::Write)?;
-        let relative_path =
-            format!("projects/{project_id}/{folder}/{stem}_{owner_id}_{field}.{extension}");
-        self.host_port
-            .write_imported_media_file(&relative_path, bytes, "视频画布项目包媒体文件")
-            .map_err(VideoStudioProjectImportMediaError::Write)?;
-        Ok(Some(relative_path))
     }
 }
 

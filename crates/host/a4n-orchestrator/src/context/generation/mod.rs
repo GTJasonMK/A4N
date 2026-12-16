@@ -186,6 +186,7 @@ impl GenerationTaskAccessError {
     }
 }
 
+mod accounting;
 mod adapters;
 mod execution;
 mod fingerprints;

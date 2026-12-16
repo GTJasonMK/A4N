@@ -327,14 +327,10 @@ class ProviderHandler(BaseHTTPRequestHandler):
                             message_text(message.get("content", "")),
                         )
                         if match:
-                            marker = f"A4N_TAURI_GENERATION_REPLY:{match.group(1)}"
+                            marker = f"A4N-TAURI-GENERATION-REPLY:{match.group(1)}"
                             break
-                    system = "\n".join(
-                        message_text(message.get("content", ""))
-                        for message in body.get("messages") or []
-                        if message.get("role") == "system"
-                    )
-                    if "小说概念大师·文思" in system:
+                    _, _, contracts = fixture_prompt_parts(body.get("messages") or [])
+                    if any(contract.get("name") == "inspiration" for contract in contracts):
                         response = json.loads(response_for({**body, "model": "a4n-creation-journey"}))
                         response["ai_message"] = marker + " 正在继续生成。" * 350
                         content = json.dumps(response, ensure_ascii=False)
@@ -356,7 +352,8 @@ class ProviderHandler(BaseHTTPRequestHandler):
                         if body["model"] == "a4n-preprocessing-parallel":
                             self.server.preprocessing_barrier.wait(timeout=10)
                         else:
-                            time.sleep(2)
+                            # Leave time for narrow-screen progress, screenshots and cancellation.
+                            time.sleep(8)
                 # Deliberate fault responses must reach the production recovery path.
                 # Validate their normal fixture, then send the injected response unchanged.
                 content = self._page_planning_response(body)
@@ -382,7 +379,7 @@ class ProviderHandler(BaseHTTPRequestHandler):
                 self._json(422,{"error":{"message":str(error),"type":"invalid_agent_contract"}})
                 return
             json_agent=body.get("response_format",{}).get("type")=="json_object" and any(contract.get("name")=="agent_json_compat" for contract in contracts)
-            summary_agent=any(str(row.get("content","")).startswith("你负责压缩 A4N Agent 的历史") for row in body.get("messages",[]) if row.get("role")=="system")
+            summary_agent=any(contract.get("name")=="agent_context_summary" for contract in contracts)
             if json_agent:
                 if len(tool_calls)>1:
                     self._json(422,{"error":{"message":"JSON Agent fixture requires one tool call per turn"}})
@@ -456,6 +453,14 @@ class ProviderHandler(BaseHTTPRequestHandler):
                     self.wfile.write(("data: " + json.dumps(event, ensure_ascii=False) + "\n\n").encode("utf-8"))
                     if lifecycle_fixture == "slow":
                         self.wfile.flush()
+                        release = self.server.stream_release_file
+                        if index == 0 and release is not None:
+                            Path(str(release) + ".started").write_text("streaming", encoding="utf-8")
+                            deadline = time.monotonic() + 30
+                            while not release.exists():
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError("slow stream was not released by the browser test")
+                                time.sleep(0.01)
                         time.sleep(0.05)
                 except (BrokenPipeError, ConnectionResetError):
                     # Cancellation fixtures deliberately close an active response.
@@ -664,7 +669,7 @@ class ProviderHandler(BaseHTTPRequestHandler):
             if model == "a4n-page-planning-parallel":
                 self.server.page_planning_barrier.wait(timeout=10)
             elif model in {"a4n-page-planning-slow", "a4n-page-planning-serial"}:
-                time.sleep(2)
+                time.sleep(8 if model == "a4n-page-planning-slow" else 2)
             elif model in {"a4n-page-planning-fail-content", "a4n-page-planning-eof"}:
                 if page_number == 1:
                     time.sleep(1)
@@ -684,12 +689,14 @@ class ProviderServer(ThreadingHTTPServer):
         image_base64: str,
         video_base64: str,
         embedding_dimension: int,
+        stream_release_file: Path | None = None,
     ):
         super().__init__(address, ProviderHandler)
         self.log_path = log_path
         self.image_base64 = image_base64
         self.video_base64 = video_base64
         self.embedding_dimension = embedding_dimension
+        self.stream_release_file = stream_release_file
         self.log_lock = threading.Lock()
         self.request_index = 0
         self.preprocessing_barrier = threading.Barrier(2)
@@ -776,6 +783,7 @@ def main() -> None:
     parser.add_argument("--image-file", type=Path)
     parser.add_argument("--video-file", type=Path)
     parser.add_argument("--embedding-dimension", type=int, default=8)
+    parser.add_argument("--stream-release-file", type=Path)
     args = parser.parse_args()
     if args.embedding_dimension <= 0:
         parser.error("--embedding-dimension must be positive")
@@ -796,4 +804,5 @@ def main() -> None:
         image_base64,
         video_base64,
         args.embedding_dimension,
+        args.stream_release_file,
     ).serve_forever()

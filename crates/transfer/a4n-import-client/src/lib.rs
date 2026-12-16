@@ -2,7 +2,8 @@
 
 use a4n_import_contract::{
     IMPORT_SERVICE_NAME, IMPORT_TRANSFORM_CAPABILITY_VERSION, ImportParseDocumentInput,
-    ImportParseDocumentOutput, ImportReadMediaPackageZipInput, ImportReadMediaPackageZipOutput,
+    ImportParseDocumentOutput, ImportReadMediaPackageZipInput, ImportReadPackageZipOutput,
+    ImportReadThemePackageZipInput, ImportReadThemePackageZipOutput,
 };
 use a4n_service_client::{
     HttpClientFactory, HttpSidecarTransport, ServiceClient, ServiceClientConfig,
@@ -62,7 +63,11 @@ pub trait ImportClient: ServiceClient {
     async fn read_media_package_zip(
         &self,
         request: ServiceRequest<ImportReadMediaPackageZipInput>,
-    ) -> ServiceClientResult<ServiceResponse<ImportReadMediaPackageZipOutput>>;
+    ) -> ServiceClientResult<ServiceResponse<ImportReadPackageZipOutput>>;
+    async fn read_theme_package_zip(
+        &self,
+        request: ServiceRequest<ImportReadThemePackageZipInput>,
+    ) -> ServiceClientResult<ServiceResponse<ImportReadThemePackageZipOutput>>;
 }
 
 #[async_trait]
@@ -76,9 +81,17 @@ impl ImportClient for HttpImportClient {
     async fn read_media_package_zip(
         &self,
         request: ServiceRequest<ImportReadMediaPackageZipInput>,
-    ) -> ServiceClientResult<ServiceResponse<ImportReadMediaPackageZipOutput>> {
+    ) -> ServiceClientResult<ServiceResponse<ImportReadPackageZipOutput>> {
         self.transport
             .post("/import/read_media_package_zip", request)
+            .await
+    }
+    async fn read_theme_package_zip(
+        &self,
+        request: ServiceRequest<ImportReadThemePackageZipInput>,
+    ) -> ServiceClientResult<ServiceResponse<ImportReadThemePackageZipOutput>> {
+        self.transport
+            .post("/import/read_theme_package_zip", request)
             .await
     }
 }

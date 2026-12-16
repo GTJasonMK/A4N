@@ -92,24 +92,19 @@ build_backend() {
         log_info "cargo 允许联网构建"
     fi
 
-    local cargo_host_packages="" cargo_component_packages=""
-    local package component_package is_component
-    local -a component_packages=()
-    while IFS= read -r component_package; do
-        [[ -n "$component_package" ]] && component_packages+=("$component_package")
-    done < <(runtime_component_packages)
-    for package in "${BUILD_PACKAGES[@]}"; do
-        is_component=false
-        for component_package in "${component_packages[@]}"; do
-            [[ "$package" == "$component_package" ]] && is_component=true
-        done
-        if $is_component; then
-            cargo_component_packages+=" -p $package"
-        else
-            cargo_host_packages+=" -p $package"
-        fi
-    done
-    log_info "Cargo 构建 ${#BUILD_PACKAGES[@]} 个 package；Host 静态 DB，Worker/Sidecar 动态 DB"
+    local groups group package
+    local -a host_args=() worker_args=() core_service_args=() service_args=() import_args=()
+    groups="$(release_build_group_rows false "${BUILD_PACKAGES[@]}")"
+    while IFS=$'\t' read -r group package; do
+        case "$group" in
+            host) host_args+=(-p "$package") ;;
+            worker) worker_args+=(-p "$package") ;;
+            core-service) core_service_args+=(-p "$package") ;;
+            service) service_args+=(-p "$package") ;;
+            import) import_args+=(-p "$package") ;;
+        esac
+    done <<<"$groups"
+    log_info "Cargo 构建 ${#BUILD_PACKAGES[@]} 个 package，分别编译 Host、Core Service、可选 Service 和数据库 Worker"
 
     rm -f -- "$DOCKER_BUILD_CIDFILE"
     docker run --rm -t --cidfile "$DOCKER_BUILD_CIDFILE" \
@@ -128,7 +123,23 @@ build_backend() {
         -v "$BUILD_TARGET_DIR:/cargo-target" \
         -w /work \
         "$BUILDER_IMAGE" \
-        bash -c "set -euo pipefail; rustc --version; getconf GNU_LIBC_VERSION; protoc --version; if [[ -n '${cargo_host_packages}' ]]; then cargo build --release${cargo_host_packages} --target-dir /cargo-target --locked ${offline_flag[*]}; fi; if [[ -n '${cargo_component_packages}' ]]; then RUSTFLAGS='-C prefer-dynamic' cargo build --release --config 'profile.release.lto=\"off\"'${cargo_component_packages} --target-dir /cargo-target --locked ${offline_flag[*]}; fi" &
+        bash -euc '
+            rustc --version
+            getconf GNU_LIBC_VERSION
+            protoc --version
+            common=(cargo build --release --target-dir /cargo-target --locked)
+            if [[ -n "$1" ]]; then common+=("$1"); fi
+            read -ra packages <<<"$2"
+            if (( ${#packages[@]} )); then "${common[@]}" "${packages[@]}"; fi
+            shift 2
+            export RUSTFLAGS="-C prefer-dynamic --remap-path-prefix=/work=/a4n"
+            for group in "$@"; do
+                read -ra packages <<<"$group"
+                if (( ${#packages[@]} )); then
+                    "${common[@]}" --config "profile.release.lto=\"off\"" "${packages[@]}"
+                fi
+            done
+        ' bash "${offline_flag[*]}" "${host_args[*]}" "${import_args[*]}" "${core_service_args[*]}" "${service_args[*]}" "${worker_args[*]}" &
     DOCKER_BUILD_PID=$!
     local build_status
     if wait "$DOCKER_BUILD_PID"; then

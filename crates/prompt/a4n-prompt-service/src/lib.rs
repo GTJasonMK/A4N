@@ -1,6 +1,5 @@
 mod app;
 mod handlers;
-mod protocol;
 
 #[cfg(test)]
 mod tests;

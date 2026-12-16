@@ -2,6 +2,12 @@ use chrono::NaiveDateTime;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub const TIMELINE_NATIVE_KIND: &str = "native";
+pub const TIMELINE_INSERTED_KIND: &str = "inserted";
+pub const TIMELINE_ACTIVE_STATUS: &str = "active";
+pub const TIMELINE_DELETED_STATUS: &str = "deleted";
+pub const TIMELINE_NEEDS_REANCHOR_STATUS: &str = "needs_reanchor";
+
 /// Persisted chapter-video timeline projection. ORM rows are converted to
 /// this record at the database boundary before reaching orchestration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

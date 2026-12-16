@@ -10,6 +10,7 @@ pub struct Model {
     pub id: i64,
     pub business_key: String,
     pub workflow_kind: String,
+    pub initiator_package_id: Option<String>,
     pub project_id: Option<i64>,
     pub root_project_id: Option<i64>,
     pub source_snapshot_id: Option<i64>,

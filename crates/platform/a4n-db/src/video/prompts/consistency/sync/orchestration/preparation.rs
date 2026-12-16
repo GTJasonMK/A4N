@@ -39,6 +39,7 @@ pub(super) struct PreparedPromptSync {
 
 pub(super) async fn prepare_prompt_sync<C>(
     db: &C,
+    project_id: i64,
     chapter_id: i64,
     drafts: Vec<ChapterVideoPromptSyncDraft>,
     policy: &ChapterVideoPromptSyncPolicy,
@@ -46,7 +47,6 @@ pub(super) async fn prepare_prompt_sync<C>(
 where
     C: ConnectionTrait,
 {
-    let project_id = drafts[0].fields.project_id;
     lock_chapter_video_prompt_scope(db, chapter_id).await?;
     video::ensure_video_chapter_belongs_to_project_record(db, project_id, chapter_id).await?;
     for draft in &drafts {

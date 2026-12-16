@@ -29,6 +29,15 @@ def inventory(root):
     return {"files": files, "file_bytes": sum(f.get("bytes", 0) for f in files)}
 
 
+def archive_info(path):
+    with path.open("rb") as stream:
+        return {
+            "name": path.name,
+            "bytes": path.stat().st_size,
+            "sha256": hashlib.file_digest(stream, "sha256").hexdigest(),
+        }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installed", type=Path, required=True)
@@ -36,12 +45,7 @@ def main():
     args = parser.parse_args()
     try:
         report = inventory(args.installed)
-        with args.archive.open("rb") as stream:
-            report["archive"] = {
-                "name": args.archive.name,
-                "bytes": args.archive.stat().st_size,
-                "sha256": hashlib.file_digest(stream, "sha256").hexdigest(),
-            }
+        report["archive"] = archive_info(args.archive)
         print(json.dumps(report, ensure_ascii=False, indent=2))
     except (OSError, ValueError) as error:
         parser.exit(1, f"package size inventory failed: {error}\n")

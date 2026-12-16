@@ -129,6 +129,12 @@ impl AppState {
         self.project_mutation_application.as_ref()
     }
 
+    pub(crate) fn project_text_asset_application(
+        &self,
+    ) -> &dyn a4n_api_contract::canvas::ProjectTextAssetApplicationPort {
+        self.project_text_asset_application.as_ref()
+    }
+
     pub(crate) fn project_asset_graph_application(
         &self,
     ) -> &dyn a4n_api_contract::project::ProjectAssetGraphApplicationPort {
@@ -458,16 +464,10 @@ impl AppState {
         self.blueprint_mutation_application.as_ref()
     }
 
-    pub(crate) fn galgame_read_application(
-        &self,
-    ) -> &dyn a4n_api_contract::galgame::GalgameReadApplicationPort {
-        self.galgame_read_application.as_ref()
-    }
-
     pub(crate) fn galgame_story_graph_mutation_application(
         &self,
     ) -> &dyn a4n_api_contract::galgame::GalgameStoryGraphMutationApplicationPort {
-        self.galgame_story_graph_mutation_application.as_ref()
+        self.galgame.story_graph_mutation_application.as_ref()
     }
 
     pub(crate) fn inspiration_history_read_application(

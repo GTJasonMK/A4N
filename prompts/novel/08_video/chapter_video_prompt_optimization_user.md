@@ -1,8 +1,11 @@
 ---
 name: chapter_video_prompt_optimization_user
 ---
+<!-- a4n:definition {"schema_version":1,"task":"video","stage":"prompt_refine_input","regions":[],"messages":[],"parameters":{},"request_kind":"component"} -->
 
-请根据以下 JSON 输入优化一个现有视频文字资产。只返回 output_contract 要求的严格 JSON 对象，不要输出 Markdown、代码块、解释文字或额外字段。所有字符串值必须是合法 JSON 字符串；如果字符串内部需要换行，必须写成 \n 转义，不得在字符串内部直接换行。
+<!-- a4n:region {"id":"task","title":"当前资产调优任务","kind":"task","enabled":true} -->
+依据用户要求修订当前视频文字资产，保持原有事实、连续性与执行合同。
 
+<!-- a4n:region {"id":"reference","title":"本次实际输入","kind":"reference","enabled":true} -->
 输入：
 {{ payload | safe }}

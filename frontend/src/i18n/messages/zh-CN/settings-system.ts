@@ -265,7 +265,7 @@ export const settingsAdvanced = {
   localRestored: "本机工具和模型路径已恢复",
   exportFile: "导出配置文件",
   localBackupHint: "包含联网设置及当前账号的设备模型路径，可能包含搜索服务密钥。",
-  serverBackupHint: "包含系统厂家、连接和模型模板及其他系统设置。连接凭证保持加密。",
+  serverBackupHint: "包含系统厂家、连接、模型模板及系统设置。连接凭证保持加密。启用提示词功能时一并备份自定义模板。",
   lastExportLocation: "最近导出的文件名",
   importFile: "导入配置文件",
   importFileHint: "从 JSON 备份恢复配置",

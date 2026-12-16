@@ -29,6 +29,7 @@ pub(crate) fn create_main_window(
     app: &mut tauri::App,
     config: &AppConfig,
     api_base_url: Option<&str>,
+    device_embedding: bool,
 ) -> tauri::Result<()> {
     let webview_data_dir = AppPaths::new(
         config.data_dir.clone(),
@@ -96,6 +97,7 @@ pub(crate) fn create_main_window(
                 let initialization_script = match initialization_script(
                     Some(&url),
                     api_base_url.as_deref(),
+                    device_embedding,
                     spec.label,
                 ) {
                     Ok(script) => script,
@@ -127,7 +129,7 @@ pub(crate) fn create_main_window(
                 }
             }
         });
-    let script = initialization_script(None, api_base_url, MAIN_WINDOW_LABEL)?;
+    let script = initialization_script(None, api_base_url, device_embedding, MAIN_WINDOW_LABEL)?;
     let builder = if script.is_empty() {
         builder
     } else {
@@ -165,9 +167,10 @@ fn same_origin(url: &Url, main_url: &Url) -> bool {
 fn initialization_script(
     route: Option<&Url>,
     api_base_url: Option<&str>,
+    device_embedding: bool,
     window_label: &str,
 ) -> Result<String, serde_json::Error> {
-    let mut scripts = Vec::with_capacity(3);
+    let mut scripts = Vec::with_capacity(4);
     scripts.push(format!(
         "Object.defineProperty(window, '__A4N_WINDOW_LABEL__', {{ value: {}, configurable: false }});",
         serde_json::to_string(window_label)?
@@ -184,13 +187,33 @@ fn initialization_script(
             serde_json::to_string(api_base_url)?
         ));
     }
+    if device_embedding {
+        scripts.push(
+            "Object.defineProperty(window, '__A4N_DEVICE_EMBEDDING__', { value: true });"
+                .to_string(),
+        );
+    }
     Ok(scripts.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_standalone_url, same_origin};
+    use super::{initialization_script, is_standalone_url, same_origin};
     use url::Url;
+
+    #[test]
+    fn exposes_device_embedding_only_when_the_desktop_owns_it() {
+        assert!(
+            !initialization_script(None, Some("http://127.0.0.1:8080/api"), false, "main")
+                .unwrap()
+                .contains("__A4N_DEVICE_EMBEDDING__")
+        );
+        assert!(
+            initialization_script(None, None, true, "main")
+                .unwrap()
+                .contains("__A4N_DEVICE_EMBEDDING__")
+        );
+    }
 
     #[test]
     fn allows_registered_standalone_routes_on_the_main_window_origin() {

@@ -6,22 +6,16 @@ use a4n_video_host_contract::{VideoProviderRequestBody, VideoProviderRequestInpu
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{AppState, actions::video_generation::common::video_sidecar_root_project_id};
+use crate::AppState;
 
 use super::provider_host::host_error;
 
 pub(super) async fn provider_request_body(
     state: &AppState,
     input: VideoProviderRequestInput,
+    root_project_id: Option<i64>,
 ) -> Result<VideoProviderRequestBody, AppError> {
     if state.runtime_profile().uses_sidecars() {
-        let root_project_id = video_sidecar_root_project_id(
-            state.runtime_profile(),
-            state.project_access_application(),
-            input.project_id,
-        )
-        .await
-        .map_err(host_error)?;
         let request = crate::sidecar_clients::preview_video_provider_request(
             state.capabilities().video.clone(),
             &input.config,

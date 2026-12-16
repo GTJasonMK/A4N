@@ -1,4 +1,4 @@
-use crate::protocol::validate_service_request;
+use a4n_prompt_engine::service::validate_service_request;
 use a4n_service_protocol::{
     PROMPT_RENDER_CAPABILITY_VERSION as PROMPT_CAPABILITY_VERSION, PROTOCOL_VERSION,
     ServiceErrorCode, ServiceRequest, ServiceResponse, ServiceStatus,

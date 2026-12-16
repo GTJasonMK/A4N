@@ -170,7 +170,7 @@ impl OrchestratorContext {
             ("scene_number".to_string(), json!(input.scene_number)),
         ]);
         let system_prompt = prompt_renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 "chapter::scene::generate_chapter_scene",
                 "chapter_scene_generation",
                 &variables,

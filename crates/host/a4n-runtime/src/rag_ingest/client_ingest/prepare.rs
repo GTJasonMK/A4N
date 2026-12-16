@@ -17,6 +17,7 @@ pub async fn rag_prepare_ingest_all(
             embedding_identity,
             expected,
             stored_metadata,
+            ..
         } = load_client_ingest_context(state, user_id, project_id, rebuild, None).await?;
 
         let mut records = Vec::new();

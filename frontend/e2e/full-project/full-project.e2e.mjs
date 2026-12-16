@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { visibleElements, firstVisibleContaining, buttonMatching, clickButton, currentDialog, fieldByLabel, setField, waitForBodyText, waitForBodyMatch, waitForRoute, waitForNoDialog, closeDialog, waitAndCloseProgress, tab, sectionContaining, createProject, prepareSession } from "./user-flow.mjs";
-import { callBrowserApiCommand } from "./webApi.mjs";
+import { callBrowserApiCommand, requestBrowserApi } from "./webApi.mjs";
 
 async function enterBlueprint(projectId) {
   await browser.url(`/novel/${projectId}`);
@@ -445,9 +445,18 @@ async function exerciseMainAgent(projectId) {
   await traceToggle.waitForClickable({ timeout: 30_000 });
   await traceToggle.click();
   await $("section[aria-label='事件轨迹']").waitForDisplayed({ timeout: 30_000 });
+  const threads = await requestBrowserApi("agent-threads", null, { method: "GET" });
+  assert.equal(threads.status, 200);
+  const threadId = threads.body.find((thread) => thread.kind === "main")?.id;
+  assert.ok(threadId, "主线程必须存在于真实线程列表");
   await browser.waitUntil(async () => {
     const text = await $("body").getText();
-    return text.includes("委派")
+    const response = await requestBrowserApi(`agent-threads/${threadId}`, null, { method: "GET" });
+    assert.equal(response.status, 200);
+    const snapshot = response.body;
+    const latest = snapshot.runs.at(-1);
+    return latest?.status === "completed" && snapshot.messages.some((message) => message.run_id === latest.id && message.content.includes("已显式审阅正文优化子 Agent"))
+      && text.includes("委派")
       && text.includes("content_optimization")
       && text.includes("已显式审阅正文优化子 Agent")
       && text.includes("正文尚未写回");
@@ -455,6 +464,23 @@ async function exerciseMainAgent(projectId) {
   const body = await $("body").getText();
   assert.ok(body.includes(request));
   assert.match(body, /打开子线程/);
+  await browser.execute(() => {
+    const original = window.fetch;
+    window.fetch = function (input, init) {
+      const url = new URL(typeof input === "string" ? input : input.url, location.href);
+      if (/\/api\/agent-threads\/\d+$/.test(url.pathname) && (init?.method ?? "GET") === "GET") {
+        window.fetch = original;
+        return Promise.reject(new TypeError("A4N_SNAPSHOT_READ_INTERRUPTED"));
+      }
+      return original.call(this, input, init);
+    };
+  });
+  await clickButton("刷新");
+  await waitForBodyText("A4N_SNAPSHOT_READ_INTERRUPTED");
+  await browser.waitUntil(async () => {
+    const text = await $("body").getText();
+    return !text.includes("A4N_SNAPSHOT_READ_INTERRUPTED") && text.includes("已显式审阅正文优化子 Agent");
+  }, { timeout: 30000, interval: 250, timeoutMsg: "事件流仍有心跳时，失败的快照读取没有恢复" });
   await browser.url(`/write/${projectId}?chapter=1&agent=1`);
   await waitForRoute(new RegExp(`/write/${projectId}\\?chapter=1\\&agent=1`), 120_000);
   const domainSelector = "section[aria-label='领域 Agent 控制台']";

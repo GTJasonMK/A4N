@@ -20,7 +20,6 @@ pub(in crate::blueprint::generation) struct BlueprintStageRunInput<'a> {
     pub(in crate::blueprint::generation) checkpoint_writer: &'a GenerationCheckpointWriter,
     pub(in crate::blueprint::generation) cancel_token: CancellationToken,
     pub(in crate::blueprint::generation) prompt_renderer: &'a dyn PromptRenderer,
-    pub(in crate::blueprint::generation) base_prompt: &'a str,
     pub(in crate::blueprint::generation) user_payload_json: &'a str,
     pub(in crate::blueprint::generation) previous_context: Option<&'a Value>,
     pub(in crate::blueprint::generation) workflow_run_id: i64,

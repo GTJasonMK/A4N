@@ -55,9 +55,11 @@ fn prepared() -> PreparedChapterShootingScriptRequest {
         visual_plan_projection,
         shot_ids: Vec::new(),
         scene_profiles: Vec::new(),
-        layout_unit_system_prompt: String::new(),
-        unit_adaptation_system_prompt: String::new(),
-        design_unit_system_prompt: String::new(),
+        layout_unit_system_prompt: a4n_domain::prompt::PromptDefinition::text("layout".into()),
+        unit_adaptation_system_prompt: a4n_domain::prompt::PromptDefinition::text(
+            "adaptation".into(),
+        ),
+        design_unit_system_prompt: a4n_domain::prompt::PromptDefinition::text("design".into()),
     }
 }
 

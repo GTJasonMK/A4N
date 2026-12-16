@@ -3,11 +3,12 @@
 use chrono::NaiveDateTime;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 mod call_keys;
 mod contracts;
 mod deletion;
+pub mod page_contracts;
 mod validation;
 
 pub use call_keys::{MangaModelCall, manga_deleted_checkpoint_keys};
@@ -35,8 +36,13 @@ pub use contracts::{
 };
 pub use validation::MangaPlanValidationError;
 
+pub fn manga_pipeline_business_key(project_id: i64, chapter_id: i64) -> String {
+    format!("manga_pipeline:{project_id}:{chapter_id}")
+}
+
 /// 整页漫画提示词同步草稿，不包含 LLM generation trace 或持久化状态。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MangaPagePromptSyncDraft {
     pub chapter_id: i64,
     pub project_id: i64,
@@ -48,7 +54,8 @@ pub struct MangaPagePromptSyncDraft {
     pub status: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MangaPagePromptRecord {
     pub id: i64,
     pub chapter_id: i64,
@@ -114,6 +121,22 @@ pub enum MangaReferenceAssetKind {
 pub enum MangaReferenceBindingAction {
     AddUserImage,
     RemoveUserImage,
+}
+
+pub fn manga_reference_assets_json<P: MangaPortraitReference>(refs: &[P]) -> Value {
+    json!({
+        "character_portraits": refs.iter().map(|portrait| json!({
+            "profile_id": portrait.profile_id(),
+            "portrait_id": portrait.portrait_id(),
+            "character_name": portrait.character_name(),
+            "image_path": portrait.image_path(),
+            "prompt": portrait.prompt(),
+            "portrait_type": portrait.portrait_type(),
+            "expression": portrait.expression(),
+            "pose": portrait.pose(),
+            "is_primary": true,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 pub trait MangaPortraitReference {

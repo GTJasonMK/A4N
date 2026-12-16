@@ -4,52 +4,31 @@ use crate::state::ServerState;
 use a4n_agent_runtime_contract::{
     AgentExternalTaskWaitSnapshot, model_request_wire_value, restore_model_request_wire,
 };
+use a4n_agent_runtime_contract::{
+    AgentHostCommandPayload, AgentRunPayload, AgentWorkerCancelGenerationRequest,
+    AgentWorkerCancelWorkflowRequest, AgentWorkerChatRequest, AgentWorkerClaimRequest,
+    AgentWorkerCompletionRequest, AgentWorkerCompletionSnapshotWire,
+    AgentWorkerEditorProjectionRequest, AgentWorkerFailureRequest,
+    AgentWorkerLlmCapabilitiesRequest, AgentWorkerPackageExecutionResponse,
+    AgentWorkerRecoveryRequest, AgentWorkerRunContextWire, AgentWorkerWaitRequest,
+};
 use a4n_api_contract::agent::{
     AGENT_EVENTS_DEFAULT_LIMIT, AGENT_EVENTS_MAX_LIMIT, AGENT_THREADS_DEFAULT_LIMIT,
     AGENT_THREADS_MAX_LIMIT, AGENT_TOOLS_DEFAULT_LIMIT, AGENT_TOOLS_MAX_LIMIT, AgentDelegationView,
     AgentEvent, AgentEventsInput, AgentMemoryInput, AgentMemoryScopeKind, AgentMemoryView,
-    AgentMessageAccepted, AgentMessageView, AgentRunView, AgentSkillContent,
-    AgentSkillSearchResult, AgentThreadSnapshot, AgentThreadView, AgentToolDescriptor,
-    AgentToolSearchResult, ArchiveAgentThreadInput, ControlAgentRunInput, ControlChildAgentInput,
-    CreateAgentThreadInput, DescribeAgentToolInput, EnsureMainAgentThreadInput,
-    ForkAgentThreadInput, ListAgentMessagesInput, ListAgentThreadsInput, ResolveAgentApprovalInput,
-    RetractAgentMemoryInput, SearchAgentToolsInput, SendAgentMessageInput,
-    SendAgentMessageToChildInput, SpawnAgentInput, UpdateAgentThreadInput,
+    AgentMessageAccepted, AgentMessageView, AgentRunView, AgentThreadSnapshot, AgentThreadView,
+    AgentToolDescriptor, AgentToolSearchResult, ArchiveAgentThreadInput, ControlAgentRunInput,
+    ControlChildAgentInput, CreateAgentThreadInput, DescribeAgentToolInput,
+    EnsureMainAgentThreadInput, ForkAgentThreadInput, ListAgentMessagesInput,
+    ListAgentThreadsInput, ResolveAgentApprovalInput, RetractAgentMemoryInput,
+    SearchAgentToolsInput, SendAgentMessageInput, SendAgentMessageToChildInput, SpawnAgentInput,
+    UpdateAgentThreadInput,
 };
 use a4n_api_contract::chapter_visual_plan::VisualPlanProjection;
 use a4n_error::AppError;
 use a4n_llm_provider_contract::ChatChunk;
 use a4n_runtime::host_api::agent_runtime as agent_actions;
-use a4n_worker_contract::{
-    AGENT_WORKER_AUTH_HEADER, AgentHostCommandPayload, AgentRunPayload,
-    AgentWorkerApprovalCheckRequest, AgentWorkerApprovalCheckSnapshotWire,
-    AgentWorkerApprovalExpiryRequest, AgentWorkerApprovalRequest, AgentWorkerBudgetRequest,
-    AgentWorkerBudgetSnapshotWire, AgentWorkerCancelGenerationRequest,
-    AgentWorkerCancelWorkflowRequest, AgentWorkerChapterScopeRequest, AgentWorkerChatRequest,
-    AgentWorkerClaimRequest, AgentWorkerCompletionRequest, AgentWorkerCompletionSnapshotWire,
-    AgentWorkerContextSummaryRequest, AgentWorkerDelegationReviewRequest,
-    AgentWorkerDelegationReviewSnapshotWire, AgentWorkerDelegationScopeRequest,
-    AgentWorkerDelegationScopeSnapshotWire, AgentWorkerDelegationStartRequest,
-    AgentWorkerDelegationStartSnapshotWire, AgentWorkerDelegationThreadRequest,
-    AgentWorkerDelegationThreadSnapshotWire, AgentWorkerEditorProjectionRequest,
-    AgentWorkerEditorWaitExpiryRequest, AgentWorkerEditorWaitRequest, AgentWorkerEventRequest,
-    AgentWorkerExecutionCreateRequest, AgentWorkerExecutionLookupRequest,
-    AgentWorkerExecutionResultRequest, AgentWorkerExecutionSnapshotWire,
-    AgentWorkerExecutionUpdateRequest, AgentWorkerExpiredRunRecoveryRequest,
-    AgentWorkerExternalTaskWaitScanRequest, AgentWorkerExternalTaskWaitSnapshotWire,
-    AgentWorkerExternalTaskWaitWakeRequest, AgentWorkerFailureRequest,
-    AgentWorkerGenerationCancelScanRequest, AgentWorkerGenerationCancelSnapshotWire,
-    AgentWorkerHistoryRequest, AgentWorkerHistorySnapshotWire, AgentWorkerInboxClaimRequest,
-    AgentWorkerInboxConsumeRequest, AgentWorkerInboxMessageRequest, AgentWorkerInboxPersistRequest,
-    AgentWorkerInboxPersistSnapshotWire, AgentWorkerInboxSnapshotWire,
-    AgentWorkerLlmCapabilitiesRequest, AgentWorkerMemoryRequest, AgentWorkerMessageRequest,
-    AgentWorkerMessageSnapshotWire, AgentWorkerPackageExecutionResponse,
-    AgentWorkerRecoveryRequest, AgentWorkerResultRefsRequest, AgentWorkerResultRefsSnapshotWire,
-    AgentWorkerRunContextWire, AgentWorkerRunLeaseRequest, AgentWorkerRunWaitRequest,
-    AgentWorkerSkillLoadRequest, AgentWorkerSkillSearchRequest, AgentWorkerToolDescribeRequest,
-    AgentWorkerToolSearchRequest, AgentWorkerUsageRequest, AgentWorkerWaitRequest,
-    AgentWorkerWorkflowCancelScanRequest, AgentWorkerWorkflowCancelSnapshotWire, WorkerEnvelope,
-};
+use a4n_worker_contract::{AGENT_WORKER_AUTH_HEADER, WorkerEnvelope};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};

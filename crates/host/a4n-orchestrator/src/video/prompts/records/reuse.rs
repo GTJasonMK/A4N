@@ -1,5 +1,4 @@
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
-use std::collections::BTreeMap;
 
 use crate::video::OrchestratorContext;
 use a4n_domain::prompt_language::PromptOutputLanguage;
@@ -11,26 +10,6 @@ use super::contracts::{
 use super::matching::prompt_matches_generation_context_for_workflow;
 
 impl OrchestratorContext {
-    pub(in crate::video) async fn reusable_prompt_rows(
-        &self,
-        context: PromptWorkflowRowsContext<'_>,
-        prompt_output_language: PromptOutputLanguage,
-    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        let rows = self
-            .prompt_rows_matching_workflow(PromptWorkflowRowsQuery {
-                context,
-                prompt_output_language,
-                exclude_running: true,
-            })
-            .await?;
-
-        let mut by_shot = BTreeMap::<i32, ChapterVideoPromptRecord>::new();
-        for row in rows {
-            by_shot.entry(row.shot_number).or_insert(row);
-        }
-        Ok(by_shot.into_values().collect())
-    }
-
     pub(in crate::video) async fn matching_prompt_rows_for_workflow(
         &self,
         context: PromptWorkflowRowsContext<'_>,

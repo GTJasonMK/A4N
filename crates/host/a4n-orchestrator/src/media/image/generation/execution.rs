@@ -37,6 +37,7 @@ struct ImageGenerationWorkflowScope {
     step_order: i32,
     fingerprint_json: Value,
     owned: bool,
+    requires_completed_checkpoint: bool,
 }
 
 impl OrchestratorContext {
@@ -69,7 +70,8 @@ impl OrchestratorContext {
         request_json: &Value,
     ) -> Result<ImageGenerationWorkflowScope, AppError> {
         match &input.workflow {
-            ImageGenerationWorkflowBinding::Owned => {
+            ImageGenerationWorkflowBinding::Owned
+            | ImageGenerationWorkflowBinding::ReuseCompleted => {
                 let started = self
                     .begin_image_generation_workflow_validated(
                         input.project_id,
@@ -79,14 +81,21 @@ impl OrchestratorContext {
                         input.panel_id.as_deref(),
                         request_json,
                         input.metadata_json.as_ref(),
+                        matches!(
+                            input.workflow,
+                            ImageGenerationWorkflowBinding::ReuseCompleted
+                        ),
                     )
                     .await?;
+                let completed =
+                    started.workflow_run.status == a4n_domain::workflow::WORKFLOW_STATUS_COMPLETED;
                 Ok(ImageGenerationWorkflowScope {
                     workflow_run_id: started.workflow_run.id,
                     step_key: started.step_key,
                     step_order: 1,
                     fingerprint_json: started.fingerprint_json,
-                    owned: true,
+                    owned: !completed,
+                    requires_completed_checkpoint: completed,
                 })
             }
             ImageGenerationWorkflowBinding::Attached { workflow_run_id } => {
@@ -105,6 +114,7 @@ impl OrchestratorContext {
                         input.metadata_json.as_ref(),
                     ),
                     owned: false,
+                    requires_completed_checkpoint: false,
                 })
             }
             ImageGenerationWorkflowBinding::ExistingItem {
@@ -122,6 +132,7 @@ impl OrchestratorContext {
                     step_order: *step_order,
                     fingerprint_json: fingerprint_json.clone(),
                     owned: false,
+                    requires_completed_checkpoint: false,
                 })
             }
         }
@@ -159,7 +170,7 @@ impl OrchestratorContext {
             .await
             .map_err(crate::video::video_db_error)?;
         }
-        // 相同请求可以独立生成多次；发布身份属于工作流中的这一次调用。
+        // 发布身份属于这次工作流调用，重试同一调用时沿用。
         let publication_id = format!(
             "image-publication-generation-{}",
             generation_checkpoint_fingerprint_sha256(&json!({
@@ -173,6 +184,15 @@ impl OrchestratorContext {
             .load_image_generation_checkpoint(host_port, workflow, &input)
             .await?;
         if image.is_none() {
+            if workflow.requires_completed_checkpoint {
+                return Err(AppError::InvalidState {
+                    current: format!(
+                        "已完成图片工作流 #{} 缺少匹配的检查点",
+                        workflow.workflow_run_id
+                    ),
+                    operation: "恢复图片生成结果".into(),
+                });
+            }
             progress
                 .check_cancelled()
                 .map_err(|_| AppError::Cancelled)?;

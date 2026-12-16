@@ -10,28 +10,31 @@ use crate::media::{
 };
 #[cfg(test)]
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
-mod contracts;
 mod export_assembly;
 mod legacy;
-pub(crate) use legacy::maximum_manifest_id;
+pub(crate) use legacy::{family_package_from_manifest, maximum_manifest_id};
 mod validation;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use contracts::PROJECT_FAMILY_PACKAGE_VERSION;
+pub(crate) use a4n_api_contract::project_transfer::PROJECT_FAMILY_PACKAGE_VERSION;
 #[cfg(test)]
-pub(crate) use contracts::TextCorePackage;
-pub(crate) use contracts::{MANIFEST_PATH, ProjectFamilyPackage};
+pub(crate) use a4n_api_contract::project_transfer::TextCorePackage;
+pub(crate) use a4n_api_contract::project_transfer::{
+    FAMILY_PACKAGE_MANIFEST_PATH as MANIFEST_PATH, ProjectFamilyPackage,
+};
 
-pub(crate) use crate::project::{hash_json, hash_text, sha256_bytes};
+pub(crate) use crate::project::sha256_bytes;
+#[cfg(test)]
+pub(crate) use crate::project::{hash_json, hash_text};
 
 pub(crate) use export_assembly::{
     assemble_project_family_export_package, family_media_package_path,
 };
-pub(crate) use validation::{validate_media_manifest, validate_package_manifest};
+pub(crate) use validation::validate_media_manifest;
 
 #[cfg(test)]
 macro_rules! family_record_module {
@@ -225,47 +228,47 @@ family_record_module!(
 
 use a4n_db::project::family::import::ProjectFamilyImportPackage;
 
-impl ProjectFamilyPackage {
-    /// 转为 DB 导入包（不含 media_files 索引）。
-    pub(crate) fn into_import_package(self) -> ProjectFamilyImportPackage {
-        ProjectFamilyImportPackage {
-            root_project_id: self.root_project_id,
-            projects: self.projects,
-            text_core: self.text_core,
-            source_snapshots: self.source_snapshots,
-            source_snapshot_chapters: self.source_snapshot_chapters,
-            source_snapshot_outlines: self.source_snapshot_outlines,
-            source_snapshot_profiles: self.source_snapshot_profiles,
-            text_anchors: self.text_anchors,
-            profile_evidence: self.profile_evidence,
-            chapter_visual_plans: self.chapter_visual_plans,
-            chapter_shooting_scripts: self.chapter_shooting_scripts,
-            authoring_documents: self.authoring_documents,
-            authoring_receipts: self.authoring_receipts,
-            character_portraits: self.character_portraits,
-            generated_images: self.generated_images,
-            chapter_manga_prompts: self.chapter_manga_prompts,
-            manga_pipeline_artifacts: self.manga_pipeline_artifacts,
-            chapter_video_prompts: self.chapter_video_prompts,
-            generated_videos: self.generated_videos,
-            generation_specs: self.generation_specs,
-            generation_spec_text_anchors: self.generation_spec_text_anchors,
-            generation_spec_entity_refs: self.generation_spec_entity_refs,
-            generation_spec_media_refs: self.generation_spec_media_refs,
-            prompt_artifacts: self.prompt_artifacts,
-            media_assets: self.media_assets,
-            media_provenance: self.media_provenance,
-            media_bindings: self.media_bindings,
-            galgame_scripts: self.galgame_scripts,
-            galgame_scenes: self.galgame_scenes,
-            galgame_lines: self.galgame_lines,
-            galgame_choices: self.galgame_choices,
-            video_segments: self.video_segments,
-            assembly_timelines: self.assembly_timelines,
-            assembly_clips: self.assembly_clips,
-            source_sync_runs: self.source_sync_runs,
-            source_sync_conflicts: self.source_sync_conflicts,
-            source_sync_decisions: self.source_sync_decisions,
-        }
+/// 转为 DB 导入包（不含 media_files 索引）。
+pub(crate) fn into_family_import_package(
+    package: ProjectFamilyPackage,
+) -> ProjectFamilyImportPackage {
+    ProjectFamilyImportPackage {
+        root_project_id: package.root_project_id,
+        projects: package.projects,
+        text_core: package.text_core,
+        source_snapshots: package.source_snapshots,
+        source_snapshot_chapters: package.source_snapshot_chapters,
+        source_snapshot_outlines: package.source_snapshot_outlines,
+        source_snapshot_profiles: package.source_snapshot_profiles,
+        text_anchors: package.text_anchors,
+        profile_evidence: package.profile_evidence,
+        chapter_visual_plans: package.chapter_visual_plans,
+        chapter_shooting_scripts: package.chapter_shooting_scripts,
+        authoring_documents: package.authoring_documents,
+        authoring_receipts: package.authoring_receipts,
+        character_portraits: package.character_portraits,
+        generated_images: package.generated_images,
+        chapter_manga_prompts: package.chapter_manga_prompts,
+        manga_pipeline_artifacts: package.manga_pipeline_artifacts,
+        chapter_video_prompts: package.chapter_video_prompts,
+        generated_videos: package.generated_videos,
+        generation_specs: package.generation_specs,
+        generation_spec_text_anchors: package.generation_spec_text_anchors,
+        generation_spec_entity_refs: package.generation_spec_entity_refs,
+        generation_spec_media_refs: package.generation_spec_media_refs,
+        prompt_artifacts: package.prompt_artifacts,
+        media_assets: package.media_assets,
+        media_provenance: package.media_provenance,
+        media_bindings: package.media_bindings,
+        galgame_scripts: package.galgame_scripts,
+        galgame_scenes: package.galgame_scenes,
+        galgame_lines: package.galgame_lines,
+        galgame_choices: package.galgame_choices,
+        video_segments: package.video_segments,
+        assembly_timelines: package.assembly_timelines,
+        assembly_clips: package.assembly_clips,
+        source_sync_runs: package.source_sync_runs,
+        source_sync_conflicts: package.source_sync_conflicts,
+        source_sync_decisions: package.source_sync_decisions,
     }
 }

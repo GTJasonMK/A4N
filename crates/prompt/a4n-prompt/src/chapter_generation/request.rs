@@ -5,7 +5,7 @@ use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
 use serde_json::json;
 
 use a4n_domain::source_text_hash as source_content_sha256;
-use a4n_llm_context::context_aware_system_user_request;
+use a4n_llm_context::context_aware_prompt_request;
 
 use super::manifest::build_chapter_generation_context_manifest;
 use super::message::{
@@ -19,7 +19,7 @@ mod tests;
 pub fn build_chapter_generation_request(
     project_id: i64,
     chapter_number: i32,
-    system_prompt: String,
+    system_prompt: a4n_domain::prompt::PromptDefinition,
     chapter_outline: &str,
     context_before: Option<&str>,
 ) -> Result<ChatRequest, AppError> {
@@ -27,8 +27,8 @@ pub fn build_chapter_generation_request(
     let manifest =
         build_chapter_generation_context_manifest(chapter_outline, context_before, user_content)?;
     Ok(
-        context_aware_system_user_request(system_prompt, manifest, Some(0.8), None)?
-            .with_trace_context(LlmTraceContext {
+        context_aware_prompt_request(system_prompt, manifest, Some(0.8), None)?.with_trace_context(
+            LlmTraceContext {
                 project_id: Some(project_id),
                 root_project_id: None,
                 workflow: "chapter_generation".to_string(),
@@ -45,6 +45,7 @@ pub fn build_chapter_generation_request(
                 )?)),
                 context_plan_json: None,
                 context_pack_refs_json: None,
-            }),
+            },
+        ),
     )
 }

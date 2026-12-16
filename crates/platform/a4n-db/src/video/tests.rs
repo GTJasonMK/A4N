@@ -53,6 +53,52 @@ async fn generated_video_project_chapter_index_is_installed_by_schema_migrations
     assert!(indexdef.contains("project_id, chapter_id"));
 }
 
+#[tokio::test]
+async fn canvas_video_resume_selects_only_the_record_for_the_original_node_run() {
+    let db = setup_db().await;
+    let project = canvas_project(&db, "续跑视频").await;
+    let other = canvas_project(&db, "另一个项目").await;
+    let draft = |project_id, graph_id, node_id, workflow_run_id, job_id: Option<&str>| {
+        CreateGeneratedVideoRecordDraftInput {
+            project_id,
+            chapter_id: None,
+            video_type: a4n_domain::video_workflow::VIDEO_TYPE_CANVAS.to_string(),
+            workflow_mode: Some(WORKFLOW_MODE_CANVAS_VIDEO.to_string()),
+            prompt: "test".to_string(),
+            negative_prompt: None,
+            model: "test".to_string(),
+            width: 1280,
+            height: 720,
+            duration_secs: 1.0,
+            fps: 24,
+            source_video_id: None,
+            source_image_id: None,
+            provider_job_id: job_id.map(str::to_string),
+            metadata_json: Some(json!({"canvas": {
+                "graph_id": graph_id, "node_id": node_id, "workflow_run_id": workflow_run_id,
+            }})),
+        }
+    };
+    let original = create_generated_video_record(&db, draft(project.id, 1, 2, 3, Some("job")))
+        .await
+        .unwrap();
+    for unrelated in [
+        draft(project.id, 1, 2, 3, None),
+        draft(project.id, 2, 2, 3, Some("other-graph")),
+        draft(project.id, 1, 3, 3, Some("other-node")),
+        draft(project.id, 1, 2, 4, Some("other-run")),
+        draft(other.id, 1, 2, 3, Some("other-project")),
+    ] {
+        create_generated_video_record(&db, unrelated).await.unwrap();
+    }
+    let found = read_models::canvas_video_records_for_resume(&db, project.id, 1, 2, 3)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, original.id);
+    assert_eq!(found[0].provider_job_id.as_deref(), Some("job"));
+}
+
 fn checkpoint_artifacts_with_flag(
     artifacts_json: Option<&Value>,
     key: &str,

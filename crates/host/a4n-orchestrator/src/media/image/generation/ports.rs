@@ -107,11 +107,12 @@ impl ImageGenerationTaskApplicationPort for OrchestratorContext {
         &self,
         user_id: i64,
         input: &StartImageGenerationInput,
+        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
     ) -> Result<
         crate::GenerationTaskStart,
         a4n_api_contract::generation_tasks::GenerationTaskStartError,
     > {
-        OrchestratorContext::start_image_generation_task(self, user_id, input)
+        OrchestratorContext::start_image_generation_task(self, user_id, input, initiator_package_id)
             .await
             .map_err(crate::GenerationTaskAccessError::into_start_error)
     }
@@ -122,9 +123,17 @@ impl ImageGenerationTaskApplicationPort for OrchestratorContext {
         input: StartImageGenerationInput,
         handle: GenerationTaskHandle,
         host_port: &dyn ImageGenerationHostPort,
+        manga_records: &dyn a4n_api_contract::manga::MangaRecordApplicationPort,
     ) -> Result<(), String> {
-        OrchestratorContext::run_image_generation_task(self, user_id, input, handle, host_port)
-            .await
+        OrchestratorContext::run_image_generation_task(
+            self,
+            user_id,
+            input,
+            handle,
+            host_port,
+            manga_records,
+        )
+        .await
     }
 
     async fn generate_attached_page_image(

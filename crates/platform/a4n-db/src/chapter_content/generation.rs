@@ -403,6 +403,7 @@ mod tests {
         crate::generation::reserve_generation_task(
             db,
             crate::generation::ReserveGenerationTaskInput {
+                initiator_package_id: None,
                 requested_by_user_id: user_id,
                 start_request_id: uuid::Uuid::new_v4().to_string(),
                 business_key_json: serde_json::json!({

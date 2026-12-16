@@ -17,24 +17,6 @@ impl OrchestratorContext {
         self.workflow.workflow_run_models(input).await
     }
 
-    pub(crate) async fn workflow_checkpoint_statuses_for_runs(
-        &self,
-        workflow_run_ids: &[i64],
-    ) -> Result<Vec<(i64, String)>, AppError> {
-        self.workflow
-            .workflow_checkpoint_statuses_for_runs(workflow_run_ids)
-            .await
-    }
-
-    pub(crate) async fn workflow_checkpoint_step_statuses(
-        &self,
-        workflow_run_id: i64,
-    ) -> Result<Vec<(String, String)>, AppError> {
-        self.workflow
-            .workflow_checkpoint_step_statuses(workflow_run_id)
-            .await
-    }
-
     pub(crate) async fn workflow_runs_by_project_kind(
         &self,
         project_id: i64,
@@ -569,16 +551,6 @@ impl OrchestratorContext {
     ) -> Result<(), AppError> {
         self.workflow
             .save_completed_llm_call_checkpoint(input)
-            .await
-    }
-
-    pub(crate) async fn delete_workflow_checkpoints_by_keys(
-        &self,
-        workflow_run_id: i64,
-        step_keys: &[&str],
-    ) -> Result<u64, AppError> {
-        self.workflow
-            .delete_workflow_checkpoints_by_keys(workflow_run_id, step_keys)
             .await
     }
 }

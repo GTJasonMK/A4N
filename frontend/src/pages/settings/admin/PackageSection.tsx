@@ -4,10 +4,12 @@ import { extractErrorMessage } from "../../../api";
 import {
   getPackageOverview,
   getPackageOperation,
+  listAvailablePackages,
   readPackageRejection,
   startPackageLifecycle,
 } from "../../../api/package";
 import type {
+  PackageRegistrySummary,
   PackageId,
   PackageLifecycleState,
   PackageOverview,
@@ -18,12 +20,14 @@ import { LoadingSpinner } from "../../../components/ui/LoadingSpinner";
 import { useDirty } from "../../../components/navigation/dirtyRegistry";
 import { useI18n } from "../../../i18n";
 import { usePackagePreferences, savePackagePreferences } from "../../../store/packagePreferences";
+import { PackageBundleControls } from "./PackageBundleControls";
+import { notifyCapabilityModulesChanged } from "../../../capabilities/frontendModules";
 
 const OPERATION_POLL_INTERVAL_MS = 1_000;
 const MAX_OPERATION_POLLS = 60;
 
 type PackageSectionFailure = {
-  source: "overview" | "preferences" | "operation" | "poll";
+  source: "overview" | "preferences" | "operation" | "poll" | "registry";
   operationId?: string;
   message: string;
 };
@@ -64,6 +68,8 @@ export const PackageSection: React.FC<{ canManageLifecycle?: boolean }> = ({
   const { preferences, error: preferenceError, refresh: refreshPreferences } = usePackagePreferences();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [registry, setRegistry] = useState<PackageRegistrySummary | null>(null);
+  const [registryLoading, setRegistryLoading] = useState(false);
   const [busyPackages, setBusyPackages] = useState<ReadonlySet<PackageId>>(new Set());
   const [preferenceBusy, setPreferenceBusy] = useState(false);
   const [snapshotStale, setSnapshotStale] = useState(false);
@@ -140,6 +146,20 @@ export const PackageSection: React.FC<{ canManageLifecycle?: boolean }> = ({
     void load(true);
   }, [load]);
 
+  const finishOperation = useCallback((operation: PackageLifecycleSummary): boolean => {
+    if (!isTerminalLifecycleState(operation.state)) return false;
+    if (operation.state === "failed") {
+      setError({
+        source: "operation",
+        message: operation.error
+          ? `${t("settingsAdmin.packageOperationError", { error: operation.error })}${operation.reason_code ? ` · ${t("settingsAdmin.packageOperationReason", { reason: operation.reason_code })}` : ""}`
+          : t("settingsAdmin.packageActionFailed"),
+      });
+    }
+    notifyCapabilityModulesChanged();
+    return true;
+  }, [t]);
+
   const pollOperation = useCallback(async (initial: PackageLifecycleSummary, packageId: PackageId) => {
     let operation = initial;
     let pollingFailed = false;
@@ -166,16 +186,7 @@ export const PackageSection: React.FC<{ canManageLifecycle?: boolean }> = ({
         }
       }
       if (!mountedRef.current) return;
-      if (operation.state === "failed") {
-        setError(
-          {
-            source: "operation",
-            message: operation.error
-              ? `${t("settingsAdmin.packageOperationError", { error: operation.error })}${operation.reason_code ? ` · ${t("settingsAdmin.packageOperationReason", { reason: operation.reason_code })}` : ""}`
-              : t("settingsAdmin.packageActionFailed"),
-          },
-        );
-      } else if (!isTerminalLifecycleState(operation.state) && !pollingFailed) {
+      if (!finishOperation(operation) && !pollingFailed) {
         setError({ source: "operation", message: t("settingsAdmin.packageOperationStillRunning") });
       }
     } finally {
@@ -184,7 +195,7 @@ export const PackageSection: React.FC<{ canManageLifecycle?: boolean }> = ({
         setPackageBusy(packageId, false);
       }
     }
-  }, [load, setPackageBusy, t]);
+  }, [finishOperation, load, setPackageBusy, t]);
 
   const ensureOperationPolling = useCallback((item: PackageOverview, operation: PackageLifecycleSummary) => {
     if (isTerminalLifecycleState(operation.state) || pollingOperationsRef.current.has(operation.operation_id)) {
@@ -224,21 +235,11 @@ export const PackageSection: React.FC<{ canManageLifecycle?: boolean }> = ({
         operation_id: globalThis.crypto.randomUUID(),
         expected_status_version: item.status_version,
       });
-      if (isActiveLifecycleState(operation.state)) {
+      if (!finishOperation(operation)) {
         ensureOperationPolling(item, operation);
         operationTracked = true;
       }
       void load(false, false);
-      if (operation.state === "failed") {
-        setError(
-          {
-            source: "operation",
-            message: operation.error
-              ? `${t("settingsAdmin.packageOperationError", { error: operation.error })}${operation.reason_code ? ` · ${t("settingsAdmin.packageOperationReason", { reason: operation.reason_code })}` : ""}`
-              : t("settingsAdmin.packageActionFailed"),
-          },
-        );
-      }
     } catch (nextError) {
       setError({
         source: "operation",
@@ -268,6 +269,22 @@ export const PackageSection: React.FC<{ canManageLifecycle?: boolean }> = ({
     }
   };
 
+  const loadRegistry = async () => {
+    setRegistryLoading(true);
+    setRegistry(null);
+    setError((current) => current?.source === "registry" ? null : current);
+    try {
+      const next = await listAvailablePackages({ refresh: true });
+      if (mountedRef.current) setRegistry(next);
+    } catch (cause) {
+      if (mountedRef.current) setError({
+        source: "registry", message: extractErrorMessage(cause, t("settingsAdmin.packageRegistryFailed")),
+      });
+    } finally {
+      if (mountedRef.current) setRegistryLoading(false);
+    }
+  };
+
   return (
     <section
       className="flex flex-col gap-3"
@@ -284,6 +301,12 @@ export const PackageSection: React.FC<{ canManageLifecycle?: boolean }> = ({
               : t("settingsAbout.packagePreferences")}
           </h3>
         </div>
+        {canManageLifecycle ? (
+          <BookButton size="sm" variant="secondary" disabled={registryLoading}
+            onClick={() => { void loadRegistry(); }}>
+            {registryLoading ? t("settingsAdmin.packageWorking") : t("settingsAdmin.getPackages")}
+          </BookButton>
+        ) : null}
         <BookIconButton
           label={t("settingsAdmin.refresh")}
           onClick={() => { setError(null); void load(); }}
@@ -319,6 +342,14 @@ export const PackageSection: React.FC<{ canManageLifecycle?: boolean }> = ({
               preferenceBusy={preferenceBusy}
               onToggle={() => void toggleLifecycle(item)}
               onHiddenChange={(hidden) => void toggleHidden(item.package_id, hidden)}
+              bundleControls={canManageLifecycle ? (
+                <PackageBundleControls item={item}
+                  available={registry?.packages.find((entry) => entry.package_id === item.package_id)}
+                  disabled={snapshotStale || busyPackages.has(item.package_id)
+                    || (item.lifecycle != null && isActiveLifecycleState(item.lifecycle.state))}
+                  onChanged={() => { void load(false, false); }}
+                  onBusyChange={(busy) => setPackageBusy(item.package_id, busy)} />
+              ) : undefined}
             />
           ))}
         </ul>
@@ -337,7 +368,8 @@ export const PackageCard: React.FC<{
   preferenceBusy: boolean;
   onToggle: () => void;
   onHiddenChange: (hidden: boolean) => void;
-}> = ({ item, hidden, preferencesUnavailable, canManageLifecycle, snapshotStale, busy, preferenceBusy, onToggle, onHiddenChange }) => {
+  bundleControls?: React.ReactNode;
+}> = ({ item, hidden, preferencesUnavailable, canManageLifecycle, snapshotStale, busy, preferenceBusy, onToggle, onHiddenChange, bundleControls }) => {
   const { t } = useI18n();
   const enabled = !snapshotStale && item.host_state === "enabled";
   const transitional = !snapshotStale && ["enabling", "disabling"].includes(item.host_state);
@@ -380,7 +412,7 @@ export const PackageCard: React.FC<{
             <span className="min-w-0 break-all">{item.package_id}</span>
           </div>
           <div className="mt-1 break-words font-mono text-small tabular-nums text-book-text-muted">
-            {statusText} · v{item.status_version}
+            {statusText}{item.installed_version ? ` · ${item.installed_version}` : ""}
           </div>
           {lifecycleText ? (
             <div className="mt-1 break-words text-small text-warning" aria-live="polite">
@@ -395,7 +427,7 @@ export const PackageCard: React.FC<{
             onClick={onToggle}
             aria-label={`${item.required ? t("settingsAdmin.requiredPackage") : enabled ? t("settingsAdmin.disablePackage") : t("settingsAdmin.enablePackage")} ${item.package_id}`}
             data-package-lifecycle
-            disabled={snapshotStale || item.required || transitional || lifecycleActive || busy}
+            disabled={snapshotStale || item.required || item.installation !== "installed" || transitional || lifecycleActive || busy}
           >
             {snapshotStale
               ? t("common.unknown")
@@ -409,6 +441,7 @@ export const PackageCard: React.FC<{
           </BookButton>
         ) : null}
       </div>
+      {bundleControls}
       {!item.required ? (
         <label className="mt-3 inline-flex min-h-8 max-w-full items-center gap-2 text-small text-book-text-muted">
           <input

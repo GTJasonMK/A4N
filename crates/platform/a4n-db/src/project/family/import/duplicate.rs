@@ -12,11 +12,11 @@ use super::{
     ProjectFamilyMediaFileImporter, ProjectFamilyMediaImportError, import_rows,
 };
 
-pub(crate) async fn copy_derived_media_rows<Copier: ProjectMediaFileCopier + ?Sized>(
+pub(crate) async fn copy_derived_media_rows(
     txn: &DatabaseTransaction,
     original: &novel_project::Model,
     copy: &novel_project::Model,
-    copier: &mut Copier,
+    copier: &mut (dyn ProjectMediaFileCopier + Send),
 ) -> Result<(), ProjectFamilyImportError> {
     let root_id = original
         .root_project_id
@@ -286,14 +286,12 @@ fn media_paths(package: &ProjectFamilyImportPackage) -> HashMap<(String, i64, St
     paths
 }
 
-struct CopyMediaWriter<'a, Copier: ?Sized> {
-    copier: &'a mut Copier,
+struct CopyMediaWriter<'a> {
+    copier: &'a mut (dyn ProjectMediaFileCopier + Send),
     paths: HashMap<(String, i64, String), String>,
 }
 
-impl<Copier: ProjectMediaFileCopier + ?Sized> ProjectFamilyMediaFileImporter
-    for CopyMediaWriter<'_, Copier>
-{
+impl ProjectFamilyMediaFileImporter for CopyMediaWriter<'_> {
     fn write_imported_media_field(
         &mut self,
         project_id: i64,

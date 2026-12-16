@@ -1,3 +1,4 @@
+use a4n_video_contract::chapter_generation::PromptChainFields;
 use sea_orm::FromQueryResult;
 use serde_json::Value;
 
@@ -31,4 +32,26 @@ pub struct ChapterVideoPromptCandidateRecord {
     pub workflow_mode: String,
     pub shot_number: i32,
     pub metadata_json: Option<Value>,
+}
+
+impl PromptChainFields for ChapterVideoPromptCandidateRecord {
+    fn id(&self) -> i64 {
+        self.id
+    }
+
+    fn prompt_type(&self) -> &str {
+        &self.prompt_type
+    }
+
+    fn workflow_mode(&self) -> &str {
+        &self.workflow_mode
+    }
+
+    fn shot_number(&self) -> i32 {
+        self.shot_number
+    }
+
+    fn metadata_json(&self) -> Option<&Value> {
+        self.metadata_json.as_ref()
+    }
 }

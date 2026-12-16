@@ -19,7 +19,7 @@ flowchart LR
 
 ## 执行
 
-在 debug 工作树中运行，构建缓存遵守调用者的 `CARGO_TARGET_DIR`。先按项目说明准备 Node.js 22、Rust、FFmpeg/FFprobe、ONNX Runtime、Qdrant、Chromium、Docker 和前端依赖。
+在 debug 工作树中运行，构建缓存遵守调用者的 `CARGO_TARGET_DIR`。先按项目说明准备 Node.js 22、Rust、FFmpeg/FFprobe、ONNX Runtime、Qdrant、Chromium、Docker、Minisign 和前端依赖。
 
 ```bash
 # 日常开发：字段合同、协议适配器、生产校验和有限纠正。
@@ -33,6 +33,10 @@ python3 scripts/tests/run_test_matrix.py --verify-model-report data/test-runs/<r
 ```
 
 `model-full` 包含 `model-fast`、隔离 PostgreSQL 下的生产语义测试，以及原有完整创作 CLI/浏览器验收。Rust 编译与测试分开；每个后端测试组限制 60 秒。失败、超时、空集合、未执行、跳过或缺少证据均不能通过。
+
+创作验收在隔离源码副本和独立编译目录中使用一次性签名公钥构建 Host，并在运行浏览器前暂存签名的能力前端模块及其对应 Worker。报告记录测试公钥和实际构建指纹。浏览器通过与安装器相同的接口读取和校验模块。
+
+本地未提交工作区可运行 `./scripts/test-all.sh --profile full --worktree`，覆盖前后端、浏览器、完整模型合同、创作流程、桌面和架构边界。创作流程由 `model-full` 执行一次；桌面测试仍需准备隔离数据库、Qdrant、JWT 和当前版本的 `A4N_WDIO_APP_BINARY`。`--worktree` 运行相同的完整模型测试并核对输入指纹，但报告不能用于合并或发布，发布验收仍要求干净的已提交版本。
 
 完整报告成功后，将报告路径登记到本地 Git 配置：
 
@@ -60,7 +64,7 @@ git config core.hooksPath /absolute/path/to/work/debug/.githooks
 
 数组任务合同统一使用 `item_required_fields` 和 `field_types`，枚举直接写入字段 Schema；必填字段缺少类型声明时拒绝构造请求。保护合同块与原生 Schema 使用同一解析与冲突检查，恢复快照和仅提示词协议也不能绕过检查。工具流使用上游真实 ID 和流索引，不生成占位 ID；结束后的正文、推理、工具调用及冲突的结束原因均拒绝采用。
 
-LLM sidecar 协议为 `llm-chat-v10`；Host 与 sidecar 必须同步更新。旧版占位工具 ID 协议会在健康检查或请求入口以版本不匹配拒绝，不能等到付费模型响应后才发现混用。
+LLM sidecar 协议为 `llm-chat-v12`；Host 与 sidecar 必须同步更新。旧版占位工具 ID 协议会在健康检查或请求入口以版本不匹配拒绝，不能等到付费模型响应后才发现混用。
 
 合同保护块使用 `[A4N_OUTPUT_CONTRACT]`。自定义创作指令保持可编辑；旧的冲突字段声明需要修正，不会被静默覆盖。程序只检查机器可读声明及明确标注的 JSON 输出示例，不声称能机械理解任意自然语言。图片、视频的创意提示词不插入文本 JSON 输出要求，其请求、任务和媒体各自校验。
 

@@ -211,7 +211,7 @@ impl From<&chapter_shooting_script::Model> for ShootingScriptImportSource {
     }
 }
 
-pub trait ProjectFamilyMediaFileImporter {
+pub trait ProjectFamilyMediaFileImporter: Send {
     fn write_imported_media_field(
         &mut self,
         project_id: i64,

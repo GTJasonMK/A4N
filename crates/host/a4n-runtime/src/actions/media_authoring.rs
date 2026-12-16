@@ -19,7 +19,7 @@ pub async fn save_media_authoring_document(
 ) -> Result<AuthoringDocumentRecord, AppError> {
     state
         .media_authoring_application()
-        .save(user_id, input)
+        .save(user_id, input, state.galgame_pipeline_records())
         .await
 }
 pub async fn adopt_media_authoring_document(
@@ -29,7 +29,7 @@ pub async fn adopt_media_authoring_document(
 ) -> Result<AuthoringDocumentRecord, AppError> {
     state
         .media_authoring_application()
-        .adopt(user_id, input)
+        .adopt(user_id, input, state.galgame_pipeline_records())
         .await
 }
 pub async fn delete_media_authoring_document(

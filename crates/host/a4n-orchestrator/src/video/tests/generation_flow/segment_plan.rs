@@ -188,4 +188,13 @@ async fn segment_plan_publishes_each_call_and_resumes_after_cancellation() {
     let metadata = resumed[0].metadata_json.as_ref().unwrap();
     assert_eq!(metadata["plan_complete"], json!(true));
     assert_eq!(metadata["segments"].as_array().unwrap().len(), 2);
+    let shots = metadata["stage_outputs"]["segment_plan_per_shot"]
+        .as_array()
+        .unwrap();
+    assert_eq!(shots.len(), 2);
+    assert_eq!(shots[0]["source_shot_id"], "shot-1");
+    assert_eq!(shots[0]["source"], "published_segment_plan");
+    assert!(shots[0].get("raw").is_none());
+    assert_eq!(shots[1]["source_shot_id"], "shot-2");
+    assert!(shots[1]["raw"].is_string());
 }

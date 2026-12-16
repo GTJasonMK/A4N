@@ -14,6 +14,20 @@ mod sync_rules;
 use a4n_error::AppError;
 use a4n_prompt::rendering::PromptRenderer;
 
+pub(crate) fn prompt_output_schema(name: &str) -> Result<Option<serde_json::Value>, AppError> {
+    match name {
+        "character_discovery" => discovery::character_discovery_output_schema().map(Some),
+        "implicit_classification" => {
+            implicit_classification::classification_schema(&serde_json::json!({})).map(Some)
+        }
+        "implicit_update" => Ok(Some(implicit_review::implicit_review_schema())),
+        "character_conflict_check" => Ok(Some(a4n_domain::json_contract::typed_output_schema::<
+            Vec<a4n_api_contract::character::CharacterConflictSummary>,
+        >())),
+        _ => profile_sync::stages::prompt_output_schema(name),
+    }
+}
+
 pub(crate) use a4n_character_host_contract::{
     CHARACTER_PROFILE_SYNC_STEPS, CharacterDiscoveryApplicationPort, CharacterDiscoveryProgress,
     CharacterDiscoveryRequestPreview, CharacterImplicitReviewApplyApplicationPort,

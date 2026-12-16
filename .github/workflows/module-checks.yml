@@ -15,7 +15,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: short
-  HEAVY_DEP_PATTERN: "a4n-llm-http|a4n-image-providers|a4n-video-providers|a4n-embedding-fastembed|fastembed|hf-hub|lancedb|tantivy|arrow-array|arrow-schema|a4n-prompt-git|git2|libgit2-sys"
 
 jobs:
   host-minimal:
@@ -37,39 +36,14 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@f133eefe930d61f0d9371efd474daf0125ed3dd1 # 1.95.0
 
+      - name: Check the default Core dependency graph
+        run: ./scripts/checks/check-core-host-graph.sh
+
       - name: Check server minimal host
         run: timeout 600 ./scripts/build.sh --check --package a4n-server --no-default-features
 
       - name: Check tauri minimal host
         run: timeout 600 ./scripts/build.sh --check --package a4n-tauri --no-default-features
-
-      - name: Assert server minimal host excludes heavy providers
-        run: |
-          set +e
-          cargo tree -p a4n-server --no-default-features | rg "$HEAVY_DEP_PATTERN"
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            echo "a4n-server minimal host unexpectedly depends on heavy provider/index/git crates" >&2
-            exit 1
-          fi
-          if [ "$status" -ne 1 ]; then
-            exit "$status"
-          fi
-
-      - name: Assert tauri minimal host excludes heavy providers
-        run: |
-          set +e
-          cargo tree -p a4n-tauri --no-default-features | rg "$HEAVY_DEP_PATTERN"
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            echo "a4n-tauri minimal host unexpectedly depends on heavy provider/index/git crates" >&2
-            exit 1
-          fi
-          if [ "$status" -ne 1 ]; then
-            exit "$status"
-          fi
 
       - name: Check a4n-core boundary inventory
         run: ./scripts/checks/check-core-boundary.sh
@@ -172,11 +146,11 @@ jobs:
             qdrant_pid=$!
             wait_for_qdrant "$qdrant_pid" "$qdrant_log"
           fi
-          if [ "${{ matrix.package }}" = "a4n-embedding-service" ]; then
+          if [ "${{ matrix.package }}" = "a4n-embedding-local-service" ]; then
             ./scripts/dev/setup-onnxruntime.sh
             source scripts/lib/common.sh
             require_onnxruntime
-            timeout 900 cargo test -p a4n-embedding-service --test process -- --nocapture --test-threads=1
+            timeout 900 cargo test -p a4n-embedding-local-service --test process -- --nocapture --test-threads=1
           else
             timeout 300 cargo test -p "${{ matrix.package }}" --test process -- --nocapture --test-threads=1
           fi
@@ -242,27 +216,40 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install ripgrep
+      - name: Install release validation tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ripgrep
+          sudo apt-get install -y minisign ripgrep
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.14'
 
       - name: Validate deploy script syntax
         run: |
-          bash -n \
+          for script in \
             scripts/deploy.sh \
             scripts/build.sh \
             scripts/dev/setup-onnxruntime.sh \
             scripts/dev/prepare-tauri-external-bin.sh \
             scripts/dev/build-tauri-bundle.sh \
             scripts/checks/check-linux-tauri-installer.sh \
+            scripts/checks/check-macos-tauri-installer.sh \
             scripts/checks/check-generation-safety-boundary.sh \
             scripts/checks/smoke-macos-tauri-bundle.sh \
-            scripts/checks/generate-release-sbom.sh
+            scripts/checks/generate-release-sbom.sh; do
+            bash -n "$script"
+          done
           ruby -c scripts/release_update_manifest.rb
           ruby -c scripts/checks/check-updater-release.rb
           ruby -e 'require "json"; JSON.parse(File.read("crates/host/a4n-tauri/tauri.sidecars.conf.json"))'
           ./scripts/checks/check-release-manifest.sh
+          python3 -m unittest discover -s scripts/checks -p test_capability_runtime_packaging.py -v
+          python3 -m unittest discover -s scripts/checks -p test_capability_release.py -v
+          python3 -m unittest discover -s scripts/checks -p test_capability_registry_publication.py -v
+          if [ "${{ matrix.target }}" = linux-x86_64 ]; then
+            python3 scripts/tests/test_release_runtime_library.py -v
+          fi
           ./scripts/checks/check-sidecar-security-boundary.sh
           ./scripts/checks/check-core-boundary.sh
           ./scripts/dev/build-tauri-bundle.sh --help >/dev/null
@@ -308,7 +295,6 @@ jobs:
 
       - name: Build Linux deb installer
         run: |
-          ./scripts/dev/setup-onnxruntime.sh
           ./scripts/dev/build-tauri-bundle.sh \
             --target x86_64-unknown-linux-gnu \
             --bundles deb
@@ -318,7 +304,8 @@ jobs:
           mkdir -p artifacts/linux-installer-check
           packages=(target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb)
           [[ ${#packages[@]} -eq 1 ]]
-          ./scripts/checks/check-linux-tauri-installer.sh "${packages[0]}" \
+          A4N_INSTALLER_SIZE_REPORT=artifacts/linux-installer-check/size.json \
+            ./scripts/checks/check-linux-tauri-installer.sh "${packages[0]}" core \
             | tee artifacts/linux-installer-check/result.txt
 
       - name: Upload Linux installer evidence
@@ -358,7 +345,6 @@ jobs:
       - name: Build Windows MSI installer
         shell: bash
         run: |
-          ./scripts/dev/setup-onnxruntime.sh
           ./scripts/dev/build-tauri-bundle.sh \
             --target x86_64-pc-windows-msvc \
             --bundles msi
@@ -369,7 +355,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path artifacts\windows-installer-check | Out-Null
           $installers = @(Get-ChildItem -Path target\x86_64-pc-windows-msvc\release\bundle\msi\*.msi)
           if ($installers.Count -ne 1) { throw "expected one Windows MSI, found $($installers.Count)" }
-          ./scripts/checks/check-windows-tauri-installer.ps1 -Msi $installers[0].FullName |
+          ./scripts/checks/check-windows-tauri-installer.ps1 -Msi $installers[0].FullName -PackageSet core |
             Tee-Object -FilePath artifacts\windows-installer-check\result.txt
 
       - name: Upload Windows installer evidence
@@ -429,6 +415,8 @@ jobs:
           cargo install tauri-cli --version 2.12.0 --locked
           ./scripts/dev/build-tauri-bundle.sh \
             --target aarch64-apple-darwin \
+            --package-set full \
+            --with-local-server \
             --bundles app,dmg
 
       - name: Start verified Qdrant and bundled Host
@@ -619,6 +607,7 @@ jobs:
             libayatana-appindicator3-dev \
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
+            minisign \
             pkg-config \
             xvfb
 

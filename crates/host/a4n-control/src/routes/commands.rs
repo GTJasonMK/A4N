@@ -131,28 +131,28 @@ use self::front::{
     activate_theme, add_image_config, add_video_config, admin_create_model_provider,
     admin_delete_model_provider, admin_update_model_provider, cancel_embedding_model_download,
     cancel_generation_task, cancel_task, cancel_workflow, change_user_password,
-    create_embedding_config, create_llm_config, create_provider_connection, create_theme,
-    delete_embedding_config, delete_llm_config, delete_local_embedding_model,
-    delete_provider_connection, delete_theme, delete_theme_resource, detect_image_config_models,
-    detect_llm_config_models, detect_video_config_models, download_embedding_model,
-    export_all_configs_json, export_theme, export_theme_package, get_current_user,
-    get_embedding_model_download_info, get_queue_stats, get_task_history, get_theme_preference,
-    get_workflow_progress_events, get_workflow_run_detail, import_all_configs,
-    import_legacy_models, import_theme, import_theme_package, list_active_workflows,
-    list_agent_skills, list_embedding_config, list_image_configs, list_llm_config,
-    list_local_embedding_models, list_model_provider_catalog, list_provider_connections,
-    list_sessions, list_themes, list_video_configs, list_workflow_runs, login_user,
-    oauth2_authorize_url, oauth2_available_providers, oauth2_callback,
+    content_document_get, content_document_list, content_document_save, create_embedding_config,
+    create_llm_config, create_provider_connection, create_theme, delete_embedding_config,
+    delete_llm_config, delete_local_embedding_model, delete_provider_connection, delete_theme,
+    delete_theme_resource, detect_image_config_models, detect_llm_config_models,
+    detect_video_config_models, download_embedding_model, export_all_configs_json, export_theme,
+    export_theme_package, get_current_user, get_embedding_model_download_info, get_queue_stats,
+    get_task_history, get_theme_preference, get_workflow_progress_events, get_workflow_run_detail,
+    import_all_configs, import_legacy_models, import_theme, import_theme_package,
+    list_active_workflows, list_agent_skills, list_embedding_config, list_image_configs,
+    list_llm_config, list_local_embedding_models, list_model_provider_catalog,
+    list_provider_connections, list_sessions, list_themes, list_video_configs, list_workflow_runs,
+    login_user, oauth2_authorize_url, oauth2_available_providers, oauth2_callback,
     preview_test_embedding_config_request, preview_test_image_config_request,
-    preview_test_llm_config_request, prompt_assembly_get, prompt_assembly_list,
-    prompt_assembly_reset, prompt_assembly_save, prompt_list, prompt_list_categories,
-    prompt_list_project_overrides, prompt_load_defaults, prompt_remove_project_override,
-    prompt_render, prompt_render_ab, prompt_reset, prompt_set_project_override, prompt_update,
-    prompt_validate_variables, prompt_version_diff, prompt_version_history, rag_enhanced_search,
-    rag_enhanced_search_with_vectors, rag_ingest_all, rag_prepare_enhanced_search,
-    rag_prepare_ingest_all, rag_upload_ingest_embeddings, refresh_token, register_user,
-    remove_image_config, remove_video_config, resume_workflow_run, revoke_session,
-    select_system_model, set_default_embedding_config, set_default_image_config,
+    preview_test_llm_config_request, prompt_list, prompt_list_categories,
+    prompt_list_project_overrides, prompt_load_defaults, prompt_preview_request,
+    prompt_project_history, prompt_remove_project_override, prompt_render, prompt_render_ab,
+    prompt_reset, prompt_run_trial, prompt_set_project_override, prompt_trial_history,
+    prompt_update, prompt_validate_variables, prompt_version_diff, prompt_version_history,
+    rag_enhanced_search, rag_enhanced_search_with_vectors, rag_ingest_all,
+    rag_prepare_enhanced_search, rag_prepare_ingest_all, rag_upload_ingest_embeddings,
+    refresh_token, register_user, remove_image_config, remove_video_config, resume_workflow_run,
+    revoke_session, select_system_model, set_default_embedding_config, set_default_image_config,
     set_default_llm_config, set_default_video_config, test_embedding_config, test_image_config,
     test_llm_config, update_agent_skill_configuration, update_embedding_config,
     update_image_config, update_llm_config, update_provider_connection, update_theme,
@@ -183,8 +183,8 @@ use self::import_project::{
     generate_portrait_prompt, get_blueprint, get_chapter, get_chapter_outlines_pacing,
     get_chapter_shooting_script, get_chapter_shooting_script_unit_progress,
     get_chapter_visual_plan, get_generation_call_analytics, get_generation_progress,
-    get_import_review, get_log_dir, get_log_level, get_model_usage_report, get_primary_portrait,
-    get_project, get_project_asset_dependency_graph,
+    get_import_review, get_log_dir, get_log_level, get_model_usage_report, get_model_usage_request,
+    get_primary_portrait, get_project, get_project_asset_dependency_graph,
     get_project_asset_dependency_graph_node_detail, get_project_import_analysis_progress,
     get_project_status_machine, get_source_snapshot_chapter, get_storage_paths,
     import_canvas_project_upload, import_chapter, import_project_bundle_upload,
@@ -266,6 +266,7 @@ use self::task::{
 use super::auth::{authenticated_user, user_agent};
 use super::error::ApiError;
 use crate::state::ServerState;
+use a4n_agent_runtime_contract::AgentHostCommandPayload;
 use a4n_domain::task_queue::TaskKind;
 use a4n_runtime::host_api::auth_records as auth_records_actions;
 use a4n_runtime::host_api::blueprint_records as blueprint_records_actions;
@@ -314,7 +315,7 @@ use a4n_runtime::host_api::theme as theme_actions;
 use a4n_runtime::host_api::video_generation as video_generation_actions;
 use a4n_runtime::host_api::video_prompts as video_prompt_actions;
 use a4n_runtime::host_api::video_records as video_records_actions;
-use a4n_worker_contract::{AgentHostCommandPayload, WorkerEnvelope};
+use a4n_worker_contract::WorkerEnvelope;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;

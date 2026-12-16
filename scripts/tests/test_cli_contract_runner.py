@@ -19,6 +19,7 @@ from run_cli_contract_e2e import (
     provider_log_summary,
     run_watch,
     scenario_execution_success,
+    wait_package_startup,
 )
 from run_all_workflows_e2e import (
     PROBE_ID,
@@ -51,6 +52,19 @@ from run_all_workflows_e2e import (
 
 
 class CliContractRunnerTest(unittest.TestCase):
+    def test_wait_package_startup_waits_for_transitions_and_keeps_failures_visible(self) -> None:
+        pending = [{"package_id": "agent", "host_state": "enabling"}]
+        failed = [{"package_id": "agent", "host_state": "disabled", "lifecycle": {"state": "failed"}}]
+        with patch("run_cli_contract_e2e.checked", side_effect=[({"data": pending}, {}), ({"data": failed}, {})]), patch("run_cli_contract_e2e.time.sleep") as sleep:
+            self.assertEqual(wait_package_startup(Mock()), failed)
+            sleep.assert_called_once_with(.1)
+        with patch("run_cli_contract_e2e.checked", return_value=({"data": pending}, {})):
+            with self.assertRaisesRegex(RunnerError, "未完成.*agent"):
+                wait_package_startup(Mock(), timeout=0)
+        with patch("run_cli_contract_e2e.checked", return_value=({"data": []}, {})):
+            with self.assertRaisesRegex(RunnerError, "非空列表"):
+                wait_package_startup(Mock())
+
     def test_fixture_login_uses_stdin_and_never_inherits_an_existing_token(self) -> None:
         args = Namespace(a4n="fixture-cli", server="http://127.0.0.1:1", username="fixture", password_env="A4N_FIXTURE_PASSWORD")
         with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {

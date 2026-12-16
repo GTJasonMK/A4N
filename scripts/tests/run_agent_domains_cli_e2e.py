@@ -234,6 +234,43 @@ def main():
             call("edit_canvas_graph", invalid, failure=True)
             assert call("get_canvas_graph", resource) == changed
             report["checks"].append("Canvas index, approval, stable node/edge identities, node execution, workflow wait, noop, CAS and atomic rejection of invalid ports")
+            fast_config_id = cli.model_config_ids["llm"]
+            slow = runtime_snapshot(provider.base_url, embedding_dimension=384)
+            slow["llm"].update(id=0, name="Agent cancellation slow Canvas", model="a4n-llm-lifecycle-slow")
+            secure_json(work / "slow-runtime.json", slow)
+            configure_mock_models(cli, work / "slow-runtime.json")
+            cancel_task = {**canvas_task, "config": {"instruction": "等待用户取消的画布请求", "output_kind": "shot_script"}}
+            cancel_run = data(checked(cli, [
+                "agent", "chat", canvas_thread["id"], MARKER + json.dumps(cancel_task, ensure_ascii=False),
+                "--model-config-id", str(fast_config_id),
+            ], "start cancellable Canvas Agent")[0], "send")["run_id"]
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                cancel_snapshot = snapshot(canvas_thread["id"], cancel_run)
+                run = next(row for row in cancel_snapshot["runs"] if row["id"] == cancel_run)
+                if run["status"] == "waiting" and run["waiting_reason"] == "approval":
+                    pending = approval_for_run(cancel_snapshot, cancel_run)
+                    checked(cli, ["agent", "approve", pending["id"], "approve"], "cancel fixture approval")
+                elif run["status"] == "waiting" and run["waiting_reason"] == "external":
+                    started = next(row for row in cancel_snapshot["executions"]
+                                   if row["run_id"] == cancel_run and row["tool_name"] == "run_canvas_node")
+                    workflow_id = next(ref["id"] for ref in started["result_refs"] if ref["kind"] == "workflow_run")
+                    before_cancel = checked(cli, ["workflow", "show", workflow_id], "workflow before cancellation")[0]["data"]
+                    assert before_cancel["run"]["status"] == "running", before_cancel
+                    break
+                else:
+                    assert run["status"] not in {"completed", "failed", "cancelled", "recovery_required"}, run
+                time.sleep(0.1)
+            else:
+                raise RunnerError("cancellable Canvas did not reach its durable external wait")
+            cancelled = data(checked(cli, ["agent", "run", cancel_run, "cancel", "--thread-id", canvas_thread["id"]],
+                                     "cancel Agent and awaited Canvas")[0], "cancel")
+            assert cancelled["status"] == "cancelled", cancelled
+            after_cancel = checked(cli, ["workflow", "show", workflow_id], "workflow after cancellation")[0]["data"]
+            assert after_cancel["run"]["status"] == "cancelled", after_cancel
+            secure_json(args.report.parent / "canvas-cancellation.json", {"before": before_cancel, "after": after_cancel})
+            configure_mock_models(cli, work / "runtime.json")
+            report["checks"].append("Agent cancellation synchronously cancels its awaited Canvas workflow through the independent Worker")
             report["provider_requests"] = {"count": len(provider_log_entries(log_path)), "log": str(log_path)}
             report["success"] = True
     except (RunnerError, OSError, ValueError, TypeError, KeyError, AssertionError, StopIteration) as error:

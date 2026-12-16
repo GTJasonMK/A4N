@@ -19,6 +19,7 @@ pub enum ProjectDuplicateError {
     Database(#[from] DbErr),
 }
 
+#[cfg(feature = "project-family-transfer")]
 pub use derived::duplicate_derived_project_record;
 pub use freeform::duplicate_freeform_project_record;
 pub use standalone_comic::duplicate_standalone_comic_project_record;

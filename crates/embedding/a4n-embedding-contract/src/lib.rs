@@ -8,11 +8,6 @@ use serde::{Deserialize, Serialize};
 
 pub use a4n_embedding_value_contract::EmbeddingModelIdentity;
 
-pub const EMBEDDING_SERVICE_NAME: &str = "embedding";
-pub const EMBEDDING_CAPABILITY_VERSION: &str = "embedding-v6";
-pub const EMBEDDING_SERVICE_ADDR_ENV: &str = "A4N_EMBEDDING_SERVICE_ADDR";
-pub const EMBEDDING_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47643";
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct EmbedTextsPayload {
@@ -68,7 +63,19 @@ mod tests {
     #[test]
     fn embedding_contract_rejects_unknown_fields() {
         let error = serde_json::from_value::<EmbedTextsPayload>(serde_json::json!({
-            "backend": "local_hash",
+            "identity": {
+                "provider_id": "local",
+                "service_id": "local-hash",
+                "provider_revision": 1,
+                "adapter": "local-hash",
+                "api_key_required": false,
+                "limits": {},
+                "text_options": {
+                    "reasoning_replay": false,
+                    "prompt_cache_options": false,
+                    "native_json_schema": false
+                }
+            },
             "base_url": null,
             "api_key": null,
             "model": "local-sha256-hash",

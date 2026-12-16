@@ -44,11 +44,7 @@ impl OrchestratorContext {
         input: StartOptimizePatchGenerationInput,
         handle: GenerationTaskHandle,
     ) -> Result<(), String> {
-        let Some(execution) = self
-            .acquire_generation_task_execution(&handle)
-            .await
-            .map_err(|error| error.to_string())?
-        else {
+        let Some(execution) = self.acquire_optimization_task_execution(&handle).await? else {
             return Ok(());
         };
         let session = execution.session.clone();
@@ -122,7 +118,6 @@ impl OrchestratorContext {
             cancellation: &cancel_token,
             checkpoint_writer: &checkpoint_writer,
             session: &session,
-            agent_max_output_tokens: None,
         };
         let pending = match prepare_patch_generation_result(
             self,

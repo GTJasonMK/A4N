@@ -4,6 +4,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod family;
+pub mod json_field_rules;
+pub mod package_rules;
+pub use family::{
+    MANIFEST_PATH as FAMILY_PACKAGE_MANIFEST_PATH, PROJECT_FAMILY_PACKAGE_VERSION,
+    ProjectFamilyPackage, TextCorePackage,
+};
+
 pub const PROJECT_FAMILY_PACKAGE_SUFFIX: &str = ".a4n-family.zip";
 pub const CANVAS_PROJECT_PACKAGE_SUFFIX: &str = ".a4n-canvas.zip";
 pub const PROJECT_BUNDLE_PACKAGE_SUFFIX: &str = ".a4n-project.zip";
@@ -130,7 +138,7 @@ impl From<String> for ProjectPackageTransferError {
 
 /// 项目包导入/导出的唯一 Host 能力边界。
 ///
-/// 归档、文件和回滚由 Host 执行；项目包 ORM 模型及业务校验留在 Project owner。
+/// 文件和回滚由 Host 执行，导入清单校验由 External Import 执行。
 #[async_trait::async_trait]
 pub trait ProjectPackageTransferHostPort: Send + Sync {
     fn write_imported_media_file(
@@ -156,6 +164,12 @@ pub trait ProjectPackageTransferHostPort: Send + Sync {
         package_label: &str,
         manifest_label: &str,
     ) -> Result<ProjectPackageImportPayload, String>;
+
+    async fn validate_family_manifest(
+        &self,
+        user_id: i64,
+        package: &ProjectFamilyPackage,
+    ) -> Result<(), a4n_error::AppError>;
 }
 
 /// 项目族包的业务应用边界。

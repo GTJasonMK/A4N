@@ -1,8 +1,21 @@
 mod catalog;
 mod contracts;
+mod index;
+mod installation;
+mod installed;
+pub use installed::{
+    SignedFrontendModule, selected_service_names_for_installation,
+    selected_worker_names_for_installation,
+};
 mod metadata;
+mod packages;
 mod release;
+mod runtime_libraries;
 
+pub use a4n_capability_catalog::{
+    CAPABILITY_PACKAGE_CATALOG_SCHEMA_VERSION, CapabilityFrontendModule, CapabilityPackage,
+    CapabilityPackageKind, capability_package_catalog, capability_package_entry_ref,
+};
 pub use catalog::{
     process_catalog, process_catalog_entry, service_catalog,
     service_catalog_entry_for_capability_version_ref, service_catalog_entry_ref,
@@ -12,22 +25,44 @@ pub use contracts::{
     MigrationCompatibility, ProcessKind, ProcessMetadata, ServiceCatalogEntry,
     StatefulWorkerCatalogEntry,
 };
+pub use index::{
+    CAPABILITY_INDEX_SCHEMA_VERSION, CapabilityIndex, CapabilityIndexPackage,
+    verify_capability_archive_signature, verify_capability_signature,
+    verify_signed_capability_index,
+};
+pub use installation::{
+    BUILTIN_PACKAGE_ROOT, CAPABILITY_PACKAGE_PUBLIC_KEY, PACKAGE_BUNDLE_MANIFEST_FILE,
+    PACKAGE_BUNDLE_MANIFEST_SCHEMA_VERSION, PACKAGE_INSTALLATION_LOCK_FILE,
+    PACKAGE_INSTALLATION_LOCK_SCHEMA_VERSION, PackageBundleFile, PackageBundleManifest,
+    PackageInstallationEntry, PackageInstallationLock, PackageStore,
+    load_package_installation_lock, package_installation_lock_backup_path,
+    package_installation_lock_path, write_package_installation_lock_atomic,
+};
+pub use packages::{
+    CapabilityPackageSelection, capability_frontend_modules, capability_service_owners,
+    resolve_capability_package_set,
+};
 pub use release::{
-    RELEASE_MANIFEST_SCHEMA_VERSION, ReleaseBinaryManifest, ReleaseManifest,
-    ReleaseRuntimeFileManifest, ReleaseToolCatalogEntry, ReleaseToolManifest, release_tool_catalog,
+    RELEASE_MANIFEST_ENV, RELEASE_MANIFEST_SCHEMA_VERSION, ReleaseBinaryManifest, ReleaseManifest,
+    ReleaseRuntimeFileManifest, ReleaseToolCatalogEntry, ReleaseToolManifest,
+    load_release_manifest, release_manifest_path, release_manifest_path_for, release_tool_catalog,
+    selected_package_ids_from_release_manifest, selected_worker_names_from_release_manifest,
+};
+pub use runtime_libraries::{
+    component_library_path, component_runtime_dirs, configure_component_library_path,
 };
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ProcessKind, ServiceCatalogEntry, process_catalog, process_catalog_entry, service_catalog,
+        ProcessKind, RELEASE_MANIFEST_SCHEMA_VERSION, ReleaseManifest, ServiceCatalogEntry,
+        process_catalog, process_catalog_entry, release_manifest_path_for, service_catalog,
         service_catalog_entry_for_capability_version_ref, stateful_worker_catalog,
     };
 
     #[test]
     fn catalog_has_unique_process_identity_and_environment_keys() {
         let entries = service_catalog().expect("embedded service catalog must be valid");
-        assert_eq!(entries.len(), 9);
         for field in [
             entries
                 .iter()
@@ -58,6 +93,11 @@ mod tests {
                 && entry.default_addr.parse::<std::net::SocketAddr>().is_ok()
         }));
         assert!(entries.iter().all(|entry| entry.launcher == entry.binary));
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.name == "embedding-local" && entry.local_only)
+        );
         let workers = stateful_worker_catalog().expect("embedded worker catalog must be valid");
         assert!(workers.iter().all(|entry| entry.launcher == entry.binary));
         assert!(
@@ -112,7 +152,23 @@ mod tests {
     #[test]
     fn stateful_worker_catalog_has_contract_scope_and_migration_metadata() {
         let entries = stateful_worker_catalog().expect("embedded worker catalog must be valid");
-        assert_eq!(entries.len(), 30);
+        let galgame_worker = entries
+            .iter()
+            .find(|entry| entry.name == "galgame-record-worker")
+            .expect("Galgame record Worker");
+        assert_eq!(galgame_worker.capabilities, ["galgame.records"]);
+        assert_eq!(galgame_worker.capability_version, "galgame-record-v10");
+        let artifact_worker = entries
+            .iter()
+            .find(|entry| entry.name == "artifact-media-worker")
+            .expect("Artifact Media Worker");
+        assert_eq!(galgame_worker.append_scope, ["file_artifact_cleanup"]);
+        assert!(
+            artifact_worker
+                .write_scope
+                .iter()
+                .any(|scope| scope == "file_artifact_cleanup")
+        );
         let entry = entries
             .iter()
             .find(|entry| entry.name == "agent-worker")
@@ -131,6 +187,7 @@ mod tests {
             vec![
                 "agent.run".to_string(),
                 "agent.host_command".to_string(),
+                "agent.host.state".to_string(),
                 "agent.thread.ensure_main".to_string(),
                 "agent.thread.create".to_string(),
                 "agent.thread.fork".to_string(),
@@ -151,16 +208,29 @@ mod tests {
                 "agent.skill.settings.update".to_string(),
                 "agent.skill.search".to_string(),
                 "agent.skill.load".to_string(),
+                "agent.tool.search".to_string(),
+                "agent.tool.describe".to_string(),
                 "agent.run.send".to_string(),
                 "agent.run.control".to_string(),
                 "agent.run.send_child".to_string(),
                 "agent.run.control_child".to_string(),
+                "agent.workflow.node".to_string(),
+                "agent.workflow.bind".to_string(),
+                "agent.generation.bind".to_string(),
+                "agent.generation.cancel.read".to_string(),
+                "agent.workflow.cancel.read".to_string(),
+                "agent.external_task_wait.read".to_string(),
+                "agent.model.prepare".to_string(),
+                "agent.model.record".to_string(),
             ]
         );
-        assert_eq!(entry.migration.current.as_deref(), Some("agent_runtime"));
+        assert_eq!(
+            entry.migration.current.as_deref(),
+            Some("generation_initiator_package")
+        );
         assert_eq!(
             entry.migration.min_compatible.as_deref(),
-            Some("agent_runtime")
+            Some("generation_initiator_package")
         );
         let novel = entries
             .iter()
@@ -194,7 +264,7 @@ mod tests {
             .expect("artifact media worker entry");
         assert_eq!(artifact.kind, ProcessKind::StatefulWorker);
         assert_eq!(artifact.binary, "a4n-artifact-media-worker");
-        assert_eq!(artifact.contract_version, "artifact-media-v1");
+        assert_eq!(artifact.contract_version, "artifact-media-v2");
         assert_eq!(artifact.addr_env, "A4N_ARTIFACT_MEDIA_WORKER_ADDR");
         assert_eq!(artifact.default_addr, "127.0.0.1:47652");
         assert_eq!(artifact.capabilities, vec!["artifact-media".to_string()]);
@@ -318,7 +388,7 @@ mod tests {
             .expect("project status worker entry");
         assert_eq!(project_status.kind, ProcessKind::StatefulWorker);
         assert_eq!(project_status.binary, "a4n-project-status-worker");
-        assert_eq!(project_status.contract_version, "project-status-v3");
+        assert_eq!(project_status.contract_version, "project-status-v4");
         assert_eq!(project_status.addr_env, "A4N_PROJECT_STATUS_WORKER_ADDR");
         assert_eq!(project_status.default_addr, "127.0.0.1:47662");
         assert_eq!(
@@ -357,7 +427,7 @@ mod tests {
             .expect("import review read worker entry");
         assert_eq!(import_review_read.kind, ProcessKind::StatefulWorker);
         assert_eq!(import_review_read.binary, "a4n-import-review-worker");
-        assert_eq!(import_review_read.contract_version, "import-review-read-v2");
+        assert_eq!(import_review_read.contract_version, "import-review-read-v3");
         assert_eq!(
             import_review_read.addr_env,
             "A4N_IMPORT_REVIEW_READ_WORKER_ADDR"
@@ -430,7 +500,7 @@ mod tests {
             .expect("project mutation worker entry");
         assert_eq!(project_mutation.kind, ProcessKind::StatefulWorker);
         assert_eq!(project_mutation.binary, "a4n-project-mutation-worker");
-        assert_eq!(project_mutation.contract_version, "project-mutation-v1");
+        assert_eq!(project_mutation.contract_version, "project-mutation-v2");
         assert_eq!(
             project_mutation.addr_env,
             "A4N_PROJECT_MUTATION_WORKER_ADDR"
@@ -490,8 +560,8 @@ mod tests {
             .expect("video record worker entry");
         assert_eq!(video_record.kind, ProcessKind::StatefulWorker);
         assert_eq!(video_record.binary, "a4n-video-record-worker");
-        assert_eq!(video_record.contract_version, "video-record-v5");
-        assert_eq!(video_record.capability_version, "video-record-v5");
+        assert_eq!(video_record.contract_version, "video-record-v30");
+        assert_eq!(video_record.capability_version, "video-record-v30");
         assert_eq!(video_record.addr_env, "A4N_VIDEO_RECORD_WORKER_ADDR");
         assert_eq!(video_record.default_addr, "127.0.0.1:47675");
         assert_eq!(
@@ -500,7 +570,8 @@ mod tests {
                 "video.record.read".to_string(),
                 "video.record.mutation".to_string(),
                 "video.prompt.read".to_string(),
-                "video.prompt.draft".to_string()
+                "video.prompt.draft".to_string(),
+                "video.timeline".to_string(),
             ]
         );
         let manga_record = entries
@@ -509,14 +580,15 @@ mod tests {
             .expect("manga record worker entry");
         assert_eq!(manga_record.kind, ProcessKind::StatefulWorker);
         assert_eq!(manga_record.binary, "a4n-manga-record-worker");
-        assert_eq!(manga_record.contract_version, "manga-record-v3");
+        assert_eq!(manga_record.contract_version, "manga-record-v9");
         assert_eq!(manga_record.addr_env, "A4N_MANGA_RECORD_WORKER_ADDR");
         assert_eq!(manga_record.default_addr, "127.0.0.1:47676");
         assert_eq!(
             manga_record.capabilities,
             vec![
                 "manga.record.read".to_string(),
-                "manga.pipeline.read".to_string()
+                "manga.pipeline.read".to_string(),
+                "manga.record.mutation".to_string(),
             ]
         );
         let config_read = entries
@@ -590,19 +662,21 @@ mod tests {
     #[test]
     fn normalized_process_catalog_keeps_sidecars_and_workers_separate() {
         let entries = process_catalog().expect("embedded process catalog must be valid");
-        assert_eq!(entries.len(), 39);
+        let services = service_catalog().unwrap().len();
+        let workers = stateful_worker_catalog().unwrap().len();
+        assert_eq!(entries.len(), services + workers);
         assert_eq!(
             entries
                 .iter()
                 .filter(|entry| entry.kind == ProcessKind::CapabilitySidecar)
                 .count(),
-            9
+            services
         );
         let sidecar = process_catalog_entry("prompt").expect("prompt metadata");
         assert_eq!(sidecar.kind, ProcessKind::CapabilitySidecar);
         assert_eq!(
             sidecar.capability_version.as_deref(),
-            Some("prompt-render-v9")
+            Some("prompt-render-v16")
         );
         assert_eq!(
             sidecar.contract_version.as_deref(),
@@ -615,7 +689,7 @@ mod tests {
         assert_eq!(worker.contract_version.as_deref(), Some("worker-schema-v6"));
         assert_eq!(
             worker.capability_version.as_deref(),
-            Some("agent-worker-v2")
+            Some("agent-worker-v11")
         );
         assert!(worker.data_scope.is_empty());
         assert!(worker.read_scope.contains(&"agent_thread".to_string()));
@@ -659,6 +733,74 @@ mod tests {
     }
 
     #[test]
+    fn release_manifest_accepts_a_known_worker_subset() {
+        let worker = stateful_worker_catalog()
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("worker catalog should not be empty");
+        let manifest = ReleaseManifest {
+            schema_version: RELEASE_MANIFEST_SCHEMA_VERSION,
+            package: "a4n-test".to_string(),
+            version: "0.1.0".to_string(),
+            target: "test-target".to_string(),
+            protocol_version: 1,
+            capability_packages: Vec::new(),
+            frontend: Vec::new(),
+            workers: vec![worker.name],
+            services: vec!["prompt".to_string()],
+            shared_libraries: Vec::new(),
+            binaries: Vec::new(),
+            tools: Vec::new(),
+            runtime_files: Vec::new(),
+        };
+        assert_eq!(manifest.selected_worker_names().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn release_manifest_rejects_unknown_or_duplicate_workers() {
+        let mut manifest = ReleaseManifest {
+            schema_version: RELEASE_MANIFEST_SCHEMA_VERSION,
+            package: "a4n-test".to_string(),
+            version: "0.1.0".to_string(),
+            target: "test-target".to_string(),
+            protocol_version: 1,
+            capability_packages: Vec::new(),
+            frontend: Vec::new(),
+            workers: vec!["unknown-worker".to_string()],
+            services: vec!["prompt".to_string()],
+            shared_libraries: Vec::new(),
+            binaries: Vec::new(),
+            tools: Vec::new(),
+            runtime_files: Vec::new(),
+        };
+        assert!(manifest.selected_worker_names().is_err());
+        manifest.workers = vec!["agent-worker".to_string(), "agent-worker".to_string()];
+        assert!(manifest.selected_worker_names().is_err());
+    }
+
+    #[test]
+    fn release_manifest_path_prefers_explicit_and_bundle_locations() {
+        let directory =
+            std::env::temp_dir().join(format!("a4n-process-catalog-{}", std::process::id()));
+        let binary = directory.join("A4N.app/Contents/MacOS/a4n-tauri");
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        let bundle_manifest = directory.join("A4N.app/release-manifest.json");
+        std::fs::write(&bundle_manifest, b"{}").unwrap();
+        assert_eq!(
+            release_manifest_path_for(&binary, None).unwrap(),
+            Some(bundle_manifest)
+        );
+        let explicit = directory.join("custom.json");
+        assert_eq!(
+            release_manifest_path_for(&binary, Some(explicit.as_os_str())).unwrap(),
+            Some(explicit)
+        );
+        assert!(release_manifest_path_for(&binary, Some(std::ffi::OsStr::new(" "))).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn sidecar_catalog_requires_explicit_process_metadata() {
         let entry = service_catalog().unwrap().remove(0);
         for field in [
@@ -683,7 +825,7 @@ mod tests {
               "name":"prompt",
               "binary":"a4n-prompt-service",
               "launcher":"a4n-prompt-service",
-              "capability_version":"prompt-render-v9",
+              "capability_version":"prompt-render-v16",
               "addr_env":"A4N_PROMPT_SERVICE_ADDR",
               "url_env":"A4N_PROMPT_SERVICE_URL",
               "default_addr":"127.0.0.1:47641",

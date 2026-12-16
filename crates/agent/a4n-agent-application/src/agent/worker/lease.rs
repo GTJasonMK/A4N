@@ -4,8 +4,8 @@ use super::super::{AgentApplication, AgentWorkerRun};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerClaimApplicationPort;
 use a4n_agent_runtime_contract::AgentWorkerLeaseApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerRunLeaseRequest;
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerRunLeaseRequest;
 
 impl AgentApplication {
     pub(crate) async fn claim_worker_run(

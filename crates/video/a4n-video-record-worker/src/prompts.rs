@@ -1,5 +1,7 @@
 use super::*;
 use a4n_api_contract::video::ChapterVideoPromptSummary;
+use a4n_video_contract::VideoSegmentExecutionRecipeV1;
+use a4n_video_host_contract::segment_plan::VIDEO_SEGMENT_PLAN_WORKFLOW_KIND;
 use a4n_video_record_worker_contract::{
     ChapterVideosInput, LoadVideoSegmentPlanDraftInput, UpdateVideoSegmentPlanDraftRecipeInput,
     VIDEO_PROMPT_DRAFT_LOAD_OPERATION, VIDEO_PROMPT_DRAFT_UPDATE_OPERATION,
@@ -7,9 +9,45 @@ use a4n_video_record_worker_contract::{
     VideoSegmentPlanDraftSummary, VideoSourceInput,
 };
 use a4n_worker_contract::WorkerEnvelope;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 impl WorkerState {
+    pub(super) async fn update_chapter_video_segment_recipe(
+        &self,
+        request: WorkerEnvelope<UpdateChapterVideoSegmentRecipeInput>,
+    ) -> Result<Vec<VideoSegmentExecutionRecipeV1>, WorkerFailure> {
+        validate_request(&request, VIDEO_PROMPT_RECIPE_UPDATE_OPERATION)?;
+        let user_id = request.principal.require_user_id()?;
+        let UpdateChapterVideoSegmentRecipeInput { prompt_id, recipe } = request.payload;
+        let db = self.database.connection();
+        let (project_id, chapter_id) =
+            a4n_db::video::chapter_video_prompt_scope_by_id(db, prompt_id)
+                .await
+                .map_err(video_error)?
+                .ok_or_else(|| WorkerFailure::not_found("视频提示词不存在"))?;
+        validate_optional_project_scope(request.project_id, project_id)?;
+
+        let mut reference_ids = recipe.reference_image_ids.clone();
+        reference_ids.extend_from_slice(&recipe.video_library_image_ids);
+        reference_ids.extend_from_slice(&recipe.guidance_reference_image_ids);
+        reference_ids.sort_unstable();
+        reference_ids.dedup();
+        a4n_db::video::read_models::video_reference_images_for_editor(
+            self.database.executor(),
+            user_id,
+            project_id,
+            Some(chapter_id),
+            Some(&json!(reference_ids)),
+        )
+        .await
+        .map_err(a4n_worker_db_adapter::map_app_error)?;
+        a4n_db::video::prompts::consistency::update_chapter_video_segment_recipe(
+            db, prompt_id, recipe,
+        )
+        .await
+        .map_err(video_error)
+    }
+
     pub(super) async fn load_video_segment_plan_draft(
         &self,
         request: WorkerEnvelope<LoadVideoSegmentPlanDraftInput>,
@@ -34,7 +72,7 @@ impl WorkerState {
         )
         .await
         .map_err(a4n_worker_db_adapter::map_workflow_read_error_as_invalid_request)?;
-        if run.workflow_kind != "video_segment_plan"
+        if run.workflow_kind != VIDEO_SEGMENT_PLAN_WORKFLOW_KIND
             || run.project_id != Some(input.project_id)
             || run.chapter_id != Some(input.chapter_id)
             || run.mode.as_deref()
@@ -52,7 +90,7 @@ impl WorkerState {
             .ok_or_else(|| WorkerFailure::conflict("缺少片段规划 workflow 输入指纹"))?;
         if fingerprint.get("schema_version").and_then(Value::as_i64) != Some(1)
             || fingerprint.get("workflow_kind").and_then(Value::as_str)
-                != Some("video_segment_plan")
+                != Some(VIDEO_SEGMENT_PLAN_WORKFLOW_KIND)
             || fingerprint.get("project_id").and_then(Value::as_i64) != Some(input.project_id)
             || fingerprint.get("chapter_id").and_then(Value::as_i64) != Some(input.chapter_id)
             || fingerprint.get("workflow_mode").and_then(Value::as_str)
@@ -68,23 +106,10 @@ impl WorkerState {
             .map(str::trim)
             .filter(|style| !style.is_empty())
             .ok_or_else(|| WorkerFailure::conflict("片段规划 workflow 缺少 style"))?;
-        let checkpoints = a4n_db::video::video_segment_plan_draft_checkpoints(
-            self.database.connection(),
-            run.id,
-            "video_segment_plan.shot.",
-        )
-        .await
-        .map_err(video_error)?
-        .into_iter()
-        .map(
-            |checkpoint| a4n_video_contract::VideoSegmentPlanDraftCheckpoint {
-                step_key: checkpoint.step_key,
-                extra_json: checkpoint.extra_json,
-                parsed_output_json: checkpoint.parsed_output_json,
-                artifacts_json: checkpoint.artifacts_json,
-            },
-        )
-        .collect::<Vec<_>>();
+        let checkpoints =
+            crate::segment_plan::publication::draft_checkpoints(self.database.connection(), run.id)
+                .await
+                .map_err(video_error)?;
         let (segments, recipes, completed_shot_count, total_shot_count) = if checkpoints.is_empty()
         {
             (Vec::new(), Vec::new(), 0, 0)

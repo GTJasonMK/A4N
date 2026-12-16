@@ -35,7 +35,7 @@ where
         slot,
         PlannedPromptSyncRow {
             existing,
-            draft,
+            mut draft,
             preserve_existing,
         },
     ) in planned_rows.into_iter().enumerate()
@@ -43,7 +43,7 @@ where
         trace_bindings[slot] = if preserve_existing {
             None
         } else {
-            draft.generation_trace.clone()
+            draft.generation_trace.take()
         };
         if let Some(existing) = existing {
             let row = if preserve_existing {

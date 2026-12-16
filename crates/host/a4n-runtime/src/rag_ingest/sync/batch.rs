@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use a4n_domain::rag::RagDataType;
+use a4n_rag_contract::RagProjectRevision;
 use a4n_rag_core::{
     PreparedRagRecordSync, RagRecord, RagRecordSyncOutcome, metadata::content_hash,
     sync::classify_rag_record,
@@ -11,35 +12,35 @@ use crate::state::AppState;
 
 pub(in crate::rag_ingest) async fn sync_project_records(
     state: &AppState,
-    project_id: i64,
+    revision: RagProjectRevision,
     records: Vec<RagRecord>,
     progress: Option<&mut RagIngestProgress<'_>>,
 ) -> Result<ExpectedSyncStats, String> {
     let preparation = state
         .rag_ingest()
-        .prepare_rag_sync(project_id, None)
+        .prepare_rag_sync(revision, None)
         .await
         .map_err(|error| error.to_string())?;
-    sync_records(state, project_id, preparation, records, progress).await
+    sync_records(state, revision, preparation, records, progress).await
 }
 
 pub(in crate::rag_ingest) async fn sync_data_type_records(
     state: &AppState,
-    project_id: i64,
+    revision: RagProjectRevision,
     data_types: &[RagDataType],
     records: Vec<RagRecord>,
 ) -> Result<ExpectedSyncStats, String> {
     let preparation = state
         .rag_ingest()
-        .prepare_rag_sync(project_id, Some(data_types.to_vec()))
+        .prepare_rag_sync(revision, Some(data_types.to_vec()))
         .await
         .map_err(|error| error.to_string())?;
-    sync_records(state, project_id, preparation, records, None).await
+    sync_records(state, revision, preparation, records, None).await
 }
 
 async fn sync_records(
     state: &AppState,
-    project_id: i64,
+    revision: RagProjectRevision,
     preparation: a4n_rag_contract::RagIngestPreparation,
     records: Vec<RagRecord>,
     mut progress: Option<&mut RagIngestProgress<'_>>,
@@ -86,7 +87,7 @@ async fn sync_records(
             .collect::<Vec<_>>();
         state
             .rag_ingest()
-            .store_prepared_rag_records(project_id, batch)
+            .store_prepared_rag_records(revision, batch)
             .await
             .map_err(|error| batch_store_error(&batch_status, &error.to_string()))?;
         for (outcome, chunk_id) in batch_status {
@@ -101,7 +102,7 @@ async fn sync_records(
     stale_ids.sort();
     let deleted = state
         .rag_ingest()
-        .cleanup_stale_rag_records(project_id, stale_ids)
+        .cleanup_stale_rag_records(revision, stale_ids)
         .await
         .map_err(|error| error.to_string())?;
     stats.add_deleted(deleted)?;

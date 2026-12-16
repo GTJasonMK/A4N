@@ -42,20 +42,6 @@ impl VideoApplication {
         .map_err(video_db_error)
     }
 
-    pub(in crate::context) async fn generated_videos_for_chapter(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<Vec<GeneratedVideoRecord>, AppError> {
-        a4n_db::video::read_models::generated_videos_for_chapter(
-            self.connection(),
-            project_id,
-            chapter_id,
-        )
-        .await
-        .map_err(AppError::from)
-    }
-
     pub(in crate::context) async fn generated_video_by_id(
         &self,
         video_id: i64,
@@ -72,20 +58,6 @@ impl VideoApplication {
         a4n_db::video::read_models::generated_videos_by_ids(self.connection(), video_ids)
             .await
             .map_err(AppError::from)
-    }
-
-    pub(in crate::context) async fn update_generated_video_record(
-        &self,
-        video_id: i64,
-        input: UpdateGeneratedVideoRecordInput,
-    ) -> Result<GeneratedVideoRecord, AppError> {
-        a4n_db::video::read_models::update_generated_video_record(
-            self.connection(),
-            video_id,
-            input,
-        )
-        .await
-        .map_err(video_db_error)
     }
 
     pub(in crate::context) async fn delete_generated_video_record_with_cleanup(

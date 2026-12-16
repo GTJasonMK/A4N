@@ -381,7 +381,28 @@ fn spawn_child(
         .binary
         .as_ref()
         .expect("validated sidecar binary must exist");
-    if let Some(integrity) = integrity {
+    let installed_binary = config
+        .env
+        .get("A4N_DATA_DIR")
+        .map(|data_dir| {
+            let name = binary
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| "package binary name is invalid".to_string())?;
+            let resolved = a4n_process_catalog::PackageStore::new(data_dir).resolve_binary(name)?;
+            Ok::<_, String>(resolved.is_some_and(|resolved| {
+                binary.canonicalize().is_ok_and(|binary| binary == resolved)
+            }))
+        })
+        .transpose()
+        .map_err(|reason| ServiceManagerError::BinaryIntegrityFailed {
+            service: config.name.clone(),
+            reason,
+        })?
+        .unwrap_or(false);
+    if let Some(integrity) = integrity
+        && !installed_binary
+    {
         integrity.verify(&config.name, binary)?;
     }
     let mut command = Command::new(binary);
@@ -395,7 +416,22 @@ fn spawn_child(
         // component binary directly.
         command.args(["--service", config.name.as_str()]);
     }
-    command.envs(config.env.clone());
+    command.envs(&config.env);
+    if let Some(external) = config.required_external_binary {
+        let integrity_failed = |reason: String| ServiceManagerError::BinaryIntegrityFailed {
+            service: config.name.clone(),
+            reason: format!("外部程序 {} 校验失败：{reason}", external.name),
+        };
+        let data_dir = config
+            .env
+            .get("A4N_DATA_DIR")
+            .ok_or_else(|| integrity_failed("无法校验外部程序：缺少 A4N_DATA_DIR".into()))?;
+        let path = a4n_process_catalog::PackageStore::new(data_dir)
+            .resolve_external_binary(external.name)
+            .map_err(integrity_failed)?
+            .ok_or_else(|| integrity_failed("已启用的功能包缺少程序文件".into()))?;
+        command.env(external.path_env, path);
+    }
     #[cfg(windows)]
     if let Some(system_root) = std::env::var_os("SystemRoot") {
         command.env("SystemRoot", system_root);

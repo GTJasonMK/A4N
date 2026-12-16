@@ -121,7 +121,99 @@ async fn latest_chapter_runs_match_existing_selection_and_keep_scope() {
             "keep every field of the same selected run"
         );
     }
+    let project_latest = latest_project_chapter_workflow_runs(&db, projects[0], "chapter_analysis")
+        .await
+        .unwrap();
+    assert_eq!(
+        project_latest.iter().map(|run| run.id).collect::<Vec<_>>(),
+        vec![ids[2], ids[3], ids[4]]
+    );
+    assert!(
+        !project_has_unfinished_chapter_workflow(&db, projects[0], "chapter_analysis", None)
+            .await
+            .unwrap()
+    );
+    let mut old = workflow_run::Entity::find_by_id(ids[0])
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    old.status = Set("failed".into());
+    old.update(&db).await.unwrap();
+    assert!(
+        !project_has_unfinished_chapter_workflow(&db, projects[0], "chapter_analysis", None)
+            .await
+            .unwrap()
+    );
+    let mut current = workflow_run::Entity::find_by_id(ids[4])
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    current.status = Set("interrupted".into());
+    current.update(&db).await.unwrap();
+    assert!(
+        project_has_unfinished_chapter_workflow(&db, projects[0], "chapter_analysis", None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !project_has_unfinished_chapter_workflow(&db, projects[1], "chapter_analysis", None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !project_has_unfinished_chapter_workflow(
+            &db,
+            projects[0],
+            "chapter_analysis",
+            Some((1, 2))
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        project_has_unfinished_chapter_workflow(&db, projects[0], "chapter_analysis", Some((1, 3)))
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        project_has_unfinished_chapter_workflow(&db, projects[0], "chapter_analysis", Some((2, 1)))
+            .await,
+        Err(WorkflowReadError::InvalidArgument(_))
+    ));
     assert_eq!(history.len(), 6, "the history API must remain complete");
+    let mut retired = chapter::Entity::find_by_id(chapters[2])
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    retired.status = Set(chapter::STATUS_DELETED.into());
+    retired.update(&db).await.unwrap();
+    assert!(
+        !project_has_unfinished_chapter_workflow(&db, projects[0], "chapter_analysis", None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        latest_project_chapter_workflow_runs(&db, projects[0], "chapter_analysis")
+            .await
+            .unwrap()
+            .iter()
+            .map(|run| run.id)
+            .collect::<Vec<_>>(),
+        vec![ids[2], ids[3]]
+    );
+    assert_eq!(
+        workflow_runs_by_project_kind(&db, projects[0], "chapter_analysis")
+            .await
+            .unwrap()
+            .len(),
+        6
+    );
 }
 
 #[tokio::test]

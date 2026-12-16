@@ -22,6 +22,7 @@ fn required_non_empty_env_string(key: &str) -> Result<String, AppError> {
 }
 
 /// Qdrant 连接与 collection 配置。
+#[derive(Clone)]
 pub struct QdrantStoreConfig {
     pub url: String,
     pub api_key: Option<String>,
@@ -33,6 +34,10 @@ impl QdrantStoreConfig {
     pub(super) fn from_env() -> Result<Self, AppError> {
         let url = required_non_empty_env_string("A4N_QDRANT_URL")?;
         let api_key = optional_non_empty_env_string("A4N_QDRANT_API_KEY")?;
+        Self::with_connection(url, api_key)
+    }
+
+    pub fn with_connection(url: String, api_key: Option<String>) -> Result<Self, AppError> {
         let collection = optional_non_empty_env_string("A4N_QDRANT_COLLECTION")?
             .unwrap_or_else(|| DEFAULT_QDRANT_COLLECTION.to_string());
         Ok(Self {

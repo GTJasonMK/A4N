@@ -1,5 +1,6 @@
 use super::super::*;
-use super::state::StartupConfig;
+use super::state::{Runtime, StartupConfig};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 enum RuntimeEvent {
     EdgeExited(ExitStatus),
@@ -10,16 +11,17 @@ enum RuntimeEvent {
     ReloadMarkerChanged,
 }
 
-pub(crate) fn run(
-    config: &StartupConfig,
-    edge: &mut Child,
-    control: &mut Child,
-    workers: &mut WorkerProcessRegistry,
-    control_fingerprint: &mut BinaryFingerprint,
-    edge_fingerprint: &mut BinaryFingerprint,
-    reload_marker_fingerprint: &mut Option<BinaryFingerprint>,
-) -> anyhow::Result<()> {
-    loop {
+pub(crate) fn run(runtime: &mut Runtime, shutdown: &AtomicBool) -> anyhow::Result<()> {
+    let Runtime {
+        config,
+        edge,
+        control,
+        workers,
+        control_fingerprint,
+        edge_fingerprint,
+        reload_marker_fingerprint,
+    } = runtime;
+    while !shutdown.load(Ordering::Relaxed) {
         match next_event(
             config,
             edge,
@@ -50,6 +52,7 @@ pub(crate) fn run(
             None => std::thread::sleep(CHILD_MONITOR_INTERVAL),
         }
     }
+    Ok(())
 }
 
 fn handle_worker_event(

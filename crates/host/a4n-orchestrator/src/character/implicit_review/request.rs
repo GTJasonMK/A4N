@@ -26,7 +26,7 @@ pub(super) async fn build_implicit_update_request(
         implicit_update_call_key(input.profile_id, input.attribute_key, input.start_chapter)
             .map_err(AppError::InvalidArgument)?;
     let system_prompt = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "character::implicit_review::request::build_implicit_update_request",
             IMPLICIT_UPDATE_PROMPT_NAME,
             &HashMap::new(),
@@ -177,7 +177,7 @@ fn implicit_update_payload(profile_name: &str, attribute_key: &str, input: Value
     })
 }
 
-fn implicit_review_schema() -> Value {
+pub(in crate::character) fn implicit_review_schema() -> Value {
     json!({"type":"object","required":["decision","reasoning","new_value","supporting_behavior_ids"],"additionalProperties":false,"properties":{
         "decision":{"type":"string","enum":["keep","modify","delete"]},
         "reasoning":{"type":"string","minLength":1,"pattern":"\\S"},

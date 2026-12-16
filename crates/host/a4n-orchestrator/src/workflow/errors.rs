@@ -16,12 +16,7 @@ pub(crate) fn workflow_checkpoint_contract_app_error(
 }
 
 pub(crate) fn workflow_read_app_error(error: WorkflowReadError) -> AppError {
-    match error {
-        WorkflowReadError::InvalidArgument(message) => AppError::InvalidArgument(message),
-        WorkflowReadError::NotFound(message) => AppError::NotFound(message),
-        WorkflowReadError::InvalidData(message) => AppError::Internal(anyhow::anyhow!(message)),
-        WorkflowReadError::Database(error) => AppError::database(error),
-    }
+    error.into()
 }
 
 pub(crate) fn workflow_write_app_error(error: WorkflowWriteError) -> AppError {

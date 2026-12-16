@@ -9,7 +9,7 @@ mod payload;
 mod tests;
 
 use a4n_error::AppError;
-use a4n_llm_context::context_aware_system_user_request;
+use a4n_llm_context::context_aware_prompt_request;
 use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
 
 use self::context::build_reverse_engineer_context;
@@ -30,7 +30,7 @@ pub(in crate::import_reverse) async fn build_reverse_engineer_request(
     } = input;
     let prompt_name = target.prompt_name();
     let sys = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "ImportService.reverse_engineer",
             prompt_name,
             variables,
@@ -39,7 +39,7 @@ pub(in crate::import_reverse) async fn build_reverse_engineer_request(
         .await?;
     let (manifest, fingerprint) = build_reverse_engineer_context(target, content_sample)?;
     Ok(
-        context_aware_system_user_request(sys, manifest, Some(0.3), None)?
+        context_aware_prompt_request(sys, manifest, Some(0.3), None)?
             .with_prompt_assembly_key("ImportService.reverse_engineer")
             .with_json_schema_response_format(
                 prompt_name,

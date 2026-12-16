@@ -11,7 +11,7 @@ pub const MEDIA_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47649";
 pub const VIDEO_SCRUB_FRAMES_PER_SECOND: u32 = 12;
 
 /// Probe data shared by the Host and the media implementation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VideoProbeProperties {
     pub width: i32,
     pub height: i32,
@@ -136,21 +136,9 @@ pub enum MediaPostprocessOperation {
 #[serde(rename_all = "snake_case")]
 pub enum MediaExecuteOutput {
     Unit,
-    VideoProbeProperties {
-        width: i32,
-        height: i32,
-        duration_secs: f32,
-        fps: i32,
-        codec_name: Option<String>,
-        profile: Option<String>,
-        has_b_frames: Option<i32>,
-    },
-    HasAudio {
-        has_audio: bool,
-    },
-    AudioDuration {
-        duration_secs: f32,
-    },
+    VideoProbeProperties(VideoProbeProperties),
+    HasAudio { has_audio: bool },
+    AudioDuration { duration_secs: f32 },
 }
 
 pub fn validate_relative_media_path(path: &str) -> Result<(), String> {
@@ -171,7 +159,20 @@ pub fn validate_relative_media_path(path: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MediaExecuteInput, MediaFileRef, MediaRoot, validate_relative_media_path};
+    use super::{
+        MediaExecuteInput, MediaExecuteOutput, MediaFileRef, MediaRoot,
+        validate_relative_media_path,
+    };
+
+    #[test]
+    fn video_probe_keeps_the_existing_wire_shape() {
+        let wire = serde_json::json!({"video_probe_properties":{
+            "width": 1920, "height": 1080, "duration_secs": 1.5, "fps": 24,
+            "codec_name": "h264", "profile": null, "has_b_frames": 0
+        }});
+        let probe: MediaExecuteOutput = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(probe).unwrap(), wire);
+    }
 
     #[test]
     fn media_contract_rejects_unknown_operation_fields() {

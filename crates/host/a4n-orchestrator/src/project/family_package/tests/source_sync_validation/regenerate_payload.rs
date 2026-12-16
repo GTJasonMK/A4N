@@ -14,6 +14,36 @@ fn validate_package_manifest_accepts_regenerate_scene_stage_outputs() {
 }
 
 #[test]
+fn related_scene_regeneration_receipt_is_only_valid_on_resolved_conflicts() {
+    let payload = regenerate_scene_decision_payload();
+    let related = json!({
+        "system_action": a4n_db::source_sync::RESOLVED_BY_REGENERATE_SCENE_ACTION,
+        "galgame_scene_id": payload["galgame_scene_id"],
+    });
+    let mut package = package_with_regenerate_scene_decision(related.clone());
+    validate_package_manifest(&package).unwrap();
+
+    package.source_sync_conflicts[0]
+        .decision_json
+        .as_mut()
+        .unwrap()["system_action"] = json!("unknown");
+    assert!(
+        validate_package_manifest(&package)
+            .unwrap_err()
+            .contains("system_action 无效")
+    );
+    package.source_sync_conflicts[0].decision_json = Some(related.clone());
+    let mut decision = source_sync_decision_record("regenerate_scene");
+    decision.decision_payload_json = related;
+    package.source_sync_decisions = vec![decision];
+    assert!(
+        validate_package_manifest(&package)
+            .unwrap_err()
+            .contains("system_action 是未知字段")
+    );
+}
+
+#[test]
 fn validate_package_manifest_rejects_regenerate_scene_missing_result() {
     let mut payload = regenerate_scene_decision_payload();
     payload

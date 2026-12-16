@@ -2,7 +2,7 @@ use super::*;
 use a4n_image_contract::ImageGenerationRequest;
 #[cfg(feature = "embedded-media-providers")]
 use a4n_image_contract::ImageReference;
-use a4n_llm_context::{COMPRESSION_COMPRESSED_SCENE, context_aware_system_user_request};
+use a4n_llm_context::{COMPRESSION_COMPRESSED_SCENE, context_aware_prompt_request};
 use a4n_llm_context::{
     CONTEXT_MANIFEST_SCHEMA_VERSION, LlmContextManifest, LlmContextManifestPack,
     LlmContextManifestPackVariant,
@@ -46,8 +46,8 @@ fn provider_request_step_extracts_nested_provider_prompt() {
 
 #[test]
 fn chat_request_step_renders_context_aware_preview() {
-    let request = context_aware_system_user_request(
-        "系统规则",
+    let request = context_aware_prompt_request(
+        a4n_domain::prompt::PromptDefinition::text("系统规则".into()),
         LlmContextManifest {
             schema_version: CONTEXT_MANIFEST_SCHEMA_VERSION,
             packs: vec![LlmContextManifestPack {
@@ -78,7 +78,6 @@ fn chat_request_step_renders_context_aware_preview() {
             key: "step".to_string(),
             title: "上下文预览".to_string(),
             prompt_name: Some("prompt".to_string()),
-            prompt_assembly: None,
             state: "ready".to_string(),
             note: None,
             request,

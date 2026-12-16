@@ -1,9 +1,12 @@
 use a4n_db_models::models::{ai::generated_video, chapter::chapter_video_prompt};
 use a4n_domain::source_text_hash;
-use a4n_domain::video_prompt::{ChapterVideoPromptPatch, UpdateChapterVideoPromptRecordInput};
+use a4n_domain::video_prompt::{
+    ChapterVideoPromptPatch, ChapterVideoPromptRecord, UpdateChapterVideoPromptRecordInput,
+};
 use a4n_video_contract::{
     VIDEO_EXECUTION_CONTRACT_EPOCH, VideoSegmentExecutionRecipeV1, VideoSegmentPlanV2,
     update_video_segment_recipe_metadata, video_segment_content_fingerprint,
+    video_segment_plan_visual_prompt,
 };
 use chrono::Utc;
 use sea_orm::{
@@ -45,21 +48,18 @@ where
     Ok(row)
 }
 
-pub async fn update_chapter_video_segment_plan_metadata<C>(
-    db: &C,
-    prompt_id: i64,
-    expected_updated_at: chrono::NaiveDateTime,
+pub async fn update_chapter_video_segment_plan_in_transaction(
+    tx: &impl crate::DbTransactionExecutor,
+    expected: &ChapterVideoPromptRecord,
     metadata_json: Value,
-) -> Result<chapter_video_prompt::Model, VideoDbError>
-where
-    C: ConnectionTrait + TransactionTrait,
-{
-    let (project_id, _) = video::chapter_video_prompt_scope_by_id(db, prompt_id)
-        .await?
-        .ok_or_else(|| VideoDbError::NotFound("视频提示词不存在".to_string()))?;
-    let txn = db.begin().await.map_err(VideoDbError::Database)?;
-    video::lock_generated_media_project(&txn, project_id).await?;
-    let result = chapter_video_prompt::Entity::update_many()
+) -> Result<chapter_video_prompt::Model, VideoDbError> {
+    let visual_prompt = video_segment_plan_visual_prompt(Some(&metadata_json))
+        .map_err(VideoDbError::InvalidArgument)?;
+    let mut rows = chapter_video_prompt::Entity::update_many()
+        .col_expr(
+            chapter_video_prompt::Column::VisualPrompt,
+            Expr::value(visual_prompt),
+        )
         .col_expr(
             chapter_video_prompt::Column::MetadataJson,
             Expr::value(metadata_json),
@@ -68,26 +68,24 @@ where
             chapter_video_prompt::Column::UpdatedAt,
             Expr::value(Utc::now().naive_utc()),
         )
-        .filter(chapter_video_prompt::Column::Id.eq(prompt_id))
-        .filter(chapter_video_prompt::Column::UpdatedAt.eq(expected_updated_at))
-        .exec(&txn)
+        .filter(chapter_video_prompt::Column::Id.eq(expected.id))
+        .filter(chapter_video_prompt::Column::ProjectId.eq(expected.project_id))
+        .filter(chapter_video_prompt::Column::ChapterId.eq(expected.chapter_id))
+        .filter(
+            chapter_video_prompt::Column::PromptType
+                .eq(chapter_video_prompt::PROMPT_TYPE_FRAME_SEGMENT_PLAN),
+        )
+        .filter(
+            chapter_video_prompt::Column::WorkflowMode
+                .eq(chapter_video_prompt::WORKFLOW_MODE_SHARED_SEGMENT_PLAN),
+        )
+        .filter(chapter_video_prompt::Column::Status.eq(chapter_video_prompt::STATUS_COMPLETED))
+        .filter(chapter_video_prompt::Column::UpdatedAt.eq(expected.updated_at))
+        .exec_with_returning(tx)
         .await?;
-    if result.rows_affected != 1 {
-        return Err(VideoDbError::InvalidArgument(
-            "片段规划已被其他操作修改，请刷新后重试".to_string(),
-        ));
-    }
-    let prompt = chapter_video_prompt::Entity::find_by_id(prompt_id)
-        .one(&txn)
-        .await?
-        .ok_or_else(|| VideoDbError::NotFound("视频提示词不存在".to_string()))?;
-    if prompt.project_id != project_id {
-        return Err(VideoDbError::InvalidArgument(
-            "视频提示词所属项目已变化".to_string(),
-        ));
-    }
-    txn.commit().await.map_err(VideoDbError::Database)?;
-    Ok(prompt)
+    rows.pop().ok_or_else(|| {
+        VideoDbError::InvalidArgument("片段规划已被其他操作修改，请刷新后重试".to_string())
+    })
 }
 
 pub(super) async fn update_chapter_video_prompt_with_policy_in<C>(

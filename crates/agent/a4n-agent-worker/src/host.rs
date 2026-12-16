@@ -2,22 +2,13 @@ use a4n_agent_runtime::{AgentChatStream, AgentRuntimeHost};
 use a4n_agent_runtime_contract::AgentLlmCapabilities;
 use a4n_agent_runtime_contract::AgentWorkerApplicationPort;
 use a4n_agent_runtime_contract::model_request_wire_value;
-use a4n_api_contract::agent::{
-    AgentExecutionResultPage, AgentSkillContent, AgentSkillSearchResult,
-};
-use a4n_api_contract::chapter_visual_plan::{
-    ChapterVisualPlanV3, VisualPlanProjection, VisualPlanReadView,
-};
-use a4n_api_contract::runtime_config::RuntimeConfigSnapshot;
-use a4n_error::AppError;
-use a4n_llm_provider_contract::ChatRequest;
-use a4n_worker_contract::{
-    AGENT_WORKER_AUTH_HEADER, AgentHostCommandPayload, AgentRunPayload,
-    AgentWorkerApprovalCheckRequest, AgentWorkerApprovalCheckSnapshotWire,
-    AgentWorkerApprovalExpiryRequest, AgentWorkerApprovalRequest, AgentWorkerBudgetRequest,
-    AgentWorkerBudgetSnapshotWire, AgentWorkerCancelGenerationRequest,
-    AgentWorkerCancelWorkflowRequest, AgentWorkerChapterScopeRequest, AgentWorkerChatRequest,
-    AgentWorkerClaimRequest, AgentWorkerCompletionRequest, AgentWorkerCompletionSnapshotWire,
+use a4n_agent_runtime_contract::{
+    AgentHostCommandPayload, AgentRunPayload, AgentWorkerApprovalCheckRequest,
+    AgentWorkerApprovalCheckSnapshotWire, AgentWorkerApprovalExpiryRequest,
+    AgentWorkerApprovalRequest, AgentWorkerBudgetRequest, AgentWorkerBudgetSnapshotWire,
+    AgentWorkerCancelGenerationRequest, AgentWorkerCancelWorkflowRequest,
+    AgentWorkerChapterScopeRequest, AgentWorkerChatRequest, AgentWorkerClaimRequest,
+    AgentWorkerCompletionRequest, AgentWorkerCompletionSnapshotWire,
     AgentWorkerContextSummaryRequest, AgentWorkerDelegationReviewRequest,
     AgentWorkerDelegationReviewSnapshotWire, AgentWorkerDelegationScopeRequest,
     AgentWorkerDelegationScopeSnapshotWire, AgentWorkerDelegationStartRequest,
@@ -40,41 +31,73 @@ use a4n_worker_contract::{
     AgentWorkerSkillLoadRequest, AgentWorkerSkillSearchRequest, AgentWorkerToolDescribeRequest,
     AgentWorkerToolSearchRequest, AgentWorkerUsageRequest, AgentWorkerWaitRequest,
     AgentWorkerWorkflowCancelScanRequest, AgentWorkerWorkflowCancelSnapshotWire,
-    WORKER_SCHEMA_VERSION, WorkerEnvelope,
 };
+use a4n_api_contract::agent::{
+    AgentExecutionResultPage, AgentSkillContent, AgentSkillSearchResult,
+};
+use a4n_api_contract::chapter_visual_plan::{
+    ChapterVisualPlanV3, VisualPlanProjection, VisualPlanReadView,
+};
+use a4n_api_contract::runtime_config::RuntimeConfigSnapshot;
+use a4n_error::AppError;
+use a4n_llm_provider_contract::ChatRequest;
+use a4n_worker_contract::{AGENT_WORKER_AUTH_HEADER, WORKER_SCHEMA_VERSION, WorkerEnvelope};
 use async_trait::async_trait;
-use reqwest::{Client, Method, StatusCode};
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::{Method, Request, Response, StatusCode, body::Incoming, header};
+use hyper_util::{
+    client::legacy::{Client, connect::HttpConnector},
+    rt::{TokioExecutor, TokioTimer},
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 mod chat;
 
 #[derive(Clone)]
 pub(crate) struct HttpAgentRuntimeHost {
-    client: Client,
-    base_url: String,
-    worker_token: String,
+    client: Client<HttpConnector, Full<Bytes>>,
+    control_addr: SocketAddr,
+    worker_token: header::HeaderValue,
     application: Arc<dyn AgentWorkerApplicationPort>,
 }
 
 impl HttpAgentRuntimeHost {
     pub(crate) fn new(
-        client: Client,
-        base_url: String,
-        worker_token: String,
+        control_addr: SocketAddr,
+        worker_token: &str,
         application: Arc<dyn AgentWorkerApplicationPort>,
-    ) -> Self {
-        Self {
+    ) -> anyhow::Result<Self> {
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(Duration::from_secs(5)));
+        let client = Client::builder(TokioExecutor::new())
+            .pool_timer(TokioTimer::new())
+            .build(connector);
+        let mut worker_token: header::HeaderValue = worker_token.parse()?;
+        worker_token.set_sensitive(true);
+        Ok(Self {
             client,
-            base_url: base_url.trim_end_matches('/').to_string(),
+            control_addr,
             worker_token,
             application,
-        }
+        })
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{}", self.base_url, path)
+    async fn send_json(
+        &self,
+        method: Method,
+        path: &str,
+        body: &(impl Serialize + ?Sized),
+    ) -> anyhow::Result<Response<Incoming>> {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("http://{}{path}", self.control_addr))
+            .header(AGENT_WORKER_AUTH_HEADER, self.worker_token.clone())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(serde_json::to_vec(body)?)))?;
+        Ok(self.client.request(request).await?)
     }
 
     async fn request_json<T, B>(&self, method: Method, path: &str, body: &B) -> Result<T, AppError>
@@ -82,29 +105,22 @@ impl HttpAgentRuntimeHost {
         T: DeserializeOwned,
         B: Serialize + ?Sized,
     {
-        let response = self
-            .client
-            .request(method, self.url(path))
-            .header(AGENT_WORKER_AUTH_HEADER, &self.worker_token)
-            .json(body)
-            .send()
+        let response = self.send_json(method, path, body).await.map_err(|error| {
+            AppError::ConfigError(format!("Control Agent Host 请求失败: {error}"))
+        })?;
+        let status = response.status();
+        let body = response
+            .into_body()
+            .collect()
             .await
             .map_err(|error| {
-                AppError::ConfigError(format!("Control Agent Host 请求失败: {error}"))
-            })?;
-        let status = response.status();
-        let body = response.text().await.map_err(|error| {
-            AppError::ConfigError(format!("读取 Control Agent Host 响应失败: {error}"))
-        })?;
+                AppError::ConfigError(format!("读取 Control Agent Host 响应失败: {error}"))
+            })?
+            .to_bytes();
         if !status.is_success() {
-            return Err(host_error(status, path, &body));
+            return Err(host_error(status, path, &String::from_utf8_lossy(&body)));
         }
-        serde_json::from_str(&body).map_err(|error| {
-            AppError::Serialization(serde_json::Error::io(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("Agent Host 响应不是有效 JSON: {error}"),
-            )))
-        })
+        decode_json(&body, "Host")
     }
 
     async fn request_stream(
@@ -112,29 +128,40 @@ impl HttpAgentRuntimeHost {
         body: &AgentWorkerChatRequest,
     ) -> Result<AgentChatStream, AppError> {
         let response = self
-            .client
-            .post(self.url("/internal/agent/llm/chat"))
-            .header(AGENT_WORKER_AUTH_HEADER, &self.worker_token)
-            .json(body)
-            .send()
+            .send_json(Method::POST, "/internal/agent/llm/chat", body)
             .await
             .map_err(|error| AppError::LlmError(format!("Control Agent LLM 请求失败: {error}")))?;
         let status = response.status();
         if !status.is_success() {
-            let body = response.text().await.map_err(|error| {
-                AppError::LlmError(format!(
-                    "读取 Control Agent LLM {status} 错误响应失败: {error}"
-                ))
-            })?;
+            let body = response
+                .into_body()
+                .collect()
+                .await
+                .map_err(|error| {
+                    AppError::LlmError(format!(
+                        "读取 Control Agent LLM {status} 错误响应失败: {error}"
+                    ))
+                })?
+                .to_bytes();
             return Err(AppError::LlmError(format!(
-                "Control Agent LLM 返回 {status}: {body}"
+                "Control Agent LLM 返回 {status}: {}",
+                String::from_utf8_lossy(&body)
             )));
         }
-        Ok(chat::chat_sse_stream(response))
+        Ok(chat::chat_sse_stream(response.into_body()))
     }
 }
 
-fn host_error(status: reqwest::StatusCode, path: &str, body: &str) -> AppError {
+fn decode_json<T: DeserializeOwned>(body: &[u8], operation: &str) -> Result<T, AppError> {
+    serde_json::from_slice(body).map_err(|error| {
+        AppError::Serialization(serde_json::Error::io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("Agent {operation} 响应不是有效 JSON: {error}"),
+        )))
+    })
+}
+
+fn host_error(status: StatusCode, path: &str, body: &str) -> AppError {
     let error = match serde_json::from_str::<a4n_api_contract::error::ApiErrorResponse>(body) {
         Ok(error) => error,
         Err(error) => {
@@ -176,11 +203,7 @@ mod error_tests {
             ("internal_error", 500),
         ] {
             let body = serde_json::json!({"code":code, "message":"original detail", "retryable":false, "trace_id":null, "details":{}}).to_string();
-            let error = host_error(
-                reqwest::StatusCode::from_u16(status).unwrap(),
-                "/test",
-                &body,
-            );
+            let error = host_error(StatusCode::from_u16(status).unwrap(), "/test", &body);
             match code {
                 "invalid_argument" | "invalid_request" => {
                     assert!(matches!(error, AppError::InvalidArgument(_)))
@@ -202,11 +225,7 @@ impl AgentRuntimeHost for HttpAgentRuntimeHost {
         request: &AgentWorkerClaimRequest,
     ) -> Result<Option<WorkerEnvelope<AgentRunPayload>>, AppError> {
         let response = self
-            .client
-            .post(self.url("/internal/agent/claim"))
-            .header(AGENT_WORKER_AUTH_HEADER, &self.worker_token)
-            .json(request)
-            .send()
+            .send_json(Method::POST, "/internal/agent/claim", request)
             .await
             .map_err(|error| {
                 AppError::ConfigError(format!("Control Agent claim 请求失败: {error}"))
@@ -215,34 +234,33 @@ impl AgentRuntimeHost for HttpAgentRuntimeHost {
             return Ok(None);
         }
         let status = response.status();
-        let body = response.text().await.map_err(|error| {
-            AppError::ConfigError(format!("读取 Control Agent claim 响应失败: {error}"))
-        })?;
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .map_err(|error| {
+                AppError::ConfigError(format!("读取 Control Agent claim 响应失败: {error}"))
+            })?
+            .to_bytes();
         if !status.is_success() {
             return Err(AppError::InvalidState {
-                current: format!("Control Agent claim 返回 {status}: {body}"),
+                current: format!(
+                    "Control Agent claim 返回 {status}: {}",
+                    String::from_utf8_lossy(&body)
+                ),
                 operation: "领取 Agent worker run".into(),
             });
         }
-        serde_json::from_str(&body).map(Some).map_err(|error| {
-            AppError::Serialization(serde_json::Error::io(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("Agent claim 响应不是有效 JSON: {error}"),
-            )))
-        })
+        decode_json(&body, "claim").map(Some)
     }
 
     async fn load_run_context(
         &self,
         request: &WorkerEnvelope<AgentRunPayload>,
     ) -> Result<AgentWorkerRunContextWire, AppError> {
-        let claimed = a4n_agent_runtime_contract::AgentWorkerRun::from_wire(
-            request.payload.worker_run.clone(),
-        )?;
-        self.application
-            .load_run_context(&claimed)
+        // Control binds compiled methods to the durable context read from this Worker.
+        self.request_json(Method::POST, "/internal/agent/context", request)
             .await
-            .map(|context| context.to_wire())
     }
 
     async fn renew_worker_lease(
@@ -417,18 +435,6 @@ impl AgentRuntimeHost for HttpAgentRuntimeHost {
         self.application
             .generation_cancel_candidates(&request.after_task_id)
             .await
-            .map(|items| {
-                items
-                    .into_iter()
-                    .map(|item| AgentWorkerGenerationCancelSnapshotWire {
-                        task_id: item.task_id,
-                        attempt: item.attempt,
-                        requested_by_user_id: item.requested_by_user_id,
-                        status: item.status,
-                        owner_stopped: item.owner_stopped,
-                    })
-                    .collect()
-            })
     }
 
     async fn workflow_cancel_candidates(
@@ -438,15 +444,6 @@ impl AgentRuntimeHost for HttpAgentRuntimeHost {
         self.application
             .workflow_cancel_candidates(request.after_workflow_run_id)
             .await
-            .map(|items| {
-                items
-                    .into_iter()
-                    .map(|item| AgentWorkerWorkflowCancelSnapshotWire {
-                        workflow_run_id: item.workflow_run_id,
-                        owner_stopped: item.owner_stopped,
-                    })
-                    .collect()
-            })
     }
 
     async fn external_task_waits(
@@ -456,20 +453,6 @@ impl AgentRuntimeHost for HttpAgentRuntimeHost {
         self.application
             .external_task_waits(request.after_run_id)
             .await
-            .map(|items| {
-                items
-                    .into_iter()
-                    .map(|item| AgentWorkerExternalTaskWaitSnapshotWire {
-                        run_id: item.run_id,
-                        owner_user_id: item.owner_user_id,
-                        scope: item.scope,
-                        execution_id: item.execution_id,
-                        tool_name: item.tool_name,
-                        arguments_json: item.arguments_json,
-                        duration_exhausted: item.duration_exhausted,
-                    })
-                    .collect()
-            })
     }
 
     async fn wake_external_task_wait(

@@ -10,6 +10,40 @@ where
     C: ConnectionTrait,
 {
     validate_execution_status(&input.status)?;
+    if let Some(task_id) = input
+        .resource_preconditions_json
+        .as_ref()
+        .and_then(|value| value.get("generation_task_id"))
+    {
+        let task_id = task_id
+            .as_str()
+            .ok_or_else(|| AgentDbError::InvalidArgument("Generation task_id 无效".into()))?;
+        let attempt = input
+            .resource_preconditions_json
+            .as_ref()
+            .and_then(|value| value.get("generation_attempt"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| AgentDbError::InvalidArgument("Generation attempt 无效".into()))?;
+        let task =
+            a4n_db_models::models::generation::generation_task_checkpoint::Entity::find_by_id(
+                task_id,
+            )
+            .one(db)
+            .await?
+            .ok_or_else(|| AgentDbError::NotFound("Generation task 不存在".into()))?;
+        let owner_thread = thread::Entity::find_by_id(run_row.thread_id)
+            .one(db)
+            .await?
+            .ok_or_else(|| AgentDbError::NotFound("Agent thread 不存在".into()))?;
+        if task.initiator_package_id.as_deref() != Some("agent")
+            || u64::try_from(task.attempt).ok() != Some(attempt)
+            || task.requested_by_user_id != owner_thread.owner_user_id
+        {
+            return Err(AgentDbError::Conflict(
+                "Generation 调用来源、attempt 或用户不匹配".into(),
+            ));
+        }
+    }
     if input.execution_key.trim().is_empty() {
         return Err(AgentDbError::InvalidArgument(
             "execution_key 不能为空".into(),

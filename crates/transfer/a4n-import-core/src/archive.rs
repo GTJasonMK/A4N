@@ -18,7 +18,7 @@ where
     R: Read + Seek,
     T: DeserializeOwned,
 {
-    let manifest_bytes = read_zip_entry_bytes(zip, manifest_path, package_label)?;
+    let manifest_bytes = read_zip_entry_bytes(zip, manifest_path, package_label, u64::MAX)?;
     parse_json_manifest(&manifest_bytes, manifest_label)
 }
 
@@ -26,26 +26,36 @@ pub(super) fn read_zip_entry_bytes<R>(
     zip: &mut ZipArchive<R>,
     path: &str,
     label: impl Into<String>,
+    max_bytes: u64,
 ) -> Result<Vec<u8>, ImportTransformError>
 where
     R: Read + Seek,
 {
     a4n_archive_core::validate_zip_entry_path(path)?;
     let label = label.into();
-    let mut file = zip
+    let file = zip
         .by_name(path)
         .map_err(|source| ImportTransformError::MissingZipEntry {
             label: label.clone(),
             path: path.to_string(),
             source,
         })?;
+    let size_error =
+        || ImportTransformError::InvalidDocument(format!("{label} zip 条目大小超出限制：{path}"));
+    if file.size() > max_bytes {
+        return Err(size_error());
+    }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
         .map_err(|source| ImportTransformError::ReadZipEntry {
-            label,
+            label: label.clone(),
             path: path.to_string(),
             source,
         })?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(size_error());
+    }
     Ok(bytes)
 }
 
@@ -69,7 +79,7 @@ where
                 path: path.to_string(),
             });
         }
-        let bytes = read_zip_entry_bytes(zip, path, label.clone())?;
+        let bytes = read_zip_entry_bytes(zip, path, label.clone(), u64::MAX)?;
         entries.insert(path.to_string(), bytes);
     }
     Ok(entries)
@@ -139,10 +149,6 @@ where
     }
 
     Ok(())
-}
-
-pub(super) fn encode_base64(value: impl AsRef<[u8]>) -> String {
-    BASE64.encode(value)
 }
 
 pub(super) fn decode_base64(

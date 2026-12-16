@@ -11,7 +11,7 @@ pub async fn preflight_manga_pipeline(
     run_stage: Option<a4n_api_contract::manga::MangaPipelineArtifactStage>,
 ) -> Result<(), AppError> {
     state
-        .manga_pipeline_execution_application()
+        .manga_pipeline_preview_application()
         .preflight(
             user_id,
             project_id,

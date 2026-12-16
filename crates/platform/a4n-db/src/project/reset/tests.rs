@@ -3,7 +3,7 @@ use super::{
 };
 use a4n_db_models::models::{
     ai::{generated_image, generated_video},
-    chapter::chapter,
+    chapter::{chapter, chapter_outline},
     project::novel_project,
     scene::scene_occurrence,
     task::cleanup_outbox,
@@ -210,7 +210,7 @@ async fn completing_project_reset_advances_the_persisted_content_revision() {
     gated_project.lifecycle_gate = Set(crate::generation::PROJECT_GATE_RESETTING.to_string());
     gated_project.update(&db).await.unwrap();
 
-    crate::generation::complete_project_reset_gate(&db, project.id)
+    reset_project_generated_data_record(&db, project.id)
         .await
         .unwrap();
 
@@ -222,7 +222,7 @@ async fn completing_project_reset_advances_the_persisted_content_revision() {
     assert_eq!(completed.lifecycle_gate, "active");
     assert_eq!(completed.content_revision, project.content_revision + 1);
     assert!(
-        crate::generation::complete_project_reset_gate(&db, project.id)
+        reset_project_generated_data_record(&db, project.id)
             .await
             .is_err()
     );
@@ -488,11 +488,13 @@ async fn rollback_schedules_only_paths_unreferenced_after_chapter_cleanup() {
     .await
     .unwrap();
 
+    assert_eq!(outcome.status, ProjectStatus::ChapterOutlinesReady.as_str());
     assert_eq!(
-        outcome.project.status,
-        ProjectStatus::ChapterOutlinesReady.as_str()
+        crate::rag::project_index_revision(&db, project.id)
+            .await
+            .unwrap(),
+        project.content_revision + 1
     );
-    assert!(outcome.needs_rag_clear);
     let mut expected_media_paths = vec![video_path, thumbnail_path];
     expected_media_paths.sort();
     let cleanup = cleanup_outbox::Entity::find()
@@ -535,6 +537,55 @@ async fn rollback_schedules_only_paths_unreferenced_after_chapter_cleanup() {
             .await
             .unwrap()
             .is_some()
+    );
+}
+
+#[tokio::test]
+async fn rollback_advances_content_revision_after_removing_an_outline_without_chapters() {
+    let db = setup_db().await;
+    let project = text_project(&db, "大纲回退索引").await;
+    let mut active: novel_project::ActiveModel = project.into();
+    active.status = Set(ProjectStatus::ChapterOutlinesReady.as_str().to_string());
+    let project = active.update(&db).await.unwrap();
+    let now = Utc::now().naive_utc();
+    let outline = chapter_outline::ActiveModel {
+        project_id: Set(project.id),
+        chapter_number: Set(1),
+        summary: Set(Some("待删除的章节大纲".into())),
+        status: Set(chapter_outline::STATUS_COMPLETED.into()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let rolled_back = rollback_project_status_record(
+        &db,
+        project.id,
+        ProjectStatus::ChapterOutlinesReady,
+        ProjectStatus::PartOutlinesReady,
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rolled_back.status,
+        ProjectStatus::PartOutlinesReady.as_str()
+    );
+    assert_eq!(
+        crate::rag::project_index_revision(&db, project.id)
+            .await
+            .unwrap(),
+        project.content_revision + 1
+    );
+    assert!(
+        chapter_outline::Entity::find_by_id(outline.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
     );
 }
 

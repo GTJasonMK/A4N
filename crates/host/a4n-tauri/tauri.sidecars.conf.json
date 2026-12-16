@@ -1,8 +1,12 @@
 {
   "bundle": {
     "resources": {
-      "../../../target/tauri-sidecars/*onnxruntime*": "",
       "../../../prompts": "prompts"
+    },
+    "linux": {
+      "rpm": {
+        "compression": { "type": "xz", "level": 6 }
+      }
     },
     "macOS": {
       "hardenedRuntime": true

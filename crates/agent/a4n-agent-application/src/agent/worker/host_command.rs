@@ -1,8 +1,9 @@
 use super::super::{AgentApplication, AgentScope};
 use super::*;
+use a4n_agent_runtime_contract::AgentHostCommandPayload;
 use a4n_agent_runtime_contract::AgentWorkerHostCommandApplicationPort;
 use a4n_error::AppError;
-use a4n_worker_contract::{AgentHostCommandPayload, WorkerEnvelope};
+use a4n_worker_contract::WorkerEnvelope;
 
 impl AgentApplication {
     /// Authorizes a dynamic Host command returned by an external Agent worker.
@@ -18,7 +19,7 @@ impl AgentApplication {
         request.payload.validate().map_err(|error| {
             AppError::InvalidArgument(format!("Agent Host command payload 无效: {error}"))
         })?;
-        if request.operation_id != a4n_worker_contract::AGENT_HOST_COMMAND_OPERATION {
+        if request.operation_id != a4n_agent_runtime_contract::AGENT_HOST_COMMAND_OPERATION {
             return Err(AppError::InvalidArgument(format!(
                 "不支持的 Agent worker operation: {}",
                 request.operation_id

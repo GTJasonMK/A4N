@@ -244,7 +244,7 @@ for index, value in enumerate(args):
     if value == "-v" and args[index + 1].endswith(":/cargo-target"):
         target = pathlib.Path(args[index + 1].removesuffix(":/cargo-target")) / "release"
         target.mkdir(parents=True, exist_ok=True)
-        for name in ("a4n-server", "a4n-component-host"):
+        for name in ("a4n-server", "a4n-import-service", "a4n-export-service", "a4n-image-service", "a4n-admin-worker"):
             binary = target / name
             binary.write_text("fixture")
             binary.chmod(0o755)
@@ -274,8 +274,8 @@ log_section() { :; }
 log_info() { :; }
 log_ok() { :; }
 ensure_builder_image() { :; }
-BUILD_PACKAGES=(a4n-server a4n-component-host)
-TOOL_SPECS=(a4n-component-host:a4n-component-host)
+BUILD_PACKAGES=(a4n-server a4n-admin-worker a4n-export-service a4n-import-service a4n-image-service)
+TOOL_SPECS=(a4n-admin-worker:a4n-admin-worker a4n-export-service:a4n-export-service a4n-import-service:a4n-import-service a4n-image-service:a4n-image-service)
 build_backend
 [[ "$CARGO_TARGET_DIR" == "$BUILD_TARGET_DIR" ]]
 ''', "test", str(CLOUD)],
@@ -291,8 +291,12 @@ build_backend
                 self.assertIn(f"{ROOT}:/work:ro", mounts)
                 self.assertIn("CARGO_HOME=/cargo-home", args)
                 self.assertTrue((temp / "native-target/release/a4n-server").is_file())
-                self.assertTrue((temp / "native-target/release/a4n-component-host").is_file())
-                self.assertEqual("--offline" in args[-1], offline == "true")
+                self.assertTrue((temp / "native-target/release/a4n-admin-worker").is_file())
+                self.assertEqual(args[-6:], [
+                    "--offline" if offline == "true" else "",
+                    "-p a4n-server", "-p a4n-import-service", "-p a4n-export-service", "-p a4n-image-service",
+                    "-p a4n-admin-worker",
+                ])
                 if offline == "true":
                     self.assertIn(f"{temp / 'host-cargo/registry'}:/cargo-home/registry:ro", mounts)
                     self.assertIn(f"{temp / 'host-cargo/git'}:/cargo-home/git:ro", mounts)

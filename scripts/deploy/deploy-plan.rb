@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "optparse"
 require "pathname"
+require_relative "../lib/release-tools"
 
 SCHEMA_VERSION = 1
 IGNORED_DEPLOY_PATHS = [
@@ -210,7 +211,7 @@ def catalog(root)
   workers = read_json(root.join("crates/process/a4n-process-catalog/worker-catalog.json"), [])
   services = read_json(root.join("crates/process/a4n-process-catalog/service-catalog.json"), [])
   tools = read_json(root.join("crates/process/a4n-process-catalog/release-tools.json"), [])
-  [workers, services, tools]
+  [workers, services, release_tools_for_processes(tools, services, workers)]
 end
 
 def artifact_inventory(root)

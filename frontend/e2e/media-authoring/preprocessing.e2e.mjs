@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { login, clickButton, buttonMatching, waitForNoDialog } from "../full-project/user-flow.mjs";
+import { login, clickButton, buttonMatching, waitForNoDialog, expandProgressDetails } from "../full-project/user-flow.mjs";
 import { callBrowserApiCommand } from "../full-project/webApi.mjs";
+import { configureBrowserFixtureModel } from "../full-project/model-fixtures.mjs";
 
 const fixture = JSON.parse(readFileSync(process.env.A4N_MEDIA_AUTHORING_CLI_REPORT, "utf8"));
 const artifacts = process.env.A4N_BROWSER_E2E_ARTIFACT_DIR;
@@ -28,18 +29,7 @@ async function choosePreprocessing() {
 }
 
 async function setModel(model) {
-  // Only seed the isolated browser's provider config; all page requests use the production client.
-  await browser.execute((name) => {
-    const key = "a4n:local-runtime-settings:v1";
-    const settings = JSON.parse(localStorage.getItem(key));
-    const selected = settings.llm.find((item) => item.is_default);
-    if (!selected) throw new Error("Missing configured test model");
-    selected.model = name;
-    selected.max_output_tokens = 20_000;
-    selected.max_context_tokens = 128_000;
-    selected.max_concurrent = 2;
-    localStorage.setItem(key, JSON.stringify(settings));
-  }, model);
+  await configureBrowserFixtureModel("llm", model, { name: "预处理隔离验收" });
 }
 
 async function openProject(id) {
@@ -78,9 +68,11 @@ async function closeDialog() {
 
 async function terminalProgress() {
   await waitDialogText(/任务已完成/);
+  await expandProgressDetails(await dialog());
   assert.equal(await dialog().$('[role="progressbar"]').getAttribute("aria-valuenow"), "100");
   const text = await dialog().getText();
-  for (const title of ["原文事件与人物", "对白与旁白", "场景与道具", "章节综合"]) assert.ok(text.includes(title), title);
+  assert.match(text, /章节综合.*完成/s);
+  assert.match(text, /漫画预处理完成/);
   assert.match(text, /输出 \d+ 字符/);
   assert.match(text, /Token/);
   return text;
@@ -89,17 +81,7 @@ async function terminalProgress() {
 describe("Four-step manga preprocessing against the real Host", () => {
   before(async () => {
     await login();
-    await browser.url("/settings");
-    await clickButton("LLM 服务");
-    await clickButton("新增 LLM 配置");
-    for (const [label, value] of [
-      ["配置名称", "预处理隔离验收"], ["模型", "a4n-preprocessing-slow"],
-      ["接口地址", process.env.A4N_BROWSER_E2E_PROVIDER_URL], ["访问密钥", "a4n-e2e-provider-key"],
-    ]) {
-      await $(`//label[contains(.,"${label}")]//input`).setValue(value);
-    }
-    await clickButton(/创建|保存/);
-    await buttonMatching("预处理隔离验收");
+    await setModel("a4n-preprocessing-slow");
   });
 
   after(() => {
@@ -125,7 +107,10 @@ describe("Four-step manga preprocessing against the real Host", () => {
         timeout: 3000, interval: 50, timeoutMsg: "Escape must restore focus after the dialog exit animation",
       });
       await clickButton("生成漫画预处理");
-      await waitDialogText(/对白与旁白.*正在生成|场景与道具.*正在生成/);
+      await dialog().waitForDisplayed();
+      await expandProgressDetails(await dialog());
+      await waitDialogText(/正在|连接模型|等待模型/);
+      assert.notEqual(await dialog().$('[role="progressbar"]').getAttribute("aria-valuenow"), "100");
       await capture("running", width);
       if (width === 390) {
         await clickButton("取消流水线", await dialog());
@@ -146,20 +131,27 @@ describe("Four-step manga preprocessing against the real Host", () => {
         await terminalProgress();
         await capture("completed", width);
         await closeDialog();
-        checks.push("All four validated steps, output counts and usage remain visible after completion");
+        checks.push("Completed progress retains recent validation events, output counts and usage");
       }
       const workspace = await callBrowserApiCommand("get_media_authoring_workspace", { input: { project_id: projectId, chapter_id: null } });
       const sourceChapterId = workspace.chapters[0].source.source_chapter_id;
       const saved = await callBrowserApiCommand("list_manga_pipeline_artifacts", { input: { project_id: projectId, chapter_id: sourceChapterId } });
-      assert.equal(saved.filter((item) => item.stage === "preprocessing").length, width === 390 ? 0 : 1);
+      const preprocessing = saved.filter((item) => item.stage === "preprocessing");
+      assert.equal(preprocessing.length, width === 390 ? 0 : 1);
+      if (width !== 390) {
+        assert.deepEqual(Object.keys(preprocessing[0].payload).sort(), ["schema_version", "source_events", "characters", "speech", "visual_anchors", "items", "comic_synthesis"].sort());
+        assert.ok(preprocessing[0].payload.comic_synthesis.chapter_summary);
+      }
     }
 
     const failedProject = await freshProject("a4n-preprocessing-fail-speech", 1440);
     await clickButton("生成漫画预处理");
     await waitDialogText(/输出纠正仍未完成/);
+    await expandProgressDetails(await dialog());
     const failure = await dialog().getText();
     assert.ok(failure.includes("对白与旁白失败"));
-    assert.ok(failure.includes("唯一一次纠正"));
+    assert.match(failure, /经过 1 次输出纠正仍未完成/);
+    assert.match(failure, /speech\.narrations\[0\]\.content 缺少字段/);
     await capture("failed", 1440);
     await closeDialog();
     await buttonMatching("继续生成至漫画预处理");
@@ -177,10 +169,10 @@ describe("Four-step manga preprocessing against the real Host", () => {
 
     await freshProject("a4n-preprocessing-recover-speech", 1440);
     await clickButton("生成漫画预处理");
-    assert.match(await terminalProgress(), /唯一一次纠正/);
+    assert.match(await terminalProgress(), /纠正模型输出/);
     await capture("corrected", 1440);
     await closeDialog();
-    checks.push("One corrective request completes without hiding the correction event");
+    checks.push("Successful completion keeps the correction event visible in progress details");
     complete = true;
   });
 });

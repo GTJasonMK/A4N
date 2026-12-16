@@ -8,6 +8,7 @@ import { initializePortableStorage } from "./utils/portableStorage";
 import { initializeLocalWebToolsSettings } from "./api/localRuntimeSettings";
 import "./index.css";
 import { routerBasename } from "./utils/routerBase";
+import "a4n:register-shared-frontend-runtime";
 
 async function bootstrap() {
   // 先装全局错误捕获，确保后续任何阶段的异常都能被记录

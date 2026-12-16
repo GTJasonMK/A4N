@@ -1,5 +1,4 @@
 use a4n_api_contract::video::GenerateReferenceMediaVideoInput;
-use a4n_db::collaboration::ProjectAccessRole;
 use a4n_domain::media::GeneratedVideoRecord;
 use a4n_error::AppError;
 use a4n_provider_contract::VideoProviderConfig;
@@ -9,6 +8,9 @@ use a4n_video_contract::VideoSegmentWorkflowModeV1;
 use a4n_video_host_contract::{
     ReferenceMediaVideoGenerationHostPort, ReferenceMediaVideoPreviewHostPort,
     ReferenceMediaVideoRequestPreview, VideoProviderRequestInput, VideoProviderValidationMode,
+    preparation::{
+        PrepareReferenceMediaVideoInput, PreparedReferenceMediaVideo, ReferenceMediaVideoTarget,
+    },
 };
 use serde_json::{Value, json};
 
@@ -20,9 +22,9 @@ use super::{
     VideoProviderExecutionInput,
     reference_media_rules::{
         ResolvedReferenceMediaVideoInput, ValidatedReferenceMediaUpload,
-        build_reference_media_video_request, reference_media_prompt_from_recipe,
-        reference_media_provider_request_note, resolve_reference_media_urls,
-        validate_reference_media_start_input, validated_reference_media_uploads,
+        build_reference_media_video_request, reference_media_provider_request_note,
+        resolve_reference_media_urls, validate_reference_media_start_input,
+        validated_reference_media_uploads,
     },
 };
 
@@ -280,56 +282,29 @@ impl OrchestratorContext {
             chapter_id,
             input,
         } = input;
-        let (operation, writable) = match mode {
-            VideoProviderValidationMode::Generate => ("生成参考媒体视频", true),
-            VideoProviderValidationMode::Preview => ("预览参考媒体视频请求", false),
-        };
-        self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
-            .await?;
-        self.project_chapter_video_source(project_id, chapter_id, operation, writable)
-            .await?;
         let segment_plan_prompt_id = input.segment_plan_prompt_id;
-        let plan = self
-            .require_current_shared_segment_plan(project_id, chapter_id, segment_plan_prompt_id)
+        let PreparedReferenceMediaVideo {
+            segment_number: shot_number,
+            video_execution_identity,
+            duration_secs,
+            aspect_ratio,
+            media: reference_media,
+        } = self
+            .video_preparation
+            .prepare_reference_media_video(
+                user_id,
+                PrepareReferenceMediaVideoInput {
+                    target: ReferenceMediaVideoTarget {
+                        project_id,
+                        chapter_id,
+                        segment_plan_prompt_id,
+                        source_shot_id: input.target_segment.source_shot_id.into(),
+                        segment_index_in_shot: input.target_segment.segment_index_in_shot,
+                    },
+                    mode,
+                },
+            )
             .await?;
-        let shot_number = a4n_video_contract::resolve_video_segment_number(
-            plan.metadata_json.as_ref(),
-            &input.target_segment.source_shot_id,
-            input.target_segment.segment_index_in_shot,
-        )
-        .map_err(AppError::InvalidArgument)?;
-        let recipe = a4n_video_contract::video_segment_recipe_from_metadata(
-            plan.metadata_json.as_ref(),
-            shot_number,
-        )
-        .map_err(AppError::InvalidArgument)?
-        .ok_or_else(|| {
-            AppError::InvalidArgument(format!("当前规划缺少片段 {shot_number} 的执行方案"))
-        })?;
-        if recipe.workflow_mode != VideoSegmentWorkflowModeV1::ReferenceMedia {
-            return Err(AppError::InvalidArgument(format!(
-                "片段 {shot_number} 当前未选择参考媒体方案"
-            )));
-        }
-        let reference_media = recipe.reference_media.as_ref().ok_or_else(|| {
-            AppError::InvalidArgument(format!("片段 {shot_number} 尚未保存参考媒体提示词和媒体槽"))
-        })?;
-        let plan_identity = plan
-            .metadata_json
-            .as_ref()
-            .and_then(|metadata| metadata.get("video_execution_identity"))
-            .cloned()
-            .ok_or_else(|| AppError::InvalidArgument("当前片段规划缺少执行身份".to_string()))?;
-        let video_execution_identity =
-            super::prompts::generation::video_segment_execution_identity(
-                plan_identity,
-                Some(plan.id),
-                Some(&recipe),
-                (
-                    &input.target_segment.source_shot_id,
-                    input.target_segment.segment_index_in_shot,
-                ),
-            )?;
         let config = host_port
             .resolve_video_config_for_preview(input.config_id)
             .await?;
@@ -388,12 +363,12 @@ impl OrchestratorContext {
         let mut request = build_reference_media_video_request(
             &config,
             ResolvedReferenceMediaVideoInput {
-                prompt: reference_media_prompt_from_recipe(reference_media),
+                prompt: reference_media.prompt,
                 image_files,
                 video_files,
                 audio_files,
-                duration_secs: recipe.duration_secs,
-                aspect_ratio: recipe.aspect_ratio.clone(),
+                duration_secs,
+                aspect_ratio,
             },
         )
         .map_err(AppError::InvalidArgument)?;

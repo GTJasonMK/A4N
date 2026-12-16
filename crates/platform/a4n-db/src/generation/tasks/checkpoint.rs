@@ -1,6 +1,33 @@
 use super::*;
 use a4n_db_models::models::task::task_queue;
 use sea_orm::ConnectionTrait;
+
+pub async fn generation_task_initiator_package_id(
+    db: &impl crate::DbExecutor,
+    task_id: &str,
+    attempt: u32,
+) -> Result<Option<String>, GenerationTaskPersistenceError> {
+    let task_id = canonical_uuid_v4(task_id, "task_id")?;
+    let (actual_attempt, initiator) =
+        generation_task_checkpoint::Entity::find_by_id(task_id.clone())
+            .select_only()
+            .column(generation_task_checkpoint::Column::Attempt)
+            .column(generation_task_checkpoint::Column::InitiatorPackageId)
+            .into_tuple::<(i32, Option<String>)>()
+            .one(db)
+            .await?
+            .ok_or_else(|| {
+                GenerationTaskPersistenceError::NotFound(format!(
+                    "generation task 不存在: {task_id}"
+                ))
+            })?;
+    if u32::try_from(actual_attempt).ok() != Some(attempt) {
+        return Err(GenerationTaskPersistenceError::InvalidArgument(
+            "Generation attempt 已变化".into(),
+        ));
+    }
+    Ok(initiator)
+}
 pub async fn load_generation_task(
     db: &impl crate::DbExecutor,
     task_id: &str,

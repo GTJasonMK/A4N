@@ -192,10 +192,37 @@ where
 {
     validate_safe_id(project_id, "project_id").map_err(GenerationLifecycleGateError::from)?;
     let metadata = project_metadata(db, project_id).await?;
+    require_project_lifecycle_active_for_writer_update(db, metadata.user_id, project_id, metadata)
+        .await
+}
+
+pub async fn require_project_lifecycle_active_for_update<C>(
+    db: &C,
+    user_id: i64,
+    project_id: i64,
+) -> Result<(), GenerationLifecycleGateError>
+where
+    C: ConnectionTrait,
+{
+    validate_safe_id(user_id, "user_id").map_err(GenerationLifecycleGateError::from)?;
+    validate_safe_id(project_id, "project_id").map_err(GenerationLifecycleGateError::from)?;
+    let metadata = project_metadata(db, project_id).await?;
+    require_project_lifecycle_active_for_writer_update(db, user_id, project_id, metadata).await
+}
+
+async fn require_project_lifecycle_active_for_writer_update<C>(
+    db: &C,
+    user_id: i64,
+    project_id: i64,
+    metadata: ProjectMetadata,
+) -> Result<(), GenerationLifecycleGateError>
+where
+    C: ConnectionTrait,
+{
     require_gate(
-        share_user_gate_lifecycle(db, metadata.user_id).await?,
+        share_user_gate_lifecycle(db, user_id).await?,
         USER_GATE_ACTIVE,
-        format!("user {}", metadata.user_id),
+        format!("user {user_id}"),
     )?;
 
     let root_project_id = metadata.root_project_id.unwrap_or(project_id);
@@ -611,14 +638,11 @@ where
     )
 }
 
-pub async fn complete_project_reset_gate<C>(
-    db: &C,
+pub(crate) async fn complete_project_reset_in(
+    tx: &sea_orm::DatabaseTransaction,
     project_id: i64,
-) -> Result<(), GenerationLifecycleGateError>
-where
-    C: ConnectionTrait,
-{
-    execute_single_row(db, COMPLETE_PROJECT_RESET_SQL, [project_id.into()], || {
+) -> Result<(), GenerationLifecycleGateError> {
+    execute_single_row(tx, COMPLETE_PROJECT_RESET_SQL, [project_id.into()], || {
         format!("project {project_id} resetting→active CAS 失败")
     })
     .await

@@ -7,7 +7,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::video::VideoDbError;
 
-async fn lock_chapter_video_prompt_scope<C>(db: &C, chapter_id: i64) -> Result<String, VideoDbError>
+pub async fn lock_chapter_video_prompt_scope<C>(
+    db: &C,
+    chapter_id: i64,
+) -> Result<String, VideoDbError>
 where
     C: ConnectionTrait,
 {
@@ -93,14 +96,16 @@ pub use dependencies::{
 };
 
 mod sync;
+pub(crate) use sync::sync_chapter_video_prompts_in_transaction;
+#[cfg(test)]
 pub use sync::sync_chapter_video_prompts_with_generation_runs;
 
 mod update;
 pub use update::{
     sync_chapter_video_prompt_metadata_after_update,
     update_chapter_video_prompt_with_generation_run_checkpoint_expected,
-    update_chapter_video_prompt_with_policy_expected, update_chapter_video_segment_plan_metadata,
-    update_chapter_video_segment_recipe,
+    update_chapter_video_prompt_with_policy_expected,
+    update_chapter_video_segment_plan_in_transaction, update_chapter_video_segment_recipe,
 };
 
 #[cfg(test)]

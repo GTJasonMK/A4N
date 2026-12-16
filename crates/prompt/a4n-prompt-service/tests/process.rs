@@ -1,4 +1,4 @@
-use a4n_prompt_contract::{PromptEmptyPayload, PromptRenderPayload};
+use a4n_prompt_contract::{PromptDescriptionsPayload, PromptEmptyPayload, PromptRenderPayload};
 use a4n_service_protocol::{BodyLimitKind, PROMPT_SERVICE_PROMPTS_DIR_ENV, ServiceRequest};
 use a4n_test_support::process::{
     HttpPromptClient, PROMPT_RENDER_CAPABILITY_VERSION, PROMPT_SERVICE_NAME, PromptClient,
@@ -22,20 +22,11 @@ fn typed_request<T: DeserializeOwned>(
     .expect("test request must match the typed contract")
 }
 
-fn system_default_assembly(template_name: &str) -> serde_json::Value {
-    serde_json::json!({
-        "call_key": format!("prompt:{template_name}"),
-        "prompt_name": template_name,
-        "config": {
-            "blocks": [{
-                "id": "primary",
-                "kind": "template",
-                "value": template_name,
-                "enabled": true
-            }]
-        },
-        "source": "system_default"
-    })
+fn definition_source(text: &str) -> String {
+    a4n_prompt::definition::serialize_definition(&a4n_prompt_contract::PromptDefinition::text(
+        text.into(),
+    ))
+    .unwrap()
 }
 
 fn project_request_context(
@@ -147,6 +138,38 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
             .is_empty()
     );
 
+    let describe_request = request_context(
+        "prompt-process-describe",
+        "prompt-describe-trace",
+        PROMPT_RENDER_CAPABILITY_VERSION,
+        serde_json::json!({"names": ["writing", "outline"], "resolve_imports": false}),
+    );
+    assert_protected_route_rejects_invalid_auth(&sidecar_base_url(addr), "/prompt/describe").await;
+    assert_route_rejects_unknown_payload_field(
+        &sidecar_base_url(addr),
+        "/prompt/describe",
+        &describe_request,
+    )
+    .await;
+    let descriptions = client
+        .describe(typed_request::<PromptDescriptionsPayload>(describe_request))
+        .await
+        .unwrap();
+    assert_eq!(descriptions.status, ServiceStatus::Ok);
+    let descriptions = descriptions.payload.unwrap().prompts;
+    assert_eq!(descriptions.len(), 2);
+    assert!(
+        descriptions["writing"]
+            .assembly_call_keys
+            .contains(&"ChapterService.generate_stream".into())
+    );
+    assert!(
+        !descriptions["writing"]
+            .default_definition
+            .regions
+            .is_empty()
+    );
+
     let render_request = trusted_remote_request_context(
         "prompt-process-render",
         "prompt-process-render-trace",
@@ -158,7 +181,7 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
                 "chapter_word_count_min": 10,
                 "chapter_word_count_max": 20
             },
-            "assembly": system_default_assembly("writing")
+            "definition_override": null, "resolve_only": false
         }),
     );
     assert_route_rejects_unknown_payload_field(
@@ -174,11 +197,10 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
         .expect("typed prompt render should recover after a client disconnect");
     assert_eq!(rendered.status, ServiceStatus::Ok);
     assert!(
-        !rendered
-            .payload
-            .expect("render payload")
-            .rendered
-            .is_empty()
+        !a4n_prompt::definition::template_source(
+            &rendered.payload.expect("render payload").definition
+        )
+        .is_empty()
     );
 
     let validated = client
@@ -212,8 +234,8 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
             PROMPT_RENDER_CAPABILITY_VERSION,
             serde_json::json!({
                 "name": "writing",
-                "content": "Prompt Git backup sentinel {{ chapter_title }}",
-                "author": "process-test"
+                "content": definition_source("Prompt Git backup sentinel {{ chapter_title }}"),
+                "author": "process-test", "expected_version": null
             }),
         )))
         .await
@@ -234,17 +256,19 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
             serde_json::json!({
                 "template_name": "writing",
                 "variables": {"chapter_title": "恢复哨兵"},
-                "assembly": system_default_assembly("writing")
+                "definition_override": null, "resolve_only": false
             }),
         )))
         .await
         .expect("updated prompt should render");
     assert_eq!(rendered_updated.status, ServiceStatus::Ok);
     assert_eq!(
-        rendered_updated
-            .payload
-            .expect("updated render payload")
-            .rendered,
+        a4n_prompt::definition::template_source(
+            &rendered_updated
+                .payload
+                .expect("updated render payload")
+                .definition
+        ),
         "Prompt Git backup sentinel 恢复哨兵"
     );
 
@@ -307,19 +331,6 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
     assert_eq!(diff.status, ServiceStatus::Ok);
     assert!(!diff.payload.expect("version diff payload").diff.is_empty());
 
-    let override_set = client
-        .set_project_override(typed_request(project_request_context(
-            "prompt-process-override-set",
-            "prompt-process-override-set-trace",
-            serde_json::json!({
-                "name": "writing",
-                "content": "Override {{ chapter_title }}"
-            }),
-        )))
-        .await
-        .expect("prompt project override should cross the independent process");
-    assert_eq!(override_set.status, ServiceStatus::Ok);
-    override_set.payload.expect("override set acknowledgement");
     let overridden = client
         .render(typed_request(project_request_context(
             "prompt-process-override-render",
@@ -327,31 +338,43 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
             serde_json::json!({
                 "template_name": "writing",
                 "variables": {"chapter_title": "覆盖哨兵"},
-                "assembly": system_default_assembly("writing")
+                "definition_override": a4n_prompt_contract::PromptDefinition::text("Override {{ chapter_title }}".into()),
+                "resolve_only": false
             }),
         )))
         .await
-        .expect("project override should affect prompt rendering");
+        .expect("a caller-owned project definition should affect only this request");
     assert_eq!(overridden.status, ServiceStatus::Ok);
     assert_eq!(
-        overridden
-            .payload
-            .expect("override render payload")
-            .rendered,
+        a4n_prompt::definition::template_source(
+            &overridden
+                .payload
+                .expect("override render payload")
+                .definition
+        ),
         "Override 覆盖哨兵"
     );
-    let override_removed = client
-        .remove_project_override(typed_request(project_request_context(
-            "prompt-process-override-remove",
-            "prompt-process-override-remove-trace",
-            serde_json::json!({"name": "writing"}),
+    let unchanged = client
+        .render(typed_request(project_request_context(
+            "prompt-process-after-override",
+            "prompt-process-after-override-trace",
+            serde_json::json!({
+                "template_name": "writing", "variables": {"chapter_title":"原配置"},
+                "definition_override": null, "resolve_only": false
+            }),
         )))
         .await
-        .expect("prompt project override removal should cross the process");
-    assert_eq!(override_removed.status, ServiceStatus::Ok);
-    override_removed
-        .payload
-        .expect("override removal acknowledgement");
+        .expect("per-request definitions must not mutate later project requests");
+    assert_eq!(unchanged.status, ServiceStatus::Ok);
+    assert_eq!(
+        a4n_prompt::definition::template_source(
+            &unchanged
+                .payload
+                .expect("unchanged project render")
+                .definition
+        ),
+        "Prompt Git backup sentinel 原配置"
+    );
 
     finish_sidecar(process, &manager, PROMPT_SERVICE_NAME, addr).await;
 
@@ -376,7 +399,7 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
     assert_eq!(restored.status, ServiceStatus::Ok);
     assert_eq!(
         restored.payload.expect("restored prompt payload").content,
-        "Prompt Git backup sentinel {{ chapter_title }}"
+        definition_source("Prompt Git backup sentinel {{ chapter_title }}")
     );
     force_finish_sidecar(restored_process, &manager, PROMPT_SERVICE_NAME, addr).await;
 
@@ -398,7 +421,7 @@ async fn prompt_service_process_serves_typed_list_and_stops() {
             .payload
             .expect("force-kill prompt payload")
             .content,
-        "Prompt Git backup sentinel {{ chapter_title }}"
+        definition_source("Prompt Git backup sentinel {{ chapter_title }}")
     );
     finish_sidecar(force_kill_recovered, &manager, PROMPT_SERVICE_NAME, addr).await;
 

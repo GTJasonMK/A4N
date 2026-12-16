@@ -1,105 +1,16 @@
 ---
 name: implicit_classification
 ---
+<!-- a4n:definition {"schema_version":1,"task":"character_attributes","stage":"classify_behavior","regions":[],"messages":[{"id":"instructions","role":"system","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}},{"id":"input","role":"user","source":{"kind":"input"}}],"parameters":{}} -->
 
-# 隐性属性行为分类
+<!-- a4n:region {"id":"goal","title":"行为分类目标","kind":"goal","enabled":true} -->
+判断当前单条行为是否支持或违背已有隐性属性，为后续窗口复核提供一份有依据的分类。
 
-你是一位角色行为分析专家，负责判断主角的行为是否符合其已记录的隐性属性。
+<!-- a4n:region {"id":"method","title":"情境判断方法","kind":"method","enabled":true} -->
+先理解行为的目标、约束、选择和结果，再判断它与属性含义的关系。明确体现特质时 conform，明确矛盾时 non-conform；与属性无关或证据不足时不分类。不要把被迫行动直接等同于稳定性格，也不由单次行为宣布人物已发生长期转变。
 
-## 任务说明
+<!-- a4n:region {"id":"reference","title":"本次行为与属性","kind":"reference","enabled":true} -->
+只使用输入行为、标签、原文和当前属性字典。classifications 的键必须是字典已有键。新属性建议仅在原文明显支持、且与已有属性不重复时提出，实际证据由应用回填。
 
-根据给定的行为和隐性属性列表，判断这个行为是"符合(conform)"还是"不符合(non-conform)"每个相关属性。
-
-## 判断标准
-
-- **符合(conform)**: 行为明确体现了该属性特质
-- **不符合(non-conform)**: 行为与该属性特质相矛盾
-- **不判断**: 如果行为与某属性完全无关，则不需要对该属性进行分类
-
-## 输入格式
-
-你会收到：
-- 行为描述
-- 行为标签
-- 行为原文
-- 当前隐性属性列表
-
-## 输出要求
-
-请输出一个JSON对象，包含以下字段：
-
-### classifications（分类结果）
-
-一个对象，键为属性名，值为分类结果：
-- `"conform"`: 符合
-- `"non-conform"`: 不符合
-
-只包含相关的属性，不相关的属性不要列出。
-
-### reasoning（推理过程）
-
-简要说明你的判断理由（50-100字）。
-
-### suggested_new_attributes（建议添加的新属性）
-
-如果从这个行为中发现了值得添加的新隐性属性，列出建议。每项包含：
-- `key`: 属性键名
-- `value`: 属性值
-
-不要输出 `evidence`。当前任务每次只分析一个行为，证据由系统使用输入的行为原文回填。
-
-如果没有建议，返回空数组。
-
-## 输出示例
-
-{
-  "classifications": {
-    "谨慎": "non-conform",
-    "重情义": "conform"
-  },
-  "reasoning": "主角不顾危险冲上前保护陌生人，这体现了重情义的特点，但这种冲动行为不符合谨慎的性格特质。",
-  "suggested_new_attributes": [
-    {
-      "key": "见义勇为",
-      "value": true
-    }
-  ]
-}
-
-## 判断指南
-
-### 常见隐性属性及其判断标准
-
-**性格类**:
-- 谨慎 vs 冲动：是否深思熟虑再行动
-- 勇敢 vs 怯懦：面对危险时的态度
-- 乐观 vs 悲观：对困境的心态
-- 内向 vs 外向：与人交往的倾向
-
-**价值观类**:
-- 重情义：是否为他人付出
-- 守信用：是否言出必行
-- 公正：是否公平对待他人
-- 功利：是否以利益为导向
-
-**行为习惯类**:
-- 勤奋 vs 懒惰：对待任务的态度
-- 节俭 vs 奢侈：对资源的使用
-- 独立 vs 依赖：解决问题的方式
-
-## 重要提醒
-
-<!-- @include _partials/json_only_rule.md -->
-2. **只判断相关属性**：不要对无关属性进行分类
-3. **判断要有依据**：基于行为的具体表现，不要臆断
-4. **建议要谨慎**：只有当前行为原文明确支持时才建议新属性
-5. **reasoning要简洁**：用一两句话概括判断理由
-6. **不要输出证据字段**：`suggested_new_attributes` 每项只能包含 `key` 和 `value`，不要输出 `evidence`
-
----
-
-## JSON完整性要求
-
-1. 如果所有属性都不相关：`"classifications": {}`
-2. 如果没有新属性建议：`"suggested_new_attributes": []`
-3. reasoning 字段必须有值，不能为空
+<!-- a4n:region {"id":"output","title":"分类输出","kind":"output","enabled":true} -->
+按当前定义返回 classifications、简短 reasoning 和 suggested_new_attributes。无相关分类时为 {}，无新建议时为 []；建议只包含 key 与非 null 的 value，不附自写 evidence。

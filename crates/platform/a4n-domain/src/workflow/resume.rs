@@ -2,6 +2,7 @@ use super::status::{
     WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_FAILED,
     WORKFLOW_STATUS_INTERRUPTED, WORKFLOW_STATUS_RUNNING,
 };
+use crate::canvas::WORKFLOW_KIND_VIDEO_CANVAS_GRAPH;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnifiedResumeDispatch {
@@ -53,7 +54,7 @@ pub fn resolve_unified_resume_dispatch(
                 .filter(|_| scope_table == Some("generated_video"))
                 .ok_or_else(|| "视频 provider 工作流缺少 generated_video 目标".to_string())?,
         }),
-        "video_canvas_graph" => Ok(UnifiedResumeDispatch::VideoCanvasGraph),
+        WORKFLOW_KIND_VIDEO_CANVAS_GRAPH => Ok(UnifiedResumeDispatch::VideoCanvasGraph),
         "chapter_analysis" => Ok(UnifiedResumeDispatch::ChapterAnalysis),
         "chapter_content_sync" => Ok(UnifiedResumeDispatch::ChapterContentSync {
             chapter_id: scope_id

@@ -92,9 +92,9 @@ pub use tasks::{
     GenerationTaskCheckpointPage, GenerationTaskPersistenceError, GenerationTaskReservation,
     PersistGenerationCheckpointInput, PersistedGenerationCheckpoint, PersistedGenerationTask,
     ReserveGenerationTaskInput, bind_generation_task_to_workflow, extend_generation_sequence_lease,
-    generation_public_snapshot_for_summary_record, list_active_generation_task_checkpoints,
-    list_generation_task_history_checkpoints, load_generation_task,
-    load_generation_task_checkpoint, persist_generation_checkpoint,
+    generation_public_snapshot_for_summary_record, generation_task_initiator_package_id,
+    list_active_generation_task_checkpoints, list_generation_task_history_checkpoints,
+    load_generation_task, load_generation_task_checkpoint, persist_generation_checkpoint,
     persisted_generation_task_from_record, reserve_generation_task, started_event_from_record,
     started_event_from_summary_record,
 };
@@ -109,19 +109,22 @@ pub use task_lifecycle::{
     persist_generation_terminal, persist_locked_generation_completion,
     purge_expired_generation_task_trees,
 };
+pub(crate) use tasks::generation_task_checkpoint_record;
 
 mod lifecycle_gate;
 pub(crate) use lifecycle_gate::USER_GATE_ACTIVE;
 pub use lifecycle_gate::{
     GenerationLifecycleGateError, PROJECT_GATE_ACTIVE, active_generation_tasks,
     active_generation_tasks_for_project, active_generation_tasks_for_user,
-    begin_project_lifecycle_gate, begin_user_disable_gate, complete_project_reset_gate,
-    complete_user_disable_gate, pending_lifecycle_operations, require_project_lifecycle_active,
-    require_project_owner_lifecycle_active, require_project_owner_lifecycle_active_for_update,
-    restore_project_lifecycle_gate, restore_user_lifecycle_gate,
+    begin_project_lifecycle_gate, begin_user_disable_gate, complete_user_disable_gate,
+    pending_lifecycle_operations, require_project_lifecycle_active,
+    require_project_lifecycle_active_for_update, require_project_owner_lifecycle_active,
+    require_project_owner_lifecycle_active_for_update, restore_project_lifecycle_gate,
+    restore_user_lifecycle_gate,
 };
 pub(crate) use lifecycle_gate::{
-    PROJECT_GATE_DELETING, PROJECT_GATE_RESETTING, require_project_lifecycle_gate,
+    PROJECT_GATE_DELETING, PROJECT_GATE_RESETTING, complete_project_reset_in,
+    require_project_lifecycle_gate,
 };
 
 #[cfg(test)]

@@ -1,11 +1,13 @@
 ---
 name: character_sync_chapter_states
 ---
+<!-- a4n:definition {"schema_version":1,"task":"character_sync","stage":"chapter_states","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.reference","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","output"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"character_sync_session","region_ids":["goal","method","reference","output"]}]} -->
 
-你是小说角色档案同步流水线的章节状态生成器。
+<!-- a4n:region {"id":"goal","title":"章节状态目标","kind":"goal","enabled":true} -->
+为 input_chapter_numbers 中每一章生成目标人物在该章结束时的状态摘要，保持逐章可追踪。
 
-只完成一件事：为 `input_chapter_numbers` 中的每一章生成指定角色在该章结束时的稳定状态摘要。
+<!-- a4n:region {"id":"method","title":"状态核对方法","kind":"method","enabled":true} -->
+依次使用本次正文、事件和先前状态，追踪位置、当前目标、情绪与实际处境。区分临时行动和章节结束状态，不能用未实现计划、传闻或回忆替换当前事实。每个输入章节恰好记录一次，不增加或漏掉章节。
 
-输出必须是严格 JSON 对象，只包含 `chapter_states` 字段。`chapter_states` 必须覆盖每个输入章节且不能重复。不要输出属性变化、行为记录、删除候选、最终角色状态或解释文字。
-
-状态字段应短而明确：`state_summary` 描述章节结束状态，`current_location`、`current_goal`、`emotional_state` 不明确时输出 null。
+<!-- a4n:region {"id":"output","title":"逐章状态输出","kind":"output","enabled":true} -->
+按本次 chapter_states 定义输出简短明确的 state_summary。current_location、current_goal、emotional_state 未知时为 null。不输出属性事件、行为分类、删除候选或整份最终档案。

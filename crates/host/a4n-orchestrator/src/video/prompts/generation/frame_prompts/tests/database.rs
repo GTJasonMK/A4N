@@ -101,13 +101,19 @@ async fn boundary_frame_image_lookup_accepts_root_project_images_for_video_proje
     .insert(db.as_ref())
     .await
     .unwrap();
-    let video_service = crate::video::test_video_orchestrator(db).await;
-
     let prompt = a4n_db::video::read_models::chapter_video_prompt_from_model(prompt);
+    let projects = a4n_db::video::video_asset_project_ids_record(db.as_ref(), video_project.id)
+        .await
+        .unwrap();
+    let images = a4n_db::video::read_models::generated_images_for_projects_chapter_by_id_desc(
+        db.as_ref(),
+        &projects,
+        chapter.id,
+    )
+    .await
+    .unwrap();
     let image_id_by_frame =
-        boundary_frame_image_ids_by_number(&video_service, video_project.id, chapter.id, &[prompt])
-            .await
-            .unwrap();
+        a4n_video_host_contract::prompt_context::boundary_frame_image_ids(&[&prompt], images);
 
     assert_eq!(image_id_by_frame.get(&1), Some(&image.id));
 }

@@ -1,5 +1,6 @@
 use a4n_config::app_config::{AppConfig, portable_home_dir};
-use a4n_process_catalog::StatefulWorkerCatalogEntry;
+use a4n_migration_contract::{PREFLIGHT_UPDATE_COMMAND, UpdateMigrationPreflight};
+use a4n_process_catalog::{RELEASE_MANIFEST_ENV, StatefulWorkerCatalogEntry};
 use a4n_worker_client::{HttpWorkerClient, WorkerHealthStatus};
 use reqwest::StatusCode;
 use std::collections::VecDeque;
@@ -49,8 +50,8 @@ pub(crate) struct NativeWorkerProcesses {
 
 impl NativeWorkerSettings {
     pub(crate) fn prepare() -> Result<(Self, TcpListener), Box<dyn std::error::Error>> {
-        let catalog = a4n_process_catalog::stateful_worker_catalog()?;
-        let entries = &catalog;
+        let catalog = core_worker_catalog()?;
+        let entries = catalog.iter().collect::<Vec<_>>();
         let control = TcpListener::bind("127.0.0.1:0")?;
         let mut reservations = Vec::with_capacity(entries.len());
         let mut workers = Vec::with_capacity(entries.len());
@@ -108,37 +109,29 @@ impl NativeWorkerSettings {
         ))
     }
 
-    pub(crate) fn split_agent(self) -> (Self, Self) {
-        let (agent, workers): (Vec<_>, Vec<_>) = self
-            .workers
-            .into_iter()
-            .zip(self.reservations)
-            .partition(|(worker, _)| worker.metadata.name == "agent-worker");
-        let (workers, reservations) = workers.into_iter().unzip();
-        let ordinary = Self {
-            workers,
-            reservations,
-        };
-        let (workers, reservations) = agent.into_iter().unzip();
-        (
-            ordinary,
-            Self {
-                workers,
-                reservations,
-            },
-        )
-    }
-
     pub(crate) async fn start(
         self,
         app: &AppHandle,
         config: &AppConfig,
     ) -> Result<NativeWorkerProcesses, Box<dyn std::error::Error>> {
         let processes = NativeWorkerProcesses::default();
+        let selected_workers = selected_worker_names(&config.data_dir)?;
         let mut reservations = self.reservations.into_iter();
         for worker in self.workers {
+            if selected_workers
+                .as_ref()
+                .is_some_and(|selected| !selected.contains(&worker.metadata.name))
+            {
+                drop(reservations.next());
+                continue;
+            }
             let binary_env = stateful_worker_binary_env(&worker.metadata.name);
-            let binary = resolve_binary(app, &worker.metadata.launcher, &binary_env)?;
+            let binary = resolve_binary(
+                app,
+                &worker.metadata.launcher,
+                &binary_env,
+                &config.data_dir,
+            )?;
             let mut command = Command::new(&binary);
             if binary
                 .file_name()
@@ -166,7 +159,7 @@ impl NativeWorkerSettings {
                 .stdin(Stdio::null())
                 .stdout(Stdio::inherit())
                 .stderr(Stdio::inherit());
-            configure_component_library_path(&mut command, app)?;
+            a4n_process_catalog::configure_component_library_path(&mut command, &binary)?;
             a4n_worker_runtime::configure_parent_death_signal(&mut command);
 
             // ponytail: release each reserved port immediately before bind; retry if a rare race occurs.
@@ -209,54 +202,32 @@ impl NativeWorkerSettings {
     }
 }
 
-fn configure_component_library_path(
-    command: &mut Command,
-    app: &AppHandle,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let binary_dir = std::env::current_exe()?
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| io::Error::other("Tauri Host executable path has no parent"))?;
-    let resource_dir = app.path().resource_dir()?;
-    let runtime_dirs = [
-        binary_dir.join("services"),
-        resource_dir.clone(),
-        resource_dir.join("bin"),
-    ];
-    let loader_var = if cfg!(windows) {
-        "PATH"
-    } else if cfg!(target_os = "macos") {
-        "DYLD_LIBRARY_PATH"
-    } else {
-        "LD_LIBRARY_PATH"
-    };
-    let mut paths = runtime_dirs.to_vec();
-    if let Some(current) = std::env::var_os(loader_var) {
-        paths.extend(std::env::split_paths(&current));
-    }
-    command.env(loader_var, std::env::join_paths(paths)?);
-    Ok(())
+fn release_manifest_path() -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    a4n_process_catalog::release_manifest_path().map_err(|error| io::Error::other(error).into())
+}
+
+fn selected_worker_names(
+    data_dir: &Path,
+) -> Result<Option<std::collections::HashSet<String>>, Box<dyn std::error::Error>> {
+    a4n_process_catalog::selected_worker_names_for_installation(data_dir)
+        .map_err(|error| io::Error::other(error).into())
+}
+
+fn core_worker_catalog() -> Result<Vec<StatefulWorkerCatalogEntry>, Box<dyn std::error::Error>> {
+    let core = a4n_process_catalog::resolve_capability_package_set(&[])?;
+    Ok(a4n_process_catalog::stateful_worker_catalog()?
+        .into_iter()
+        .filter(|entry| core.workers.contains(&entry.name))
+        .collect())
 }
 
 impl NativeWorkerProcesses {
-    pub(crate) fn stop_agent(&self) {
-        let Ok(mut children) = self.children.lock() else {
-            tracing::error!("获取 Native worker 进程锁失败");
-            return;
-        };
-        if let Some(index) = children.iter().position(|(name, _)| name == "agent-worker") {
-            let (name, child) = children.remove(index);
-            stop_native_child(name, child);
-        }
-    }
-
     pub(crate) fn serve_agent_host(
         &mut self,
         listener: TcpListener,
         state: &a4n_runtime::AppState,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let token = a4n_config::required_non_empty_env_string("A4N_AGENT_WORKER_TOKEN")?;
-        let router = a4n_control::native_agent_router(state.clone(), token)?;
+        let router = a4n_control::native_agent_router(state.clone());
         listener.set_nonblocking(true)?;
         let listener =
             tauri::async_runtime::block_on(async { tokio::net::TcpListener::from_std(listener) })?;
@@ -265,19 +236,6 @@ impl NativeWorkerProcesses {
                 tracing::error!(%error, "Native Agent Host callback listener 退出");
             }
         }));
-        Ok(())
-    }
-
-    pub(crate) fn append(&mut self, mut other: Self) -> Result<(), io::Error> {
-        self.children
-            .get_mut()
-            .map_err(|_| io::Error::other("获取 Native worker 进程锁失败"))?
-            .append(
-                other
-                    .children
-                    .get_mut()
-                    .map_err(|_| io::Error::other("获取 Native worker 进程锁失败"))?,
-            );
         Ok(())
     }
 
@@ -374,18 +332,9 @@ impl LocalServerProcess {
             .prefix("a4n-http-")
             .tempdir_in(&config.temp_dir)?;
 
-        let server = resolve_binary(app, "a4n-server", SERVER_BINARY_ENV)?;
-        let control = resolve_binary(app, "a4n-control", CONTROL_BINARY_ENV)?;
-        let edge = resolve_binary(app, "a4n-edge", EDGE_BINARY_ENV)?;
-        let migration = resolve_binary(app, "a4n-migration", MIGRATION_BINARY_ENV)?;
-        let worker_binaries = a4n_process_catalog::stateful_worker_catalog()?
-            .into_iter()
-            .map(|worker| {
-                let env_name = stateful_worker_binary_env(&worker.name);
-                resolve_binary(app, &worker.launcher, &env_name).map(|binary| (env_name, binary))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        run_migration(&migration, &config.database_url, &config.data_dir, &[])?;
+        let server = resolve_binary(app, "a4n-server", SERVER_BINARY_ENV, &config.data_dir)?
+            .canonicalize()?;
+        let standalone_manifest = standalone_server_manifest(&server)?;
 
         let mut command = Command::new(&server);
         // The Server main returns startup failures through stderr; retain a sanitized tail for the Tauri setup error.
@@ -394,11 +343,8 @@ impl LocalServerProcess {
                 "A4N_WEB_LISTEN_FILE",
                 address_directory.path().join("http.addr"),
             )
-            .env(CONTROL_BINARY_ENV, &control)
-            .env(EDGE_BINARY_ENV, &edge)
             .env("A4N_RUNTIME_PROFILE", "sidecar")
             .env("A4N_MANAGED_SIDECARS", "1")
-            .env("A4N_PORTABLE_HOME", server_portable_home())
             .env("A4N_DATABASE_URL", &config.database_url)
             .env("A4N_DATA_DIR", &config.data_dir)
             .env("A4N_CACHE_DIR", &config.cache_dir)
@@ -407,15 +353,59 @@ impl LocalServerProcess {
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::piped());
-        for (env_name, binary) in worker_binaries {
-            command.env(env_name, binary);
-        }
+        let migration = if let Some(manifest_path) = standalone_manifest {
+            let root = manifest_path
+                .parent()
+                .expect("Server manifest has a parent");
+            command
+                .env(RELEASE_MANIFEST_ENV, &manifest_path)
+                .env("A4N_PORTABLE_HOME", root);
+            if std::env::var_os("A4N_FRONTEND_DIST").is_none() {
+                command.env("A4N_FRONTEND_DIST", root.join("static"));
+            }
+            let binary_dir = server.parent().expect("Server executable has a parent");
+            match std::env::var_os(MIGRATION_BINARY_ENV) {
+                Some(path) => PathBuf::from(path),
+                None => resolve_binary_in_directories(
+                    "a4n-migration",
+                    MIGRATION_BINARY_ENV,
+                    [binary_dir.to_path_buf()],
+                )?,
+            }
+        } else {
+            command
+                .env("A4N_PORTABLE_HOME", server_portable_home())
+                .env(
+                    CONTROL_BINARY_ENV,
+                    resolve_binary(app, "a4n-control", CONTROL_BINARY_ENV, &config.data_dir)?,
+                )
+                .env(
+                    EDGE_BINARY_ENV,
+                    resolve_binary(app, "a4n-edge", EDGE_BINARY_ENV, &config.data_dir)?,
+                );
+            if let Some(path) = release_manifest_path()? {
+                command.env(RELEASE_MANIFEST_ENV, path);
+            }
+            let selected_workers = selected_worker_names(&config.data_dir)?;
+            for worker in core_worker_catalog()?.into_iter().filter(|worker| {
+                selected_workers
+                    .as_ref()
+                    .is_none_or(|selected| selected.contains(&worker.name))
+            }) {
+                let env_name = stateful_worker_binary_env(&worker.name);
+                let binary = resolve_binary(app, &worker.launcher, &env_name, &config.data_dir)?;
+                command.env(env_name, binary);
+            }
+            resolve_binary(app, "a4n-migration", MIGRATION_BINARY_ENV, &config.data_dir)?
+        };
+        run_migration(&migration, &config.database_url, &config.data_dir, &[])?;
         if let Some(jwt_secret) = config.security.jwt_secret.as_deref() {
             command.env("A4N_JWT_SECRET", jwt_secret);
         }
         if let Some(address) = configured_address {
             command.env("A4N_WEB_ADDR", address.to_string());
         }
+        a4n_process_catalog::configure_component_library_path(&mut command, &server)?;
         a4n_worker_runtime::configure_parent_death_signal(&mut command);
 
         let mut child = command
@@ -669,7 +659,7 @@ pub(crate) fn run_native_migration(
     app: &AppHandle,
     config: &AppConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let binary = resolve_binary(app, "a4n-migration", MIGRATION_BINARY_ENV)?;
+    let binary = resolve_binary(app, "a4n-migration", MIGRATION_BINARY_ENV, &config.data_dir)?;
     if let Err(error) = run_migration(&binary, &config.database_url, &config.data_dir, &[]) {
         let message = error.to_string();
         crate::commands::updates::record_update_migration_failure(config, &message)
@@ -703,27 +693,59 @@ fn run_migration(
     data_dir: &Path,
     args: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
+    migration_output(binary, database_url, data_dir, args, Stdio::inherit())
+        .map(|_| ())
+        .map_err(Into::into)
+}
+
+pub(crate) async fn preflight_update_migrations(
+    app: &AppHandle,
+    config: &AppConfig,
+    names: &[String],
+) -> Result<UpdateMigrationPreflight, String> {
+    let binary = resolve_binary(app, "a4n-migration", MIGRATION_BINARY_ENV, &config.data_dir)
+        .map_err(|error| error.to_string())?;
+    let database_url = config.database_url.clone();
+    let data_dir = config.data_dir.clone();
+    let mut args = vec![PREFLIGHT_UPDATE_COMMAND.to_string()];
+    args.extend_from_slice(names);
+    tauri::async_runtime::spawn_blocking(move || {
+        let output = migration_output(&binary, &database_url, &data_dir, &args, Stdio::piped())?;
+        serde_json::from_slice(&output).map_err(|error| format!("迁移器预检响应无效：{error}"))
+    })
+    .await
+    .map_err(|error| format!("迁移器预检任务失败：{error}"))?
+}
+
+fn migration_output(
+    binary: &Path,
+    database_url: &str,
+    data_dir: &Path,
+    args: &[String],
+    stdout: Stdio,
+) -> Result<Vec<u8>, String> {
     let output = Command::new(binary)
         .args(args)
         .env("A4N_DATABASE_URL", database_url)
         .env("A4N_DATA_DIR", data_dir)
         .env_remove("A4N_WEB_ADDR")
-        .stdout(Stdio::inherit())
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .output()
         .map_err(|error| format!("启动数据库迁移器失败: {}: {error}", binary.display()))?;
     if output.status.success() {
-        return Ok(());
+        return Ok(output.stdout);
     }
     let detail = String::from_utf8_lossy(&output.stderr);
     let detail = detail.replace(database_url, "[REDACTED]");
-    Err(format!("数据库迁移失败: {}", detail.trim()).into())
+    Err(format!("数据库迁移失败: {}", detail.trim()))
 }
 
 fn resolve_binary(
     app: &AppHandle,
     name: &str,
     env_name: &str,
+    data_dir: &Path,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let mut directories = Vec::new();
     if let Some(path) = std::env::var_os(env_name).map(PathBuf::from) {
@@ -731,6 +753,12 @@ fn resolve_binary(
             return Ok(path);
         }
         directories.push(path);
+    }
+    if let Some(binary) = a4n_process_catalog::PackageStore::new(data_dir)
+        .resolve_binary(name)
+        .map_err(io::Error::other)?
+    {
+        return Ok(binary);
     }
     if let Ok(executable) = std::env::current_exe()
         && let Some(parent) = executable.parent()
@@ -783,7 +811,24 @@ fn resolve_binary_in_directories(
         }
     }
 
-    Err(format!("未找到 {name}；请构建 Server，或设置 {env_name}").into())
+    Err(format!("未找到 {name}；请安装包含该程序的 A4N 发行包，或设置 {env_name}").into())
+}
+
+fn standalone_server_manifest(
+    server: &Path,
+) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    let configured = std::env::var_os(RELEASE_MANIFEST_ENV);
+    let Some(path) = a4n_process_catalog::release_manifest_path_for(server, configured.as_deref())
+        .map_err(io::Error::other)?
+    else {
+        return Ok(None);
+    };
+    let manifest = a4n_process_catalog::load_release_manifest(&path).map_err(io::Error::other)?;
+    if manifest.package != "a4n-server" {
+        return Ok(None);
+    }
+    manifest.selected_package_ids().map_err(io::Error::other)?;
+    Ok(Some(path.canonicalize()?))
 }
 
 fn server_portable_home() -> PathBuf {
@@ -808,37 +853,22 @@ mod tests {
     };
 
     #[test]
-    fn native_agent_starts_last_without_losing_catalog_workers_or_port_reservations() {
-        let catalog = a4n_process_catalog::stateful_worker_catalog().unwrap();
-        let mut workers = Vec::new();
-        let mut reservations = Vec::new();
-        for metadata in &catalog {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let address = listener.local_addr().unwrap();
-            workers.push(super::NativeWorkerSettingsEntry {
-                metadata: metadata.clone(),
-                address,
-                url: format!("http://{address}"),
-                url_env: metadata.url_env.clone().unwrap(),
-                token: "test-token".into(),
-                token_env: stateful_worker_env(&metadata.name, "TOKEN"),
-            });
-            reservations.push(listener);
-        }
-        let settings = super::NativeWorkerSettings {
-            workers,
-            reservations,
-        };
-        let (ordinary, agent) = settings.split_agent();
-        assert_eq!(agent.workers.len(), 1);
-        assert_eq!(agent.workers[0].metadata.name, "agent-worker");
-        assert_eq!(ordinary.workers.len() + agent.workers.len(), catalog.len());
-        for group in [&ordinary, &agent] {
-            assert_eq!(group.workers.len(), group.reservations.len());
-            for (worker, listener) in group.workers.iter().zip(&group.reservations) {
-                assert_eq!(worker.address, listener.local_addr().unwrap());
-                assert!(std::net::TcpListener::bind(worker.address).is_err());
-            }
+    fn native_bootstrap_leaves_optional_workers_to_the_runtime_registry() {
+        let core = super::core_worker_catalog().unwrap();
+        assert_eq!(core.len(), 24);
+        assert!(
+            core.iter()
+                .any(|entry| entry.name == "project-access-worker")
+        );
+        for optional in [
+            "agent-worker",
+            "video-record-worker",
+            "canvas-record-worker",
+            "manga-record-worker",
+            "source-snapshot-worker",
+            "import-review-read-worker",
+        ] {
+            assert!(!core.iter().any(|entry| entry.name == optional));
         }
     }
 
@@ -867,11 +897,6 @@ mod tests {
                 .unwrap()
                 .push((name.into(), child));
         }
-        processes.stop_agent();
-        assert_eq!(std::fs::read_to_string(&order).unwrap(), "agent-worker\n");
-        let children = processes.children.get_mut().unwrap();
-        assert_eq!(children.len(), 1);
-        assert!(children[0].1.try_wait().unwrap().is_none());
         processes.stop();
         assert_eq!(
             std::fs::read_to_string(order).unwrap(),

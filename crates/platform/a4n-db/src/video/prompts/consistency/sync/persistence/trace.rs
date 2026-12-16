@@ -16,6 +16,14 @@ pub(in crate::video::prompts::consistency::sync) async fn record_chapter_video_p
 where
     C: ConnectionTrait,
 {
+    let rendered_messages = trace
+        .request_json
+        .get("messages")
+        .filter(|messages| messages.is_array())
+        .cloned()
+        .ok_or_else(|| {
+            VideoDbError::InvalidArgument("视频提示词生成记录缺少 messages 数组".into())
+        })?;
     let source_refs_json = row
         .metadata_json
         .as_ref()
@@ -83,7 +91,7 @@ where
             model: None,
             prompt_template_names_json: Some(json!([trace.prompt_name])),
             prompt_template_hashes_json: None,
-            rendered_messages_json: Some(trace.rendered_messages_json),
+            rendered_messages_json: Some(rendered_messages),
             rendered_prompts_json: None,
             input_variables_json: None,
             source_refs_json: source_refs_json.clone(),

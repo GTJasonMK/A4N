@@ -15,7 +15,7 @@ pub async fn delete_local_embedding_model(
     if state.runtime_profile().uses_sidecars() {
         let model = required_text(&input.model, "fastembed 模型名")?;
         return crate::sidecar_clients::delete_embedding_model(
-            state.capabilities().embedding.clone(),
+            state.capabilities().embedding_local.clone(),
             &model,
         )
         .await;

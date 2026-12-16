@@ -18,3 +18,14 @@ fn video_generation_run_input(project_id: i64) -> RecordStartedGenerationRunInpu
         targets: Vec::new(),
     }
 }
+
+async fn attach_provider_execution(
+    db: &a4n_db::DatabaseConnection,
+    context: &crate::OrchestratorContext,
+    video: &a4n_domain::media::GeneratedVideoRecord,
+) {
+    super::provider_generation_application::seed_video_connection(db).await;
+    let mut config = super::provider_generation_application::seedance_config(42);
+    config.model = video.model.clone();
+    context.save_video_execution(video.id, &config).await.unwrap();
+}

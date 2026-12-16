@@ -605,6 +605,7 @@ async fn publication_without_call_checkpoint() -> (
             input.panel_id.as_deref(),
             &image_generation_request_trace_json(&input.config, &input.request),
             input.metadata_json.as_ref(),
+            false,
         )
         .await
         .unwrap();
@@ -695,6 +696,36 @@ async fn independent_image_calls_do_not_reuse_or_revive_previous_publications() 
 }
 
 #[tokio::test]
+async fn completed_image_reuse_matches_the_original_request() {
+    let (database, context, user_id) = setup_context().await;
+    let project_id = insert_project(database.as_ref(), user_id).await;
+    let host = TestImageGenerationHost::default();
+    let mut input = execution_input(project_id, user_id);
+    input.workflow = ImageGenerationWorkflowBinding::ReuseCompleted;
+    let progress = ImageGenerationProgress::none();
+    let first = context
+        .run_image_generation_validated(&host, input.clone(), &progress)
+        .await
+        .unwrap();
+    let reused = context
+        .run_image_generation_validated(&host, input.clone(), &progress)
+        .await
+        .unwrap();
+    assert!(reused.restored);
+    assert_eq!(reused.summary.id, first.summary.id);
+    assert_eq!(host.generate_calls.load(Ordering::SeqCst), 1);
+
+    input.request.prompt.push_str(" revised");
+    let revised = context
+        .run_image_generation_validated(&host, input, &progress)
+        .await
+        .unwrap();
+    assert!(!revised.restored);
+    assert_ne!(revised.summary.id, first.summary.id);
+    assert_eq!(host.generate_calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn same_workflow_image_steps_have_distinct_publications_and_replay_independently() {
     let (database, context, user_id) = setup_context().await;
     let project_id = insert_project(database.as_ref(), user_id).await;
@@ -709,6 +740,7 @@ async fn same_workflow_image_steps_have_distinct_publications_and_replay_indepen
             input.panel_id.as_deref(),
             &image_generation_request_trace_json(&input.config, &input.request),
             input.metadata_json.as_ref(),
+            false,
         )
         .await
         .unwrap();

@@ -1,19 +1,15 @@
 //! Galgame 管线 workflow begin 纯规则（无 DB）。
 
+use a4n_galgame_host_contract::pipeline::{
+    GALGAME_PIPELINE_WORKFLOW_KIND, galgame_pipeline_business_key,
+};
 use serde_json::{Value, json};
 
 use crate::workflow::{UpsertWorkflowRunInput, WORKFLOW_STATUS_RUNNING};
 
-/// Galgame 管线 workflow kind。
-pub(in crate::galgame) const GALGAME_PIPELINE_WORKFLOW_KIND: &str = "galgame_pipeline";
 /// Galgame 管线 mode。
 const GALGAME_PIPELINE_MODE_FULL: &str =
     a4n_domain::media_authoring::MEDIA_AUTHORING_PIPELINE_VERSION;
-
-/// exclusive business key。
-fn galgame_pipeline_business_key(project_id: i64) -> String {
-    format!("galgame_pipeline:{project_id}")
-}
 
 /// 输入指纹。
 fn galgame_pipeline_workflow_fingerprint(

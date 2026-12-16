@@ -469,7 +469,7 @@ async fn completed_model_receipt_replays_after_lease_cleanup_without_another_fin
         result_refs_json: None,
         error_message: None,
     }).await.unwrap();
-    let mut request = a4n_worker_contract::AgentWorkerCompletionRequest {
+    let mut request = a4n_agent_runtime_contract::AgentWorkerCompletionRequest {
         run_id: claimed.run.id,
         lease: a4n_worker_contract::WorkerLease {
             worker_id: "completion-test".into(),

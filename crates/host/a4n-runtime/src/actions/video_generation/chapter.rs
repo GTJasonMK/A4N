@@ -9,7 +9,6 @@ pub async fn preview_chapter_video_request(
     input: GenerateChapterVideoInput,
     prompt_override: Option<PreviewChapterVideoPromptOverrideInput>,
 ) -> Result<ModelRequestPreview, String> {
-    let project_id = input.project_id;
     let host_port = RuntimeVideoProviderHostPort::new(state);
     let preview = state
         .chapter_video_request_preview_application()
@@ -25,14 +24,11 @@ pub async fn preview_chapter_video_request(
         Some(preview.note),
         &preview.request,
     )?;
-    crate::actions::request_preview::attach_prompt_assembly_metadata(
-        state,
-        Some(project_id),
+    crate::actions::request_preview::attach_prompt_metadata(
         "video_generation.provider",
         "video_generation_request",
         &mut step,
-    )
-    .await?;
+    );
     Ok(model_request_preview(
         "chapter_video_generation",
         "章节视频模型请求",

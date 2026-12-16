@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { login, clickButton, waitForNoDialog, captureBrowserDiagnostics } from "../full-project/user-flow.mjs";
 import { callBrowserApiCommand } from "../full-project/webApi.mjs";
+import { configureBrowserFixtureModel } from "../full-project/model-fixtures.mjs";
 
 const fixture = JSON.parse(readFileSync(process.env.A4N_MEDIA_AUTHORING_CLI_REPORT, "utf8"));
 const projectId = fixture.ui_mutation_project_ids?.reference;
@@ -15,15 +16,7 @@ const generate = () => $('button[aria-label="为“断裂树根”生成并绑�
 const bindReference = (target = "断裂树根") => $(`button[aria-label=${JSON.stringify(`为“${target}”绑定参考图`)}]`);
 
 async function configureImage(model) {
-  await browser.execute(({ config, model }) => {
-    const key = "a4n:local-runtime-settings:v1";
-    const settings = JSON.parse(localStorage.getItem(key));
-    if (!settings) throw new Error("Missing browser runtime settings");
-    settings.image = [{ ...config, id: 901, has_api_key: true, is_default: true, model }];
-    settings.default_source.image = "local";
-    settings.next_id = Math.max(settings.next_id, 902);
-    localStorage.setItem(key, JSON.stringify(settings));
-  }, { config: fixture.runtime_config_snapshot.image, model });
+  await configureBrowserFixtureModel("image", model);
 }
 
 async function openReferences(width) {
@@ -86,14 +79,7 @@ async function traceBindingRequests() {
 describe("Generate and bind discovered manga references against the real Host", () => {
   before(async () => {
     await login();
-    await browser.url("/settings");
-    await clickButton("LLM 服务");
-    await clickButton("新增 LLM 配置");
-    for (const [label, value] of [
-      ["配置名称", "参考图隔离验收"], ["模型", "a4n-virtual-text"],
-      ["接口地址", process.env.A4N_BROWSER_E2E_PROVIDER_URL], ["访问密钥", "a4n-e2e-provider-key"],
-    ]) await $(`//label[contains(.,"${label}")]//input`).setValue(value);
-    await clickButton(/创建|保存/);
+    await configureBrowserFixtureModel("llm", "a4n-virtual-text", { name: "参考图隔离验收" });
     await configureImage("a4n-reference-image-slow");
   });
   after(() => writeFileSync(`${artifacts}/reference-generation-report.json`, JSON.stringify({ success: complete, checks }, null, 2)));

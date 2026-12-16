@@ -8,7 +8,7 @@ use a4n_domain::{
     source_text_hash as source_content_sha256,
 };
 use a4n_error::AppError;
-use a4n_llm_context::context_aware_system_user_request;
+use a4n_llm_context::context_aware_prompt_request;
 use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
 use serde_json::{Value, json};
 
@@ -28,7 +28,7 @@ pub async fn build_blueprint_refine_request(
     inspiration_context: &Value,
 ) -> Result<ChatRequest, AppError> {
     let system_prompt = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "a4n_prompt::blueprint_generation::build_blueprint_refine_request",
             BLUEPRINT_REFINEMENT_PROMPT,
             variables,
@@ -45,7 +45,7 @@ pub async fn build_blueprint_refine_request(
     )?;
     let call_key = blueprint_refinement_call_key(project_id);
     Ok(
-        context_aware_system_user_request(system_prompt, manifest, Some(0.6), None)?
+        context_aware_prompt_request(system_prompt, manifest, Some(0.6), None)?
             .with_prompt_assembly_key(
                 "a4n_prompt::blueprint_generation::build_blueprint_refine_request",
             )

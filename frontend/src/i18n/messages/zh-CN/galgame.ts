@@ -120,7 +120,7 @@ export const galgame = {
   resetData: "重置生成数据",
   resetFinishing: "重置收尾中",
   resetTitle: "重置 GALGame 生成数据",
-  resetMessage: "将删除当前 GALGame 剧本、场次、台词、选择支、视觉生成设置、已生成媒体、任务记录、优化会话和对话记录。\n\n会保留项目本身、来源内容、来源同步关系和模型配置。重置后需要重新生成剧本和视觉资产。\n\n此操作不可恢复，是否继续？",
+  resetMessage: "将删除当前 GALGame 剧本、场次、台词、选择支、视觉生成设置、已生成媒体、任务记录、工作流断点、优化会话和对话记录。\n\n会保留项目本身、来源内容、来源同步关系、创作成果历史和模型配置。旧创作成果不再自动用于资料绑定，仍可按版本查看或显式引用。重置后需要重新生成剧本和视觉资产。\n\n此操作不可恢复，是否继续？",
   resetCompleted: "GALGame 项目重置收尾完成，可以继续创作",
   resetQueryFailed: "查询项目重置进度失败",
   refreshStatusFailed: "刷新项目状态失败",

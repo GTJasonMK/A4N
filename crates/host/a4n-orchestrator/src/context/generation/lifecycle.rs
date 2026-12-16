@@ -4,6 +4,89 @@ use super::read_subscribe::generation_task_handle;
 use super::reservation::required_public_snapshot;
 use super::*;
 
+#[cfg(test)]
+mod tests {
+    use super::super::reservation::RootGenerationTaskReservationInput;
+    use super::*;
+    use a4n_db_models::models::{generation::generation_task_checkpoint, task::task_queue};
+    use sea_orm::{ConnectionTrait, EntityTrait};
+
+    #[tokio::test]
+    async fn unsubmitted_generation_interruption_clears_queue_and_preserves_origin_without_agent_storage()
+     {
+        let db = Arc::new(a4n_migration::test_support::connect_test_database().await);
+        a4n_db::package::ensure_host_package_states(
+            db.as_ref(),
+            &["ai-workflow".into(), "video".into()],
+        )
+        .await
+        .unwrap();
+        let user_id = crate::test_support::create_test_user(db.as_ref()).await;
+        let project = a4n_db::project::create_project_record(
+            db.as_ref(),
+            a4n_db::project::CreateProjectRecordInput {
+                user_id,
+                title: "binding failure".into(),
+                description: String::new(),
+                project_type: "novel_long".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let context = crate::test_support::TestOrchestratorBuilder::new(db.clone())
+            .build()
+            .await;
+        let meta = GenerationStartRequestMeta {
+            start_request_id: uuid::Uuid::new_v4().to_string(),
+            retry_of_task_id: None,
+        };
+        let mut starts = Vec::new();
+        for _ in 0..2 {
+            starts.push(context.generation.reserve_root_generation_task(RootGenerationTaskReservationInput {
+                requested_by_user_id:user_id, initiator_package_id:Some(a4n_api_contract::package::PackageId::Agent), meta:&meta,
+                business_key_json:serde_json::json!({"version":1,"test":"unsubmitted-agent"}),
+                input_fingerprint_json:serde_json::json!({"test":"unsubmitted-agent"}),
+                task_kind:TaskKind::LlmCall, priority:TaskPriority::High, delivery_mode:GenerationDeliveryMode::Stream,
+                batch_policy:None, project_id:project.id, task_scope:"director_segment_prompt",
+                target:GenerationTargetRef { kind:"visual_plan_segment".into(), id:"test".into(), revision:None },
+            }).await.unwrap());
+        }
+        assert!(starts[0].created && starts[0].should_run);
+        assert!(!starts[1].created && !starts[1].should_run);
+        assert_eq!(starts[0].handle.task_id, starts[1].handle.task_id);
+        db.execute_unprepared("DROP TABLE agent_execution CASCADE")
+            .await
+            .unwrap();
+        let task = GenerationLifecycleTask {
+            task_id: starts[0].handle.task_id.clone(),
+            attempt: starts[0].handle.attempt,
+            status: "reserved".into(),
+        };
+        context
+            .interrupt_generation_destructive_task(
+                &task,
+                a4n_service_protocol::InterruptionReason::SessionOwnerLost,
+                "Agent binding unavailable; no dispatch".into(),
+            )
+            .await
+            .unwrap();
+        let checkpoint = generation_task_checkpoint::Entity::find_by_id(&task.task_id)
+            .one(db.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(checkpoint.status, "interrupted");
+        assert_eq!(checkpoint.initiator_package_id.as_deref(), Some("agent"));
+        let queued = task_queue::Entity::find_by_id(&task.task_id)
+            .one(db.as_ref())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(queued.status, "interrupted");
+        assert_eq!(context.task_queue.queue_stats().high_priority_waiting, 0);
+    }
+}
+
 impl GenerationApplication {
     pub(super) fn session_for_authorized_task(
         &self,
@@ -248,14 +331,38 @@ impl GenerationApplication {
         summary: String,
     ) -> Result<GenerationTerminalWriteOutcome, GenerationTerminalError> {
         if let Some(session) = self.session(&task.task_id, task.attempt)? {
-            return self
+            let outcome = self
                 .terminal
                 .interrupt(&session, reason, Some(summary), None, Vec::new())
-                .await;
+                .await?;
+            self.project_generation_queue_terminal(&session)?;
+            return Ok(outcome);
         }
-        self.terminal
-            .interrupt_persisted_task(&task.task_id, task.attempt, reason, Some(summary), None)
-            .await
+        let outcome = self
+            .terminal
+            .interrupt_persisted_task(
+                &task.task_id,
+                task.attempt,
+                reason,
+                Some(summary.clone()),
+                None,
+            )
+            .await?;
+        if matches!(
+            outcome,
+            GenerationTerminalWriteOutcome::Persisted
+                | GenerationTerminalWriteOutcome::RebuiltFromPersistedSnapshot
+        ) {
+            self.task_queue
+                .project_generation_terminal(
+                    &task.task_id,
+                    TaskStatus::Interrupted {
+                        reason: Some(summary),
+                    },
+                )
+                .map_err(GenerationTerminalError::QueueSignal)?;
+        }
+        Ok(outcome)
     }
 }
 
@@ -378,13 +485,6 @@ impl OrchestratorContext {
         a4n_db::generation::restore_user_lifecycle_gate(self.database.executor(), user_id).await
     }
 
-    pub(crate) async fn complete_generation_project_reset_gate(
-        &self,
-        project_id: i64,
-    ) -> Result<(), GenerationLifecycleGateError> {
-        a4n_db::generation::complete_project_reset_gate(self.database.executor(), project_id).await
-    }
-
     pub(crate) async fn complete_generation_user_disable_gate(
         &self,
         user_id: i64,
@@ -414,23 +514,6 @@ impl OrchestratorContext {
     ) -> Result<usize, AppError> {
         self.generation
             .attach_generation_runs_to_workflow_for_target(input)
-            .await
-    }
-
-    pub(crate) async fn generation_run_exists_for_target_output(
-        &self,
-        target_table: &str,
-        target_id: i64,
-        step_key: &str,
-        response_output: &str,
-    ) -> Result<bool, AppError> {
-        self.generation
-            .generation_run_exists_for_target_output(
-                target_table,
-                target_id,
-                step_key,
-                response_output,
-            )
             .await
     }
 }

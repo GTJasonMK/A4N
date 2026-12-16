@@ -1,11 +1,12 @@
 use a4n_api_contract::manga::MangaPagePromptSummary;
+use a4n_domain::collaboration::ProjectAccessRole;
 use a4n_domain::manga::{MangaPageSlotsV1, MangaPipelineArtifactStage};
 use a4n_manga_record_worker_contract::{MANGA_RECORD_LIST_OPERATION, MangaChapterInput};
 use a4n_worker_contract::WorkerEnvelope;
 
 use super::{
     WorkerState,
-    access::verify_manga_viewer,
+    access::verify_manga_access,
     protocol::{WorkerFailure, manga_error, validate_request},
 };
 
@@ -19,7 +20,13 @@ impl WorkerState {
         let input = request.payload;
         WorkerFailure::require_positive_id(input.project_id, "project_id")?;
         WorkerFailure::require_positive_id(input.chapter_id, "chapter_id")?;
-        verify_manga_viewer(&self.database, input.project_id, user_id).await?;
+        verify_manga_access(
+            self.database.executor(),
+            input.project_id,
+            user_id,
+            ProjectAccessRole::Viewer,
+        )
+        .await?;
         let prompts = a4n_db::manga::manga_page_prompts_by_chapter(
             self.database.connection(),
             input.project_id,
@@ -78,4 +85,5 @@ impl WorkerState {
 }
 
 #[cfg(test)]
+#[path = "prompts/tests/performance.rs"]
 mod performance;

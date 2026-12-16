@@ -1,5 +1,5 @@
 use super::*;
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentWorkerExternalTaskWaitScanRequest, AgentWorkerExternalTaskWaitSnapshotWire,
     AgentWorkerExternalTaskWaitWakeRequest, AgentWorkerGenerationCancelScanRequest,
     AgentWorkerWorkflowCancelScanRequest,
@@ -88,7 +88,7 @@ pub(super) async fn reconcile(state: &AgentRuntimeState) -> Result<(), AppError>
     }
 }
 
-pub(super) async fn cancel_stopped_owned_tasks(state: &AgentRuntimeState) -> Result<(), AppError> {
+pub async fn cancel_stopped_owned_tasks(state: &AgentRuntimeState) -> Result<(), AppError> {
     let mut cursor = String::new();
     let mut first_error = None;
     loop {

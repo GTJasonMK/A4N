@@ -18,7 +18,8 @@ from check_test_catalog import (
 
 class TestCatalog(unittest.TestCase):
     def test_repository_catalog_has_handlers_and_matrix_profiles(self) -> None:
-        report = build_report()
+        with patch("check_test_catalog.inspect_model_calls", return_value={}):
+            report = build_report()
         self.assertEqual(report["scenario_count"], 11)
         self.assertIn("fast", report["matrix"]["profiles"])
         self.assertEqual(report["matrix"]["functional_suite_count"], 16)

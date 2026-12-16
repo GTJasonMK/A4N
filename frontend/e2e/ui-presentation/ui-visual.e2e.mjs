@@ -11,7 +11,7 @@ const cases = [
   ["home", "/", ".a4n-project-row"],
   ["notifications", "/notifications?ui-creator=1", "h1"],
   ["writing", "/write/1?chapter=2", 'textarea[aria-label="章节正文"]'],
-  ["settings", "/settings#llm", ".a4n-section-heading"],
+  ["settings", "/settings#llm", 'nav[aria-label="模型厂家"]'],
   ["theme", "/settings#theme", '[aria-label="外观偏好"]'],
   ["prompt", "/settings#prompt", ".a4n-settings-layout"],
   ["agents", "/agents", 'textarea[aria-label="Agent 消息"]'],
@@ -29,9 +29,9 @@ const cases = [
   ["project-dialog", "/", ".a4n-project-row"],
   ["video-source-dialog", "/", ".a4n-project-row"],
   ["video-title-dialog", "/", ".a4n-project-row"],
-  ["settings-editor", "/settings#llm", ".a4n-section-heading"],
+  ["settings-editor", "/settings#llm", 'nav[aria-label="模型厂家"]'],
   ["home-en", "/?ui-locale=en-US", ".a4n-project-row"],
-  ["settings-en", "/settings?ui-locale=en-US#llm", ".a4n-section-heading"],
+  ["settings-en", "/settings?ui-locale=en-US#llm", 'nav[aria-label="Providers"]'],
   ["writing-en", "/write/1?chapter=2&ui-locale=en-US", ".a4n-writing-editor"],
 ];
 const report = [];
@@ -144,6 +144,10 @@ describe("A4N visual coverage across themes and viewports", () => {
   before(async () => {
     await mkdir(directory, { recursive: true });
     fixtureData = inlineImageFixtures(await buildPageFixtures(browser.options.baseUrl));
+  });
+
+  beforeEach(async () => {
+    await browser.reloadSession();
     await installUiFixtures(browser, fixtureData);
   });
 
@@ -156,6 +160,15 @@ describe("A4N visual coverage across themes and viewports", () => {
       await browser.setWindowSize(1440, 1000);
       await browser.url(route);
       await $(ready).waitForDisplayed({ timeout: 10_000 });
+      await browser.execute(async () => {
+        const theme = await import("/src/theme/activeTheme.ts");
+        window.__themeAudit = [];
+        window.addEventListener(theme.THEME_APPLIED_EVENT, () => window.__themeAudit.push({
+          mode: document.documentElement.dataset.themeMode,
+          appearance: theme.getThemeAppearance(),
+          stack: new Error().stack,
+        }));
+      });
       if (name === "home-menu") {
         await $('button[aria-label="更多操作"]').click();
         await $('[role="menu"]').waitForDisplayed();
@@ -180,8 +193,8 @@ describe("A4N visual coverage across themes and viewports", () => {
           await titleDialog.waitForDisplayed({ timeout: 10_000 });
         }
       } else if (name === "settings-editor") {
-        await $('//button[contains(.,"新增 LLM 配置")]').click();
-        await $('input[role="combobox"]').waitForDisplayed();
+        await $('//button[normalize-space()="添加模型"]').click();
+        await $('[role="dialog"] input').waitForDisplayed();
       }
       for (const width of [1440, 1024, 702, 390]) {
         await browser.setWindowSize(width, 1000);
@@ -200,6 +213,11 @@ describe("A4N visual coverage across themes and viewports", () => {
           report.push({ name, route, mode, file: `${file}.png`, ...result });
           assert.equal(result.viewport.width, width, `${file}: actual viewport width`);
           assert.equal(result.overflow, 0, `${file}: document overflow`);
+          if (result.theme !== mode) console.error(JSON.stringify(await browser.execute(() => ({
+            url: location.href, readyState: document.readyState,
+            navigation: performance.getEntriesByType("navigation").map((entry) => ({ type: entry.type, startTime: entry.startTime })),
+            events: window.__themeAudit, text: document.body.innerText.slice(0, 1000),
+          }))));
           assert.equal(result.theme, mode, `${file}: theme must finish applying`);
           assert.ok(result.tertiaryContrast >= 4.5, `${file}: muted text on tertiary surface must meet WCAG AA`);
           for (const [status, contrast] of Object.entries(result.statusContrast)) {

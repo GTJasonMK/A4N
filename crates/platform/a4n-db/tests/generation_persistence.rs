@@ -564,6 +564,7 @@ fn reservation_input(
     start_request_id: String,
 ) -> ReserveGenerationTaskInput {
     ReserveGenerationTaskInput {
+        initiator_package_id: None,
         requested_by_user_id: user_id,
         start_request_id,
         business_key_json: json!({
@@ -603,6 +604,121 @@ fn list_reservation_input(
     });
     input.input_fingerprint_json = json!({"prompt": operation});
     input
+}
+
+#[tokio::test]
+async fn generation_initiator_is_atomic_immutable_and_fenced_on_reuse_and_lineage() {
+    use a4n_db::generation::generation_task_initiator_package_id;
+    let db = connect_generation_test_database().await;
+    let user =
+        a4n_db::auth::create_user_summary(&db, "origin", "origin@example.invalid", "test", "user")
+            .await
+            .unwrap();
+    let project = a4n_db::project::create_project_record(
+        &db,
+        a4n_db::project::CreateProjectRecordInput {
+            user_id: user.id,
+            title: "origin".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut input = reservation_input(user.id, project.id, Uuid::new_v4().to_string());
+    input.initiator_package_id = Some("agent".into());
+    let reserved = reserve_generation_task(&db, input.clone()).await.unwrap();
+    let task_id = &reserved.task.checkpoint.task_id;
+    assert_eq!(
+        reserved.task.checkpoint.initiator_package_id.as_deref(),
+        Some("agent")
+    );
+    assert_eq!(
+        generation_task_initiator_package_id(&db, task_id, 1)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("agent")
+    );
+    assert!(
+        generation_task_initiator_package_id(&db, task_id, 2)
+            .await
+            .is_err()
+    );
+    assert!(
+        !reserve_generation_task(&db, input.clone())
+            .await
+            .unwrap()
+            .created
+    );
+    let mut wrong_source = input.clone();
+    wrong_source.initiator_package_id = None;
+    assert!(
+        reserve_generation_task(&db, wrong_source.clone())
+            .await
+            .is_err()
+    );
+    wrong_source.start_request_id = Uuid::new_v4().to_string();
+    assert!(reserve_generation_task(&db, wrong_source).await.is_err());
+    let mut child = list_reservation_input(user.id, project.id, "origin-child");
+    child.root_task_id = Some(task_id.clone());
+    child.parent_task_id = Some(task_id.clone());
+    child.item_key = Some("child".into());
+    assert!(reserve_generation_task(&db, child.clone()).await.is_err());
+    child.initiator_package_id = Some("agent".into());
+    assert_eq!(
+        reserve_generation_task(&db, child)
+            .await
+            .unwrap()
+            .task
+            .checkpoint
+            .initiator_package_id
+            .as_deref(),
+        Some("agent")
+    );
+    interrupt_generation_task(&db, task_id).await;
+    let mut retry = input.clone();
+    retry.start_request_id = Uuid::new_v4().to_string();
+    retry.retry_of_task_id = Some(task_id.clone());
+    retry.initiator_package_id = None;
+    assert!(reserve_generation_task(&db, retry.clone()).await.is_err());
+    retry.initiator_package_id = Some("agent".into());
+    assert_eq!(
+        reserve_generation_task(&db, retry)
+            .await
+            .unwrap()
+            .task
+            .checkpoint
+            .initiator_package_id
+            .as_deref(),
+        Some("agent")
+    );
+    let ordinary = reserve_generation_task(
+        &db,
+        list_reservation_input(user.id, project.id, "ordinary-origin"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ordinary.task.checkpoint.initiator_package_id, None);
+    assert!(db.execute(Statement::from_sql_and_values(DbBackend::Postgres,
+        "UPDATE generation_task_checkpoint SET initiator_package_id = 'agent' WHERE task_id = $1",
+        [ordinary.task.checkpoint.task_id.clone().into()])).await.is_err());
+    assert!(
+        db.execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE generation_task_checkpoint SET initiator_package_id = NULL WHERE task_id = $1",
+            [task_id.clone().into()]
+        ))
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        generation_task_initiator_package_id(&db, task_id, 1)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("agent")
+    );
 }
 
 async fn interrupt_generation_task(db: &DatabaseConnection, task_id: &str) {

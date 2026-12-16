@@ -4,11 +4,8 @@ use a4n_llm_context::{ContextBudgetPlanner, estimate_context_tokens};
 use a4n_llm_provider_contract::{ChatMessage, MessageRole, ToolCall};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicI64, Ordering};
 
-pub(super) fn advance_message_watermark(watermark: &AtomicI64, message_id: i64) {
-    watermark.fetch_max(message_id, Ordering::Relaxed);
-}
+pub(super) use a4n_agent_runtime_core::advance_message_watermark;
 
 #[derive(Debug)]
 pub(super) struct ContextFit {

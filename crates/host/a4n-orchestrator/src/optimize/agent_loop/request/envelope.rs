@@ -3,11 +3,11 @@ use a4n_llm_context::LlmContextManifest;
 use a4n_llm_provider_contract::provider::{ChatMessage, ChatRequest, LlmTraceContext};
 use serde_json::{Value, json};
 
-use super::step::{agent_loop_rules, build_agent_loop_step_user_message};
+use super::step::build_agent_loop_step_user_message;
 use a4n_domain::source_text_hash as source_content_sha256;
 use a4n_llm_context::{
     COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft,
-    context_aware_system_user_request,
+    context_aware_prompt_request_with_history,
 };
 use a4n_llm_trace::context_aware_chat_request_trace_json;
 
@@ -15,7 +15,7 @@ pub(in crate::optimize) fn build_first_agent_loop_chat_request(
     project_id: i64,
     session_id: Option<i64>,
     workflow: &str,
-    system_prompt: String,
+    system_prompt: a4n_domain::prompt::PromptDefinition,
     base_user_message: &str,
 ) -> Result<ChatRequest, AppError> {
     build_agent_loop_chat_request(
@@ -33,14 +33,37 @@ pub(in crate::optimize) fn build_agent_loop_chat_request(
     project_id: i64,
     session_id: Option<i64>,
     workflow: &str,
-    system_prompt: String,
+    system_prompt: a4n_domain::prompt::PromptDefinition,
     base_user_message: &str,
     observations: &[Value],
     step: usize,
 ) -> Result<ChatRequest, AppError> {
     let step_user_message = build_agent_loop_step_user_message(observations, step)?;
     let manifest = build_agent_loop_context_manifest(base_user_message)?;
-    let mut request = context_aware_system_user_request(system_prompt, manifest, Some(0.2), None)?
+    let mut history = observations
+        .iter()
+        .enumerate()
+        .map(|(index, observation)| {
+            serde_json::to_string(
+                &json!({"loop_observation": {"sequence": index + 1, "value": observation}}),
+            )
+            .map(ChatMessage::user)
+            .map_err(AppError::Serialization)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    history.push(ChatMessage::user(step_user_message.clone()));
+    let mut request = context_aware_prompt_request_with_history(
+        system_prompt,
+        manifest,
+        history,
+        Some(0.2),
+        None,
+    )?;
+    // The changing step is not a reusable history boundary; retain writes for observations.
+    request
+        .cache_breakpoints
+        .retain(|point| request.messages[point.message_index].content != step_user_message);
+    let request = request
         .with_json_schema_response_format(workflow, decision_output_schema(), false)?
         .with_trace_context(LlmTraceContext {
             project_id: Some(project_id),
@@ -60,22 +83,10 @@ pub(in crate::optimize) fn build_agent_loop_chat_request(
             context_plan_json: None,
             context_pack_refs_json: None,
         });
-    // Each observation is immutable data in its original role. Subsequent
-    // steps append observations rather than rebuilding a growing JSON array.
-    for (index, observation) in observations.iter().enumerate() {
-        let content = serde_json::to_string(
-            &json!({"loop_observation": {"sequence": index + 1, "value": observation}}),
-        )?;
-        let length = content.len();
-        let message_index = request.messages.len();
-        request.messages.push(ChatMessage::user(content));
-        request.add_cache_breakpoint(message_index, length)?;
-    }
-    request.messages.push(ChatMessage::user(step_user_message));
     Ok(request)
 }
 
-fn decision_output_schema() -> Value {
+pub(in crate::optimize) fn decision_output_schema() -> Value {
     json!({"type":"object","required":["thought","action","arguments"],"additionalProperties":false,"properties":{
         "thought":{"type":"string","minLength":1,"pattern":"\\S"},"action":{"type":"string","enum":["think","run_tool","final"]},
         "arguments":{"type":"object"},"public_update":{"type":["string","null"]}
@@ -104,15 +115,6 @@ fn build_agent_loop_context_manifest(
     }
     let mut ledger = LlmContextLedger::new();
     let base_hash = source_content_sha256(base_user_message);
-    ledger.add_pack(a4n_llm_context::LlmContextLedgerPackInput {
-        scope_kind: "optimization_session".into(),
-        pack_kind: "optimization_agent_rules".into(),
-        source_refs_json: None,
-        config_identity_json: json!({"ledger_version": "optimization_agent_loop_context_v2", "kind": "rules"}),
-        required: true,
-        stable_prefix: true,
-        variants: vec![LlmContextLedgerPackDraft::new(COMPRESSION_FULL_RAW, agent_loop_rules())],
-    })?;
     ledger.add_pack(a4n_llm_context::LlmContextLedgerPackInput {
         scope_kind: ("optimization_session").into(),
         pack_kind: ("optimization_agent_base_task").into(),
@@ -154,6 +156,18 @@ mod tests {
     use a4n_llm_context::preview_context_aware_chat_request;
     use a4n_llm_provider_contract::provider::{MessageRole, PromptCacheMode};
 
+    fn definition(content: &str) -> a4n_domain::prompt::PromptDefinition {
+        let mut value = a4n_domain::prompt::PromptDefinition::text(content.into());
+        value
+            .messages
+            .push(a4n_domain::prompt::PromptMessageDefinition {
+                id: "history".into(),
+                role: None,
+                source: a4n_domain::prompt::PromptMessageSource::History,
+            });
+        value
+    }
+
     #[test]
     fn loop_appends_full_observations_after_a_frozen_base_and_budget_counts_them() {
         let observations = vec![
@@ -165,7 +179,7 @@ mod tests {
                 7,
                 Some(11),
                 "optimization",
-                "system rules".into(),
+                definition("system rules"),
                 "base task",
                 history,
                 step,
@@ -211,11 +225,18 @@ mod tests {
                 .sum::<usize>(),
             1
         );
-        assert!(
-            next.cache_breakpoints
+        let current_step = build_agent_loop_step_user_message(&observations, 3).unwrap();
+        assert!(next.cache_breakpoints.iter().any(|point| {
+            let mut prefix = next.messages[..point.message_index]
                 .iter()
-                .any(|point| point.message_index == 3)
-        );
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            prefix.push_str(&next.messages[point.message_index].content[..point.byte_offset]);
+            prefix.contains("unique-full-evidence")
+                && prefix.contains("\"sequence\":2")
+                && !prefix.contains(&current_step)
+        }));
         assert_eq!(
             next.messages
                 .iter()
@@ -228,7 +249,7 @@ mod tests {
             7,
             Some(11),
             "optimization",
-            "system".into(),
+            definition("system"),
             "base",
             &[json!({"evidence": "x".repeat(10_000)})],
             2,

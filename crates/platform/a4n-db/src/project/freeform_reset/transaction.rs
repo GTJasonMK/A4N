@@ -40,6 +40,7 @@ where
         return Err(FreeformGeneratedResetDbError::UnsupportedProject);
     }
 
+    crate::content::retire_documents(&txn, project_id, None, None).await?;
     let publication_paths =
         crate::video::reclaim_pending_image_publications_for_project(&txn, project_id).await?;
     let mut targets = freeform_generated_reset_targets_in(&txn, project_id, true).await?;
@@ -75,9 +76,9 @@ where
         format!("project-generated-data-reset:{project_id}"),
     )
     .await?;
-    // The Host completes the gate only after its RAG clear commits. Keeping the
-    // gate resetting through this transaction rejects writers queued on the
-    // project row instead of letting them resume against the reset result.
+    crate::generation::complete_project_reset_in(&txn, project_id)
+        .await
+        .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
     txn.commit().await?;
 
     Ok(FreeformVideoGeneratedDataResetResult {

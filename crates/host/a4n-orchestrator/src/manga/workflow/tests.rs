@@ -1,12 +1,15 @@
 use super::*;
 use a4n_db::project::MangaCharacterPortraitRefSummary;
+use a4n_domain::manga::manga_pipeline_business_key;
 
 #[test]
 fn checkpoint_fingerprints_keep_explicit_stages_separate() {
     use a4n_domain::manga::MangaPipelineArtifactStage as Stage;
-    let full = manga_pipeline_run_fingerprint("正文", &[], &[], None);
-    let storyboard = manga_pipeline_run_fingerprint("正文", &[], &[], Some(Stage::Storyboard));
-    let image = manga_pipeline_run_fingerprint("正文", &[], &[], Some(Stage::Image));
+    let portraits = [] as [MangaCharacterPortraitRefSummary; 0];
+    let full = manga_pipeline_run_fingerprint("正文", &portraits, &[], None);
+    let storyboard =
+        manga_pipeline_run_fingerprint("正文", &portraits, &[], Some(Stage::Storyboard));
+    let image = manga_pipeline_run_fingerprint("正文", &portraits, &[], Some(Stage::Image));
     assert_ne!(full, storyboard);
     assert_ne!(storyboard, image);
 }

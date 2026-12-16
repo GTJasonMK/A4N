@@ -3,11 +3,21 @@ use a4n_api_contract::command_manifest::{
     command_descriptor, command_manifest,
 };
 use a4n_api_contract::package::{PackageCatalog, package_catalog};
-use axum::Json;
-use axum::extract::Path;
+use a4n_runtime::host_api::package::{
+    FrontendModuleManifest, SignedFrontendModule, frontend_module_manifest, read_frontend_module,
+};
+use axum::extract::{Path, Query, State};
+use axum::{
+    Json,
+    http::{HeaderMap, header},
+    response::IntoResponse,
+};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::auth::authenticated_user;
 use super::error::ApiError;
+use crate::state::ServerState;
 
 pub(super) async fn get() -> Json<Value> {
     Json(json!({
@@ -27,6 +37,38 @@ pub(super) async fn commands() -> Json<CommandManifest> {
 
 pub(super) async fn packages() -> Json<PackageCatalog> {
     Json(package_catalog())
+}
+
+pub(super) async fn frontend_modules(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    authenticated_user(&state, &headers).await?;
+    let manifest: FrontendModuleManifest = frontend_module_manifest(state.runtime()).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(manifest)))
+}
+
+#[derive(Deserialize)]
+pub(super) struct FrontendModuleQuery {
+    manifest_sha256: String,
+}
+
+pub(super) async fn frontend_module_file(
+    State(state): State<ServerState>,
+    Path(module_id): Path<String>,
+    Query(input): Query<FrontendModuleQuery>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    authenticated_user(&state, &headers).await?;
+    let artifact: SignedFrontendModule =
+        read_frontend_module(state.runtime(), &module_id, &input.manifest_sha256).await?;
+    Ok((
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(artifact),
+    ))
 }
 
 pub(super) async fn command(

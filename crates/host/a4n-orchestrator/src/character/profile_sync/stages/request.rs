@@ -5,7 +5,7 @@ use a4n_domain::json_contract::{positive_i64_schema, typed_output_schema};
 use a4n_error::AppError;
 use a4n_llm_context::{
     COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, LlmContextLedgerPackInput,
-    PACK_KIND_PROFILE_SYNC_SOURCE_CONTEXT, context_aware_system_user_request,
+    PACK_KIND_PROFILE_SYNC_SOURCE_CONTEXT, context_aware_prompt_request,
 };
 use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
 use a4n_llm_trace::context_aware_chat_request_trace_json;
@@ -24,7 +24,6 @@ use super::contracts::{
     CharacterProfileSyncStageInput,
 };
 
-pub(super) const CHARACTER_PROFILE_SYNC_SESSION_PROMPT: &str = "character_sync_session";
 const CHARACTER_PROFILE_SYNC_ASSEMBLY_CALL_KEY: &str =
     "character::profile_sync_stages::request::build_character_profile_sync_stage_request";
 const PROFILE_SYNC_CHAPTERS: &str = "profile_sync_chapters";
@@ -41,25 +40,16 @@ pub(super) async fn build_character_profile_sync_stage_request(
     previous_steps: &Value,
     prompt_renderer: &dyn PromptRenderer,
 ) -> Result<ChatRequest, AppError> {
-    let stage_prompt = prompt_renderer
-        .render_prompt_for_call(
+    let system_prompt = prompt_renderer
+        .render_request_definition(
             CHARACTER_PROFILE_SYNC_ASSEMBLY_CALL_KEY,
             stage.prompt_name(),
             &HashMap::new(),
             Some(input.project_id),
         )
         .await?;
-    let system_prompt = prompt_renderer
-        .render_prompt_for_call(
-            CHARACTER_PROFILE_SYNC_ASSEMBLY_CALL_KEY,
-            CHARACTER_PROFILE_SYNC_SESSION_PROMPT,
-            &HashMap::new(),
-            Some(input.project_id),
-        )
-        .await?;
     let user_prompt = build_character_profile_sync_stage_user_prompt(stage, previous_steps)
         .map_err(AppError::InvalidArgument)?;
-    let user_prompt = format!("[阶段指令]\n{}\n\n{user_prompt}", stage_prompt.trim());
     let chapters = input
         .chapter_data
         .iter()
@@ -101,41 +91,42 @@ pub(super) async fn build_character_profile_sync_stage_request(
     let manifest = ledger.into_manifest(user_prompt, None);
     let fingerprint = a4n_domain::source_text_hash(&serde_json::to_string(&manifest)?);
     Ok(
-        context_aware_system_user_request(
-            system_prompt,
-            manifest,
-            Some(stage.temperature()),
-            None,
-        )?
-        .with_prompt_assembly_key(CHARACTER_PROFILE_SYNC_ASSEMBLY_CALL_KEY)
-        .with_json_schema_response_format(
-            stage.prompt_name(),
-            a4n_domain::json_contract::array_output_contract_schema(
-                &character_profile_sync_stage_contract(stage),
-            )
-            .map_err(AppError::InvalidArgument)?,
-            false,
-        )?
-        .with_trace_context(LlmTraceContext {
-            project_id: Some(input.project_id),
-            root_project_id: None,
-            workflow_run_id: None,
-            generation_run_id: None,
-            workflow: "character_sync".to_string(),
-            step_key: stage.key().to_string(),
-            call_key: Some(
-                character_profile_sync_stage_call_key(
-                    input.profile_id,
-                    input.target_chapter,
-                    stage.key(),
-                )
-                .map_err(AppError::InvalidArgument)?,
-            ),
-            input_fingerprint_sha256: Some(fingerprint),
-            context_plan_json: None,
-            context_pack_refs_json: None,
-        }),
+        context_aware_prompt_request(system_prompt, manifest, Some(stage.temperature()), None)?
+            .with_prompt_assembly_key(CHARACTER_PROFILE_SYNC_ASSEMBLY_CALL_KEY)
+            .with_json_schema_response_format(
+                stage.prompt_name(),
+                character_profile_sync_output_schema(stage)?,
+                false,
+            )?
+            .with_trace_context(LlmTraceContext {
+                project_id: Some(input.project_id),
+                root_project_id: None,
+                workflow_run_id: None,
+                generation_run_id: None,
+                workflow: "character_sync".to_string(),
+                step_key: stage.key().to_string(),
+                call_key: Some(
+                    character_profile_sync_stage_call_key(
+                        input.profile_id,
+                        input.target_chapter,
+                        stage.key(),
+                    )
+                    .map_err(AppError::InvalidArgument)?,
+                ),
+                input_fingerprint_sha256: Some(fingerprint),
+                context_plan_json: None,
+                context_pack_refs_json: None,
+            }),
     )
+}
+
+pub(super) fn character_profile_sync_output_schema(
+    stage: CharacterProfileSyncStage,
+) -> Result<Value, AppError> {
+    a4n_domain::json_contract::array_output_contract_schema(&character_profile_sync_stage_contract(
+        stage,
+    ))
+    .map_err(AppError::InvalidArgument)
 }
 
 pub(super) async fn prepare_character_profile_sync_stage_call(

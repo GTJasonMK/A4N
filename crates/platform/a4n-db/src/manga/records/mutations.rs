@@ -6,7 +6,7 @@ use crate::manga::{
 };
 use a4n_db_models::models::chapter::chapter_manga_prompt::{self, MANGA_PAGE_PROMPT_TYPE};
 use a4n_db_models::models::chapter::manga_pipeline_artifact;
-use a4n_domain::manga::MangaPagePromptRecord;
+use a4n_domain::manga::{MangaPagePromptRecord, MangaPageSlotsV1, MangaPipelineArtifactStage};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
@@ -15,6 +15,7 @@ use sea_orm::{
 use serde_json::Value;
 
 use super::mapping::manga_page_prompt_record_from_model;
+use crate::manga::artifacts::lock_manga_pipeline_artifact_chapter;
 use crate::manga::workflows::{
     invalidate_deleted_manga_checkpoints, lock_manga_manual_write_scope,
 };
@@ -57,13 +58,43 @@ pub async fn delete_manga_page_by_number(
         .await
         .map_err(manga_record_database("开启漫画页面删除事务失败"))?;
     let run_ids = lock_manga_manual_write_scope(&txn, project_id, chapter_id).await?;
+    lock_manga_pipeline_artifact_chapter(&txn, project_id, chapter_id).await?;
+    let slots = crate::manga::manga_pipeline_artifact(
+        &txn,
+        project_id,
+        chapter_id,
+        MangaPipelineArtifactStage::PageSlots,
+        None,
+    )
+    .await?
+    .ok_or_else(|| {
+        MangaPromptRecordError::Conflict(
+            "只能删除已被新分页计划移出的页面，当前分页计划缺失".into(),
+        )
+    })?;
+    if slots.stale {
+        return Err(MangaPromptRecordError::Conflict(
+            "分页计划已过期，请先保存新的分页计划".into(),
+        ));
+    }
+    let slots: MangaPageSlotsV1 = serde_json::from_value(slots.payload)
+        .map_err(|error| MangaPromptRecordError::InvalidArgument(error.to_string()))?;
+    if slots
+        .pages
+        .iter()
+        .any(|page| page.page_number == page_number as u32)
+    {
+        return Err(MangaPromptRecordError::InvalidArgument(
+            "当前分页计划仍包含该页面，不能删除".into(),
+        ));
+    }
     delete_manga_prompt_outputs(&txn, project_id, chapter_id, Some(page_number)).await?;
     invalidate_deleted_manga_checkpoints(
         &txn,
         &run_ids,
         chapter_id,
         Some((
-            a4n_domain::manga::MangaPipelineArtifactStage::PageContent,
+            MangaPipelineArtifactStage::PageContent,
             Some(page_number as u32),
         )),
     )

@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use a4n_api_contract::video::{VideoPlaybackData, VideoScrubFramesData};
 use base64::Engine as _;
 
+mod video_rendering;
+
 #[tauri::command]
 fn get_all_frontend_state() -> HashMap<&'static str, &'static str> {
     HashMap::from([("a4n:current_user_id", "1")])
@@ -75,6 +77,7 @@ fn invoke_host_command(
 }
 
 fn main() {
+    video_rendering::configure();
     tauri::Builder::default()
         .setup(|app| {
             let mut config = app

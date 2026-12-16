@@ -69,6 +69,7 @@ async fn cancelling_a_workflow_stops_calls_and_rejects_late_admission() {
         scope.clone(),
         CancellationToken::new(),
         limit(),
+        None,
     ))
     .await
     .unwrap();
@@ -117,7 +118,8 @@ async fn cancelling_a_workflow_stops_calls_and_rejects_late_admission() {
                 None,
                 scope,
                 CancellationToken::new(),
-                limit()
+                limit(),
+                None,
             )
             .await,
         Err(AppError::Cancelled)

@@ -560,7 +560,16 @@ async fn process_claimed_run_inner(
                 }
             };
             let capabilities = llm_capabilities.model;
-            let requested_output_tokens = validated_model_output_tokens(&capabilities)?;
+            let definition = context
+                .prompt_definitions
+                .get("agent_method")
+                .ok_or_else(|| AppError::ConfigError("Agent 上下文缺少已编译的执行方法".into()))?
+                .clone();
+            let model_output_tokens = validated_model_output_tokens(&capabilities)?;
+            let requested_output_tokens = definition
+                .parameters
+                .max_output_tokens
+                .map_or(model_output_tokens, |limit| limit.min(model_output_tokens));
             let protocol = llm_capabilities.agent_protocol;
             let base_messages = with_agent_system_prompt(
                 history::pair_tool_messages(&messages)?,
@@ -572,7 +581,7 @@ async fn process_claimed_run_inner(
                     .get("phase")
                     .and_then(Value::as_str)
                     .unwrap_or(a4n_api_contract::agent::AGENT_PHASE_DISCOVER),
-            );
+            )?;
             let mut projection = history::fit_context_projection(
                 base_messages,
                 &tools,
@@ -625,7 +634,7 @@ async fn process_claimed_run_inner(
                             .get("phase")
                             .and_then(Value::as_str)
                             .unwrap_or(a4n_api_contract::agent::AGENT_PHASE_DISCOVER),
-                    ),
+                    )?,
                     &tools,
                     capabilities.max_context_tokens,
                     requested_output_tokens,
@@ -643,7 +652,13 @@ async fn process_claimed_run_inner(
             let mut request = ChatRequest {
                 messages: request_messages,
                 vision_images: Vec::new(),
-                temperature: Some(0.2),
+                temperature: definition
+                    .parameters
+                    .temperature
+                    .as_ref()
+                    .and_then(|number| number.as_f64())
+                    .map(|number| number as f32)
+                    .or(Some(0.2)),
                 max_tokens: Some(output_tokens),
                 response_format: None,
                 stream_include_usage: true,
@@ -673,6 +688,9 @@ async fn process_claimed_run_inner(
                 // an old user instruction or insert a second context owner.
                 context_manifest_json: None,
                 prompt_assembly_key: None,
+                context_input_index: None,
+                prompt_definition: Some(definition),
+                protected_output_contract: None,
                 tools: None,
                 tool_choice: None,
                 stop_sequences: None,

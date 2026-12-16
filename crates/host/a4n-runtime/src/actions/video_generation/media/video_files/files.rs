@@ -1,6 +1,10 @@
-use super::paths::{ensure_chapter_videos_dir, ensure_project_videos_dir};
+use super::paths::ensure_chapter_videos_dir;
+use a4n_canvas_contract::media_node::canvas_video_staging_prefix;
 use a4n_domain::media::canonical_video_extension;
-use a4n_storage::{persist_created_media_file, remove_created_file_on_error_sync};
+use a4n_storage::{
+    ProjectPaths, data_dir_relative_path, deletable_data_dir_path,
+    remove_created_file_on_error_sync,
+};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -30,27 +34,28 @@ pub(crate) fn required_video_file_extension(format: &str) -> Result<&'static str
         .ok_or_else(|| format!("视频 provider 返回了不支持的文件格式：{format}"))
 }
 
-pub(crate) fn persist_canvas_video_bytes(
+pub(crate) fn canvas_video_file_paths(
     data_dir: &Path,
     project_id: i64,
     video_id: i64,
-    bytes: &[u8],
     format: &str,
-) -> Result<(String, i64), String> {
-    if bytes.is_empty() {
-        return Err("画布视频 provider 返回了空文件，无法保存生成结果".to_string());
-    }
+) -> Result<(String, String), String> {
     let extension = required_video_file_extension(format)?;
-    let dir = ensure_project_videos_dir(data_dir, project_id)?;
-    let output = dir.join(format!("canvas_video_{video_id}.{extension}"));
-    persist_created_media_file(
+    let dir = ProjectPaths::new(data_dir, project_id).videos_dir();
+    deletable_data_dir_path(data_dir, &dir, "项目视频目录")?;
+    std::fs::create_dir_all(&dir).map_err(|error| format!("无法创建项目视频目录：{error}"))?;
+    let name = format!(
+        "{}{}.{extension}",
+        canvas_video_staging_prefix(video_id),
+        uuid::Uuid::new_v4().simple(),
+    );
+    let staging = data_dir_relative_path(data_dir, &dir.join(&name), "画布暂存视频")?;
+    let output = data_dir_relative_path(
         data_dir,
-        &output,
-        |path| std::fs::write(path, bytes).map_err(|error| format!("无法写入画布视频：{error}")),
-        "已写出的画布视频文件",
-        "画布视频文件",
-        "画布视频文件",
-    )
+        &dir.join(name.trim_start_matches('.')),
+        "画布视频",
+    )?;
+    Ok((staging, output))
 }
 
 pub(crate) fn remove_partial_video_file(path: &Path, label: &str) -> Result<(), String> {

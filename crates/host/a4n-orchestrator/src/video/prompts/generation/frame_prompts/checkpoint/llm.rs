@@ -38,7 +38,7 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn save_completed
         mut artifacts_json,
     } = input;
     let usage = trace.usage.as_ref().map(serde_json::to_value).transpose()?;
-    crate::structured_llm::attach_custom_output_record(
+    crate::structured_llm::attach_model_output_artifacts(
         &trace.request,
         &trace.response_text,
         &mut artifacts_json,

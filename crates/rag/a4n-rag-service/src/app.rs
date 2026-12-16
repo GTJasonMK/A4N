@@ -9,7 +9,6 @@ use crate::handlers::{
 };
 use a4n_domain::ProviderError as AppError;
 use a4n_rag_core::vector_store::VectorStore;
-use a4n_rag_index::QdrantVectorStore;
 use a4n_service_protocol::{
     RAG_COMPLETENESS_REPORT_BY_IDS_PATH, RAG_DELETE_PATH, RAG_DROP_COLLECTION_PATH,
     RAG_INGEST_EVENTS_PATH, RAG_METADATA_BY_FILTER_PATH, RAG_METADATA_BY_IDS_PATH, RAG_QUERY_PATH,
@@ -25,22 +24,27 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::sync::{Mutex, MutexGuard};
 
 const RAG_MUTATION_MARKER_FILE: &str = ".a4n-rag-mutation-in-progress";
 
 #[derive(Clone)]
 pub(crate) struct RagServiceState {
     pub(crate) store: Arc<dyn VectorStore>,
-    mutation_lock: Arc<tokio::sync::Mutex<()>>,
+    mutation_lock: Arc<Mutex<()>>,
     data_dir: PathBuf,
 }
 
 impl RagServiceState {
+    pub(crate) async fn lock_mutation(&self) -> MutexGuard<'_, ()> {
+        self.mutation_lock.lock().await
+    }
+
     pub(crate) async fn persist_mutation<T>(
         &self,
+        _lock: MutexGuard<'_, ()>,
         mutation: impl Future<Output = Result<T, AppError>>,
     ) -> Result<T, AppError> {
-        let _lock = self.mutation_lock.lock().await;
         let marker = RagMutationMarker::begin(&self.data_dir)?;
         let output = mutation.await;
         if output.is_ok() {
@@ -100,10 +104,10 @@ pub(crate) async fn run() -> anyhow::Result<()> {
         serde_json::json!({"engines": ["qdrant"]}),
     )?;
     RagMutationMarker::require_clean(&data_dir)?;
-    let store: Arc<dyn VectorStore> = QdrantVectorStore::connect_from_env().await?;
+    let (store, backend) = crate::qdrant::connect(&data_dir).await?;
     let state = RagServiceState {
         store,
-        mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
+        mutation_lock: Arc::new(Mutex::new(())),
         data_dir: data_dir.clone(),
     };
     let addr = a4n_sidecar_bootstrap::socket_addr(
@@ -112,12 +116,15 @@ pub(crate) async fn run() -> anyhow::Result<()> {
     )?;
 
     tracing::info!(%addr, data_dir = ?data_dir, "starting rag sidecar (qdrant backend)");
-    a4n_sidecar_bootstrap::serve_sidecar(
+    let serve = a4n_sidecar_bootstrap::serve_sidecar(
         router(state),
         addr,
         a4n_service_protocol::RAG_SERVICE_NAME,
-    )
-    .await
+    );
+    match backend {
+        Some(backend) => backend.serve(serve).await,
+        None => serve.await,
+    }
 }
 
 fn data_dir() -> Result<PathBuf, AppError> {
@@ -163,8 +170,13 @@ mod mutation_marker_tests {
     use super::{RagMutationMarker, RagServiceState};
     use a4n_domain::ProviderError as AppError;
     use a4n_rag_core::memory_store::MemoryVectorStore;
-    use a4n_test_support::process::SidecarProcessTestDir;
+    use a4n_rag_sidecar_contract::{EmbeddingRecordPayload, IngestPayload};
+    use a4n_service_protocol::RAG_INDEX_CAPABILITY_VERSION;
+    use a4n_test_support::process::{SidecarProcessTestDir, request_context};
+    use axum::{Json, extract::State, response::IntoResponse};
+    use futures::StreamExt;
     use std::sync::Arc;
+    use std::time::Duration;
 
     #[test]
     fn interrupted_mutation_marker_survives_drop_until_explicit_rebuild() {
@@ -184,11 +196,61 @@ mod mutation_marker_tests {
         };
 
         let error = state
-            .persist_mutation(async { Err::<(), _>(AppError::Configuration("expected".into())) })
+            .persist_mutation(state.lock_mutation().await, async {
+                Err::<(), _>(AppError::Configuration("expected".into()))
+            })
             .await
             .expect_err("mutation should fail");
 
         assert!(matches!(error, AppError::Configuration(message) if message == "expected"));
         assert!(RagMutationMarker::require_clean(data_dir.path()).is_err());
+    }
+
+    #[tokio::test]
+    async fn disconnected_ingest_waiting_for_the_lock_does_not_write() {
+        let data_dir = SidecarProcessTestDir::new("rag-disconnected-queue");
+        let state = RagServiceState {
+            store: Arc::new(MemoryVectorStore::new()),
+            mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
+            data_dir: data_dir.path().to_path_buf(),
+        };
+        let before = state.mutation_lock.lock().await;
+        let response = super::ingest_events(
+            State(state.clone()),
+            Json(request_context(
+                "queued-ingest",
+                "queued-ingest-trace",
+                RAG_INDEX_CAPABILITY_VERSION,
+                IngestPayload {
+                    collection: "42".into(),
+                    records: vec![EmbeddingRecordPayload {
+                        id: "stale".into(),
+                        embedding: vec![1.0],
+                        metadata: serde_json::json!({}),
+                        content: "旧正文".into(),
+                    }],
+                },
+            )),
+        )
+        .await;
+        let mut events = response.into_response().into_body().into_data_stream();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), events.next())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        drop(events);
+        drop(before);
+        let _after = state.mutation_lock.lock().await;
+        assert!(
+            state
+                .store
+                .metadata_by_ids("42", &["stale".into()])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(RagMutationMarker::require_clean(data_dir.path()).is_ok());
     }
 }

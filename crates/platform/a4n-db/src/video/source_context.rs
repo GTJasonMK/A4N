@@ -37,6 +37,64 @@ pub async fn project_and_chapter_for_video_source_records<C: ConnectionTrait>(
         .map(|(project, chapter)| (project, crate::project::chapter_record(chapter)))
 }
 
+pub async fn chapter_video_source<C: ConnectionTrait>(
+    db: &C,
+    project_id: i64,
+    chapter_id: i64,
+    operation: &str,
+    writable: bool,
+) -> Result<a4n_domain::chapter::ChapterRecord, VideoDbError> {
+    let (project, mut chapter) =
+        project_and_chapter_for_video_source_records(db, project_id, chapter_id).await?;
+    match project.project_kind.as_str() {
+        "text" => {
+            if chapter.project_id != project.id {
+                return Err(VideoDbError::InvalidArgument(format!(
+                    "{operation}失败：章节不属于文本项目 {project_id}"
+                )));
+            }
+            if chapter.status == "deleted" || (writable && chapter.status == "generating") {
+                return Err(VideoDbError::InvalidState {
+                    current: chapter.status,
+                    operation: operation.to_string(),
+                });
+            }
+        }
+        "video" => {
+            if project.root_project_id != Some(chapter.project_id) {
+                return Err(VideoDbError::InvalidArgument(format!(
+                    "{operation}失败：章节不属于视频项目 {project_id} 绑定的根文本项目"
+                )));
+            }
+            let snapshot_id =
+                project
+                    .source_snapshot_id
+                    .ok_or_else(|| VideoDbError::InvalidState {
+                        current: "missing_source_snapshot".to_string(),
+                        operation: operation.to_string(),
+                    })?;
+            let snapshot = source_snapshot_chapter_for_video_source(db, snapshot_id, chapter_id)
+                .await?
+                .ok_or_else(|| {
+                    VideoDbError::NotFound(format!(
+                        "{operation}失败：视频项目 {project_id} 的源快照不包含章节 {chapter_id}"
+                    ))
+                })?;
+            chapter.title = snapshot.title.or(chapter.title);
+            chapter.content = snapshot.content;
+            chapter.summary = snapshot.summary;
+            chapter.analysis_data = snapshot.analysis_data_json;
+            chapter.status = "completed".to_string();
+        }
+        other => {
+            return Err(VideoDbError::InvalidArgument(format!(
+                "{operation}失败：视频链路不支持项目类型 {other}: project_id={project_id}"
+            )));
+        }
+    }
+    Ok(chapter)
+}
+
 pub async fn source_snapshot_chapter_for_video_source<C: ConnectionTrait>(
     db: &C,
     snapshot_id: i64,

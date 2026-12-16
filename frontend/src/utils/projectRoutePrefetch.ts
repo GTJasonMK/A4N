@@ -36,28 +36,14 @@ const runPrefetch = (key: string, load: () => Promise<unknown>): void => {
 
 const resolveProjectPrefetchTarget = (
   project: HomeEntryProject,
-): { key: string; load: () => Promise<unknown> } => {
+): { key: string; load: () => Promise<unknown> } | null => {
   const route = getProjectHomeEntryRoute(project);
-  if (route.startsWith("/canvas-project/")) {
-    return { key: "page:canvas-project", load: () => import("../pages/VideoStudioCanvas") };
-  }
   if (route.startsWith("/write/")) {
     return { key: "page:writing-desk", load: () => import("../pages/WritingDesk") };
   }
-
-  if (route.startsWith("/video-project/")) {
-    return { key: "page:video-project", load: () => import("../pages/VideoProjectWorkspace") };
-  }
-
-  if (route.startsWith("/comic-project/")) {
-    return { key: "page:comic-project", load: () => import("../pages/ComicProjectWorkspace") };
-  }
-
-  if (route.startsWith("/galgame-project/")) {
-    return { key: "page:galgame-project", load: () => import("../pages/GalgameProjectWorkspace") };
-  }
-
-  return { key: "page:novel-detail", load: () => import("../pages/NovelDetail") };
+  return route.startsWith("/novel/")
+    ? { key: "page:novel-detail", load: () => import("../pages/NovelDetail") }
+    : null;
 };
 
 export const prefetchProjectRouteByStatus = (
@@ -66,6 +52,7 @@ export const prefetchProjectRouteByStatus = (
 ): (() => void) => {
   if (typeof window === "undefined") return () => {};
   const target = resolveProjectPrefetchTarget(project);
+  if (!target) return () => {};
   const { immediate = false, delayMs = HOVER_PREFETCH_DELAY_MS } = opts;
 
   if (immediate) {

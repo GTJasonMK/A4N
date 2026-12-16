@@ -19,11 +19,9 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-LLM_CAPABILITY_VERSION = next(
-    entry["capability_version"] for entry in json.loads(
-        (ROOT / "crates/process/a4n-process-catalog/service-catalog.json").read_text()
-    ) if entry["name"] == "llm"
-)
+CAPABILITY_VERSIONS = {entry["name"]: entry["capability_version"] for entry in json.loads(
+    (ROOT / "crates/process/a4n-process-catalog/service-catalog.json").read_text()
+)}
 sys.path.insert(0, str(ROOT / "scripts/tests"))
 from run_export_worker_runtime_e2e import service_request, start_process, stop_process
 
@@ -143,12 +141,7 @@ def main():
     env.update({"A4N_LLM_GATEWAY_ADDR": f"127.0.0.1:{gateway_port}", "A4N_SIDECAR_AUTH_TOKEN": token,
                 "A4N_LLM_GATEWAY_LOG": "warn", "SSL_CERT_FILE": str(trust_bundle)})
     if args.kind == "embedding":
-        cache = output / "models"
-        cache.mkdir()
-        ort = Path.home() / ".local/share/a4n/onnxruntime" / (ROOT / "tools/onnxruntime/VERSION").read_text().strip()
-        env.update(A4N_EMBEDDING_SERVICE_ADDR=f"127.0.0.1:{gateway_port}", A4N_EMBEDDING_SERVICE_LOG="warn",
-                   A4N_EMBEDDING_CACHE_DIR=str(cache), A4N_ONNXRUNTIME_ROOT=str(ort))
-        env["LD_LIBRARY_PATH"] = os.pathsep.join(value for value in [str(ort / "lib"), env.get("LD_LIBRARY_PATH")] if value)
+        env.update(A4N_EMBEDDING_SERVICE_ADDR=f"127.0.0.1:{gateway_port}", A4N_EMBEDDING_SERVICE_LOG="warn")
     process = None
     report = {"success": False, "kind": args.kind, "texts": args.texts,
               "gateway_sha256": hashlib.sha256(gateway.read_bytes()).hexdigest(), "samples": []}
@@ -182,11 +175,17 @@ def main():
                     "request": {"messages": [{"role": "user", "content": "ping"}], "temperature": None,
                                 "max_tokens": 16, "tools": None, "tool_choice": None, "stop_sequences": None},
                 }, request_id=f"tls-{index}")
-                request["capability_version"] = LLM_CAPABILITY_VERSION
+                request["capability_version"] = CAPABILITY_VERSIONS["llm"]
                 endpoint = "/llm/probe"
                 if args.kind == "embedding":
-                    request["capability_version"] = "embedding-v5"
-                    request["payload"] = {"backend": "api", "base_url": f"https://127.0.0.1:{provider.server_port}/v1",
+                    request["capability_version"] = CAPABILITY_VERSIONS["embedding"]
+                    origin = f"https://127.0.0.1:{provider.server_port}"
+                    identity = {"provider_id": "fixture", "service_id": "embedding", "provider_revision": 1,
+                                "adapter": "embedding-api", "api_key_required": True,
+                                "connection_id": 1, "connection_version": 1, "trusted_internal_origin": origin,
+                                "limits": {}, "text_options": {"reasoning_replay": False, "prompt_cache_options": False,
+                                                               "native_json_schema": False}}
+                    request["payload"] = {"identity": identity, "base_url": f"{origin}/v1",
                                           "model": model, "api_key": f"synthetic-{index}", "dimension": 384,
                                           "batch_size": 32, "texts": [f"embedding input {i}" for i in range(args.texts)]}
                     endpoint = "/embedding/embed_texts"

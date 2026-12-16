@@ -30,6 +30,9 @@ pub use sync::{
 
 pub const CHAPTER_CONTENT_SYNC_WORKFLOW_KIND: &str = "chapter_content_sync";
 pub const CHAPTER_CONTENT_SYNC_RAG_STEP: &str = "chapter_content_sync.current_rag";
+pub const CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP: &str = "chapter_content_sync.postprocess";
+pub const CHAPTER_CONTENT_SYNC_WAITING_RAG_STEP: &str = "chapter_content_sync.waiting_rag";
+pub const CHAPTER_CONTENT_SYNC_WAITING_RAG_REASON: &str = "等待启用向量检索能力后同步索引";
 pub const CHAPTER_ANALYSIS_REPLACEMENT_COMMIT_STEP: &str = "chapter_analysis.replacement_commit";
 pub const CHAPTER_ANALYSIS_REPLACEMENT_CLEANUP_STEP: &str = "chapter_analysis.replacement_cleanup";
 pub const CHAPTER_ANALYSIS_STEP_SYNC_OUTPUTS: &str = "chapter_analysis.sync_outputs";
@@ -291,7 +294,13 @@ pub fn attach_chapter_sync_state(
         summary.analysis_sync_error = run.error_message.clone();
         let (material_sync, material_updates) =
             chapter_material_projection(run, run_checkpoints, has_saved_analysis)?;
+        let content_index = summary.material_sync.content_index;
         summary.material_sync = material_sync;
+        if summary.derived_sync_workflow_run_id.is_some()
+            && content_index != ChapterMaterialSyncStatus::Completed
+        {
+            summary.material_sync.content_index = content_index;
+        }
         summary.material_updates = material_updates;
     }
     Ok(())
@@ -341,6 +350,25 @@ fn attach_chapter_content_sync_state(
         summary.derived_sync_error = run.error_message.clone();
         summary.material_sync.content_index =
             phase_status(run, &checkpoint_by_step, &[CHAPTER_CONTENT_SYNC_RAG_STEP]);
+        if run.status == WORKFLOW_STATUS_INTERRUPTED
+            && run.current_step_key.as_deref() == Some(CHAPTER_CONTENT_SYNC_WAITING_RAG_STEP)
+            && run.error_message.as_deref() == Some(CHAPTER_CONTENT_SYNC_WAITING_RAG_REASON)
+            && completed_checkpoint(
+                checkpoint_by_step
+                    .get(CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP)
+                    .copied(),
+            )
+            && checkpoint_by_step
+                .get(CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP)
+                .is_some_and(|checkpoint| {
+                    checkpoint.input_fingerprint_json == run.input_fingerprint_json
+                })
+        {
+            summary.derived_sync_status = Some(WORKFLOW_STATUS_COMPLETED.into());
+            summary.derived_sync_can_resume = false;
+            summary.derived_sync_error = None;
+            summary.material_sync.content_index = ChapterMaterialSyncStatus::Pending;
+        }
     }
     Ok(())
 }
@@ -766,6 +794,52 @@ mod tests {
                 .unwrap()
                 .get("content")
                 .is_none()
+        );
+
+        let input = chapter_content_sync_workflow_run_input(&chapter);
+        let content_run = WorkflowRunSummary {
+            id: 8,
+            business_key: input.business_key,
+            workflow_kind: input.workflow_kind,
+            input_fingerprint_json: input.input_fingerprint_json,
+            current_step_key: Some(CHAPTER_CONTENT_SYNC_WAITING_RAG_STEP.into()),
+            error_message: Some(CHAPTER_CONTENT_SYNC_WAITING_RAG_REASON.into()),
+            ..run.clone()
+        };
+        let local = WorkflowCheckpointSummary {
+            id: 9,
+            workflow_run_id: content_run.id,
+            step_key: CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP.into(),
+            step_order: 15,
+            status: WORKFLOW_STATUS_COMPLETED.into(),
+            input_fingerprint_sha256: None,
+            input_fingerprint_json: content_run.input_fingerprint_json.clone(),
+            checkpoint_json: Some(json!({"completed": true})),
+            artifacts_json: None,
+            generation_run_ids_json: None,
+            error_message: None,
+            created_at: run.created_at.clone(),
+            updated_at: run.updated_at.clone(),
+            completed_at: run.completed_at.clone(),
+        };
+        let mut metadata = chapter_metadata(&chapter);
+        attach_chapter_sync_state(
+            std::slice::from_ref(&chapter),
+            std::slice::from_mut(&mut metadata),
+            std::slice::from_ref(&run),
+            std::slice::from_ref(&content_run),
+            vec![local],
+        )
+        .unwrap();
+        assert_eq!(
+            metadata.derived_sync_status.as_deref(),
+            Some(WORKFLOW_STATUS_COMPLETED)
+        );
+        assert!(!metadata.derived_sync_can_resume);
+        assert!(metadata.derived_sync_error.is_none());
+        assert_eq!(
+            metadata.material_sync.content_index,
+            ChapterMaterialSyncStatus::Pending
         );
     }
 }

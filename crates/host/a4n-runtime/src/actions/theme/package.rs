@@ -1,7 +1,4 @@
-use std::{
-    collections::HashSet,
-    io::{Cursor, Read},
-};
+use std::collections::HashSet;
 
 use a4n_api_contract::theme::{
     CreateThemeInput, MAX_THEME_RESOURCE_BYTES, ThemePackageExport, ThemePackageUploadInput,
@@ -9,10 +6,10 @@ use a4n_api_contract::theme::{
 };
 use a4n_archive_core::{ArchiveEntry, write_zip};
 use a4n_error::AppError;
+use a4n_import_contract::ImportReadThemePackageZipInput;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use zip::ZipArchive;
 
 use super::resources::{
     theme_resource_relative_path, upload_theme_resource_for_user, validate_resource_metadata,
@@ -21,8 +18,6 @@ use crate::AppState;
 use a4n_storage::{canonicalize_data_file_path, remove_data_file_in_data_dir};
 
 const PACKAGE_VERSION: u16 = 1;
-const MAX_PACKAGE_BYTES: usize = 24 * 1024 * 1024;
-const MAX_UNCOMPRESSED_BYTES: u64 = MAX_PACKAGE_BYTES as u64;
 const MAX_RESOURCE_COUNT: usize = a4n_domain::THEME_ROUTE_FAMILIES.len();
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -130,31 +125,18 @@ pub async fn import_theme_package_for_user(
     user_id: i64,
     input: ThemePackageUploadInput,
 ) -> Result<crate::actions::theme::ThemeSummary, AppError> {
-    let bytes = decode_package(&input)?;
-    let mut archive = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|error| AppError::InvalidArgument(format!("主题包不是有效 ZIP：{error}")))?;
-    let mut uncompressed_bytes = 0_u64;
-    for index in 0..archive.len() {
-        let entry = archive
-            .by_index(index)
-            .map_err(|error| AppError::InvalidArgument(format!("读取主题包目录失败：{error}")))?;
-        uncompressed_bytes = uncompressed_bytes.saturating_add(entry.size());
-        if uncompressed_bytes > MAX_UNCOMPRESSED_BYTES {
-            return Err(AppError::InvalidArgument(
-                "主题包解压后大小超出限制".to_string(),
-            ));
-        }
-    }
-    let mut manifest_bytes = Vec::new();
-    {
-        let mut entry = archive
-            .by_name("theme.json")
-            .map_err(|_| AppError::InvalidArgument("主题包缺少 theme.json".to_string()))?;
-        entry
-            .read_to_end(&mut manifest_bytes)
-            .map_err(|error| AppError::InvalidArgument(format!("读取主题清单失败：{error}")))?;
-    }
-    let manifest: ThemePackageManifest = serde_json::from_slice(&manifest_bytes)
+    validate_package_file_name(&input.file_name)?;
+    let (manifest, mut entries) = crate::sidecar_clients::read_import_theme_package_zip(
+        state.runtime_profile(),
+        state.capabilities().import.clone(),
+        ImportReadThemePackageZipInput {
+            zip_bytes_base64: input.data_base64,
+        },
+    )
+    .await?
+    .into_manifest_and_entries_bytes()
+    .map_err(|error| AppError::InvalidArgument(format!("主题包资源无效：{error}")))?;
+    let manifest: ThemePackageManifest = serde_json::from_str(&manifest)
         .map_err(|error| AppError::InvalidArgument(format!("主题清单无效：{error}")))?;
     if manifest.version != PACKAGE_VERSION || manifest.resources.len() > MAX_RESOURCE_COUNT {
         return Err(AppError::InvalidArgument(
@@ -186,20 +168,12 @@ pub async fn import_theme_package_for_user(
     let mut created_files = Vec::new();
     let import_result = async {
         for resource in &manifest.resources {
-            let resource_bytes = {
-                let mut entry = archive
-                    .by_name(&resource.path)
-                    .map_err(|_| AppError::InvalidArgument("主题包资源缺失".to_string()))?;
-                let declared = entry.size();
-                if declared == 0 || declared > MAX_THEME_RESOURCE_BYTES as u64 {
-                    return Err(AppError::InvalidArgument("主题包资源大小无效".to_string()));
-                }
-                let mut bytes = Vec::with_capacity(declared as usize);
-                entry.read_to_end(&mut bytes).map_err(|error| {
-                    AppError::InvalidArgument(format!("读取主题资源失败：{error}"))
-                })?;
-                bytes
-            };
+            let resource_bytes = entries
+                .remove(&resource.path)
+                .ok_or_else(|| AppError::InvalidArgument("主题包资源缺失".into()))?;
+            if resource_bytes.is_empty() || resource_bytes.len() > MAX_THEME_RESOURCE_BYTES {
+                return Err(AppError::InvalidArgument("主题包资源大小无效".into()));
+            }
             if format!("{:x}", Sha256::digest(&resource_bytes)) != resource.sha256 {
                 return Err(AppError::InvalidArgument("主题资源校验失败".to_string()));
             }
@@ -309,21 +283,15 @@ async fn cleanup_failed_import(
     }
 }
 
-fn decode_package(input: &ThemePackageUploadInput) -> Result<Vec<u8>, AppError> {
-    if input.file_name.trim().is_empty()
-        || input.file_name.contains('/')
-        || input.file_name.contains('\\')
-        || !input.file_name.to_ascii_lowercase().ends_with(".zip")
+fn validate_package_file_name(file_name: &str) -> Result<(), AppError> {
+    if file_name.trim().is_empty()
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || !file_name.to_ascii_lowercase().ends_with(".zip")
     {
         return Err(AppError::InvalidArgument("主题包文件名无效".to_string()));
     }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(input.data_base64.trim())
-        .map_err(|error| AppError::InvalidArgument(format!("主题包 base64 无效：{error}")))?;
-    if bytes.is_empty() || bytes.len() > MAX_PACKAGE_BYTES {
-        return Err(AppError::InvalidArgument("主题包大小超出限制".to_string()));
-    }
-    Ok(bytes)
+    Ok(())
 }
 
 fn safe_file_name(value: &str) -> String {

@@ -18,6 +18,7 @@ impl WorkflowRunModelBuilder {
                 id,
                 business_key: business_key.into(),
                 workflow_kind: workflow_kind.into(),
+                initiator_package_id: None,
                 project_id: None,
                 root_project_id: None,
                 source_snapshot_id: None,

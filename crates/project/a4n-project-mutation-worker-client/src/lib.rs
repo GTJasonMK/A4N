@@ -10,6 +10,7 @@ use a4n_worker_contract::{
 };
 
 mod mutations;
+mod text_assets;
 
 const DEFAULT_WORKER_URL: &str = "http://127.0.0.1:47669";
 

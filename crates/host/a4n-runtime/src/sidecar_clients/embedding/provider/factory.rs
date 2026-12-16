@@ -6,9 +6,8 @@ use a4n_embedding_client::EmbeddingClient;
 use a4n_embedding_provider_contract::EmbeddingProvider;
 use a4n_error::AppError;
 
-use crate::{dynamic_embedding::DynamicEmbeddingProvider, state::RuntimeProfile};
+use crate::{disabled_embedding::DisabledEmbeddingProvider, state::RuntimeProfile};
 
-use super::super::super::required_sidecar_client;
 use super::SidecarEmbeddingProvider;
 
 pub(crate) fn create_embedding_provider(
@@ -16,21 +15,32 @@ pub(crate) fn create_embedding_provider(
     config: &AppConfig,
     profile: RuntimeProfile,
     client: Option<Arc<dyn EmbeddingClient>>,
+    local_client: Option<Arc<dyn EmbeddingClient>>,
 ) -> Result<Arc<dyn EmbeddingProvider>, AppError> {
-    let sidecar_client = required_sidecar_client(profile, client.as_ref(), "embedding")?;
-
-    if let Some(client) = sidecar_client {
+    if profile.uses_sidecars()
+        && let (Some(client), Some(local_client)) = (client, local_client)
+    {
         return Ok(Arc::new(SidecarEmbeddingProvider::new(
             config.embedding.dimension,
             config.embedding.batch_size,
             facade,
             client,
+            local_client,
         )));
     }
-    Ok(Arc::new(DynamicEmbeddingProvider::new(
-        facade,
+    #[cfg(feature = "embedded-embedding")]
+    if !profile.uses_sidecars() {
+        return Ok(Arc::new(
+            crate::dynamic_embedding::DynamicEmbeddingProvider::new(
+                facade,
+                config.embedding.dimension,
+                config.embedding.batch_size,
+                config.embedding_models_dir(),
+            ),
+        ));
+    }
+    Ok(Arc::new(DisabledEmbeddingProvider::new(
         config.embedding.dimension,
         config.embedding.batch_size,
-        config.embedding_models_dir(),
     )))
 }

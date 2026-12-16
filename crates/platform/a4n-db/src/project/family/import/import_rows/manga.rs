@@ -24,15 +24,12 @@ use crate::project::family::import::{
     remap_visual_plan_identity,
 };
 
-pub(super) async fn insert_manga_rows<Importer>(
+pub(super) async fn insert_manga_rows(
     txn: &DatabaseTransaction,
     package: &DatabaseProjectFamilyImportPackage,
     maps: &mut ImportIdMaps,
-    media_importer: &mut Importer,
-) -> Result<(), ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<(), ProjectFamilyImportError> {
     insert_shooting_scripts(txn, package, maps).await?;
     insert_character_portraits(txn, package, maps, media_importer).await?;
     insert_generated_images(txn, package, maps, media_importer).await?;
@@ -139,15 +136,12 @@ async fn insert_shooting_scripts(
     Ok(())
 }
 
-async fn insert_character_portraits<Importer>(
+async fn insert_character_portraits(
     txn: &DatabaseTransaction,
     package: &DatabaseProjectFamilyImportPackage,
     maps: &mut ImportIdMaps,
-    media_importer: &mut Importer,
-) -> Result<(), ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<(), ProjectFamilyImportError> {
     if package.character_portraits.is_empty() {
         return Ok(());
     }
@@ -235,15 +229,12 @@ where
     Ok(())
 }
 
-async fn insert_generated_images<Importer>(
+async fn insert_generated_images(
     txn: &DatabaseTransaction,
     package: &DatabaseProjectFamilyImportPackage,
     maps: &mut ImportIdMaps,
-    media_importer: &mut Importer,
-) -> Result<(), ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<(), ProjectFamilyImportError> {
     if package.generated_images.is_empty() {
         return Ok(());
     }

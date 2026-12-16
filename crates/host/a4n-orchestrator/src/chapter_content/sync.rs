@@ -10,13 +10,18 @@ use crate::OrchestratorContext;
 
 use a4n_chapter_content_core::{
     CHAPTER_CONTENT_SYNC_CLEANUP_STEP, CHAPTER_CONTENT_SYNC_EXTERNAL_STEP,
-    CHAPTER_CONTENT_SYNC_RAG_STEP, CHAPTER_CONTENT_SYNC_WORKFLOW_KIND,
-    chapter_content_sync_checkpoint_artifacts, chapter_content_sync_run_input_matches,
-    chapter_content_sync_workflow_business_key,
+    CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP, CHAPTER_CONTENT_SYNC_RAG_STEP,
+    CHAPTER_CONTENT_SYNC_WAITING_RAG_REASON, CHAPTER_CONTENT_SYNC_WAITING_RAG_STEP,
+    CHAPTER_CONTENT_SYNC_WORKFLOW_KIND, chapter_content_sync_checkpoint_artifacts,
+    chapter_content_sync_run_input_matches, chapter_content_sync_workflow_business_key,
 };
 
-use a4n_api_contract::chapter::ChapterDerivedCleanupHostPort;
-const CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP: &str = "chapter_content_sync.postprocess";
+use a4n_api_contract::{chapter::ChapterDerivedCleanupHostPort, package::PackageId};
+
+enum ChapterContentSyncOutcome {
+    Indexed(ChapterRecord),
+    WaitingForIndex(ChapterRecord),
+}
 
 fn chapter_content_sync_completed_checkpoint_input(
     run: &WorkflowRunSummary,
@@ -82,6 +87,11 @@ impl OrchestratorContext {
         run: &WorkflowRunSummary,
     ) -> Result<ChapterRecord, AppError> {
         let result = self.execute_chapter_content_sync_run(host_port, run).await;
+        let result = match result {
+            Ok(ChapterContentSyncOutcome::WaitingForIndex(chapter)) => return Ok(chapter),
+            Ok(ChapterContentSyncOutcome::Indexed(chapter)) => Ok(chapter),
+            Err(error) => Err(error),
+        };
         self.finalize_workflow_result(run.id, result, "章节资料同步")
             .await
     }
@@ -114,7 +124,7 @@ impl OrchestratorContext {
         &self,
         host_port: &dyn ChapterDerivedCleanupHostPort,
         run: &WorkflowRunSummary,
-    ) -> Result<ChapterRecord, AppError> {
+    ) -> Result<ChapterContentSyncOutcome, AppError> {
         if run.status != WORKFLOW_STATUS_RUNNING {
             return Err(AppError::InvalidState {
                 current: run.status.clone(),
@@ -139,6 +149,41 @@ impl OrchestratorContext {
                 current: format!("chapter_content_sync_run_id={}", run.id),
                 operation: error.to_string(),
             })?;
+
+        if !content_sync_phase_completed(run, &checkpoints, CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP)?
+        {
+            self.mark_workflow_current_step(run.id, CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP)
+                .await?;
+            if chapter.has_available_content() {
+                self.process_chapter(chapter.clone()).await?;
+            }
+            self.refresh_project_current_chapter(chapter.project_id)
+                .await?;
+            self.sync_project_status_from_artifacts(chapter.project_id)
+                .await?;
+            self.require_current_chapter_content_sync_run(run).await?;
+            self.upsert_workflow_checkpoint(chapter_content_sync_completed_checkpoint_input(
+                run,
+                CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP,
+                15,
+            ))
+            .await?;
+        }
+
+        if !self.package_execution_enabled(PackageId::VectorRag).await?
+            || !host_port.chapter_embedding_available().await?
+        {
+            self.mark_workflow_current_step(run.id, CHAPTER_CONTENT_SYNC_WAITING_RAG_STEP)
+                .await?;
+            self.mark_workflow_status(
+                run.id,
+                a4n_domain::workflow::WORKFLOW_STATUS_INTERRUPTED,
+                true,
+                Some(CHAPTER_CONTENT_SYNC_WAITING_RAG_REASON),
+            )
+            .await?;
+            return Ok(ChapterContentSyncOutcome::WaitingForIndex(chapter));
+        }
 
         if !content_sync_phase_completed(run, &checkpoints, CHAPTER_CONTENT_SYNC_EXTERNAL_STEP)? {
             self.mark_workflow_current_step(run.id, CHAPTER_CONTENT_SYNC_EXTERNAL_STEP)
@@ -181,33 +226,83 @@ impl OrchestratorContext {
             .await?;
         }
 
-        let (chapter_result, checkpoints_result) = futures::join!(
-            self.require_current_chapter_content_sync_run(run),
-            self.chapter_content_sync_checkpoints(run.id),
-        );
-        let chapter = chapter_result?;
-        let checkpoints = checkpoints_result?;
-        if !content_sync_phase_completed(run, &checkpoints, CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP)?
-        {
-            self.mark_workflow_current_step(run.id, CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP)
-                .await?;
-            if chapter.has_available_content() {
-                self.process_chapter(chapter.clone()).await?;
-            }
-            self.refresh_project_current_chapter(chapter.project_id)
-                .await?;
-            self.sync_project_status_from_artifacts(chapter.project_id)
-                .await?;
-            self.require_current_chapter_content_sync_run(run).await?;
-            self.upsert_workflow_checkpoint(chapter_content_sync_completed_checkpoint_input(
-                run,
-                CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP,
-                40,
-            ))
-            .await?;
-        }
+        self.require_current_chapter_content_sync_run(run)
+            .await
+            .map(ChapterContentSyncOutcome::Indexed)
+    }
 
-        self.require_current_chapter_content_sync_run(run).await
+    #[cfg(test)]
+    pub(crate) async fn pending_chapter_index_runs(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<WorkflowRunSummary>, AppError> {
+        let runs = a4n_db::workflow::latest_project_chapter_workflow_runs(
+            self.database.executor(),
+            project_id,
+            CHAPTER_CONTENT_SYNC_WORKFLOW_KIND,
+        )
+        .await
+        .map_err(crate::workflow::workflow_read_app_error)?;
+        Ok(runs
+            .into_iter()
+            .filter(|run| run.status != WORKFLOW_STATUS_COMPLETED)
+            .collect())
+    }
+
+    pub(crate) async fn complete_pending_chapter_indexes(
+        &self,
+        project_id: i64,
+        indexed_runs: &[WorkflowRunSummary],
+    ) -> Result<(), AppError> {
+        for indexed in indexed_runs {
+            let (owner_project_id, chapter_number) = chapter_content_sync_source_identity(indexed)?;
+            if owner_project_id != project_id {
+                return Err(AppError::InvalidArgument("索引回执与章节项目不一致".into()));
+            }
+            let lock = self.chapter_content_sync_lock(project_id, chapter_number);
+            let _guard = lock.lock_owned().await;
+            let current = self.workflow_run_summary(indexed.id).await?;
+            self.require_current_chapter_content_sync_run(&current)
+                .await?;
+            if current.input_fingerprint_json != indexed.input_fingerprint_json {
+                return Err(AppError::InvalidArgument(
+                    "章节索引输入已变化，须重新构建".into(),
+                ));
+            }
+            if current.status == WORKFLOW_STATUS_COMPLETED {
+                continue;
+            }
+            let checkpoints = self.chapter_content_sync_checkpoints(current.id).await?;
+            if !content_sync_phase_completed(
+                &current,
+                &checkpoints,
+                CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP,
+            )? {
+                return Err(AppError::InvalidState {
+                    current: "chapter_postprocess_pending".into(),
+                    operation: "本地章节资料尚未处理完成，不能确认索引".into(),
+                });
+            }
+            self.mark_workflow_running_validated(current.id).await?;
+            let result = async {
+                for (step, order) in [
+                    (CHAPTER_CONTENT_SYNC_EXTERNAL_STEP, 20),
+                    (CHAPTER_CONTENT_SYNC_RAG_STEP, 30),
+                ] {
+                    self.require_current_chapter_content_sync_run(&current)
+                        .await?;
+                    self.upsert_workflow_checkpoint(
+                        chapter_content_sync_completed_checkpoint_input(&current, step, order),
+                    )
+                    .await?;
+                }
+                Ok(())
+            }
+            .await;
+            self.finalize_workflow_result(current.id, result, "确认完整项目索引")
+                .await?;
+        }
+        Ok(())
     }
 
     fn chapter_content_sync_chapter_id(&self, run: &WorkflowRunSummary) -> Result<i64, AppError> {
@@ -276,7 +371,7 @@ fn chapter_content_sync_source_identity(run: &WorkflowRunSummary) -> Result<(i64
         })
 }
 
-fn content_sync_phase_completed(
+pub(super) fn content_sync_phase_completed(
     run: &WorkflowRunSummary,
     checkpoints: &[WorkflowCheckpointSummary],
     step_key: &str,

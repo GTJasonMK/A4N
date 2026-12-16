@@ -8,8 +8,13 @@ pub async fn optimize_manga_prompt(
 ) -> Result<MangaPagePromptSummary, String> {
     let prompt_renderer = state;
     state
-        .manga_record_mutation_application()
-        .optimize_prompt(user_id, input, prompt_renderer)
+        .manga_pipeline_execution_application()
+        .optimize_prompt(
+            user_id,
+            input,
+            prompt_renderer,
+            state.manga_record_application(),
+        )
         .await
         .map_err(crate::actions::app_error_message)
 }

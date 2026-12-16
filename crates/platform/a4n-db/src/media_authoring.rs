@@ -10,6 +10,7 @@ use a4n_db_models::models::{
     chapter::{chapter_manga_prompt, manga_pipeline_artifact},
     galgame::{galgame_choice, galgame_line, galgame_scene, galgame_story_graph},
 };
+use a4n_domain::chapter::ResolvedChapterSource;
 use a4n_domain::manga::{
     MangaPageGenerationLayoutV3, MangaPageGenerationLayoutV4, MangaPagePromptSourceSummary,
 };
@@ -18,12 +19,14 @@ use a4n_domain::media_authoring::{
     AuthoringDocumentDeletionImpact, AuthoringDocumentInputs, AuthoringDocumentKind,
     AuthoringDocumentRecord, AuthoringDocumentRef, AuthoringDocumentStatus,
     AuthoringGalgameScriptDeletion, AuthoringMangaChapterArtifactDeletion,
-    AuthoringMangaPageDeletion, AuthoringSourceRef,
+    AuthoringMangaPageDeletion, AuthoringSourceRef, PreparedAdaptation, authoring_source,
+    parse_adaptation,
 };
 use a4n_domain::project::ProjectRecord;
 use a4n_domain::shooting_script::{
     ChapterShootingScriptReferenceRecord, ChapterShootingScriptReferenceSummary,
 };
+use a4n_error::AppError;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DbErr, EntityTrait, QueryFilter, QueryOrder,
@@ -58,6 +61,20 @@ pub enum AuthoringDocumentError {
     DeletionImpactChanged,
     #[error(transparent)]
     Database(#[from] DbErr),
+}
+
+impl From<AuthoringDocumentError> for AppError {
+    fn from(error: AuthoringDocumentError) -> Self {
+        match error {
+            AuthoringDocumentError::Database(error) => Self::database(error),
+            AuthoringDocumentError::InvalidArgument(message) => Self::InvalidArgument(message),
+            AuthoringDocumentError::NotFound(id) => Self::NotFound(format!("创作文档不存在: {id}")),
+            error => Self::InvalidState {
+                current: error.to_string(),
+                operation: "更新媒体创作文档".into(),
+            },
+        }
+    }
 }
 
 pub struct SaveAuthoringDocument {
@@ -238,6 +255,27 @@ pub async fn authoring_document<C: ConnectionTrait>(
     parse_record(row)
 }
 
+pub async fn authoring_edit_base<C: ConnectionTrait>(
+    db: &C,
+    project_id: i64,
+    record_id: Option<i64>,
+    expected_revision: Option<i32>,
+) -> Result<Option<AuthoringDocumentRecord>, AuthoringDocumentError> {
+    match (record_id, expected_revision) {
+        (None, None) => Ok(None),
+        (Some(id), Some(revision)) if revision > 0 => {
+            let record = authoring_document(db, project_id, id).await?;
+            if record.revision != revision {
+                return Err(AuthoringDocumentError::RevisionConflict(id));
+            }
+            Ok(Some(record))
+        }
+        _ => Err(AuthoringDocumentError::InvalidArgument(
+            "文档 ID 和预期 revision 必须同时提供且大于 0".into(),
+        )),
+    }
+}
+
 /// Reads one bounded batch while leaving per-row errors for the caller to handle in order.
 pub async fn authoring_document_rows_by_ids<C: ConnectionTrait>(
     db: &C,
@@ -293,6 +331,52 @@ pub async fn current_authoring_document<C: ConnectionTrait>(
         .await?
         .map(parse_record)
         .transpose()
+}
+
+pub async fn current_adaptation(
+    db: &impl ConnectionTrait,
+    source: &ResolvedChapterSource,
+    target: AdaptationTarget,
+) -> Result<Option<PreparedAdaptation>, AppError> {
+    let source_snapshot_id = authoring_source(source)?.source_snapshot_id;
+    for status in [
+        AuthoringDocumentStatus::Draft,
+        AuthoringDocumentStatus::Adopted,
+    ] {
+        if let Some(record) = current_authoring_document(
+            db,
+            source.requested_project_id,
+            source_snapshot_id,
+            Some(source.source_chapter_id),
+            AuthoringDocumentKind::AdaptationPlan,
+            status,
+        )
+        .await?
+        {
+            return parse_adaptation(record, source, target).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+pub async fn adopt_current_adaptation(
+    db: &impl crate::DbExecutor,
+    source: &ResolvedChapterSource,
+    target: AdaptationTarget,
+) -> Result<Option<PreparedAdaptation>, AppError> {
+    let Some(mut prepared) = current_adaptation(db, source, target).await? else {
+        return Ok(None);
+    };
+    if prepared.record.status != AuthoringDocumentStatus::Adopted {
+        prepared.record = adopt_authoring_document(
+            db,
+            source.requested_project_id,
+            prepared.record.id,
+            prepared.record.revision,
+        )
+        .await?;
+    }
+    Ok(Some(prepared))
 }
 
 /// Reads current draft/adopted documents for one source-chapter batch.
@@ -476,6 +560,22 @@ pub async fn save_authoring_document(
     db: &impl crate::DbExecutor,
     input: SaveAuthoringDocument,
 ) -> Result<AuthoringDocumentRecord, AuthoringDocumentError> {
+    save_authoring_document_scoped(db, input, None).await
+}
+
+pub async fn save_source_sync_adaptation(
+    db: &impl crate::DbExecutor,
+    input: SaveAuthoringDocument,
+    workflow_run_id: i64,
+) -> Result<AuthoringDocumentRecord, AuthoringDocumentError> {
+    save_authoring_document_scoped(db, input, Some(workflow_run_id)).await
+}
+
+async fn save_authoring_document_scoped(
+    db: &impl crate::DbExecutor,
+    input: SaveAuthoringDocument,
+    source_sync_workflow: Option<i64>,
+) -> Result<AuthoringDocumentRecord, AuthoringDocumentError> {
     let lineage = scope(
         input.project_id,
         input.source_snapshot_id,
@@ -506,6 +606,7 @@ pub async fn save_authoring_document(
         input.kind,
         input.source_chapter_id,
         &input.inputs,
+        source_sync_workflow,
     )
     .await?;
     let inputs_json = serde_json::to_value(&input.inputs).map_err(invalid_json)?;
@@ -577,6 +678,33 @@ pub async fn adopt_authoring_document(
     record_id: i64,
     expected_revision: i32,
 ) -> Result<AuthoringDocumentRecord, AuthoringDocumentError> {
+    adopt_authoring_document_scoped(db, project_id, record_id, expected_revision, None).await
+}
+
+pub async fn adopt_source_sync_adaptation(
+    db: &impl crate::DbExecutor,
+    project_id: i64,
+    record_id: i64,
+    expected_revision: i32,
+    workflow_run_id: i64,
+) -> Result<AuthoringDocumentRecord, AuthoringDocumentError> {
+    adopt_authoring_document_scoped(
+        db,
+        project_id,
+        record_id,
+        expected_revision,
+        Some(workflow_run_id),
+    )
+    .await
+}
+
+async fn adopt_authoring_document_scoped(
+    db: &impl crate::DbExecutor,
+    project_id: i64,
+    record_id: i64,
+    expected_revision: i32,
+    source_sync_workflow: Option<i64>,
+) -> Result<AuthoringDocumentRecord, AuthoringDocumentError> {
     let tx = db.begin().await?;
     let current = authoring_document(&tx, project_id, record_id).await?;
     validate_owner_and_sources(
@@ -586,6 +714,7 @@ pub async fn adopt_authoring_document(
         current.kind,
         current.source_chapter_id,
         &current.inputs,
+        source_sync_workflow,
     )
     .await?;
     let current = authoring_document(&tx, project_id, record_id).await?;
@@ -1206,6 +1335,7 @@ async fn validate_owner_and_sources<C: ConnectionTrait>(
     kind: AuthoringDocumentKind,
     chapter_id: Option<i64>,
     inputs: &AuthoringDocumentInputs,
+    source_sync_workflow: Option<i64>,
 ) -> Result<(), AuthoringDocumentError> {
     let project = novel_project::Entity::find_by_id(project_id)
         .lock_exclusive()
@@ -1251,8 +1381,22 @@ async fn validate_owner_and_sources<C: ConnectionTrait>(
         .one(db)
         .await?
         .ok_or_else(|| AuthoringDocumentError::InvalidArgument("创作文档基准快照不存在".into()))?;
+    let matches_project_snapshot = if let Some(workflow_id) = source_sync_workflow {
+        let run = crate::source_sync::load_source_sync_apply_workflow(db, workflow_id)
+            .await
+            .map_err(|error| match error {
+                crate::source_sync::SourceSyncDbError::Database(error) => error.into(),
+                other => AuthoringDocumentError::InvalidState(other.to_string()),
+            })?;
+        kind == AuthoringDocumentKind::AdaptationPlan
+            && project.project_kind == "galgame"
+            && run.derived_project_id == project.id
+            && run.to_snapshot_id == snapshot_id
+    } else {
+        standalone_comic || project.source_snapshot_id == Some(snapshot_id)
+    };
     if snapshot.root_project_id != expected_root_project_id
-        || (!standalone_comic && project.source_snapshot_id != Some(snapshot_id))
+        || !matches_project_snapshot
         || (kind != AuthoringDocumentKind::GalgameBranchPlan
             && inputs.sources[0].source_snapshot_id != snapshot_id)
     {
@@ -1369,6 +1513,15 @@ pub(crate) async fn validate_adopted_authoring_dependencies<C: ConnectionTrait>(
     project_id: i64,
     dependencies: &[a4n_domain::media_authoring::AuthoringDocumentRef],
 ) -> Result<(), AuthoringDocumentError> {
+    visit_adopted_authoring_dependencies(db, project_id, dependencies, |_| Ok(())).await
+}
+
+pub(crate) async fn visit_adopted_authoring_dependencies<C: ConnectionTrait>(
+    db: &C,
+    project_id: i64,
+    dependencies: &[a4n_domain::media_authoring::AuthoringDocumentRef],
+    mut visit: impl FnMut(AuthoringDocumentRecord) -> Result<(), AuthoringDocumentError> + Send,
+) -> Result<(), AuthoringDocumentError> {
     if dependencies.is_empty() {
         return Ok(());
     }
@@ -1391,7 +1544,10 @@ pub(crate) async fn validate_adopted_authoring_dependencies<C: ConnectionTrait>(
             .into_iter()
             .map(|record| (record.id, record))
             .collect::<HashMap<_, _>>();
-        validate_adopted_dependency_rows(project_id, chunk, &mut records, &mut seen)?;
+        for record in validate_adopted_dependency_rows(project_id, chunk, &mut records, &mut seen)?
+        {
+            visit(record)?;
+        }
     }
     Ok(())
 }
@@ -1401,7 +1557,8 @@ fn validate_adopted_dependency_rows(
     dependencies: &[a4n_domain::media_authoring::AuthoringDocumentRef],
     records: &mut HashMap<i64, document::Model>,
     seen: &mut BTreeSet<i64>,
-) -> Result<(), AuthoringDocumentError> {
+) -> Result<Vec<AuthoringDocumentRecord>, AuthoringDocumentError> {
+    let mut adopted = Vec::with_capacity(dependencies.len());
     for dependency in dependencies {
         if !seen.insert(dependency.id) {
             return Err(AuthoringDocumentError::InvalidArgument(
@@ -1423,8 +1580,9 @@ fn validate_adopted_dependency_rows(
                 "请先采用对应版本的改编计划".into(),
             ));
         }
+        adopted.push(record);
     }
-    Ok(())
+    Ok(adopted)
 }
 
 #[cfg(test)]

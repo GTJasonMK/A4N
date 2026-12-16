@@ -1,8 +1,162 @@
 use std::sync::Arc;
 
 #[derive(Clone)]
+/// Ports used by the Manga capability.
+pub struct MangaApplicationPorts {
+    pub pipeline_execution_application:
+        Arc<dyn a4n_api_contract::manga::MangaPipelineExecutionApplicationPort>,
+    pub pipeline_preview_application:
+        Arc<dyn a4n_api_contract::manga::MangaPipelinePreviewApplicationPort>,
+    pub pipeline_read_application:
+        Arc<dyn a4n_api_contract::manga::MangaPipelineReadApplicationPort>,
+    pub record_application: Arc<dyn a4n_api_contract::manga::MangaRecordApplicationPort>,
+    pub pipeline_worker: Arc<dyn a4n_api_contract::manga::MangaPipelineWorkerPort>,
+}
+
+#[derive(Clone)]
+/// Ports owned by the Galgame capability runtime.
+pub struct GalgameApplicationPorts {
+    pub export_application: Arc<dyn a4n_api_contract::export::GalgameExportApplicationPort>,
+    pub image_generation_application:
+        Arc<dyn a4n_image_host_contract::GalgameImageGenerationApplicationPort>,
+    pub pipeline_execution_application:
+        Arc<dyn a4n_galgame_host_contract::pipeline::GalgamePipelineExecutionApplicationPort>,
+    pub pipeline_preview_application:
+        Arc<dyn a4n_galgame_host_contract::pipeline::GalgamePipelinePreviewApplicationPort>,
+    pub pipeline_read_application:
+        Arc<dyn a4n_api_contract::galgame::GalgamePipelineReadApplicationPort>,
+    pub pipeline_cancellation_application:
+        Arc<dyn a4n_api_contract::galgame::GalgamePipelineCancellationApplicationPort>,
+    pub records_application:
+        Arc<dyn a4n_galgame_host_contract::pipeline::GalgamePipelineRecordsPort>,
+    pub asset_generation_application:
+        Arc<dyn a4n_galgame_host_contract::GalgameAssetGenerationApplicationPort>,
+    pub story_graph_mutation_application:
+        Arc<dyn a4n_api_contract::galgame::GalgameStoryGraphMutationApplicationPort>,
+    pub media_mutation_application:
+        Arc<dyn a4n_galgame_host_contract::records::GalgameMediaMutationApplicationPort>,
+}
+
+#[derive(Clone)]
+/// Ports owned by the Agent capability runtime.
+pub struct AgentApplicationPorts {
+    pub generation_binding_application:
+        Arc<dyn a4n_agent_runtime_contract::AgentGenerationBindingApplicationPort>,
+    pub generation_cancel_application:
+        Arc<dyn a4n_agent_runtime_contract::AgentGenerationCancelApplicationPort>,
+    pub workflow_cancel_application:
+        Arc<dyn a4n_agent_runtime_contract::AgentWorkflowCancelApplicationPort>,
+    pub external_task_wait_application:
+        Arc<dyn a4n_agent_runtime_contract::AgentExternalTaskWaitApplicationPort>,
+    pub workflow_binding_application:
+        Arc<dyn a4n_agent_runtime_contract::AgentWorkflowBindingApplicationPort>,
+    pub thread_mutation_application:
+        Arc<dyn a4n_api_contract::agent::AgentThreadMutationApplicationPort>,
+    pub thread_read_application: Arc<dyn a4n_api_contract::agent::AgentThreadReadApplicationPort>,
+    pub run_mutation_application: Arc<dyn a4n_api_contract::agent::AgentRunMutationApplicationPort>,
+    pub run_read_application: Arc<dyn a4n_api_contract::agent::AgentRunReadApplicationPort>,
+    pub delegation_application: Arc<dyn a4n_api_contract::agent::AgentDelegationApplicationPort>,
+    pub tool_read_application: Arc<dyn a4n_api_contract::agent::AgentToolReadApplicationPort>,
+    pub skill_application: Arc<dyn a4n_api_contract::agent::AgentSkillApplicationPort>,
+    pub event_read_application: Arc<dyn a4n_api_contract::agent::AgentEventReadApplicationPort>,
+    pub memory_read_application: Arc<dyn a4n_api_contract::agent::AgentMemoryReadApplicationPort>,
+    pub memory_mutation_application:
+        Arc<dyn a4n_api_contract::agent::AgentMemoryMutationApplicationPort>,
+    pub approval_application: Arc<dyn a4n_api_contract::agent::AgentApprovalApplicationPort>,
+    pub resource_access_application:
+        Arc<dyn a4n_api_contract::agent::AgentResourceAccessApplicationPort>,
+    pub host_application: Arc<dyn a4n_agent_runtime_contract::AgentHostApplicationPort>,
+}
+
+#[derive(Clone)]
+/// Ports owned by the Canvas capability runtime.
+pub struct CanvasApplicationPorts {
+    pub read_application: Arc<dyn a4n_api_contract::canvas::CanvasReadApplicationPort>,
+    pub mutation_application: Arc<dyn a4n_api_contract::canvas::CanvasMutationApplicationPort>,
+    pub text_application: Arc<dyn a4n_canvas_host_contract::CanvasTextNodeApplicationPort>,
+    pub node_worker: Arc<dyn a4n_canvas_contract::CanvasNodeWorkerPort>,
+    pub image_application: Arc<dyn a4n_canvas_host_contract::CanvasImageNodeApplicationPort>,
+    pub video_application: Arc<dyn a4n_canvas_host_contract::CanvasVideoNodeApplicationPort>,
+    pub preview_application: Arc<dyn a4n_canvas_host_contract::CanvasPreviewApplicationPort>,
+    pub editing_application: Arc<dyn a4n_canvas_contract::CanvasEditingNodeApplicationPort>,
+    pub result_node_application: Arc<dyn a4n_canvas_contract::CanvasResultNodeApplicationPort>,
+    pub image_import_application: Arc<dyn a4n_canvas_contract::CanvasImageImportApplicationPort>,
+    pub video_import_application: Arc<dyn a4n_canvas_contract::CanvasVideoImportApplicationPort>,
+    pub media_import_authorization:
+        Arc<dyn a4n_canvas_contract::CanvasMediaImportAuthorizationPort>,
+    pub graph_preparation_application:
+        Arc<dyn a4n_canvas_contract::CanvasGraphPreparationApplicationPort>,
+    pub graph_execution_application:
+        Arc<dyn a4n_canvas_contract::CanvasGraphExecutionApplicationPort>,
+    pub graph_failure_application: Arc<dyn a4n_canvas_contract::CanvasGraphFailureApplicationPort>,
+}
+
+#[derive(Clone)]
+pub struct VideoApplicationPorts {
+    pub media_application: Arc<dyn a4n_api_contract::video::VideoMediaApplicationPort>,
+    pub chapter_record_application:
+        Arc<dyn a4n_api_contract::video::VideoChapterRecordApplicationPort>,
+    pub chapter_import_application:
+        Arc<dyn a4n_api_contract::video::ChapterVideoImportApplicationPort>,
+    pub reference_media_import_application:
+        Arc<dyn a4n_api_contract::video::ReferenceMediaVideoImportApplicationPort>,
+    pub assembly_import_application:
+        Arc<dyn a4n_api_contract::video::AssemblyVideoImportApplicationPort>,
+    pub canvas_import_application:
+        Arc<dyn a4n_api_contract::video::CanvasVideoImportApplicationPort>,
+    pub trim_application: Arc<dyn a4n_api_contract::video::VideoTrimApplicationPort>,
+    pub assembly_planning_application:
+        Arc<dyn a4n_api_contract::video::VideoAssemblyPlanningApplicationPort>,
+    pub assembly_push_application:
+        Arc<dyn a4n_api_contract::video::VideoAssemblyPushApplicationPort>,
+    pub assembly_postprocess_application:
+        Arc<dyn a4n_api_contract::video::VideoAssemblyPostprocessApplicationPort>,
+    pub record_completion_application:
+        Arc<dyn a4n_api_contract::video::VideoRecordCompletionApplicationPort>,
+    pub tail_frame_application: Arc<dyn a4n_api_contract::video::VideoTailFrameApplicationPort>,
+    pub record_failure_application:
+        Arc<dyn a4n_api_contract::video::VideoRecordFailureApplicationPort>,
+    pub record_lifecycle_application:
+        Arc<dyn a4n_api_contract::video::VideoRecordLifecycleApplicationPort>,
+    pub canvas_media_application: Arc<dyn a4n_api_contract::video::VideoCanvasMediaApplicationPort>,
+    pub prompt_read_application: Arc<dyn a4n_api_contract::video::VideoPromptReadApplicationPort>,
+    pub prompt_mutation_application:
+        Arc<dyn a4n_api_contract::video::VideoPromptMutationApplicationPort>,
+    pub prompt_timeline_application:
+        Arc<dyn a4n_api_contract::video::VideoPromptTimelineApplicationPort>,
+    pub segment_plan_application: Arc<dyn a4n_api_contract::video::VideoSegmentPlanApplicationPort>,
+    pub provider_config: Arc<dyn a4n_api_contract::video::VideoProviderConfigPort>,
+    pub provider_execution: Arc<dyn a4n_api_contract::video::VideoProviderExecutionApplicationPort>,
+    pub generation_application: Arc<dyn a4n_api_contract::video::VideoGenerationApplicationPort>,
+    pub canvas_request_preview_application:
+        Arc<dyn a4n_api_contract::video::CanvasVideoRequestPreviewApplicationPort>,
+    pub chapter_request_preview_application:
+        Arc<dyn a4n_api_contract::video::ChapterVideoRequestPreviewApplicationPort>,
+    pub reference_request_preview_application:
+        Arc<dyn a4n_api_contract::video::ReferenceMediaVideoRequestPreviewApplicationPort>,
+}
+
+#[derive(Clone)]
+/// Ports owned by the external-import capability runtime.
+pub struct ExternalImportApplicationPorts {
+    pub ingestion_application:
+        Arc<dyn a4n_novel_host_contract::ImportReviewIngestionApplicationPort>,
+    pub acceptance_application:
+        Arc<dyn a4n_api_contract::import_review::ImportReviewAcceptanceApplicationPort>,
+    pub mutation_application:
+        Arc<dyn a4n_api_contract::import_review::ImportReviewMutationApplicationPort>,
+    pub read_application: Arc<dyn a4n_api_contract::import_review::ImportReviewReadApplicationPort>,
+}
+
+#[derive(Clone)]
 /// Application behavior injected by a Host assembly layer.
 pub struct ApplicationPorts {
+    pub manga: MangaApplicationPorts,
+    pub galgame: GalgameApplicationPorts,
+    pub agent: AgentApplicationPorts,
+    pub canvas: CanvasApplicationPorts,
+    pub video: VideoApplicationPorts,
+    pub external_import: ExternalImportApplicationPorts,
     pub generation_task_read_application:
         Arc<dyn a4n_generation_host_contract::GenerationTaskReadApplicationPort>,
     pub generation_task_mutation_application:
@@ -64,6 +218,8 @@ pub struct ApplicationPorts {
     /// projection remain in the project owner.
     pub project_mutation_application:
         Arc<dyn a4n_api_contract::project::ProjectMutationApplicationPort>,
+    pub project_text_asset_application:
+        Arc<dyn a4n_api_contract::canvas::ProjectTextAssetApplicationPort>,
     /// Host-facing project asset graph boundary.
     pub project_asset_graph_application:
         Arc<dyn a4n_api_contract::project::ProjectAssetGraphApplicationPort>,
@@ -304,76 +460,30 @@ pub struct ApplicationPorts {
         Arc<dyn a4n_api_contract::prompt::PromptMutationApplicationPort>,
     /// Host-facing Agent operations are injected through focused contracts;
     /// worker-only lease operations stay on the worker aggregate below.
-    pub agent_thread_mutation_application:
-        Arc<dyn a4n_api_contract::agent::AgentThreadMutationApplicationPort>,
-    pub agent_thread_read_application:
-        Arc<dyn a4n_api_contract::agent::AgentThreadReadApplicationPort>,
-    pub agent_run_mutation_application:
-        Arc<dyn a4n_api_contract::agent::AgentRunMutationApplicationPort>,
-    pub agent_run_read_application: Arc<dyn a4n_api_contract::agent::AgentRunReadApplicationPort>,
-    pub agent_delegation_application:
-        Arc<dyn a4n_api_contract::agent::AgentDelegationApplicationPort>,
-    pub agent_tool_read_application: Arc<dyn a4n_api_contract::agent::AgentToolReadApplicationPort>,
-    pub agent_skill_application: Arc<dyn a4n_api_contract::agent::AgentSkillApplicationPort>,
-    pub agent_event_read_application:
-        Arc<dyn a4n_api_contract::agent::AgentEventReadApplicationPort>,
-    pub agent_memory_read_application:
-        Arc<dyn a4n_api_contract::agent::AgentMemoryReadApplicationPort>,
-    pub agent_memory_mutation_application:
-        Arc<dyn a4n_api_contract::agent::AgentMemoryMutationApplicationPort>,
-    pub agent_approval_application: Arc<dyn a4n_api_contract::agent::AgentApprovalApplicationPort>,
-    pub agent_resource_access_application:
-        Arc<dyn a4n_api_contract::agent::AgentResourceAccessApplicationPort>,
     /// Agent worker ports used only by the durable Runtime worker. Keeping the
     /// aggregate behind its contract avoids coupling Runtime to the owner.
-    pub agent_worker_application: Arc<dyn a4n_agent_runtime_contract::AgentWorkerApplicationPort>,
     /// Host-facing Canvas read port. Graph permissions, versioning and
     /// persistence stay with the Canvas owner; Runtime only routes actions.
-    pub canvas_read_application: Arc<dyn a4n_api_contract::canvas::CanvasReadApplicationPort>,
-    pub canvas_mutation_application:
-        Arc<dyn a4n_api_contract::canvas::CanvasMutationApplicationPort>,
     /// Canvas RenderText owner. Runtime supplies only node identity and the
     /// shared workflow snapshot.
-    pub canvas_render_text_application:
-        Arc<dyn a4n_canvas_contract::CanvasRenderTextNodeApplicationPort>,
     /// Canvas LLM text owner. Runtime supplies the LLM HostPort and only node
     /// identity plus the shared workflow snapshot.
-    pub canvas_llm_text_application:
-        Arc<dyn a4n_canvas_host_contract::CanvasLlmTextNodeApplicationPort>,
     /// Canvas image-generation owner. Runtime supplies only the image HostPort
     /// and a shared workflow snapshot.
-    pub canvas_image_application: Arc<dyn a4n_canvas_host_contract::CanvasImageNodeApplicationPort>,
     /// Canvas video-generation owner. Runtime supplies only the video HostPort
     /// and a shared workflow snapshot.
-    pub canvas_video_application: Arc<dyn a4n_canvas_host_contract::CanvasVideoNodeApplicationPort>,
     /// Canvas request-preview owner. Runtime receives prepared pure requests
     /// and renders provider-specific preview steps.
-    pub canvas_preview_application: Arc<dyn a4n_canvas_host_contract::CanvasPreviewApplicationPort>,
     /// Canvas editing node owner. Runtime supplies only media editing HostPort
     /// and a shared workflow snapshot.
-    pub canvas_editing_application: Arc<dyn a4n_canvas_contract::CanvasEditingNodeApplicationPort>,
     /// Canvas probe node owner. Runtime supplies only node identity and the
     /// shared workflow snapshot.
-    pub canvas_probe_application: Arc<dyn a4n_canvas_contract::CanvasProbeNodeApplicationPort>,
     /// Canvas output node owner. Runtime supplies only node identity and the
     /// shared workflow snapshot.
-    pub canvas_output_application: Arc<dyn a4n_canvas_contract::CanvasOutputNodeApplicationPort>,
     /// Canvas media import workers own one media kind each. Runtime supplies
     /// upload/file adapters and receives API summaries only.
-    pub canvas_image_import_application:
-        Arc<dyn a4n_canvas_contract::CanvasImageImportApplicationPort>,
-    pub canvas_video_import_application:
-        Arc<dyn a4n_canvas_contract::CanvasVideoImportApplicationPort>,
-    pub canvas_audio_import_application:
-        Arc<dyn a4n_canvas_contract::CanvasAudioImportApplicationPort>,
     /// Canvas graph preparation, execution and failure compensation use
     /// separate worker boundaries.
-    pub canvas_graph_preparation_application:
-        Arc<dyn a4n_canvas_contract::CanvasGraphPreparationApplicationPort>,
-    pub canvas_graph_execution_application:
-        Arc<dyn a4n_canvas_contract::CanvasGraphExecutionApplicationPort>,
-    pub canvas_graph_failure_application:
-        Arc<dyn a4n_canvas_contract::CanvasGraphFailureApplicationPort>,
     /// Host-facing package state read port. Lifecycle workers keep package
     /// ownership behind the narrow read/mutation contracts.
     pub package_read_application: Arc<dyn a4n_api_contract::package::PackageReadApplicationPort>,
@@ -424,59 +534,21 @@ pub struct ApplicationPorts {
         Arc<dyn a4n_chapter_analysis_host_contract::ChapterAnalysisResumePreviewApplicationPort>,
     /// Host-facing import-review ingestion boundary. Parsing stays in Runtime;
     /// queue persistence and projection stay in the import-review owner.
-    pub import_review_ingestion_application:
-        Arc<dyn a4n_novel_host_contract::ImportReviewIngestionApplicationPort>,
     /// Host-facing import-review acceptance boundary.
-    pub import_review_acceptance_application:
-        Arc<dyn a4n_api_contract::import_review::ImportReviewAcceptanceApplicationPort>,
     /// Host-facing import-review delete/reject boundary.
-    pub import_review_mutation_application:
-        Arc<dyn a4n_api_contract::import_review::ImportReviewMutationApplicationPort>,
     /// Host-facing import-review read boundary. Review reads and deduplication
     /// stay in the API contract rather than the mixed mutation boundary.
-    pub import_review_read_application:
-        Arc<dyn a4n_api_contract::import_review::ImportReviewReadApplicationPort>,
     /// Host-facing project export boundary. Authorization and format
     /// rendering remain in the export owner; Runtime only adapts progress.
     pub project_export_application: Arc<dyn a4n_api_contract::export::ProjectExportApplicationPort>,
-    pub galgame_export_application: Arc<dyn a4n_api_contract::export::GalgameExportApplicationPort>,
     /// Host-facing video-record read boundary.
-    pub video_record_read_application:
-        Arc<dyn a4n_api_contract::video::VideoRecordReadApplicationPort>,
     /// Host-facing ordinary video-record mutation boundary.
-    pub video_record_mutation_application:
-        Arc<dyn a4n_api_contract::video::VideoRecordMutationApplicationPort>,
     /// Focused video import and trim worker boundaries.
-    pub video_chapter_import_application:
-        Arc<dyn a4n_api_contract::video::ChapterVideoImportApplicationPort>,
-    pub video_reference_media_import_application:
-        Arc<dyn a4n_api_contract::video::ReferenceMediaVideoImportApplicationPort>,
-    pub video_assembly_import_application:
-        Arc<dyn a4n_api_contract::video::AssemblyVideoImportApplicationPort>,
-    pub video_canvas_import_application:
-        Arc<dyn a4n_api_contract::video::CanvasVideoImportApplicationPort>,
-    pub video_trim_application: Arc<dyn a4n_api_contract::video::VideoTrimApplicationPort>,
     /// Host-facing Assembly clip planning boundary.
-    pub video_assembly_planning_application:
-        Arc<dyn a4n_api_contract::video::VideoAssemblyPlanningApplicationPort>,
     /// Host-facing Assembly push boundary.
-    pub video_assembly_push_application:
-        Arc<dyn a4n_api_contract::video::VideoAssemblyPushApplicationPort>,
-    pub video_assembly_postprocess_application:
-        Arc<dyn a4n_api_contract::video::VideoAssemblyPostprocessApplicationPort>,
     /// Host-facing video completion boundary.
-    pub video_record_completion_application:
-        Arc<dyn a4n_api_contract::video::VideoRecordCompletionApplicationPort>,
-    pub video_tail_frame_application:
-        Arc<dyn a4n_api_contract::video::VideoTailFrameApplicationPort>,
-    pub video_record_failure_application:
-        Arc<dyn a4n_api_contract::video::VideoRecordFailureApplicationPort>,
     /// Host-facing media-cleanup lifecycle boundary.
-    pub video_record_lifecycle_application:
-        Arc<dyn a4n_api_contract::video::VideoRecordLifecycleApplicationPort>,
     /// Host-facing canvas-media preparation and persistence boundary.
-    pub video_canvas_media_application:
-        Arc<dyn a4n_api_contract::video::VideoCanvasMediaApplicationPort>,
     /// Host-facing chapter visual-plan read boundary. Visual-plan ownership
     /// and DTO projection stay outside Runtime.
     pub chapter_visual_plan_read_application:
@@ -491,20 +563,12 @@ pub struct ApplicationPorts {
     >,
     /// Host-facing video-prompt read boundary. Prompt authorization and DTO
     /// projection stay in the video owner.
-    pub video_prompt_read_application:
-        Arc<dyn a4n_api_contract::video::VideoPromptReadApplicationPort>,
     /// Host-facing video-prompt mutation boundary. Downstream cleanup and
     /// prompt rendering are supplied by Runtime through explicit ports.
-    pub video_prompt_mutation_application:
-        Arc<dyn a4n_api_contract::video::VideoPromptMutationApplicationPort>,
     /// Host-facing video timeline boundary. Timeline revision and ordering
     /// rules stay in the video owner.
-    pub video_prompt_timeline_application:
-        Arc<dyn a4n_api_contract::video::VideoPromptTimelineApplicationPort>,
     /// Host-facing segment-plan draft boundary. Workflow/checkpoint
     /// validation stays in the video owner.
-    pub video_prompt_draft_application:
-        Arc<dyn a4n_api_contract::video::VideoPromptDraftApplicationPort>,
     /// Host-facing generated-image read boundary. Authorization and DTO
     /// projection stay in the media owner.
     pub image_record_read_application:
@@ -542,8 +606,6 @@ pub struct ApplicationPorts {
     /// Image provider config lookup stays in the settings owner.
     /// Galgame image generation owner. Runtime supplies only provider and
     /// file adapters when a worker is started.
-    pub galgame_image_generation_application:
-        Arc<dyn a4n_image_host_contract::GalgameImageGenerationApplicationPort>,
     /// Canvas image request preview owner.
     pub image_canvas_request_preview_application:
         Arc<dyn a4n_image_host_contract::ImageCanvasRequestPreviewApplicationPort>,
@@ -598,76 +660,24 @@ pub struct ApplicationPorts {
         Arc<dyn a4n_portrait_host_contract::PortraitGenerationApplicationPort>,
     /// Persisted video provider configuration lookup. Runtime snapshot and
     /// user-scope policy stay outside this port.
-    pub video_provider_config: Arc<dyn a4n_api_contract::video::VideoProviderConfigPort>,
     /// Video owner boundary for provider-job recovery and status transitions.
-    pub video_provider_execution:
-        Arc<dyn a4n_api_contract::video::VideoProviderExecutionApplicationPort>,
     /// Video generation task owner. Runtime supplies only provider adapters
     /// when a worker is started.
-    pub video_generation_application:
-        Arc<dyn a4n_api_contract::video::VideoGenerationApplicationPort>,
     /// Video request-preview workers are separated by request source.
-    pub canvas_video_request_preview_application:
-        Arc<dyn a4n_api_contract::video::CanvasVideoRequestPreviewApplicationPort>,
-    pub chapter_video_request_preview_application:
-        Arc<dyn a4n_api_contract::video::ChapterVideoRequestPreviewApplicationPort>,
-    pub reference_media_video_request_preview_application:
-        Arc<dyn a4n_api_contract::video::ReferenceMediaVideoRequestPreviewApplicationPort>,
     /// Host-facing Galgame pipeline execution boundary. Workflow
     /// authorization and persistence stay in the Galgame owner.
-    pub galgame_pipeline_execution_application:
-        Arc<dyn a4n_api_contract::galgame::GalgamePipelineExecutionApplicationPort>,
     /// Host-facing Galgame pipeline request-preview boundary.
-    pub galgame_pipeline_preview_application:
-        Arc<dyn a4n_api_contract::galgame::GalgamePipelinePreviewApplicationPort>,
     /// Host-facing Galgame pipeline status-read boundary.
-    pub galgame_pipeline_read_application:
-        Arc<dyn a4n_api_contract::galgame::GalgamePipelineReadApplicationPort>,
     /// Host-facing Galgame pipeline cancellation boundary.
-    pub galgame_pipeline_cancellation_application:
-        Arc<dyn a4n_api_contract::galgame::GalgamePipelineCancellationApplicationPort>,
     /// Galgame asset planning owner. Runtime receives only the stable plan.
-    pub galgame_asset_plan_application:
-        Arc<dyn a4n_api_contract::galgame::GalgameAssetPlanApplicationPort>,
     /// Galgame asset-generation owner. Runtime supplies visual/file adapters.
-    pub galgame_asset_generation_application:
-        Arc<dyn a4n_galgame_host_contract::GalgameAssetGenerationApplicationPort>,
     /// Host-facing Galgame script-record mutation boundary. Persistence and
     /// DTO projection remain in the Galgame owner.
-    pub galgame_record_mutation_application:
-        Arc<dyn a4n_api_contract::galgame::GalgameRecordMutationApplicationPort>,
-    pub galgame_story_graph_mutation_application:
-        Arc<dyn a4n_api_contract::galgame::GalgameStoryGraphMutationApplicationPort>,
     /// Host-facing Galgame media-binding mutation boundary.
-    pub galgame_media_mutation_application:
-        Arc<dyn a4n_api_contract::galgame::GalgameMediaMutationApplicationPort>,
-    /// Host-facing Manga pipeline execution boundary. Workflow persistence
-    /// remains in the Manga owner; Runtime only schedules and routes results.
-    pub manga_pipeline_execution_application:
-        Arc<dyn a4n_api_contract::manga::MangaPipelineExecutionApplicationPort>,
     pub media_authoring_application:
         Arc<dyn a4n_api_contract::media_authoring::MediaAuthoringApplicationPort>,
-    /// Host-facing Manga pipeline request-preview boundary.
-    pub manga_pipeline_preview_application:
-        Arc<dyn a4n_api_contract::manga::MangaPipelinePreviewApplicationPort>,
-    /// Host-facing Manga pipeline status-read boundary.
-    pub manga_pipeline_read_application:
-        Arc<dyn a4n_api_contract::manga::MangaPipelineReadApplicationPort>,
-    /// Host-facing Manga prompt read boundary. Prompt projection remains in
-    /// the Manga owner.
-    pub manga_record_read_application:
-        Arc<dyn a4n_api_contract::manga::MangaRecordReadApplicationPort>,
-    /// Host-facing Manga prompt mutation boundary. Persistence and cleanup
-    /// decisions remain in the Manga owner.
-    pub manga_record_mutation_application:
-        Arc<dyn a4n_api_contract::manga::MangaRecordMutationApplicationPort>,
-    /// Stage-scoped Manga artifact access. The Manga owner controls scope,
-    /// validation, stale propagation, and compatibility projection.
-    pub manga_pipeline_artifact_application:
-        Arc<dyn a4n_api_contract::manga::MangaPipelineArtifactApplicationPort>,
     /// Host-facing Galgame read boundary. Script authorization and projection
     /// stay in the Galgame owner.
-    pub galgame_read_application: Arc<dyn a4n_api_contract::galgame::GalgameReadApplicationPort>,
     /// Host-facing inspiration history read boundary. Authorization and
     /// message projection stay in the inspiration owner.
     pub inspiration_history_read_application:

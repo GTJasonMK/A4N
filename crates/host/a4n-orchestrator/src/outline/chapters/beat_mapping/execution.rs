@@ -78,6 +78,12 @@ impl OrchestratorContext {
                 response.finish_reason.as_deref(),
                 &format!("第 {} 部节拍映射", prepared.part.part_number),
             )?;
+            let mut artifacts_json = None;
+            crate::structured_llm::attach_model_output_artifacts(
+                &request,
+                &content,
+                &mut artifacts_json,
+            )?;
             self.save_completed_llm_call_checkpoint(CompletedLlmCallCheckpointInput {
                 workflow_run_id,
                 call_key,
@@ -92,7 +98,7 @@ impl OrchestratorContext {
                         .map(serde_json::to_value)
                         .transpose()?,
                     finish_reason: response.finish_reason,
-                    artifacts_json: None,
+                    artifacts_json,
                 },
             })
             .await?;

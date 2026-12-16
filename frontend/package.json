@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "generate:api-contract": "cargo run --manifest-path ../Cargo.toml -q -p a4n-api-contract --bin generate_types -- --write",
-    "check:api-contract": "cargo run --manifest-path ../Cargo.toml -q -p a4n-api-contract --bin generate_types -- --check",
+    "generate:api-contract": "cargo run --manifest-path ../Cargo.toml -q -p a4n-api-contract --features generate-command-schemas --bin generate_types -- --write",
+    "check:api-contract": "cargo run --manifest-path ../Cargo.toml -q -p a4n-api-contract --features generate-command-schemas --bin generate_types -- --check",
     "generate:generation-contract": "bash ../scripts/contracts/generate-generation-contracts.sh --write",
     "check:generation-contract": "bash ../scripts/checks/check-generation-contracts.sh",
     "check:web-api-parity": "npm run check:api-contract && npm run check:generation-contract",
@@ -22,7 +22,7 @@
     "test:browser-full-project": "wdio run ./e2e/full-project/wdio.conf.mjs",
     "test:tauri-generation": "wdio run ./e2e/tauri-generation/wdio.conf.mjs",
     "test:run": "vitest run --exclude=e2e/**",
-    "test:browser-helpers": "node --test e2e/process.test.mjs e2e/full-project/user-flow.test.mjs e2e/ui-presentation/fixtures.test.mjs",
+    "test:browser-helpers": "node --test e2e/process.test.mjs e2e/full-project/user-flow.test.mjs e2e/full-project/model-fixtures.test.mjs e2e/ui-presentation/fixtures.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

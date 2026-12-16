@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use serde_json::{Value, json};
 
 use super::{ChapterVideoSourceContext, build_final_video_context_manifest};

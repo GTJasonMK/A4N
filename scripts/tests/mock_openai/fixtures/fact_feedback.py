@@ -16,10 +16,10 @@ def identity_feedback_response(combined: str) -> dict:
     return result
 
 
-def fact_feedback_response(combined: str, invalid: bool = False) -> dict:
+def fact_feedback_response(combined: str, prompt_name: str | None, invalid: bool = False) -> dict:
     objects = embedded_json_objects(combined)
     spans = [{"id": identifier, "text": text} for identifier, text in source_span_pairs(combined)]
-    if "project_fact_consolidation" in combined:
+    if prompt_name == "project_fact_consolidation":
         materials = next(item for item in objects if "blueprint" in item and "part_outlines" in item)
         blueprint = materials["blueprint"]
         if not blueprint:
@@ -47,24 +47,24 @@ def fact_feedback_response(combined: str, invalid: bool = False) -> dict:
             "before": current, "after": value, "reason": "正文明确说明记忆城的历法",
             "source_span_ids": ["#999999" if invalid else latest[1]],
         }]}
-    if "chapter_fact_extraction" in combined:
+    if prompt_name == "chapter_fact_extraction":
         span = next(span for span in spans if "每年有" in span["text"])
         return {"characters": [], "locations": [], "items": [], "event_candidates": [],
                 "foreshadowing_candidates": [], "world_facts": [{
                     "field": "culture_and_society", "subject": "记忆城历法", "statement": calendar_fact(span["text"]),
                     "assertion": "observed", "source_span_ids": [span["id"]],
                 }]}
-    if "chapter_summary_synthesis" in combined:
+    if prompt_name == "chapter_summary_synthesis":
         return {"metadata_additions": {"tags": ["世界设定"], "tone": "平静", "timeline_marker": None},
                 "summaries": {"compressed": "本章说明记忆城的历法。", "one_line": "介绍记忆城历法。", "keywords": ["历法"]}}
-    if "chapter_character_state" in combined:
+    if prompt_name == "chapter_character_state":
         return {"character_states": {}}
-    if "chapter_foreshadowing_events" in combined:
+    if prompt_name == "chapter_foreshadowing_events":
         return {"foreshadowing": {"planted": [], "resolved": [], "progressed": [], "tensions": []}, "key_events": []}
     for name, field in [("object_discovery", "objects"), ("character_discovery", "characters"),
                         ("scene_profile_candidates", "scenes"), ("scene_occurrence_extraction", "occurrences"),
                         ("scene_transition_extraction", "transitions"), ("scene_entity_state_extraction", "entity_states")]:
-        if f'"name": "{name}"' in combined or f'"name":"{name}"' in combined:
+        if prompt_name == name:
             return {field: []}
     raise ValueError("unexpected prompt in fact feedback fixture")
 

@@ -2,28 +2,21 @@ mod checkpoint;
 mod errors;
 mod llm_once;
 mod rules;
-pub(crate) use llm_once::{WorkflowLlmOnceInput, workflow_json_request};
 /// Projects the workflow owner's persistence summary for Host-facing ports.
-pub(crate) fn workflow_run_summary_to_api(
-    run: a4n_db::workflow::WorkflowRunSummary,
-) -> a4n_api_contract::workflow::WorkflowRunSummary {
-    a4n_workflow_core::workflow_run_summary_to_api(run)
-}
-
 pub(crate) use checkpoint::attach_llm_call_checkpoint_trace;
 pub(crate) use checkpoint::{
     CompletedWorkflowCheckpointInput, required_checkpoint_field, required_checkpoint_json,
     workflow_checkpoint_fingerprint_sha256,
 };
+pub(crate) use llm_once::{WorkflowLlmOnceInput, workflow_json_request};
 
 pub(crate) use a4n_db::workflow::{
     CancelWorkflowRunPersistenceResult, ClaimExclusiveWorkflowRunInput, CompletedLlmCallCheckpoint,
     CompletedLlmCallCheckpointInput, ListWorkflowRunsInput, UpsertWorkflowCheckpointInput,
     UpsertWorkflowRunInput, WorkflowCheckpointContractError, WorkflowProgressEventInput,
     WorkflowProgressPhaseInput, WorkflowReadError, WorkflowRunRecoveryRecord,
-    WorkflowRunStatusRecord, WorkflowRunSummary, WorkflowWriteError,
-    llm_call_checkpoint_fingerprint_sha256, required_llm_call_workflow_run_id,
-    workflow_run_is_running_or_resumable,
+    WorkflowRunStatusRecord, WorkflowWriteError, llm_call_checkpoint_fingerprint_sha256,
+    required_llm_call_workflow_run_id,
 };
 pub(crate) use a4n_domain::workflow::{
     WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_FAILED,

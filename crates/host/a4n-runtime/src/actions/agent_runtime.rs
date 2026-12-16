@@ -1,77 +1,46 @@
 use crate::AppState;
-use a4n_agent_runtime::engine::{
-    append_tool_observation, collect_scope_ids, ensure_argument_scope, enum_string,
-    parse_arguments, should_request_approval, tool_descriptor, tool_result_refs,
-};
-pub(crate) use a4n_agent_runtime::engine::{ensure_chapter_scope, ensure_project_scope};
 use a4n_agent_runtime_contract::{
-    AgentExecutionSnapshot, AgentExternalTaskWaitSnapshot, AgentRunContext, AgentWorkerRun,
-    WorkerExecutionUpdate, ensure_agent_scope_allows_tool,
+    AGENT_RUN_OPERATION, AgentRunPayload, AgentWorkerCompletionRequest,
+    AgentWorkerCompletionSnapshotWire, AgentWorkerFailureRequest, AgentWorkerRecoveryRequest,
+    AgentWorkerRunContextWire,
 };
+use a4n_agent_runtime_contract::{AgentExternalTaskWaitSnapshot, AgentRunContext, AgentWorkerRun};
+use a4n_agent_runtime_core::{
+    collect_scope_ids, enum_string, parse_arguments, should_request_approval, tool_descriptor,
+    tool_result_refs,
+};
+pub(crate) use a4n_agent_runtime_core::{ensure_chapter_scope, ensure_project_scope};
 use a4n_api_contract::agent::{
     AgentApprovalView, AgentEvent, AgentEventsInput, AgentMemoryInput, AgentMemoryScopeKind,
-    AgentMemoryView, AgentMessageAccepted, AgentRunView, AgentScope, AgentSkillContent,
-    AgentSkillSearchResult, AgentThreadSnapshot, AgentThreadView, AgentToolDescriptor,
-    AgentToolSearchResult, ArchiveAgentThreadInput, ControlAgentRunInput, ControlChildAgentInput,
-    CreateAgentThreadInput, DescribeAgentToolInput, EnsureMainAgentThreadInput,
-    ForkAgentThreadInput, ListAgentMessagesInput, ListAgentThreadsInput, LoadAgentSkillInput,
-    LocateWritingTargetInput, ResolveAgentApprovalInput, RetractAgentMemoryInput,
-    SearchAgentSkillsInput, SearchAgentToolsInput, SendAgentMessageInput,
+    AgentMemoryView, AgentMessageAccepted, AgentRunView, AgentScope, AgentThreadSnapshot,
+    AgentThreadView, AgentToolDescriptor, AgentToolSearchResult, ArchiveAgentThreadInput,
+    ControlAgentRunInput, ControlChildAgentInput, CreateAgentThreadInput, DescribeAgentToolInput,
+    EnsureMainAgentThreadInput, ForkAgentThreadInput, ListAgentMessagesInput,
+    ListAgentThreadsInput, LocateWritingTargetInput, ResolveAgentApprovalInput,
+    RetractAgentMemoryInput, SearchAgentToolsInput, SendAgentMessageInput,
     SendAgentMessageToChildInput, SpawnAgentInput, UpdateAgentThreadInput, WritingTargetView,
 };
-use a4n_api_contract::canvas::{
-    GetCanvasGraphInput, RunCanvasGraphInput, RunCanvasNodeInput, SaveCanvasGraphInput,
-};
+use a4n_api_contract::canvas::{RunCanvasGraphInput, RunCanvasNodeInput};
 use a4n_api_contract::chapter_visual_plan::{
     ChapterVisualPlanAuthoringMode, SaveChapterVisualPlanDraftInput,
     StartVisualPlanPromptGenerationInput,
 };
 use a4n_api_contract::image_generation::StartImageGenerationInput;
-use a4n_api_contract::image_read::ReadImageInput;
 use a4n_api_contract::package::PackageId;
-use a4n_api_contract::web_fetch::WebFetchInput;
-use a4n_api_contract::web_search::WebSearchInput;
 use a4n_domain::agent::AgentWorkflowOrigin;
 use a4n_error::AppError;
 use a4n_llm_provider_contract::provider::{ChatChunk, ChatRequest, ToolCall};
 use a4n_worker_contract::{
-    AGENT_RUN_OPERATION, AgentRunPayload, AgentWorkerApprovalCheckRequest,
-    AgentWorkerApprovalCheckSnapshotWire, AgentWorkerApprovalExpiryRequest,
-    AgentWorkerApprovalRequest, AgentWorkerBudgetRequest, AgentWorkerBudgetSnapshotWire,
-    AgentWorkerChapterScopeRequest, AgentWorkerCompletionRequest,
-    AgentWorkerCompletionSnapshotWire, AgentWorkerContextSummaryRequest,
-    AgentWorkerDelegationReviewRequest, AgentWorkerDelegationReviewSnapshotWire,
-    AgentWorkerDelegationScopeRequest, AgentWorkerDelegationScopeSnapshotWire,
-    AgentWorkerDelegationStartRequest, AgentWorkerDelegationStartSnapshotWire,
-    AgentWorkerDelegationThreadRequest, AgentWorkerDelegationThreadSnapshotWire,
-    AgentWorkerEditorWaitExpiryRequest, AgentWorkerEditorWaitRequest, AgentWorkerEventRequest,
-    AgentWorkerExecutionCreateRequest, AgentWorkerExecutionLookupRequest,
-    AgentWorkerExecutionResultRequest, AgentWorkerExecutionSnapshotWire,
-    AgentWorkerExecutionUpdateRequest, AgentWorkerExpiredRunRecoveryRequest,
-    AgentWorkerExternalTaskWaitScanRequest, AgentWorkerExternalTaskWaitSnapshotWire,
-    AgentWorkerExternalTaskWaitWakeRequest, AgentWorkerFailureRequest,
-    AgentWorkerGenerationCancelScanRequest, AgentWorkerGenerationCancelSnapshotWire,
-    AgentWorkerHistoryRequest, AgentWorkerHistorySnapshotWire, AgentWorkerInboxClaimRequest,
-    AgentWorkerInboxConsumeRequest, AgentWorkerInboxMessageRequest, AgentWorkerInboxPersistRequest,
-    AgentWorkerInboxPersistSnapshotWire, AgentWorkerInboxSnapshotWire, AgentWorkerMemoryRequest,
-    AgentWorkerMessageRequest, AgentWorkerMessageSnapshotWire, AgentWorkerRecoveryRequest,
-    AgentWorkerResultRefsRequest, AgentWorkerResultRefsSnapshotWire, AgentWorkerRunContextWire,
-    AgentWorkerRunLeaseRequest, AgentWorkerRunWaitRequest, AgentWorkerSkillLoadRequest,
-    AgentWorkerSkillSearchRequest, AgentWorkerToolDescribeRequest, AgentWorkerToolSearchRequest,
-    AgentWorkerUsageRequest, AgentWorkerWorkflowCancelScanRequest,
-    AgentWorkerWorkflowCancelSnapshotWire, WORKER_SCHEMA_VERSION, WorkerEnvelope, WorkerLease,
-    WorkerPrincipal, WorkerPrincipalKind,
+    WORKER_SCHEMA_VERSION, WorkerEnvelope, WorkerLease, WorkerPrincipal, WorkerPrincipalKind,
 };
 use futures::Stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::pin::Pin;
-use std::sync::Arc;
-use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
 
 mod commands;
 mod editor;
+mod generation;
 mod history;
 mod optimization;
 mod task_wait;
@@ -79,8 +48,8 @@ mod task_wait;
 pub use commands::mutations::*;
 pub use commands::reads::*;
 pub use editor::respond_agent_editor;
+pub(crate) use generation::bind_generation_before_dispatch;
 pub use history::*;
-pub(crate) use optimization::RuntimeAgentToolExecutor;
 pub use optimization::dispatch_agent_host_command;
 
 pub(crate) fn worker_request_for_claimed_run(
@@ -154,12 +123,12 @@ pub(crate) fn worker_request_for_claimed_run(
             runtime_config_snapshot,
         },
     };
-    request
-        .validate_agent_run()
-        .map_err(|error| AppError::InvalidState {
+    a4n_agent_runtime_contract::validate_agent_run(&request).map_err(|error| {
+        AppError::InvalidState {
             current: format!("Agent worker request contract 无效: {error}"),
             operation: "校验 Agent worker request".into(),
-        })?;
+        }
+    })?;
     Ok(request)
 }
 
@@ -167,22 +136,6 @@ pub(crate) fn worker_request_for_claimed_run(
 #[serde(deny_unknown_fields)]
 struct HostInput<T> {
     input: T,
-}
-
-/// Run the shared Agent engine against the native Runtime Host.
-pub(crate) async fn run_worker(state: AppState, cancel: CancellationToken, notify: Arc<Notify>) {
-    let shared = state.agent_runtime_shared();
-    let host = Arc::new(crate::agent_runtime_host::NativeAgentRuntimeHost::new(
-        state,
-    ));
-    let runtime = a4n_agent_runtime::AgentRuntimeState::with_shared(host, shared);
-    a4n_agent_runtime::engine::run_worker(
-        runtime,
-        cancel,
-        notify,
-        format!("a4n-agent:{}", std::process::id()),
-    )
-    .await;
 }
 
 pub fn project_agent_editor_draft(
@@ -193,21 +146,4 @@ pub fn project_agent_editor_draft(
     state
         .chapter_visual_plan_read_application()
         .project_editor(plan, view)
-}
-
-fn workflow_origin(
-    context: &AgentRunContext,
-    execution: Option<&AgentExecutionSnapshot>,
-) -> Result<AgentWorkflowOrigin, AppError> {
-    Ok(AgentWorkflowOrigin {
-        run_id: context.run.id,
-        execution_id: execution
-            .ok_or_else(|| AppError::InvalidArgument("Canvas 启动缺少 Agent Execution".into()))?
-            .id,
-        lease_token: context
-            .run
-            .lease_token
-            .clone()
-            .ok_or_else(|| AppError::InvalidArgument("Canvas 启动缺少 Agent lease".into()))?,
-    })
 }

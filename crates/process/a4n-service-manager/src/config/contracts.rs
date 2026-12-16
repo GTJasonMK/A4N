@@ -58,6 +58,12 @@ impl RemoteSecurityConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct RequiredExternalBinary {
+    pub name: &'static str,
+    pub path_env: &'static str,
+}
+
 #[derive(Clone)]
 pub struct ManagedServiceConfig {
     pub name: String,
@@ -65,6 +71,7 @@ pub struct ManagedServiceConfig {
     pub binary: Option<PathBuf>,
     pub url: Option<String>,
     pub env: HashMap<String, String>,
+    pub required_external_binary: Option<RequiredExternalBinary>,
     pub startup_timeout_ms: u64,
     pub restart_policy: RestartPolicy,
     pub remote_security: RemoteSecurityConfig,
@@ -80,6 +87,7 @@ impl std::fmt::Debug for ManagedServiceConfig {
             .field("binary", &self.binary)
             .field("url", &self.url.as_ref().map(|_| "[REDACTED_URL]"))
             .field("env_keys", &env_keys)
+            .field("required_external_binary", &self.required_external_binary)
             .field("startup_timeout_ms", &self.startup_timeout_ms)
             .field("restart_policy", &self.restart_policy)
             .field("remote_security", &self.remote_security)

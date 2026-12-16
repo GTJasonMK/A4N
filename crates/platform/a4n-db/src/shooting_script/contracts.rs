@@ -9,6 +9,18 @@ pub struct ParsedChapterShootingScript {
     pub script: ChapterShootingScriptV2,
 }
 
+impl ParsedChapterShootingScript {
+    #[inline]
+    pub fn matches_visual_plan(
+        &self,
+        plan: &crate::chapter_visual_plan::ParsedChapterVisualPlan,
+    ) -> bool {
+        self.record.visual_plan_id == Some(plan.record.id)
+            && self.record.visual_plan_version == Some(plan.record.plan_version)
+            && self.record.visual_plan_sha256.as_deref() == Some(plan.record.plan_sha256.as_str())
+    }
+}
+
 pub fn chapter_shooting_script_record_summary(
     record: &ParsedChapterShootingScript,
 ) -> ChapterShootingScriptRecordSummary {
@@ -74,4 +86,29 @@ pub enum ShootingScriptDbError {
     },
     #[error(transparent)]
     Database(#[from] DbErr),
+}
+
+impl From<ShootingScriptDbError> for a4n_error::AppError {
+    #[inline]
+    fn from(error: ShootingScriptDbError) -> Self {
+        use a4n_error::AppError;
+        match error {
+            ShootingScriptDbError::InvalidArgument(message) => AppError::InvalidArgument(message),
+            ShootingScriptDbError::InvalidState(message) => AppError::InvalidState {
+                current: message,
+                operation: "读写章节共享拍摄剧本".to_string(),
+            },
+            ShootingScriptDbError::NotFound(message) => AppError::NotFound(message),
+            ShootingScriptDbError::RevisionConflict {
+                record_id,
+                expected_revision,
+            } => AppError::InvalidState {
+                current: format!(
+                    "shooting_script_revision_conflict:id={record_id},expected={expected_revision}"
+                ),
+                operation: "更新章节共享拍摄剧本".to_string(),
+            },
+            ShootingScriptDbError::Database(error) => AppError::database(error),
+        }
+    }
 }

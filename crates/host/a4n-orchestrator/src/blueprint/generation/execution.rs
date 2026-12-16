@@ -5,7 +5,7 @@ use a4n_api_contract::{
     blueprint::StartBlueprintGenerationInput, generation_tasks::GenerationTaskHandle,
 };
 use a4n_domain::project::{
-    BLUEPRINT_BASE_PROMPT, BLUEPRINT_GENERATE_PROGRESS_TOTAL, BLUEPRINT_RAW_JSON_STREAM_ID,
+    BLUEPRINT_GENERATE_PROGRESS_TOTAL, BLUEPRINT_RAW_JSON_STREAM_ID,
     build_blueprint_generation_payload,
 };
 use a4n_error::AppError;
@@ -145,30 +145,6 @@ impl OrchestratorContext {
             )
             .await;
         }
-        let prompt_content = match prompt_renderer
-            .render_prompt_for_call(
-                "OrchestratorContext.run_blueprint_generation_task",
-                BLUEPRINT_BASE_PROMPT,
-                &variables,
-                Some(project_id),
-            )
-            .await
-        {
-            Ok(prompt) => prompt,
-            Err(error) => {
-                return fail_generation_workflow_execution(
-                    self,
-                    execution,
-                    Some(workflow_run_id),
-                    generation_public_error(
-                        "generation_request_invalid",
-                        "blueprint_prompt",
-                        error,
-                    ),
-                )
-                .await;
-            }
-        };
         let user_payload = match build_blueprint_generation_payload(&title, &genre, &variables)
             .map_err(AppError::InvalidArgument)
         {
@@ -255,7 +231,6 @@ impl OrchestratorContext {
                     checkpoint_writer: &checkpoint_writer,
                     cancel_token: cancel_token.clone(),
                     prompt_renderer,
-                    base_prompt: &prompt_content,
                     user_payload_json: &user_payload_json,
                     previous_context: previous_context.as_ref(),
                     workflow_run_id,

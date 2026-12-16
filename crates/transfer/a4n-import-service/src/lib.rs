@@ -1,9 +1,10 @@
 use a4n_import_contract::{
     IMPORT_SERVICE_ADDR_ENV, IMPORT_SERVICE_DEFAULT_ADDR, IMPORT_SERVICE_NAME,
     ImportParseDocumentInput, ImportParseDocumentOutput, ImportReadMediaPackageZipInput,
-    ImportReadMediaPackageZipOutput, MAX_PROJECT_TEXT_UPLOAD_BYTES,
+    ImportReadPackageZipOutput, ImportReadThemePackageZipInput, ImportReadThemePackageZipOutput,
+    MAX_PROJECT_TEXT_UPLOAD_BYTES, MAX_THEME_PACKAGE_BYTES,
 };
-use a4n_import_core::read_media_package_zip;
+use a4n_import_core::{read_media_package_zip, read_theme_package_zip};
 use a4n_service_protocol::{
     HealthStatus, SIDECAR_HEALTH_PATH, ServiceError, ServiceErrorCode, ServiceHealth,
     ServiceRequest, ServiceResponse, known_service_health, redact_sensitive_message,
@@ -38,6 +39,12 @@ pub async fn run() -> anyhow::Result<()> {
                 policy.body_limit(a4n_service_protocol::BodyLimitKind::Media),
             )),
         )
+        .route(
+            "/import/read_theme_package_zip",
+            post(read_theme_package_zip_route).layer(DefaultBodyLimit::max(
+                MAX_THEME_PACKAGE_BYTES.div_ceil(3) * 4 + policy.json_body_limit_bytes,
+            )),
+        )
         .layer(a4n_sidecar_bootstrap::concurrency_limit(
             policy.max_concurrent_requests,
         ));
@@ -54,10 +61,20 @@ async fn healthz() -> Json<ServiceHealth> {
 
 async fn read_media_package_zip_route(
     Json(request): Json<ServiceRequest<ImportReadMediaPackageZipInput>>,
-) -> Json<ServiceResponse<ImportReadMediaPackageZipOutput>> {
+) -> Json<ServiceResponse<ImportReadPackageZipOutput>> {
     Json(request.execute_known_service(
         IMPORT_SERVICE_NAME,
         read_media_package_zip,
+        operation_error,
+    ))
+}
+
+async fn read_theme_package_zip_route(
+    Json(request): Json<ServiceRequest<ImportReadThemePackageZipInput>>,
+) -> Json<ServiceResponse<ImportReadThemePackageZipOutput>> {
+    Json(request.execute_known_service(
+        IMPORT_SERVICE_NAME,
+        read_theme_package_zip,
         operation_error,
     ))
 }

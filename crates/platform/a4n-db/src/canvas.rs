@@ -8,19 +8,20 @@ pub use artifacts::{
     CanvasMediaAssetProbeRecord, CanvasNodeArtifactUpdateInput, CanvasNodeObservationUpdateInput,
     CanvasVideoMediaAssetEnsureInput, canvas_media_asset_by_id,
     ensure_canvas_image_media_asset_record, ensure_canvas_video_media_asset_record,
-    mark_canvas_generation_spec_status_record, sync_canvas_assembly_contract_records,
-    update_canvas_node_artifact_record, update_canvas_node_observation_record,
-    upsert_canvas_prompt_artifact_record, upsert_freeform_canvas_generation_spec_record,
+    lock_canvas_artifact_node, mark_canvas_generation_spec_status_record,
+    sync_canvas_assembly_contract_records, update_canvas_node_artifact_record,
+    update_canvas_node_observation_record, upsert_canvas_prompt_artifact_record,
+    upsert_freeform_canvas_generation_spec_record,
 };
 pub(crate) use graph_record::records::{
     canvas_edge_record, canvas_graph_record, canvas_node_record, canvas_text_asset_record,
 };
 pub use graph_record::{
     CanvasEdgeRecordInput, CanvasGraphRecordDocument, CanvasGraphRecordInput,
-    CanvasGraphRecordSaveResult, CanvasNodeRecordInput,
-    canvas_text_asset_versions_by_project_record, canvas_text_asset_versions_record,
-    canvas_text_assets_by_project_record, get_or_create_canvas_graph_record,
-    save_canvas_graph_record, upsert_canvas_text_asset_record,
+    CanvasGraphRecordSaveResult, CanvasNodeRecordInput, canvas_graph_version,
+    canvas_record_topological_node_ids, canvas_text_asset_versions_by_project_record,
+    canvas_text_asset_versions_record, canvas_text_assets_by_project_record,
+    get_or_create_canvas_graph_record, save_canvas_graph_record, upsert_canvas_text_asset_record,
     validate_canvas_record_document_edge_contract, validate_canvas_record_document_is_dag,
     validate_canvas_record_viewport_json,
 };

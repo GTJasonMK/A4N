@@ -69,25 +69,63 @@ stateful_worker_packages() {
     ' "$PROJECT_ROOT/crates/process/a4n-process-catalog/worker-catalog.json"
 }
 
-runtime_component_packages() {
-    {
-        stateful_worker_packages
-        sidecar_catalog_rows | cut -f2
-    } | sort -u
+release_build_group_rows() {
+    local shared_migrator="$1" workers services core_services package group
+    shift
+    workers="$(stateful_worker_packages)" || return
+    services="$(sidecar_catalog_binaries)" || return
+    core_services="$(sidecar_catalog_binaries core)" || return
+    for package in "$@"; do
+        if [[ "$package" == a4n-import-service ]]; then
+            # Isolate the external ZIP decoders from ZIP writers.
+            group=import
+        elif [[ $'\n'$workers$'\n' == *$'\n'"$package"$'\n'* || ( "$package" == a4n-migration && "$shared_migrator" == true ) ]]; then
+            group=worker
+        elif [[ $'\n'$core_services$'\n' == *$'\n'"$package"$'\n'* ]]; then
+            group=core-service
+        elif [[ $'\n'$services$'\n' == *$'\n'"$package"$'\n'* ]]; then
+            group=service
+        else
+            group=host
+        fi
+        printf '%s\t%s\n' "$group" "$package"
+    done
 }
 
-runtime_component_rustflags() {
-    local flags="${1:-}" target="$2" layout="$3"
-    flags="${flags:+$flags }-C prefer-dynamic"
+runtime_component_encoded_rustflags() {
+    local target="$1" layout="$2" separator=$'\x1f' flags="${CARGO_ENCODED_RUSTFLAGS-}"
+    local -a extra=(-C prefer-dynamic)
+    if [[ -z "${CARGO_ENCODED_RUSTFLAGS+x}" ]]; then
+        local -a inherited=()
+        IFS=' ' read -r -a inherited <<< "${RUSTFLAGS:-}"
+        flags="$(IFS=$separator; printf '%s' "${inherited[*]-}")"
+    fi
     case "$target:$layout" in
+        *linux*)
+            # Rust dylib metadata embeds the build directory and changes the release file hash.
+            extra+=("--remap-path-prefix=$PROJECT_ROOT=/a4n")
+            ;;
         *apple-darwin:portable|macos-*:portable)
-            flags+=" -C link-arg=-Wl,-rpath,@executable_path/services"
+            extra+=(-C link-arg=-Wl,-rpath,@executable_path/services)
             ;;
         *apple-darwin:tauri)
-            flags+=" -C link-arg=-Wl,-rpath,@executable_path/../Resources"
+            extra+=(-C link-arg=-Wl,-rpath,@executable_path/../Resources -C link-arg=-Wl,-rpath,@executable_path/services)
             ;;
     esac
-    printf '%s\n' "$flags"
+    (IFS=$separator; printf '%s%s\n' "${flags:+$flags$separator}" "${extra[*]}")
+}
+
+copy_release_runtime_library() {
+    local source="$1" destination="$2" target="$3"
+    [[ ! "$source" -ef "$destination" ]] || die "发布运行库不能覆盖编译输入: $source"
+    cp -L "$source" "$destination"
+    case "$target" in
+        *linux*)
+            require_command objcopy
+            # Rust dylib metadata is needed when linking, never when loading the installed copy.
+            objcopy --remove-section=.rustc --strip-debug "$destination"
+            ;;
+    esac
 }
 
 worker_client_packages() {
@@ -257,21 +295,56 @@ cargo_package_dir() {
 }
 
 sidecar_catalog_rows() {
+    local package_set="${1:-}"
     require_command ruby
-    ruby "$PROJECT_ROOT/scripts/release_manifest.rb" service-rows
+    if [[ -n "$package_set" ]]; then
+        ruby "$PROJECT_ROOT/scripts/release_manifest.rb" service-rows --package-set "$package_set"
+    else
+        ruby "$PROJECT_ROOT/scripts/release_manifest.rb" service-rows
+    fi
 }
 
 sidecar_catalog_binaries() {
-    sidecar_catalog_rows | cut -f2 | sort -u
+    sidecar_catalog_rows "${1:-}" | cut -f2 | sort -u
+}
+
+package_set_requires_service() {
+    local required_service="$1" rows service
+    rows="$(sidecar_catalog_rows "${2:-}")" || die "无法解析能力包 Service 闭包"
+    while IFS=$'\t' read -r service _; do
+        [[ "$service" != "$required_service" ]] || return 0
+    done <<<"$rows"
+    return 1
+}
+
+package_set_requires_onnx() {
+    package_set_requires_service embedding-local "${1:-}"
+}
+
+release_external_binary_names() {
+    [[ -n "$1" ]] || return 0
+    ruby "$PROJECT_ROOT/scripts/release_manifest.rb" external-binary-names --package-set "$1" --target "$2"
+}
+
+package_set_requires_prompts() {
+    package_set_requires_service prompt "${1:-}"
 }
 
 release_tool_rows() {
+    local package_set="${1:-}"
+    if [[ $# -gt 0 ]]; then
+        shift
+    fi
     require_command ruby
-    ruby "$PROJECT_ROOT/scripts/release_manifest.rb" tool-rows
+    local args=(tool-rows)
+    if [[ -n "$package_set" ]]; then
+        args+=(--package-set "$package_set")
+    fi
+    ruby "$PROJECT_ROOT/scripts/release_manifest.rb" "${args[@]}" "$@"
 }
 
 release_tool_binaries() {
-    release_tool_rows | cut -f2
+    release_tool_rows "$@" | cut -f2
 }
 
 release_tool_binary_for_package() {

@@ -5,6 +5,7 @@ pub(crate) mod agent_domains {
     pub(crate) mod content_optimization;
 }
 pub mod agent_runtime;
+mod audio_import;
 pub mod auth_records;
 pub mod blueprint_records;
 pub mod canvas_workflow;

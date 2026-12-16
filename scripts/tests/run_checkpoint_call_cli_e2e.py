@@ -244,11 +244,18 @@ def main():
                 assert len(calls()) - before == 4 - prefix, (fault, len(calls()) - before)
                 report["checks"].append({"fault": fault, "error": error, "reused_calls": prefix, "retry_calls": 4 - prefix})
 
-            def manga_result(project_id, expected=None, previous=None, expected_task=None):
+            def manga_result(project_id, expected=None, previous=None, *, expected_task):
                 deadline = time.monotonic() + 60
                 last_binding_error = None
-                last_binding_task_status = None
+                task_status = None
+                terminal_task_statuses = {"completed", "failed", "cancelled", "interrupted"}
                 while time.monotonic() < deadline:
+                    task_result = checked(
+                        cli,
+                        ["task", "get", expected_task["task_id"], "--attempt", str(expected_task["attempt"])],
+                        "Manga generation task status",
+                    )[0]["data"]
+                    task_status = task_result["handle"]["status"]
                     try:
                         result = call("get_manga_pipeline_status", {
                             "project_id": project_id,
@@ -256,7 +263,7 @@ def main():
                         })
                     except RunnerError as error:
                         if (
-                            expected_task is not None
+                            task_status not in terminal_task_statuses
                             and any(
                                 message in str(error)
                                 for message in (
@@ -265,31 +272,9 @@ def main():
                                 )
                             )
                         ):
-                            task_result = checked(
-                                cli,
-                                [
-                                    "task",
-                                    "get",
-                                    expected_task["task_id"],
-                                    "--attempt",
-                                    str(expected_task["attempt"]),
-                                ],
-                                "Manga task while workflow binding",
-                            )[0]["data"]
-                            task_handle = task_result.get("handle")
-                            if not isinstance(task_handle, dict):
-                                raise RunnerError(
-                                    "Manga task status 缺少 handle: "
-                                    f"{task_result}"
-                                ) from error
-                            task_status = task_handle.get("status")
-                            if task_status not in {
-                                "completed", "failed", "cancelled", "interrupted"
-                            }:
-                                last_binding_error = str(error)
-                                last_binding_task_status = task_status
-                                time.sleep(0.1)
-                                continue
+                            last_binding_error = str(error)
+                            time.sleep(0.1)
+                            continue
                         try:
                             runs = call("list_workflow_runs", {
                                 "project_id": project_id,
@@ -309,20 +294,13 @@ def main():
                             ]
                         except RunnerError as diagnostic_error:
                             workflows = f"diagnostic failed: {diagnostic_error}"
-                        expected_id = expected_task.get("task_id") if expected_task else None
                         raise RunnerError(
-                            f"{error}; expected_generation_task={expected_id}; "
+                            f"{error}; expected_generation_task={expected_task['task_id']}; "
                             f"manga_workflows={workflows}"
                         ) from error
-                    # Wait for the resumed task to publish a new terminal summary.
-                    if result == previous:
-                        time.sleep(0.1)
-                        continue
-                    previous = None
                     task_handle = result.get("task_handle")
                     if (
                         result.get("pipeline_status") == "running"
-                        and expected_task is not None
                         and isinstance(task_handle, dict)
                         and task_handle.get("task_id") != expected_task.get("task_id")
                     ):
@@ -331,7 +309,12 @@ def main():
                             f"started={expected_task.get('task_id')}, "
                             f"status={task_handle.get('task_id')}"
                         )
-                    if result["pipeline_status"] in {"completed", "failed", "cancelled"}:
+                    # The project can still expose the previous workflow while this task is being bound.
+                    if (
+                        task_status in terminal_task_statuses
+                        and result != previous
+                        and result["pipeline_status"] in {"completed", "failed", "cancelled"}
+                    ):
                         assert result["pipeline_status"] == ("failed" if expected else "completed"), result
                         if expected:
                             assert expected in json.dumps(result, ensure_ascii=False), result
@@ -339,7 +322,7 @@ def main():
                     time.sleep(0.1)
                 raise RunnerError(
                     "manga fixture did not terminate; "
-                    f"last_binding_task_status={last_binding_task_status}; "
+                    f"generation_task_status={task_status}; "
                     f"last_binding_error={last_binding_error}"
                 )
 

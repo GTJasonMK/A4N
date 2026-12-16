@@ -65,7 +65,7 @@ fn request_uses_stable_context_manifest_and_json_contract() {
     let expected_call_key = character_conflict_call_key(17);
     let (call_key, mut request) =
         build_character_conflict_request(BuildCharacterConflictRequestInput {
-            system_prompt: "system".to_string(),
+            system_prompt: a4n_domain::prompt::PromptDefinition::text("system".into()),
             project_id: 9,
             profile_id: 17,
             profile_name: "陈恪",
@@ -100,27 +100,20 @@ fn request_uses_stable_context_manifest_and_json_contract() {
     assert!(manifest_text.contains("attribute_event:7"));
     preview_context_aware_chat_request(&mut request, 1_000_000, 8192)
         .expect("render the same context sent to the provider");
-    let sent = &request.messages.last().unwrap().content;
+    let sent = &request.messages[request.context_input_index.unwrap()].content;
     assert!(
         sent.contains("陈恪"),
         "canonical identity must reach the model"
     );
     assert!(sent.contains("character_name"));
-    assert!(
-        request
-            .messages
-            .last()
-            .unwrap()
-            .content
-            .contains("severity_values")
-    );
+    assert!(sent.contains("severity_values"));
 }
 
 #[test]
 fn request_fingerprint_tracks_canonical_character_name() {
     let build = |name| {
         build_character_conflict_request(BuildCharacterConflictRequestInput {
-            system_prompt: "system".to_string(),
+            system_prompt: a4n_domain::prompt::PromptDefinition::text("system".into()),
             project_id: 9,
             profile_id: 17,
             profile_name: name,
@@ -144,7 +137,7 @@ fn workflow_input_uses_canonical_fingerprint_and_call_key() {
     let scope = CharacterConflictChapterScope::new(None, Some(8)).unwrap();
     let (call_key, request) =
         build_character_conflict_request(BuildCharacterConflictRequestInput {
-            system_prompt: "system".to_string(),
+            system_prompt: a4n_domain::prompt::PromptDefinition::text("system".into()),
             project_id: 9,
             profile_id: 17,
             profile_name: "陈恪",

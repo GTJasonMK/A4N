@@ -10,6 +10,8 @@ use super::{
 impl From<ChatRequest> for LlmChatRequest {
     fn from(request: ChatRequest) -> Self {
         Self {
+            prompt_definition: request.prompt_definition,
+            protected_output_contract: request.protected_output_contract,
             messages: request.messages.into_iter().map(Into::into).collect(),
             vision_images: request.vision_images.into_iter().map(Into::into).collect(),
             temperature: request.temperature,
@@ -49,6 +51,9 @@ impl From<LlmChatRequest> for ChatRequest {
             trace_context: None,
             context_manifest_json: None,
             prompt_assembly_key: None,
+            context_input_index: None,
+            prompt_definition: request.prompt_definition,
+            protected_output_contract: request.protected_output_contract,
             tools: request.tools,
             tool_choice: request.tool_choice,
             stop_sequences: request.stop_sequences,
@@ -247,6 +252,9 @@ mod tests {
             }),
             context_manifest_json: Some(json!({"internal": true})),
             prompt_assembly_key: None,
+            context_input_index: None,
+            prompt_definition: None,
+            protected_output_contract: None,
             tools: Some(vec![json!({"type": "function"})]),
             tool_choice: Some("auto".to_string()),
             stop_sequences: Some(vec!["DONE".to_string()]),

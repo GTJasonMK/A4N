@@ -7,13 +7,24 @@ use a4n_domain::{AssemblyPostprocessOperation, CanvasFrameKind};
 use super::{GeneratedVideoSummary, VideoSegmentTarget};
 use crate::serde_update::{deserialize_non_null_update_field, deserialize_nullable_update_field};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssemblyRecordsInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub workflow_mode: String,
+    pub operation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AssemblyVideoRecords {
     pub workflow_mode: String,
     pub clips: Vec<AssemblyClipRecord>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AssemblyClipRecord {
     pub video_id: i64,
     pub video_type: String,
@@ -27,10 +38,24 @@ pub struct AssemblyClipRecord {
     pub fps: i32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAssemblyPushRecordInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub workflow_mode: String,
+    pub end_video_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PreparedAssemblyPushRecord {
-    pub video: GeneratedVideoSummary,
-    pub source_video_ids: Vec<i64>,
+    pub record_id: i64,
+    pub workflow_mode: String,
+    pub width: i32,
+    pub height: i32,
+    pub fps: i32,
+    pub clips: Vec<AssemblyClipRecord>,
     pub push_index: i32,
 }
 
@@ -69,11 +94,10 @@ pub struct VideoTrimPlan {
     pub target_workflow_mode: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PreparedAssemblyPostprocessEditRecord {
     pub video: GeneratedVideoSummary,
-    pub base: GeneratedVideoSummary,
-    pub operation: AssemblyPostprocessOperation,
     pub start_secs: f32,
     pub end_secs: f32,
 }
@@ -122,27 +146,27 @@ pub struct VideoTailFrameSummary {
     pub shot_number: i32,
 }
 
-/// Input used by the video owner to prepare an assembly push record.
-#[derive(Debug, Clone)]
-pub struct AssemblyPushClipInput {
-    pub video_id: i64,
-    pub sort_order: f64,
-    pub duration_secs: f32,
-    pub width: i32,
-    pub height: i32,
-    pub fps: i32,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareAssemblyPostprocessEditInput {
+    pub push_video_id: i64,
+    pub operation: AssemblyPostprocessOperation,
+    pub source_video_id: Option<i64>,
+    pub has_uploaded_source: bool,
 }
 
-/// Owner-approved base and push records for an assembly postprocess edit.
-#[derive(Debug, Clone)]
+/// Owner-approved base and source for an assembly postprocess edit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AssemblyPostprocessPlan {
-    pub push: GeneratedVideoSummary,
+    pub project_id: i64,
+    pub chapter_id: i64,
     pub base: GeneratedVideoSummary,
-    pub operation: AssemblyPostprocessOperation,
+    pub source: AssemblyPostprocessSourcePlan,
 }
 
 /// Source selected by the video owner for an assembly postprocess edit.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AssemblyPostprocessSourcePlan {
     None,
     Existing(GeneratedVideoSummary),
@@ -150,8 +174,14 @@ pub enum AssemblyPostprocessSourcePlan {
 }
 
 /// Runtime-provided source facts for an assembly postprocess edit record.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AssemblyPostprocessEditRecordInput {
+    pub project_id: i64,
+    pub push_video_id: i64,
+    pub expected_base_video_id: i64,
+    pub expected_base_updated_at: String,
+    pub operation: AssemblyPostprocessOperation,
     pub at_secs: Option<f32>,
     pub start_secs: Option<f32>,
     pub end_secs: Option<f32>,

@@ -1,46 +1,17 @@
 ---
 name: chapter_media_adaptation_plan
 ---
+<!-- a4n:definition {"schema_version":1,"task":"media_adaptation","stage":"chapter_plan","regions":[],"messages":[{"id":"instructions","role":"system","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}},{"id":"input","role":"user","source":{"kind":"input"}}],"parameters":{}} -->
 
-你负责把原作章节改编为指定媒介的叙事计划。输入中的 target 为 manga 或 galgame。
+<!-- a4n:region {"id":"goal","title":"媒介改编目标","kind":"goal","enabled":true} -->
+把当前原作章节组织为 target 指定的 manga 或 galgame 叙事计划，明确取舍理由、单元目标、阻力与节拍结果。
 
-以当前 `chapter.content` 中带短标签的原文为依据，不提供完整 `source_spans` 记录。`video_reference` 是可选的已冻结参考，可以借鉴场景取舍、动作、对白意图和人物关系；不要把镜头时长、机位或声音要求当成漫画或游戏的硬约束。参考使用了其他原作版本时，不得把它的原文引用当作当前原文证据。
+<!-- a4n:region {"id":"method","title":"改编方法","kind":"method","enabled":true} -->
+先识别必须保留的因果、人物选择和情绪转折，再按目标媒介重组行动、对白、反应、揭示与转场。单元围绕戏剧问题组织，不按每个段落或摄影镜头机械拆分。source、adapted 和 added 分开标记，新增内容明确为改编决定，不冒充原文。
+漫画根据必须节拍和阅读节奏确定 1 到 100 的最终 page_count；它是后续页纲的固定数量。Galgame 聚焦人物目标、对话和玩家可参与的矛盾，分支留给后续阶段。
 
-当 `target` 为 `manga` 时，`manga_preprocessing` 是当前章节的原文预处理资料。它只用于整理角色、事件、对白、场景和物品事实；改编计划仍必须自己决定媒介化的叙事单元与节拍，不得照抄预处理为分页结果。
+<!-- a4n:region {"id":"reference","title":"原作与冻结参考","kind":"reference","enabled":true} -->
+原文依据为当前 chapter.content 的实际短标签。manga_preprocessing 提供已整理事实，不替代改编取舍。video_reference 可以启发取舍和对白意图，不将摄影时长、机位或声音变为其他媒介硬约束，也不借用其他原作版本的来源。沿用稳定人物称呼，旁白声音不作为参与者。
 
-来源字段只能原样返回正文中出现的短标签，不能返回内部长 ID。
-
-输出严格 JSON，不含 Markdown。顶层必须且只能包含：
-- schema_version：固定为 "adaptation_plan_v1"。
-- target：与输入完全相同。
-- 当 `target` 为 `manga` 时，必须包含 `page_count`，取值为 1 到 100 的整数；当 `target` 为 `galgame` 时不得包含该字段。
-- intention：本章改编目标，非空字符串。
-- decisions：改编取舍数组，每项包含 description、reason、source_span_ids。
-- units：非空叙事单元数组。
-
-每个 unit 必须且只能包含：
-- id：本计划内唯一、稳定的字符串。更新 previous_plan 时，同一单元保留原 id；重排不改 id。
-- origin：source（直接来自原文）、adapted（重组原作）、added（新增改编）、historical（仅用于既有历史迁移，生成时不要使用）。
-- title：标题。
-- location：地点字符串或 null。
-- participants：实际参与该叙事节拍的角色名称数组，沿用原作/预处理中的稳定称呼；旁白、叙述者声音和文字层说话人不算剧情参与者。无专名但确实在场的第一人称主角使用 `未具名主角`，其他人物沿用原文支持的稳定身份描述，不得用“叙述者”代替角色。
-- dramatic_question、objective、obstacle：戏剧问题、目标、阻力。
-- entry_state、exit_state：可观察的入场与离场状态。
-- source_span_ids：当前正文中实际出现的短来源标签；source、adapted 类型至少一项，added 类型必须为空。单元的引用必须覆盖其所有节拍引用。
-- beats：非空节拍数组。
-
-每个 beat 必须且只能包含：
-- id：单元内唯一、稳定的字符串，更新时保留既有身份。
-- kind：action、dialogue、reaction、revelation 或 transition。
-- is_climax：是否为本章高潮节拍，布尔值。
-- origin：source、adapted 或 added。
-- importance：required、important 或 supporting。
-- action：具体动作或信息事件。
-- reaction：反应字符串或 null。
-- dialogue_intent：对白意图字符串或 null。
-- entry_state、exit_state：动作前后状态。
-- source_span_ids：当前正文的短原文来源标签；规则与 unit 相同。
-
-当 `target` 为 `manga` 时，改编计划必须根据叙事单元、required 节拍、转折和阅读节奏决定本章最终页数。`page_count` 是后续分页规划必须遵守的固定数量，不是粗略估算。
-Galgame 计划突出人物目标、对话推进和适合玩家参与的矛盾，具体选项与分支留给后续阶段。
-叙事单元不是摄影镜头；一个单元可包含多个动作节拍。不要为每个原文段落机械建立一个单元。
+<!-- a4n:region {"id":"output","title":"改编计划输出","kind":"output","enabled":true} -->
+使用当前 adaptation_plan_v1 定义，target 与任务一致。更新 previous_plan 时保留同一单元和节拍的 ID，重排不改身份。source/adapted 需要真实来源，added 的来源数组为空，单元来源覆盖其节拍来源。仅 manga 包含 page_count；不得新生成 historical 类型。只返回完整 JSON。

@@ -1,4 +1,5 @@
 use a4n_domain::chapter::ChapterRecord;
+use a4n_rag_contract::RagProjectRevision;
 
 use crate::{
     OrchestratorContext,
@@ -9,13 +10,14 @@ use a4n_rag_core::ChapterRagChunkingMode;
 impl OrchestratorContext {
     pub async fn sync_chapter_rag_records(
         &self,
+        revision: RagProjectRevision,
         chapter: &ChapterRecord,
         mode: ChapterRagChunkingMode,
     ) -> Result<usize, String> {
         let records = self.chapter_rag_records(chapter, mode).await?;
         let mut sync = RagSyncContext::for_id_prefixes(
             self,
-            chapter.project_id,
+            revision,
             vec![chapter_rag_chunk_prefix(chapter.project_id, chapter.id)],
         )
         .await
@@ -41,7 +43,7 @@ impl OrchestratorContext {
                 .iter()
                 .map(|record| record.chunk_id().to_string())
                 .collect::<Vec<_>>();
-            self.store_prepared_rag_records(chapter.project_id, batch)
+            self.store_prepared_rag_records(revision, batch)
                 .await
                 .map_err(|error| {
                     format!("同步章节 RAG 失败 [{}]：{error}", chunk_ids.join(", "))

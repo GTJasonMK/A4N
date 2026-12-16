@@ -13,6 +13,9 @@ import {
   promptListCategories,
   promptReset,
   promptUpdate,
+  promptProjectOverrides,
+  promptSetProjectOverride,
+  promptRemoveProjectOverride,
   type CategoryInfo,
   type PromptEntry,
 } from "../../api/prompt";
@@ -23,11 +26,15 @@ import { PromptToolbar } from "./prompt/PromptToolbar";
 import { filterPrompts } from "./prompt/promptTabUtils";
 import { useI18n } from "../../i18n";
 import { useDirty } from "../../components/navigation/dirtyRegistry";
+import { parsePromptDefinitionDraft, promptDefinitionDraft } from "./prompt/promptDefinitionDraft";
+import { PromptProjectSelect } from "./prompt/PromptProjectSelect";
+import type { ProjectPromptOverrideSummary } from "../../api/generated/host";
 
 export const PromptTab: React.FC = () => {
   const { addToast } = useToast();
   const { t } = useI18n();
   const [items, setItems] = useState<PromptEntry[]>([]);
+  const [projectId, setProjectId] = useState<number | null>(null);
   const [categories, setCategories] = useState<CategoryInfo[]>([]);
   const [loadErrors, setLoadErrors] = useState<unknown[]>([]);
   const [promptListError, setPromptListError] = useState<unknown | null>(null);
@@ -105,9 +112,10 @@ export const PromptTab: React.FC = () => {
     setLoadErrors([]);
     setPromptListError(null);
     try {
-      const [listResult, categoriesResult] = await Promise.allSettled([
+      const [listResult, categoriesResult, overridesResult] = await Promise.allSettled([
         promptList(),
         promptListCategories(),
+        projectId == null ? Promise.resolve([] as ProjectPromptOverrideSummary[]) : promptProjectOverrides(projectId),
       ]);
       if (!mountedRef.current || refreshSeqRef.current !== requestSeq) return;
       if (dirtyRef.current && editVersionRef.current !== requestEditVersion) {
@@ -115,8 +123,14 @@ export const PromptTab: React.FC = () => {
         return;
       }
       const failures: unknown[] = [];
-      if (listResult.status === "fulfilled") {
-        const prompts = listResult.value;
+      if (listResult.status === "fulfilled" && overridesResult.status === "fulfilled") {
+        const overrides = overridesResult.value;
+        const prompts = listResult.value.map((prompt) => {
+          if (projectId == null) return prompt;
+          const override = overrides.find((item) => item.prompt_name === prompt.name);
+          return { ...prompt, default_definition: prompt.definition, is_modified: Boolean(override),
+            ...(override ? { definition: override.definition, version: override.version } : {}) };
+        });
         setItems(prompts);
         setPromptListError(null);
         setSelectedName((current) =>
@@ -125,8 +139,10 @@ export const PromptTab: React.FC = () => {
             : prompts[0]?.name ?? null,
         );
       } else {
-        setPromptListError(listResult.reason);
-        failures.push(listResult.reason);
+        const reason = listResult.status === "rejected" ? listResult.reason
+          : overridesResult.status === "rejected" ? overridesResult.reason : new Error(tRef.current("settingsPrompt.loadFailed"));
+        setPromptListError(reason);
+        failures.push(reason);
       }
       if (categoriesResult.status === "fulfilled") {
         setCategories(categoriesResult.value);
@@ -142,7 +158,7 @@ export const PromptTab: React.FC = () => {
       if (mountedRef.current && refreshSeqRef.current === requestSeq)
         setLoading(false);
     }
-  }, [addToast]);
+  }, [addToast, projectId]);
 
   useEffect(() => {
     void refresh();
@@ -207,18 +223,18 @@ export const PromptTab: React.FC = () => {
   useEffect(() => {
     if (dirtyRef.current) return;
     if (selected) {
-      writeDraft(selected.content);
+      writeDraft(promptDefinitionDraft(selected));
       markClean();
     } else {
       writeDraft("");
       markClean();
     }
-  }, [markClean, selectedName, selected?.content, writeDraft]);
+  }, [markClean, selected, writeDraft]);
 
   const discardDraftToSavedState = useCallback(() => {
     editVersionRef.current += 1;
     if (selected) {
-      writeDraft(selected.content);
+      writeDraft(promptDefinitionDraft(selected));
     } else {
       writeDraft("");
     }
@@ -292,14 +308,24 @@ export const PromptTab: React.FC = () => {
     saveBusyRef.current = true;
     setSaving(true);
     try {
-      const saved = await promptUpdate({
+      const definition = parsePromptDefinitionDraft(requestDraft);
+      let saved: PromptEntry;
+      if (projectId != null) {
+        await promptSetProjectOverride({ project_id: projectId, name: requestName, definition,
+          expected_version: selected.is_modified ? selected.version : null });
+        const overrides = await promptProjectOverrides(projectId);
+        const override = overrides.find((item) => item.prompt_name === requestName);
+        if (!override) throw new Error(t("settingsPrompt.loadFailed"));
+        saved = { ...selected, definition: override.definition, version: override.version, is_modified: true };
+      } else saved = await promptUpdate({
         name: requestName,
-        content: requestDraft,
+        definition,
+        expected_version: selected.version,
       });
       if (!mountedRef.current || saveSeqRef.current !== requestSeq) return;
       setItems((current) => current.map((item) => item.name === requestName ? saved : item));
       if (selectedNameRef.current === requestName && editVersionRef.current !== requestEditVersion) {
-        syncDirtyToContent(saved.content);
+        syncDirtyToContent(promptDefinitionDraft(saved));
         addToast(
           dirtyRef.current
             ? t("settingsPrompt.savedSubmittedDraft", { name: requestLabel })
@@ -309,7 +335,7 @@ export const PromptTab: React.FC = () => {
         return;
       }
       if (selectedNameRef.current === requestName) {
-        writeDraft(saved.content);
+        writeDraft(promptDefinitionDraft(saved));
         markClean();
       }
       addToast(t("settingsPrompt.saved", { name: requestLabel }), "success");
@@ -353,13 +379,21 @@ export const PromptTab: React.FC = () => {
     resetSeqRef.current = requestSeq;
     setResetting(true);
     try {
-      const resetPrompt = await promptReset(requestName);
+      let resetPrompt: PromptEntry;
+      if (projectId != null) {
+        await promptRemoveProjectOverride({ project_id: projectId, name: requestName,
+          expected_version: selected.is_modified ? selected.version : null });
+        const globals = await promptList();
+        const global = globals.find((item) => item.name === requestName);
+        if (!global) throw new Error(t("settingsPrompt.loadFailed"));
+        resetPrompt = { ...global, default_definition: global.definition, is_modified: false };
+      } else resetPrompt = await promptReset(requestName, selected.version);
       if (!mountedRef.current || resetSeqRef.current !== requestSeq) return;
       setItems((current) => current.map((prompt) => prompt.name === resetPrompt.name ? resetPrompt : prompt));
       if (selectedNameRef.current === requestName && editVersionRef.current !== requestEditVersion) {
-        syncDirtyToContent(resetPrompt.content);
+        syncDirtyToContent(promptDefinitionDraft(resetPrompt));
       } else if (selectedNameRef.current === requestName) {
-        writeDraft(resetPrompt.content);
+        writeDraft(promptDefinitionDraft(resetPrompt));
         markClean();
       }
       addToast(
@@ -385,6 +419,16 @@ export const PromptTab: React.FC = () => {
       data-settings-dirty={dirty ? "true" : undefined}
       className="flex h-auto min-h-0 flex-col gap-3 md:h-full"
     >
+      <PromptProjectSelect value={projectId} disabled={selectionBusy} onChange={(next) => {
+        if (isPromptOperationBusy() || next === projectId) return;
+        draftTransitionRef.current = true;
+        setDraftTransitioning(true);
+        void confirmDiscardDraft(t("settingsPrompt.configurationScope")).then((confirmed) => {
+          if (!confirmed || !mountedRef.current) return;
+          discardDraftToSavedState();
+          setProjectId(next);
+        }).finally(() => { draftTransitionRef.current = false; if (mountedRef.current) setDraftTransitioning(false); });
+      }} />
       <PromptCategoryTabs
         categories={categories}
         activeCategory={activeCategory}
@@ -420,7 +464,11 @@ export const PromptTab: React.FC = () => {
         />
 
         <PromptEditorPanel
+          key={projectId ?? "global"}
+          projectId={projectId}
           prompt={selected}
+          prompts={items}
+          onOpenPrompt={(name) => void handleSelectPrompt(name)}
           draft={draft}
           dirty={dirty}
           saving={saving}
@@ -429,7 +477,7 @@ export const PromptTab: React.FC = () => {
           onDraftChange={(nextDraft) => {
             markDirty();
             writeDraft(nextDraft);
-            if (nextDraft === selected?.content) markClean();
+            if (selected && nextDraft === promptDefinitionDraft(selected)) markClean();
           }}
           onSave={() => void handleSave()}
           onReset={() => void handleReset()}

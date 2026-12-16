@@ -1,9 +1,9 @@
 use super::super::{AgentApplication, AgentWorkerRun};
 use super::*;
+use a4n_agent_runtime_contract::AgentWorkerEventRequest;
 use a4n_agent_runtime_contract::AgentWorkerEventWriteApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerRunLeaseRequest;
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerEventRequest;
-use a4n_worker_contract::AgentWorkerRunLeaseRequest;
 use serde_json::Value;
 
 impl AgentApplication {

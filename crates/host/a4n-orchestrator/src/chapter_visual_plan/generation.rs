@@ -12,7 +12,7 @@ use a4n_domain::{
 use a4n_error::AppError;
 use a4n_llm_context::{
     COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, LlmContextLedgerPackInput,
-    context_aware_system_user_request,
+    context_aware_prompt_request,
 };
 use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
 use a4n_prompt::rendering::PromptRenderer;
@@ -25,7 +25,7 @@ use crate::{
     generation::{
         checkpoint::GenerationCheckpointMetadata,
         generation_public_error,
-        stream::{LlmGenerationCheckpoint, LlmGenerationRequest, execute_llm_generation},
+        stream::{LlmGenerationCheckpoint, LlmGenerationRequest},
     },
 };
 
@@ -160,10 +160,17 @@ impl OrchestratorContext {
             }
         }
         Ok(VisualPlanPointGenerationPreview {
-            prompt: format!(
-                "为指定图片点生成一张完整分镜图片。遵循画幅、当前点的静态画面描述、所属镜头与场景资料，以及用户描述。参考图用于保持明确指定的主体与画面特征。不要画时间条、字幕或编辑器界面。\n{}",
-                serde_json::to_string_pretty(&context)?
-            ),
+            prompt: self
+                .render_prompt_for_call(
+                    "chapter_visual_plan.point_image",
+                    "director_point_image",
+                    &HashMap::from([(
+                        "context_json".into(),
+                        Value::String(serde_json::to_string_pretty(&context)?),
+                    )]),
+                    Some(project_id),
+                )
+                .await?,
             reference_image_ids: point.reference_image_ids.clone(),
             aspect_ratio,
             plan_sha256: current.record.plan_sha256,
@@ -236,7 +243,7 @@ impl OrchestratorContext {
             "user_description":input.user_description,
         });
         let system = self
-            .render_prompt_for_call(
+            .render_request_definition(
                 "chapter_visual_plan::generation",
                 DIRECTOR_SEGMENT_PROMPT,
                 &HashMap::new(),
@@ -269,7 +276,7 @@ impl OrchestratorContext {
                 payload.clone(),
             )],
         })?;
-        let request = context_aware_system_user_request(
+        let request = context_aware_prompt_request(
             system,
             ledger.into_manifest("生成当前镜头段的变化描述", None),
             Some(0.4),
@@ -328,26 +335,27 @@ impl OrchestratorContext {
                 }
             };
         let session = execution.session.clone();
-        let output = match execute_llm_generation(
-            self.llm_backend(),
-            &execution.publisher,
-            LlmGenerationRequest {
-                request,
-                stream_id: "prompt".into(),
-                cancellation: execution.permit.cancellation_token(),
-                usage_base: None,
-                checkpoint: Some(LlmGenerationCheckpoint {
-                    writer: &execution.checkpoint_writer,
-                    session: &session,
-                    metadata: GenerationCheckpointMetadata {
-                        step_key: Some(DIRECTOR_SEGMENT_PROMPT.into()),
-                        provider_model: Some(candidate.model.clone()),
-                        ..Default::default()
-                    },
-                }),
-            },
-        )
-        .await
+        let output = match self
+            .execute_generation_task_llm(
+                user_id,
+                &execution.publisher,
+                LlmGenerationRequest {
+                    request,
+                    stream_id: "prompt".into(),
+                    cancellation: execution.permit.cancellation_token(),
+                    usage_base: None,
+                    checkpoint: Some(LlmGenerationCheckpoint {
+                        writer: &execution.checkpoint_writer,
+                        session: &session,
+                        metadata: GenerationCheckpointMetadata {
+                            step_key: Some(DIRECTOR_SEGMENT_PROMPT.into()),
+                            provider_model: Some(candidate.model.clone()),
+                            ..Default::default()
+                        },
+                    }),
+                },
+            )
+            .await
         {
             Ok(output) => output,
             Err(error) => return Err(execution.fail(error).await),

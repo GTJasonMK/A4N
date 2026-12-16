@@ -6,6 +6,7 @@ use a4n_domain::shooting_script::{
     ShootingShotV2, ShootingSoundDesignV1, ShootingSpatialContinuityV1, ShootingViewpointModeV1,
     ShootingViewpointV1, ShootingVisualPlanSourceV1,
 };
+use a4n_video_host_contract::segment_plan::video_projection_from_shooting_script;
 
 pub(in crate::video) fn test_chapter_shooting_script(
     source_span_id: &str,
@@ -208,7 +209,7 @@ pub(in crate::video) fn test_video_execution_shot(
     duration_secs: i32,
 ) -> a4n_video_contract::VideoExecutionShotV3 {
     let script = test_director_bound_shooting_script("ch1:s1:f1", duration_secs);
-    let mut projection = crate::video::prompts::generation::video_projection_from_shooting_script(
+    let mut projection = video_projection_from_shooting_script(
         &script,
         a4n_video_contract::VideoShootingScriptIdentityV1 {
             record_id: 1,

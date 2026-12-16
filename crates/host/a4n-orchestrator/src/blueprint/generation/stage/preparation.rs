@@ -20,7 +20,6 @@ pub(super) async fn prepare_blueprint_stage<'a>(
         checkpoint_writer,
         cancel_token,
         prompt_renderer,
-        base_prompt,
         user_payload_json,
         previous_context,
         workflow_run_id,
@@ -29,7 +28,6 @@ pub(super) async fn prepare_blueprint_stage<'a>(
     let mut request = build_blueprint_stage_request(BlueprintStageRequestInput {
         prompt_renderer,
         project_id,
-        base_prompt,
         user_payload_json,
         stage_key: spec.key,
         stage_name: spec.title,

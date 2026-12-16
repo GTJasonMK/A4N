@@ -10,7 +10,7 @@ use super::storage::{
 use super::{ProjectOverrideHydration, ProjectPromptOverrideSummary, PromptOverrideDbError};
 
 pub async fn project_override_hydration_plan(
-    db: &impl crate::DbExecutor,
+    db: &impl sea_orm::ConnectionTrait,
 ) -> Result<Vec<ProjectOverrideHydration>, PromptOverrideDbError> {
     let records = all_prompt_override_settings(db).await?;
     let plan = project_override_hydration_candidates_from_records(&records)?;
@@ -25,7 +25,7 @@ pub async fn project_override_hydration_plan(
 }
 
 pub async fn project_override_summaries(
-    db: &impl crate::DbExecutor,
+    db: &impl sea_orm::ConnectionTrait,
     project_id: i64,
     active_prompt_names: &HashSet<String>,
 ) -> Result<Vec<ProjectPromptOverrideSummary>, PromptOverrideDbError> {

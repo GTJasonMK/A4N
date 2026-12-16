@@ -17,6 +17,8 @@ a4n-auth-application = { path = "crates/auth/a4n-auth-application" }
 a4n-prompt-service = { path = "crates/prompt/a4n-prompt-service" }
 a4n-llm-gateway = { path = "crates/llm/a4n-llm-gateway" }
 a4n-embedding-service = { path = "crates/embedding/a4n-embedding-service" }
+a4n-embedding-local-service = { path = "crates/embedding/a4n-embedding-local-service" }
+a4n-embedding-sidecar = { path = "crates/embedding/a4n-embedding-sidecar" }
 a4n-rag-service = { path = "crates/rag/a4n-rag-service" }
 a4n-image-service = { path = "crates/image/a4n-image-service" }
 a4n-video-service = { path = "crates/video/a4n-video-service" }
@@ -33,6 +35,7 @@ a4n-domain = { path = "crates/platform/a4n-domain" }
 a4n-error = { path = "crates/platform/a4n-error", default-features = false }
 a4n-event = { path = "crates/platform/a4n-event" }
 a4n-migration = { path = "crates/platform/a4n-migration" }
+a4n-migration-contract = { path = "crates/platform/a4n-migration-contract" }
 a4n-progress = { path = "crates/platform/a4n-progress" }
 a4n-queue = { path = "crates/platform/a4n-queue" }
 a4n-storage = { path = "crates/platform/a4n-storage" }
@@ -40,6 +43,7 @@ a4n-task-runtime = { path = "crates/platform/a4n-task-runtime" }
 a4n-test-support = { path = "crates/platform/a4n-test-support" }
 
 # process
+a4n-capability-catalog = { path = "crates/process/a4n-capability-catalog" }
 a4n-process-catalog = { path = "crates/process/a4n-process-catalog" }
 a4n-service-client = { path = "crates/process/a4n-service-client" }
 a4n-service-manager = { path = "crates/process/a4n-service-manager" }
@@ -78,6 +82,8 @@ a4n-llm-trace = { path = "crates/llm/a4n-llm-trace" }
 a4n-prompt = { path = "crates/prompt/a4n-prompt" }
 a4n-prompt-client = { path = "crates/prompt/a4n-prompt-client" }
 a4n-prompt-contract = { path = "crates/prompt/a4n-prompt-contract" }
+a4n-prompt-engine = { path = "crates/prompt/a4n-prompt-engine" }
+a4n-prompt-value-contract = { path = "crates/prompt/a4n-prompt-value-contract" }
 a4n-prompt-git = { path = "crates/prompt/a4n-prompt-git" }
 
 # embedding
@@ -102,6 +108,7 @@ a4n-admin-worker-client = { path = "crates/admin/a4n-admin-worker-client" }
 a4n-admin-worker-contract = { path = "crates/admin/a4n-admin-worker-contract" }
 a4n-agent-application = { path = "crates/agent/a4n-agent-application" }
 a4n-agent-runtime = { path = "crates/agent/a4n-agent-runtime" }
+a4n-agent-runtime-core = { path = "crates/agent/a4n-agent-runtime-core" }
 a4n-agent-runtime-contract = { path = "crates/agent/a4n-agent-runtime-contract" }
 a4n-agent-worker = { path = "crates/agent/a4n-agent-worker" }
 a4n-agent-worker-client = { path = "crates/agent/a4n-agent-worker-client" }
@@ -198,8 +205,8 @@ a4n-video-contract = { path = "crates/video/a4n-video-contract" }
 a4n-video-host-contract = { path = "crates/video/a4n-video-host-contract" }
 a4n-video-provider-contract = { path = "crates/video/a4n-video-provider-contract" }
 a4n-video-providers = { path = "crates/video/a4n-video-providers" }
+minisign-verify = "0.2.5"
 a4n-video-record-worker = { path = "crates/video/a4n-video-record-worker" }
-a4n-video-record-worker-client = { path = "crates/video/a4n-video-record-worker-client" }
 a4n-video-record-worker-contract = { path = "crates/video/a4n-video-record-worker-contract" }
 a4n-video-sidecar-contract = { path = "crates/video/a4n-video-sidecar-contract" }
 
@@ -217,7 +224,6 @@ a4n-media-render-core = { path = "crates/media/a4n-media-render-core" }
 # manga
 a4n-manga-core = { path = "crates/manga/a4n-manga-core" }
 a4n-manga-record-worker = { path = "crates/manga/a4n-manga-record-worker" }
-a4n-manga-record-worker-client = { path = "crates/manga/a4n-manga-record-worker-client" }
 a4n-manga-record-worker-contract = { path = "crates/manga/a4n-manga-record-worker-contract" }
 
 # canvas
@@ -227,11 +233,12 @@ a4n-asset-graph-worker-contract = { path = "crates/canvas/a4n-asset-graph-worker
 a4n-canvas-contract = { path = "crates/canvas/a4n-canvas-contract" }
 a4n-canvas-host-contract = { path = "crates/canvas/a4n-canvas-host-contract" }
 a4n-canvas-record-worker = { path = "crates/canvas/a4n-canvas-record-worker" }
-a4n-canvas-record-worker-client = { path = "crates/canvas/a4n-canvas-record-worker-client" }
 a4n-canvas-record-worker-contract = { path = "crates/canvas/a4n-canvas-record-worker-contract" }
 
 # galgame
+a4n-galgame-core = { path = "crates/galgame/a4n-galgame-core" }
 a4n-galgame-host-contract = { path = "crates/galgame/a4n-galgame-host-contract" }
+a4n-galgame-record-worker = { path = "crates/galgame/a4n-galgame-record-worker" }
 
 # transfer
 a4n-archive-core = { path = "crates/transfer/a4n-archive-core" }
@@ -332,7 +339,7 @@ uuid = { version = "1", features = ["v4", "v5", "serde"] }
 
 # 文件操作
 tempfile = "3"
-zip = "2"
+zip = { version = "2", default-features = false }
 
 # 文本处理
 similar = "2"

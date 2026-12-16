@@ -22,6 +22,13 @@ use a4n_db_models::models::{
 };
 use a4n_domain::{
     canvas::CanvasTextAssetRecord,
+    galgame::{
+        GalgamePipelineStartStage,
+        pipeline::{
+            CHECKPOINT_LINES_STAGED, CHECKPOINT_SCENES, CHECKPOINT_VISUAL_PLAN,
+            GALGAME_PIPELINE_WORKFLOW_KIND,
+        },
+    },
     project::{ProjectRecord, ProjectSourceMode},
 };
 use sea_orm::{
@@ -779,6 +786,8 @@ pub async fn import_project_bundle_history(
         };
         let mut active: workflow_run::ActiveModel = source.clone().into();
         active.id = sea_orm::NotSet;
+        // Source-host Agent executions are not transferred with project history.
+        active.initiator_package_id = Set(None);
         active.business_key = Set(format!("{bundle_id}:{}", source.business_key));
         active.project_id = Set(project_id);
         active.root_project_id = Set(root_project_id);
@@ -873,6 +882,11 @@ pub async fn import_project_bundle_history(
             .await?;
     }
 
+    let workflow_kinds = rows
+        .workflow_runs
+        .iter()
+        .map(|run| (run.id, run.workflow_kind.as_str()))
+        .collect::<HashMap<_, _>>();
     for source in &rows.workflow_checkpoints {
         let workflow_run_id = map_required(
             &workflow_ids,
@@ -898,9 +912,17 @@ pub async fn import_project_bundle_history(
             )
             .map_err(ProjectBundleHistoryError::Invalid)?;
         }
+        let galgame_publication = workflow_kinds.get(&source.workflow_run_id)
+            == Some(&GALGAME_PIPELINE_WORKFLOW_KIND)
+            && is_galgame_publication_checkpoint(source);
+        let input_hash = source.input_fingerprint_sha256.as_deref();
         let (input_fingerprint, fingerprint_hash) = remap_checkpoint_input(
             source.input_fingerprint_json.clone(),
-            source.input_fingerprint_sha256.as_deref(),
+            if galgame_publication {
+                None
+            } else {
+                input_hash
+            },
             maps,
         )
         .map_err(|error| {
@@ -908,8 +930,11 @@ pub async fn import_project_bundle_history(
         })?;
         active.input_fingerprint_sha256 = Set(fingerprint_hash);
         active.input_fingerprint_json = Set(input_fingerprint);
-        let checkpoint = remap_history_json(source.checkpoint_json.clone(), maps)?;
+        let mut checkpoint = remap_history_json(source.checkpoint_json.clone(), maps)?;
         let mut artifacts = remap_history_json(source.artifacts_json.clone(), maps)?;
+        if galgame_publication {
+            remap_galgame_publication_receipt(source, checkpoint.as_mut(), artifacts.as_mut())?;
+        }
         if let Some(receipt) = artifacts.as_mut().and_then(|value| {
             value.get_mut(a4n_domain::shooting_script::compat::checkpoint::TIMING_UPGRADE_KEY)
         }) {
@@ -1171,6 +1196,65 @@ fn remap_checkpoint_input(
     Ok((Some(value), hash))
 }
 
+fn is_galgame_publication_checkpoint(checkpoint: &workflow_checkpoint::Model) -> bool {
+    checkpoint.step_key == GalgamePipelineStartStage::PersistScript.key()
+        && checkpoint.status == a4n_domain::workflow::WORKFLOW_STATUS_COMPLETED
+        && checkpoint
+            .input_fingerprint_json
+            .as_ref()
+            .is_some_and(|input| {
+                input["scenes_checkpoint"].as_str() == Some(CHECKPOINT_SCENES)
+                    && input["lines_staged_checkpoint"].as_str() == Some(CHECKPOINT_LINES_STAGED)
+                    && input["visual_plan_checkpoint"].as_str() == Some(CHECKPOINT_VISUAL_PLAN)
+            })
+}
+
+fn remap_galgame_publication_receipt(
+    source: &workflow_checkpoint::Model,
+    checkpoint: Option<&mut Value>,
+    artifacts: Option<&mut Value>,
+) -> Result<(), ProjectBundleHistoryError> {
+    let invalid = || {
+        ProjectBundleHistoryError::Invalid(format!(
+            "Galgame 剧本发布断点 {} 的剧本身份无效",
+            source.id
+        ))
+    };
+    let checkpoint = checkpoint
+        .and_then(Value::as_object_mut)
+        .ok_or_else(invalid)?;
+    let artifacts = artifacts
+        .and_then(Value::as_object_mut)
+        .ok_or_else(invalid)?;
+    let original_script = source
+        .artifacts_json
+        .as_ref()
+        .and_then(|value| value["galgame_script_id"].as_i64())
+        .filter(|id| *id > 0);
+    if original_script.is_none()
+        || checkpoint.get("script_id").and_then(Value::as_i64) != original_script
+    {
+        return Err(invalid());
+    }
+    let script_id = artifacts
+        .get("galgame_script_id")
+        .and_then(Value::as_i64)
+        .ok_or_else(invalid)?;
+    checkpoint.insert("script_id".into(), json!(script_id));
+    // Publication hashes cover the branch and write plan in the source project.
+    // Preserve them as audit data, outside the receiving project's retry identity.
+    if let Some(hash) = source.input_fingerprint_sha256.as_deref() {
+        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(ProjectBundleHistoryError::Invalid(format!(
+                "Galgame 剧本发布断点 {} 的发布计划指纹无效",
+                source.id
+            )));
+        }
+        artifacts.insert("original_publication_plan_sha256".into(), json!(hash));
+    }
+    Ok(())
+}
+
 fn remap_history_json(
     value: Option<Value>,
     maps: &ProjectBundleEntityIdMaps,
@@ -1292,6 +1376,49 @@ mod tests {
     use super::{
         ProjectBundleEntityIdMaps, imported_status, remap_checkpoint_input, remap_workflow_scope,
     };
+
+    #[tokio::test]
+    async fn imported_workflow_history_does_not_inherit_source_host_initiator() {
+        use super::*;
+        use a4n_test_support::workflow::WorkflowRunModelBuilder;
+
+        let db = a4n_migration::test_support::connect_test_database().await;
+        let mut source = WorkflowRunModelBuilder::new(
+            7,
+            "source-agent-workflow",
+            "video_canvas_graph",
+            "running",
+            chrono::Utc::now().naive_utc(),
+        )
+        .build();
+        source.initiator_package_id = Some("agent".into());
+        source.can_resume = true;
+        let rows = ProjectBundleHistoryRows {
+            workflow_runs: vec![source],
+            ..Default::default()
+        };
+        let summary = import_project_bundle_history(
+            &db,
+            &rows,
+            &ProjectBundleEntityIdMaps::default(),
+            "target-host",
+            1,
+        )
+        .await
+        .unwrap();
+        assert_eq!(summary.workflow_runs_imported, 1);
+        let imported = workflow_run::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(imported.initiator_package_id, None);
+        assert_eq!(imported.status, "interrupted");
+        assert_eq!(
+            rows.workflow_runs[0].initiator_package_id.as_deref(),
+            Some("agent")
+        );
+    }
 
     #[test]
     fn checkpoint_remap_verifies_original_hash_without_inventing_one() {

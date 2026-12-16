@@ -2,9 +2,7 @@ use crate::app::RagServiceState;
 use crate::protocol::service_error;
 use a4n_rag_core::vector_store::EmbeddingRecord;
 use a4n_rag_sidecar_contract::{EmbeddingRecordPayload, IngestPayload};
-use a4n_service_protocol::{
-    CapabilityTaskEvent, RAG_SERVICE_NAME, ServiceRequest, redact_sensitive_message,
-};
+use a4n_service_protocol::{CapabilityTaskEvent, RAG_SERVICE_NAME, ServiceRequest};
 use a4n_sidecar_bootstrap::{
     failed_service_event_response, service_event_channel, service_event_ndjson_response,
 };
@@ -40,35 +38,37 @@ fn rag_ingest_event_stream(
             .send(CapabilityTaskEvent::progress_message(
                 task_id.clone(),
                 1,
-                "rag sidecar 正在写入向量索引",
+                "rag sidecar 已接收向量索引写入",
             ))
             .await
             .is_err()
         {
             return;
         }
-        let store = state.store.clone();
-        let ingest =
-            state.persist_mutation(async move { store.add_embeddings(&collection, records).await });
-        tokio::pin!(ingest);
-        tokio::select! {
-            _ = event_tx.closed() => {
-                if let Err(error) = ingest.await {
-                    tracing::error!(error = %redact_sensitive_message(error.to_string()), "rag ingest failed after client disconnect");
-                }
-            },
-            result = &mut ingest => {
-                let event = match result {
-                    Ok(output) => CapabilityTaskEvent::completed_or_failed(
-                        task_id,
-                        2,
-                        output,
-                        "rag ingest output serialization failed",
-                    ),
-                    Err(error) => CapabilityTaskEvent::failed(task_id, 2, service_error(error)),
-                };
-                let _ = event_tx.send(event).await;
-            }
+        let lock = tokio::select! {
+            biased;
+            _ = event_tx.closed() => return,
+            lock = state.lock_mutation() => lock,
+        };
+        // Once admitted, finish the mutation even if the client disconnects.
+        let result = state
+            .persist_mutation(lock, async {
+                state.store.add_embeddings(&collection, records).await
+            })
+            .await;
+        let event = match result {
+            Ok(output) => CapabilityTaskEvent::completed_or_failed(
+                task_id,
+                2,
+                output,
+                "rag ingest output serialization failed",
+            ),
+            Err(error) => CapabilityTaskEvent::failed(task_id, 2, service_error(error)),
+        };
+        if let Err(undelivered) = event_tx.send(event).await
+            && let Some(error) = undelivered.0.error
+        {
+            tracing::error!(message = %error.message, "rag ingest failed after client disconnect");
         }
     });
     event_stream

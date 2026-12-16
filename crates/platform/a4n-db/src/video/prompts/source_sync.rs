@@ -1,5 +1,5 @@
 use a4n_db_models::models::chapter::chapter_video_prompt;
-use a4n_video_contract::VideoShootingScriptIdentityV1;
+use a4n_video_contract::{VideoShootingScriptIdentityV1, video_segment_plan_visual_prompt};
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
@@ -16,15 +16,26 @@ pub async fn with_video_plan_source_sync<C: ConnectionTrait>(
     {
         let stale = video_plan_stale_shot_ids(db, &row)
             .await
-            .map_err(|error| match error {
-                ShootingScriptDbError::Database(error) => {
-                    crate::video::VideoDbError::Database(error)
-                }
-                error => crate::video::VideoDbError::InvalidState {
-                    current: error.to_string(),
+            .map_err(|error| {
+                let current = match error {
+                    ShootingScriptDbError::Database(error) => {
+                        return crate::video::VideoDbError::Database(error);
+                    }
+                    ShootingScriptDbError::InvalidArgument(message)
+                    | ShootingScriptDbError::InvalidState(message)
+                    | ShootingScriptDbError::NotFound(message) => message,
+                    ShootingScriptDbError::RevisionConflict { record_id, expected_revision } => {
+                        format!("拍摄剧本 revision 冲突: id={record_id}, expected_revision={expected_revision}")
+                    }
+                };
+                crate::video::VideoDbError::InvalidState {
+                    current,
                     operation: "读取视频规划来源".into(),
-                },
+                }
             })?;
+        // Older editors only updated metadata, so regenerate the display text.
+        row.visual_prompt = video_segment_plan_visual_prompt(row.metadata_json.as_ref())
+            .map_err(crate::video::VideoDbError::InvalidArgument)?;
         let metadata = row
             .metadata_json
             .as_mut()

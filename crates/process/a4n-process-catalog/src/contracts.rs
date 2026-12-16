@@ -40,6 +40,8 @@ pub struct ProcessMetadata {
     pub read_scope: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub write_scope: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_scope: Vec<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
     #[serde(default)]
@@ -90,6 +92,9 @@ pub struct StatefulWorkerCatalogEntry {
     pub local_only: bool,
     pub read_scope: Vec<String>,
     pub write_scope: Vec<String>,
+    /// Append-only writes in the producer's transaction. The write owner processes the records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub append_scope: Vec<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
     #[serde(default)]

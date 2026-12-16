@@ -142,6 +142,11 @@ def response_for(body: dict[str, Any]) -> str:
         return response_for({**body, "messages": original_messages, "_a4n_correction": True,
                              "_a4n_correction_feedback": feedback})
     model = str(body.get("model", ""))
+    if model == "a4n-prompt-trial":
+        _, _, contracts = fixture_prompt_parts(messages)
+        if contracts and contracts[0].get("name") == "inspiration":
+            return json.dumps(inspiration_response(), ensure_ascii=False)
+        return "文字试跑已返回，保留当前任务的因果依据。"
     if model == "a4n-custom-structured":
         raw = response_for({**body, "model": "a4n-virtual-text"})
         _, _, contracts = fixture_prompt_parts(messages)
@@ -169,6 +174,21 @@ def response_for(body: dict[str, Any]) -> str:
         if current_task_prompt_name(combined) == "chapter_video_first_frame_prompts" and not body.get("_a4n_correction"):
             value = json.loads(raw)
             value["frames"][0]["frame_prompt"] += "参考图 1 用于约束人物身份。"
+            return json.dumps(value, ensure_ascii=False)
+        return raw
+    if model == "a4n-inserted-segment-correction":
+        raw = response_for({**body, "model": "a4n-virtual-text"})
+        if not body.get("_a4n_correction"):
+            value = json.loads(raw)
+            value["motion_prompt"] = " "
+            return json.dumps(value, ensure_ascii=False)
+        return raw
+    if model == "a4n-galgame-staging-correction":
+        raw = response_for({**body, "model": "a4n-virtual-text"})
+        _, combined, _ = fixture_prompt_parts(messages)
+        if current_task_prompt_name(combined) == "galgame_character_staging" and not body.get("_a4n_correction"):
+            value = json.loads(raw)
+            value["scene_lines"][0]["scene_index"] = 999999
             return json.dumps(value, ensure_ascii=False)
         return raw
     if model.startswith("a4n-page-planning-"):
@@ -302,11 +322,11 @@ def response_for(body: dict[str, Any]) -> str:
     # instructions before task data when handing text to input-payload parsers.
     system,combined,contracts=fixture_prompt_parts(messages)
     contract_name=contracts[0].get("name") if contracts else None
-    if "你是 A4N 的媒体文本创作助手" in system:
+    if "你是 A4N 的媒体文本创作助手" in system or current_task_prompt_name(combined) == "canvas_text_asset_draft":
         if not any(message.get("role")=="user" and message_text(message.get("content","")).strip() for message in messages):
             raise ValueError("text asset draft requires the current instruction")
         return "雨夜里，镜头从钟楼窗外缓缓推向门内。"
-    if "你是 A4N 的视觉质量检查器" in system:
+    if "你是 A4N 的视觉质量检查器" in system or current_task_prompt_name(combined) == "image_analysis":
         images=[part.get("image_url",{}).get("url","") for message in messages if isinstance(message.get("content"),list) for part in message["content"] if part.get("type")=="image_url"]
         if not images:
             raise ValueError("visual inspection requires actual image bytes in the provider request")
@@ -320,14 +340,14 @@ def response_for(body: dict[str, Any]) -> str:
     if combined.strip() == "ping" or (len(messages) == 1 and "ping" in combined.lower()):
         return "pong"
 
-    prompt_name = current_task_prompt_name(combined)
-    if "你负责把原作章节改编为指定媒介的叙事计划" in system:
+    prompt_name = contract_name or current_task_prompt_name(combined)
+    if contract_name == "chapter_media_adaptation_plan" or "你负责把原作章节改编为指定媒介的叙事计划" in system:
         return json.dumps(media_adaptation_response(combined), ensure_ascii=False)
     if body.get("model") == "a4n-fact-feedback-identity" and "chapter_foreshadowing_events" in combined:
         return json.dumps(identity_feedback_response(combined), ensure_ascii=False)
     if body.get("model") in {"a4n-fact-feedback", "a4n-fact-feedback-invalid"}:
-        return json.dumps(fact_feedback_response(combined, body["model"].endswith("invalid")), ensure_ascii=False)
-    if "project_fact_consolidation" in combined:
+        return json.dumps(fact_feedback_response(combined, contract_name, body["model"].endswith("invalid")), ensure_ascii=False)
+    if prompt_name == "project_fact_consolidation":
         return json.dumps({"changes": []})
     if prompt_name == "reverse_blueprint":
         return json.dumps(reverse_blueprint_response(), ensure_ascii=False)
@@ -369,7 +389,7 @@ def response_for(body: dict[str, Any]) -> str:
         return json.dumps(manga_page_reference_discovery_response(combined), ensure_ascii=False)
     if manga_prompt_name == "manga_page_drawing_prompt":
         return json.dumps(manga_drawing_prompt_response(combined), ensure_ascii=False)
-    if "漫画整页绘图提示词优化工程师" in combined:
+    if contract_name == "manga_prompt_optimization" or "漫画整页绘图提示词优化工程师" in combined:
         return json.dumps(manga_prompt_optimization_response(combined), ensure_ascii=False)
 
     if "人物三视图与人物拆解设定图 prompt" in combined:
@@ -388,31 +408,43 @@ def response_for(body: dict[str, Any]) -> str:
             "不要普通单角度立绘，不要裁切手脚，不要复杂剧情背景。"
         )
 
-    if "当前片段多格分镜板整理为可直接提交给视频生成模型" in combined:
+    if contract_name == "chapter_video_inserted_segment" or prompt_name == "chapter_video_inserted_segment":
+        shot = video_prompt_response()["shots"][0]
+        return json.dumps({field: shot[field] for field in (
+            "title", "scene_summary", "visual_prompt", "motion_prompt", "negative_prompt",
+        )}, ensure_ascii=False)
+
+    if prompt_name == "chapter_video_prompt_optimization":
+        shot = video_prompt_response()["shots"][0]
+        needs_correction = model == "a4n-video-prompt-optimization-correction" and not body.get("_a4n_correction")
+        return json.dumps({
+            "visual_prompt": shot["visual_prompt"].replace("冷灰顶灯", "灰蓝色顶灯"),
+            "motion_prompt": None if needs_correction else shot["motion_prompt"],
+            "negative_prompt": None,
+        }, ensure_ascii=False)
+
+    if contract_name in {"chapter_video_prompt", "chapter_video_first_frame_video_prompt", "chapter_video_storyboard_video_prompt"} or any(text in combined for text in (
+        "当前片段多格分镜板整理为可直接提交给视频生成模型",
+        "实际存在的边界帧参考图整理为稳定、具体", "实际存在的起始画面约束整理为可直接复制",
+    )):
         return json.dumps(video_prompt_response(), ensure_ascii=False)
 
-    if "实际存在的边界帧参考图整理为稳定、具体" in combined:
-        return json.dumps(video_prompt_response(), ensure_ascii=False)
-
-    if "实际存在的起始画面约束整理为可直接复制" in combined:
-        return json.dumps(video_prompt_response(), ensure_ascii=False)
-
-    if "你是电影导演和视频生成提示词工程师" in combined:
+    if contract_name == "chapter_video_chat_prompt" or "你是电影导演和视频生成提示词工程师" in combined:
         return json.dumps(chat_video_prompt_response(), ensure_ascii=False)
 
-    if "你是视频分镜板提示词工程师" in combined:
-        return json.dumps(video_storyboard_frame_response(), ensure_ascii=False)
+    if contract_name == "chapter_video_storyboard_prompts" or "你是视频分镜板提示词工程师" in combined:
+        storyboard = video_storyboard_frame_response()
+        if model == "a4n-storyboard-panel-correction" and not body.get("_a4n_correction"):
+            storyboard["frames"][0]["storyboard_panels"][1]["panel_index"] = 7
+        return json.dumps(storyboard, ensure_ascii=False)
 
-    if "你是视频首尾帧提示词工程师" in combined:
+    if contract_name in {"chapter_video_frame_prompts", "chapter_video_first_frame_prompts"} or "你是视频首尾帧提示词工程师" in combined or "你是视频首帧提示词工程师" in combined:
         return json.dumps(video_static_frame_response(combined), ensure_ascii=False)
 
-    if "你是视频首帧提示词工程师" in combined:
-        return json.dumps(video_static_frame_response(combined), ensure_ascii=False)
-
-    if "你是影视分段导演" in combined and "constraints.selected_duration_secs" in combined:
+    if contract_name == "chapter_video_segment_plan" or ("你是影视分段导演" in combined and "constraints.selected_duration_secs" in combined):
         return json.dumps(video_segment_plan_response(combined), ensure_ascii=False)
 
-    if "你是导演分镜助手" in combined:
+    if "## director_segment_prompt /" in combined or "你是导演分镜助手" in combined:
         return "从起点画面开始，镜头缓缓推进；人物沿通道走向门口并停步，光线随开门动作逐渐改变。遵循已给定的内部关键帧和场景，不推断下一镜头的图片。"
 
     if "chapter_shooting_design_unit" in combined or "ShootingSceneV2" in combined:
@@ -434,16 +466,16 @@ def response_for(body: dict[str, Any]) -> str:
     ):
         return json.dumps(shooting_layout_response(combined), ensure_ascii=False)
 
-    if "chapter_foreshadowing_events" in combined:
+    if contract_name == "chapter_foreshadowing_events" or (not contract_name and "chapter_foreshadowing_events" in combined):
         return json.dumps(chapter_analysis_foreshadowing_response(combined), ensure_ascii=False)
 
-    if "chapter_character_state" in combined:
+    if contract_name == "chapter_character_state" or (not contract_name and "chapter_character_state" in combined):
         return json.dumps(chapter_analysis_character_state_response(), ensure_ascii=False)
 
-    if "chapter_summary_synthesis" in combined:
+    if contract_name == "chapter_summary_synthesis" or (not contract_name and "chapter_summary_synthesis" in combined):
         return json.dumps(chapter_analysis_summary_response(), ensure_ascii=False)
 
-    if "chapter_fact_extraction" in combined:
+    if contract_name == "chapter_fact_extraction" or (not contract_name and "chapter_fact_extraction" in combined):
         return json.dumps(chapter_analysis_facts_response(combined), ensure_ascii=False)
 
     if prompt_name == "object_discovery":
@@ -542,7 +574,7 @@ def response_for(body: dict[str, Any]) -> str:
     if "content_optimization_patch" in combined and "old_text_must_match_once" in combined:
         return json.dumps(optimization_patch_response(), ensure_ascii=False)
 
-    if "小说概念大师·文思" in system:
+    if contract_name == "inspiration" or "小说概念大师·文思" in system:
         if model == "a4n-creation-journey":
             round_number = 1 + sum(message.get("role") == "assistant" for message in messages)
             return json.dumps(guided_inspiration_response(round_number), ensure_ascii=False)

@@ -335,15 +335,6 @@ impl HostGenerationLifecycleApplicationPort for OrchestratorContext {
             .map_err(owner_lifecycle_error)
     }
 
-    async fn complete_generation_project_reset_gate(
-        &self,
-        project_id: i64,
-    ) -> Result<(), HostGenerationLifecycleError> {
-        OrchestratorContext::complete_generation_project_reset_gate(self, project_id)
-            .await
-            .map_err(owner_lifecycle_error)
-    }
-
     async fn complete_generation_user_disable_gate(
         &self,
         user_id: i64,

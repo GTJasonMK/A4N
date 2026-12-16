@@ -13,7 +13,7 @@ pub(super) async fn prepare_workflow_llm_once(
 ) -> Result<PreparedWorkflowLlmOnce, AppError> {
     let system_prompt = input
         .prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             input.prompt_assembly_call_key,
             input.prompt_name,
             &HashMap::new(),
@@ -38,7 +38,7 @@ pub(super) async fn prepare_workflow_llm_once(
         workflow::llm_call_checkpoint_fingerprint_sha256(&fingerprint_json)
             .map_err(workflow_checkpoint_contract_app_error)?;
     Ok(PreparedWorkflowLlmOnce {
-        system_prompt,
+        request,
         fingerprint_json,
         input_fingerprint_sha256,
     })

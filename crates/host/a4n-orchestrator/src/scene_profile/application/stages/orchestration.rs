@@ -15,6 +15,15 @@ use super::super::progress::SceneProfileSyncProgress;
 use super::super::types::{SceneProfileSyncRequestContext, SceneProfileSyncStageResponses};
 use super::SceneProfileStageContext;
 
+pub(super) fn output_contract(name: &str) -> Option<serde_json::Value> {
+    match name {
+        "scene_occurrence_extraction" => Some(occurrences::output_contract()),
+        "scene_transition_extraction" => Some(transitions::output_contract()),
+        "scene_entity_state_extraction" => Some(entity_states::output_contract()),
+        _ => None,
+    }
+}
+
 pub(in crate::scene_profile::application) async fn run_scene_profile_sync_stages(
     state: &OrchestratorContext,
     prompt_renderer: &dyn PromptRenderer,

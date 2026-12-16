@@ -2,7 +2,7 @@ use a4n_domain::cost::{
     ModelCapability, ModelUsageMeter, ModelUsageRecordCompletion, ModelUsageRecordStart,
 };
 use a4n_error::AppError;
-use a4n_llm_provider_contract::provider::{ChatRequest, LLM_CALL_TOTAL_TIMEOUT};
+use a4n_llm_provider_contract::{ChatRequest, LLM_CALL_TOTAL_TIMEOUT, request_body_preview};
 use a4n_provider_contract::LlmProviderConfig;
 use a4n_queue::priority::TaskPriority;
 
@@ -48,7 +48,7 @@ impl DynamicLlmProvider {
                 provider: Some(resolved_model.model.provider.clone()),
                 model: Some(resolved_model.model.model.clone()),
                 pricing: resolved_model.model.pricing.clone(),
-                request_json: Some(a4n_llm_http::request_body_preview(
+                request_json: Some(request_body_preview(
                     &resolved_model.model.identity,
                     &resolved_model.model.model,
                     resolved_model.model.extra_body_json.clone(),

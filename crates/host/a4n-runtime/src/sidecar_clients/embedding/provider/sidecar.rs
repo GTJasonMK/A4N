@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use a4n_api_contract::package::PackageId;
 use a4n_domain::ProviderError;
 use a4n_domain::cost::{
     ModelCapability, ModelUsageMeter, ModelUsageRecordCompletion, ModelUsageRecordStart,
@@ -12,22 +13,23 @@ use a4n_error::AppError;
 use a4n_provider_contract::EmbeddingProviderConfig;
 use a4n_queue::priority::{TaskKind, TaskPriority};
 use async_trait::async_trait;
+use tokio_util::sync::CancellationToken;
 
 use crate::provider_error::from_app_error;
 use crate::provider_runtime::DynamicProviderFacade;
 use crate::{dynamic_embedding, runtime_config};
 
-use super::super::super::{
-    global_typed_provider_service_request, service_app_error, service_error_app_error,
-    typed_response_payload,
+use super::super::super::{service_app_error, service_error_app_error, typed_response_payload};
+use super::super::contracts::{
+    EmbedTextsOutput, embedding_package, embedding_request, embedding_texts_payload,
 };
-use super::super::contracts::{EmbedTextsOutput, embedding_texts_payload};
 
 pub(in crate::sidecar_clients::embedding) struct SidecarEmbeddingProvider {
     metadata_dimension: usize,
     metadata_batch_size: usize,
     facade: DynamicProviderFacade,
     client: Arc<dyn EmbeddingClient>,
+    local_client: Arc<dyn EmbeddingClient>,
 }
 
 impl SidecarEmbeddingProvider {
@@ -36,12 +38,14 @@ impl SidecarEmbeddingProvider {
         metadata_batch_size: usize,
         facade: DynamicProviderFacade,
         client: Arc<dyn EmbeddingClient>,
+        local_client: Arc<dyn EmbeddingClient>,
     ) -> Self {
         Self {
             metadata_dimension,
             metadata_batch_size,
             facade,
             client,
+            local_client,
         }
     }
 
@@ -86,19 +90,21 @@ impl SidecarEmbeddingProvider {
                 ),
             })
             .await?;
-        let client = self.client.clone();
+        let package = embedding_package(payload.identity.adapter);
+        let client = if package == PackageId::EmbeddingLocal {
+            &self.local_client
+        } else {
+            &self.client
+        };
         let response = self
             .facade
-            .queue_run_tracked(
+            .queue_run_tracked_for_package(
                 TaskKind::EmbeddingCall,
                 TaskPriority::Low,
-                None,
+                package,
+                CancellationToken::new(),
                 || async move {
-                    let request = global_typed_provider_service_request(
-                        a4n_service_protocol::EMBEDDING_CAPABILITY_VERSION,
-                        payload,
-                    )
-                    .map_err(service_app_error)?;
+                    let request = embedding_request(payload)?;
                     client.embed(request).await.map_err(service_error_app_error)
                 },
             )

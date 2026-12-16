@@ -46,6 +46,7 @@ where
             scene_index,
             source_snapshot_chapter_id,
             adaptation_plan_id,
+            adaptation_plan_revision: _,
             adaptation_unit_id,
             title,
             location,

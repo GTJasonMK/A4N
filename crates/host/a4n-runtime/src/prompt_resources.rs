@@ -4,6 +4,13 @@ use a4n_config::optional_non_empty_env_path;
 use a4n_service_protocol::PROMPT_SERVICE_PROMPTS_DIR_ENV;
 
 pub(crate) fn bundled_prompts_dir(data_dir: &Path) -> Result<PathBuf, String> {
+    let service = a4n_process_catalog::service_catalog_entry_ref("prompt")
+        .ok_or("prompt Service 不在进程 catalog 中")?;
+    if let Some(path) = a4n_process_catalog::PackageStore::new(data_dir)
+        .resolve_resource_directory(&service.launcher, "prompts")?
+    {
+        return require_prompt_registry(path, "installed prompt capability");
+    }
     if let Some(path) = optional_non_empty_env_path(PROMPT_SERVICE_PROMPTS_DIR_ENV)
         .map_err(|error| error.to_string())?
     {

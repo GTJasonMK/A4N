@@ -1,6 +1,13 @@
 use crate::host::AgentRuntimeHost;
 use crate::state::AgentRuntimeState;
 use a4n_agent_runtime_contract::{
+    AGENT_RUN_OPERATION, AgentRunPayload, AgentWorkerApprovalExpiryRequest,
+    AgentWorkerChapterScopeRequest, AgentWorkerClaimRequest, AgentWorkerDelegationScopeRequest,
+    AgentWorkerEditorWaitExpiryRequest, AgentWorkerExpiredRunRecoveryRequest,
+    AgentWorkerExternalTaskWaitSnapshotWire, AgentWorkerRunWire, AgentWorkerToolDescribeRequest,
+    AgentWorkerToolSearchRequest,
+};
+use a4n_agent_runtime_contract::{
     AgentExecutionSnapshot, AgentInboxSnapshot, AgentMessageSnapshot, AgentModelDecision,
     AgentRunContext, AgentWorkerApprovalApplicationPort, AgentWorkerBudgetApplicationPort,
     AgentWorkerExecutionApplicationPort, AgentWorkerFailureApplicationPort,
@@ -20,16 +27,10 @@ use a4n_llm_provider_contract::{
     ToolCall, validated_model_output_tokens,
 };
 use a4n_worker_contract::{
-    AGENT_RUN_OPERATION, AgentRunPayload, AgentWorkerApprovalExpiryRequest,
-    AgentWorkerChapterScopeRequest, AgentWorkerClaimRequest, AgentWorkerDelegationScopeRequest,
-    AgentWorkerEditorWaitExpiryRequest, AgentWorkerExpiredRunRecoveryRequest,
-    AgentWorkerExternalTaskWaitSnapshotWire, AgentWorkerRunWire, AgentWorkerToolDescribeRequest,
-    AgentWorkerToolSearchRequest, WORKER_SCHEMA_VERSION, WorkerEnvelope, WorkerLease,
-    WorkerPrincipal, WorkerPrincipalKind,
+    WORKER_SCHEMA_VERSION, WorkerEnvelope, WorkerLease, WorkerPrincipal, WorkerPrincipalKind,
 };
 use futures::StreamExt;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -47,7 +48,8 @@ const MAX_DISCOVERED_AGENT_TOOLS: usize = 8;
 const MAX_AGENT_TOOL_SCHEMAS: usize = 32;
 const AGENT_STREAM_PROJECTION_INTERVAL: Duration = Duration::from_millis(100);
 const AGENT_STREAM_PROJECTION_MAX_CHARS: usize = 256;
-pub(super) const MAX_OBSERVATION_BYTES: usize = 16 * 1024;
+#[cfg(test)]
+pub(super) use a4n_agent_runtime_core::MAX_OBSERVATION_BYTES;
 
 #[path = "loop.rs"]
 mod agent_loop;
@@ -57,27 +59,28 @@ mod context;
 mod editor;
 mod history;
 mod model;
-mod observation;
+use a4n_agent_runtime_core::observation;
 mod prompt;
 mod stream;
 mod task_wait;
+pub use task_wait::cancel_stopped_owned_tasks;
 mod tool_calls;
 mod tool_window;
 mod tools;
 mod usage;
 mod wire;
 
-pub use agent_loop::{
-    claim_agent_worker_request, execute_claimed_worker_run, maintain_agent_worker, run_worker,
-};
-pub use observation::{bounded_observation, tool_error_code};
-pub use tool_calls::{append_tool_observation, is_correctable_tool_error};
-pub use tool_window::{enum_string, json_u64};
-pub use tools::{
+pub use a4n_agent_runtime_core::{append_tool_observation, is_correctable_tool_error};
+pub use a4n_agent_runtime_core::{
     collect_argument_chapter_targets, collect_scope_ids, editor_request_for_call,
     ensure_argument_scope, ensure_chapter_scope, ensure_project_scope, parse_arguments,
     should_request_approval, tool_descriptor, tool_result_refs,
 };
+pub use agent_loop::{
+    claim_agent_worker_request, execute_claimed_worker_run, maintain_agent_worker, run_worker,
+};
+pub use observation::{bounded_observation, tool_error_code};
+pub use tool_window::{enum_string, json_u64};
 pub use wire::agent_worker_run_from_wire;
 
 pub(super) use agent_loop::RunProgress;
@@ -203,6 +206,13 @@ mod tests {
     pub(super) fn approval_context(execution_mode: &str) -> AgentRunContext {
         let now = chrono::Utc::now().naive_utc();
         AgentRunContext {
+            prompt_definitions: std::collections::HashMap::from([("agent_method".into(), {
+                let mut definition =
+                    a4n_domain::prompt::PromptDefinition::text("按当前目标核对成果".into());
+                definition.messages[1].role = None;
+                definition.messages[1].source = a4n_domain::prompt::PromptMessageSource::History;
+                definition
+            })]),
             run: a4n_agent_runtime_contract::AgentRunSnapshot {
                 id: 1,
                 thread_id: 2,

@@ -8,9 +8,15 @@ license.workspace = true
 a4n-domain = { workspace = true }
 a4n-error = { workspace = true, default-features = true }
 a4n-generation-artifact-contract = { workspace = true }
+a4n-llm-context = { workspace = true }
+a4n-llm-provider-contract = { workspace = true }
+a4n-prompt-contract = { workspace = true }
 a4n-provider-contract = { workspace = true }
+a4n-video-contract = { workspace = true }
 a4n-video-provider-contract = { workspace = true }
 a4n-video-sidecar-contract = { workspace = true }
 
 async-trait = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }

@@ -54,6 +54,10 @@ def summary_fixture(source):
         call_id = message["tool_call_id"]
         name = names[call_id]
         value = json.loads(message["content"]) if name == "delegate" else observation_data(message)
+        if name == "search_agent_tools" and "tools" in value:
+            if any("args_schema" in tool or "result_schema" in tool for tool in value["tools"]):
+                raise ValueError("search returned full schemas")
+            value = {**value, "tools": [{key: tool[key] for key in ("name", "domain", "effect")} for tool in value["tools"]]}
         if name == "edit_chapter_visual_plan_draft" and "error" not in value and value.get("complete") is not False:
             # Resume from the saved plan/version; full change receipts stay in the execution.
             value = {"resource": value["resource"], "changed": value["changed"],

@@ -24,7 +24,9 @@ pub(crate) async fn delete_records(
     let collection = payload.collection;
     let store = state.store.clone();
     let result = state
-        .persist_mutation(async move { store.delete(&collection, filter).await })
+        .persist_mutation(state.lock_mutation().await, async move {
+            store.delete(&collection, filter).await
+        })
         .await;
     Json(ServiceResponse::from_result(
         trace_id,
@@ -44,7 +46,9 @@ pub(crate) async fn drop_collection(
     let collection = request.payload.collection;
     let store = state.store.clone();
     let result = state
-        .persist_mutation(async move { store.drop_collection(&collection).await })
+        .persist_mutation(state.lock_mutation().await, async move {
+            store.drop_collection(&collection).await
+        })
         .await;
     Json(ServiceResponse::from_result(
         trace_id,

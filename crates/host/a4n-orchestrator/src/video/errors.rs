@@ -20,13 +20,5 @@ fn internal_video_error(message: impl Into<String>) -> AppError {
 }
 
 pub(crate) fn video_db_error(error: a4n_db::video::VideoDbError) -> AppError {
-    match error {
-        a4n_db::video::VideoDbError::InvalidArgument(message) => AppError::InvalidArgument(message),
-        a4n_db::video::VideoDbError::InvalidState { current, operation } => {
-            AppError::InvalidState { current, operation }
-        }
-        a4n_db::video::VideoDbError::NotFound(message) => AppError::NotFound(message),
-        a4n_db::video::VideoDbError::Forbidden(message) => AppError::Forbidden(message),
-        a4n_db::video::VideoDbError::Database(error) => AppError::database(error),
-    }
+    error.into()
 }

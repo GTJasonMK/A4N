@@ -51,21 +51,30 @@ impl LlmProvider for SequenceLlmProvider {
 #[derive(Clone)]
 pub struct CapturingSequenceLlmProvider {
     replies: Arc<Mutex<VecDeque<String>>>,
-    user_messages: Arc<Mutex<Vec<String>>>,
+    requests: Arc<Mutex<Vec<ChatRequest>>>,
 }
 
 impl CapturingSequenceLlmProvider {
     pub fn new_owned(replies: Vec<String>) -> Self {
         Self {
             replies: Arc::new(Mutex::new(replies.into_iter().collect())),
-            user_messages: Arc::new(Mutex::new(Vec::new())),
+            requests: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
     pub fn captured_user_messages(&self) -> Vec<String> {
-        self.user_messages
+        self.captured_requests()
+            .into_iter()
+            .flat_map(|request| request.messages.into_iter())
+            .filter(|message| matches!(message.role, MessageRole::User))
+            .map(|message| message.content)
+            .collect()
+    }
+
+    pub fn captured_requests(&self) -> Vec<ChatRequest> {
+        self.requests
             .lock()
-            .expect("captured LLM user-message lock should not be poisoned")
+            .expect("captured LLM request lock should not be poisoned")
             .clone()
     }
 }
@@ -76,16 +85,10 @@ impl LlmProvider for CapturingSequenceLlmProvider {
         &self,
         request: ChatRequest,
     ) -> Result<Pin<Box<dyn Stream<Item = Result<ChatChunk, AppError>> + Send>>, AppError> {
-        self.user_messages
+        self.requests
             .lock()
-            .expect("captured LLM user-message lock should not be poisoned")
-            .extend(
-                request
-                    .messages
-                    .iter()
-                    .filter(|message| matches!(&message.role, MessageRole::User))
-                    .map(|message| message.content.clone()),
-            );
+            .expect("captured LLM request lock should not be poisoned")
+            .push(request);
         Ok(reply_stream(pop_reply(&self.replies)?))
     }
 

@@ -138,52 +138,6 @@ pub(crate) fn video_prompt_workflow_run_input(
     Ok((input, fingerprint))
 }
 
-/// 视频提示词优化 exclusive workflow business key。
-fn video_prompt_optimization_business_key(project_id: i64, prompt_id: i64) -> String {
-    format!("video_prompt_optimization:{project_id}:{prompt_id}")
-}
-
-/// 构造视频提示词优化 begin 输入。
-pub(crate) fn video_prompt_optimization_workflow_run_input(
-    project_id: i64,
-    prompt_id: i64,
-    chapter_id: i64,
-    workflow_mode: &str,
-    current_step_key: &str,
-    input_fingerprint_json: Value,
-) -> Result<UpsertWorkflowRunInput, String> {
-    if project_id <= 0 {
-        return Err("项目 ID 必须大于 0".to_string());
-    }
-    if prompt_id <= 0 {
-        return Err("提示词 ID 必须大于 0".to_string());
-    }
-    if chapter_id <= 0 {
-        return Err("章节 ID 必须大于 0".to_string());
-    }
-    if current_step_key.trim().is_empty() {
-        return Err("current_step_key 不能为空".to_string());
-    }
-    Ok(UpsertWorkflowRunInput {
-        business_key: video_prompt_optimization_business_key(project_id, prompt_id),
-        workflow_kind: "video_prompt_optimization".to_string(),
-        project_id: Some(project_id),
-        root_project_id: None,
-        source_snapshot_id: None,
-        scope_table: Some("chapter_video_prompt".to_string()),
-        scope_id: Some(prompt_id),
-        chapter_id: Some(chapter_id),
-        mode: Some(workflow_mode.to_string()),
-        input_fingerprint_json: Some(input_fingerprint_json),
-        status: WORKFLOW_STATUS_RUNNING.to_string(),
-        current_step_key: Some(current_step_key.to_string()),
-        active_task_id: None,
-        can_resume: true,
-        resume_block_reason: None,
-        error_message: None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

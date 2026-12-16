@@ -39,6 +39,7 @@ fn worker_runner(name: &str) -> Option<Runner> {
         "blueprint-worker" => a4n_blueprint_worker::run,
         "asset-graph-worker" => a4n_asset_graph_worker::run,
         "canvas-record-worker" => a4n_canvas_record_worker::run,
+        "galgame-record-worker" => a4n_galgame_record_worker::run,
         "foreshadowing-worker" => a4n_foreshadowing_worker::run,
         "object-profile-worker" => a4n_object_profile_worker::run,
         "scene-profile-worker" => a4n_scene_profile_worker::run,
@@ -78,6 +79,8 @@ fn service_runner(name: &str) -> Option<Runner> {
         "llm" => a4n_llm_gateway::run,
         #[cfg(feature = "service_embedding")]
         "embedding" => a4n_embedding_service::run,
+        #[cfg(feature = "service_embedding_local")]
+        "embedding-local" => a4n_embedding_local_service::run,
         #[cfg(feature = "service_rag")]
         "rag" => a4n_rag_service::run,
         #[cfg(feature = "service_image")]

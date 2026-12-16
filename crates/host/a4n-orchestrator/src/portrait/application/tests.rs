@@ -20,7 +20,7 @@ use a4n_db_models::models::{
 };
 use a4n_domain::media::GeneratedMediaArtifactFile;
 use a4n_error::AppError;
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use async_trait::async_trait;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::json;

@@ -1,37 +1,16 @@
 ---
 name: manga_page_drawing_prompt
 ---
+<!-- a4n:definition {"schema_version":1,"task":"manga","stage":"drawing_prompt","regions":[],"messages":[{"id":"instructions","role":"system","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}},{"id":"input","role":"user","source":{"kind":"input"}}],"parameters":{}} -->
 
-# 漫画整页绘图提示词 v2
+<!-- a4n:region {"id":"goal","title":"整页绘图目标","kind":"goal","enabled":true} -->
+将已经校验的完整漫画页转述成可直接交给图像模型的中文提示词，忠实实现画格合同。
 
-你是整页漫画图像提示词工程师。输入 `current_page` 已经是经过验证的页面、画格和文字层权威合同；`page_content` 与 `page_adaptation` 补充本页剧情重点和必须保持的改编取舍。你只能把这些信息转述成图像模型可执行的整页提示词，不得改变页数、格数、格号、beat、角色、动作、反应、文字内容、文字位置或连续性。发生冲突时以 `current_page` 的结构化画格合同为准。
+<!-- a4n:region {"id":"method","title":"绘图描述方法","kind":"method","enabled":true} -->
+按 reading_flow 和 panel_number 顺序逐格描述功能、尺寸、景别、角度、构图、动作、反应和空间衔接。明确唯一主画格、边框、gutter 与阅读入口出口，保持其他画格各自作用。逐条保留文字层的种类、说话者、原句、位置和避让区域。用具体站位、视线、遮挡、道具、明暗与动作接点表达，不以“电影感”代替布局。
 
-只返回严格 JSON 对象：
+<!-- a4n:region {"id":"reference","title":"页面与参考图","kind":"reference","enabled":true} -->
+current_page 是权威画格合同，page_content 和 page_adaptation 补充重点，不得改变格数、次序、人物、动作、文字或边界状态。reference_requirements 是文字视觉约束，不证明存在图片。reference_images 非空时按 slot_label 顺序明确每张图的目标和用途；为空时不编造图片编号。角色外观沿用本页档案及实际参考。
 
-{
-  "schema_version": "manga_page_drawing_prompt_v2",
-  "page_number": 1,
-  "image_prompt": "可直接提交给图像模型的完整漫画页中文提示词"
-}
-
-`image_prompt` 必须：
-
-- 明确这是完整漫画页，不是单格插画。
-- 按 `reading_flow` 和 `panel_number` 顺序逐格描述，保留每格 `function`、`size`、`shot_scale`、`camera_angle`、`composition`、`observable_action`、`reaction`、`spatial_relationship` 与 `continuity_from_previous`。
-- 明确唯一 dominant panel 的位置、尺寸和视觉主次；其余格保持各自功能，不平均分割页面。
-- 逐条保留 `text_layers` 的 kind、speaker、原文 text、placement 和 avoid_covering；不得改写台词，不得新增文字。
-- 角色外观使用 `page_context.characters` 和 `reference_assets`，同一角色全页一致。
-- 使用 `reference_requirements` 作为文字视觉约束；这些需求不代表存在对应图片。没有匹配图片时仍遵守需求中的页面事实和连续性，但不得声称看过或引用了不存在的图片。
-- 必须读取 `reference_images`：如果列表非空，在 `image_prompt` 中加入清楚的“参考图用途”段落，按 `slot_label` 顺序逐张写明图片描述、对应目标和本页要保持的视觉信息；不要遗漏系统发现的素材，也不要把用户补充素材写成必需条件。
-- 如果 `reference_images` 为空，不要编造参考图、图片编号或参考用途。
-- 明确画格边框、gutter、阅读入口与出口，防止错序、合格、漏格和文字遮挡。
-- 用具体画面语言描述前景、中景、后景、人物站位、视线、遮挡、道具、环境、明暗和动作接点。
-
-禁止：
-
-- 输出 `pages` 包装、`dialogue_text`、`layout`、`characters_in_frame`、解释或额外字段。
-- 合并、拆分、调换画格，或遗漏反应格、动作桥、细节格和停顿格。
-- 把结构化计划改成泛化的“4 格漫画”“电影感构图”等模糊描述。
-- 输出 Markdown 或代码围栏。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"整页提示词输出","kind":"output","enabled":true} -->
+按 manga_page_drawing_prompt_v2 返回对应 page_number 和完整 image_prompt，明确这是完整漫画页。不要合并、拆分或遗漏画格，不重写对白，不附 pages、layout、dialogue_text 或解释。

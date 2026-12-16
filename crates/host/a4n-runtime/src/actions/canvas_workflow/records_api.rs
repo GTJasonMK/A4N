@@ -26,7 +26,7 @@ pub async fn list_canvas_text_assets(
     input: ListCanvasTextAssetsInput,
 ) -> Result<Vec<CanvasTextAssetSummary>, String> {
     state
-        .canvas_read_application()
+        .project_text_asset_application()
         .list_text_assets(user_id, input)
         .await
         .map_err(app_error_message)
@@ -38,7 +38,7 @@ pub async fn list_canvas_text_asset_versions(
     input: ListCanvasTextAssetVersionsInput,
 ) -> Result<Vec<CanvasTextAssetVersionSummary>, String> {
     state
-        .canvas_read_application()
+        .project_text_asset_application()
         .list_text_asset_versions(user_id, input)
         .await
         .map_err(app_error_message)
@@ -94,7 +94,7 @@ pub async fn save_canvas_text_asset(
     input: SaveCanvasTextAssetInput,
 ) -> Result<CanvasTextAssetSummary, String> {
     state
-        .canvas_mutation_application()
+        .project_text_asset_application()
         .save_text_asset(user_id, input)
         .await
         .map_err(app_error_message)

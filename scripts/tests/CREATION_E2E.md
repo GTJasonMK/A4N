@@ -1,5 +1,15 @@
 # 创作阶段端到端验收
 
+Core 交付闭包使用独立验收，检查非 ASCII 路径下的默认 CLI 启动、登录、章节保存和导出。它只复制 `core` 选择出的 debug 程序，不携带可选 Service、Worker 或 ONNX，不启动 Qdrant，也不调用模型。先构建同一份源码的 Core 程序，再执行：
+
+```bash
+python3 scripts/tests/run_with_test_database.py --timeout 300 -- \
+  python3 scripts/tests/run_core_package_cli_e2e.py \
+  --binaries-dir target/debug --report-dir data/core-package-cli-e2e
+```
+
+该检查使用开发夹具的 builtin 安装锁和临时数据库，不证明生产签名安装或 Release 体积。
+
 运行入口：
 
 ```bash
@@ -17,6 +27,10 @@ Nightly Full Checks workflow 会自动运行 `--stage all --browser-feature-flow
 入口把启动时工作区保存为完整源码快照，持共享构建锁编译，并保存可校验的独立二进制；随后创建自己的 PostgreSQL 容器、Qdrant、Mock Provider、Server/Worker 和浏览器。不会连接已有开发库，也不会改用真实付费模型。`--binaries-dir` 只能复用本工具构建、文件哈希和当前输入快照均匹配的二进制。`--application-source <旧报告/source>` 用于复现保存的应用版本，测试脚本仍取当前工作区；报告分别记录被测后端、前端哈希及是否与当前工作区一致。
 
 浏览器直接访问 Server 提供的生产前端构建，与 API 同源。二进制指纹包括 crate 内资源、ONNX 版本、构建脚本及 Cargo/工具链配置；前端指纹包括公共资源。本轮补齐了旧指纹遗漏的输入，旧二进制回执需要重新构建后才能复用。
+
+`--startup-isolation` 在独立的 SourceSnapshot 和 Canvas Worker 中注入退出码 71，验证核心仍可登录和管理包、失败状态可见、写入准入关闭，再用正常启用操作修复，并核对 Control PID 不变。`--browser-feature-flows` 还实际导入 Canvas 视频，在停用 Video 用户包后读取相同播放字节，确认共享 Worker 的 PID 不变，重新启用也不重复启动。预装开发夹具不能替代生产签名归档的安装验收。
+
+共享 Cargo target 按文件时间判断源文件是否变化。源码快照在取得构建锁后刷新 crate 文件时间，确保排队期间其他版本生成的产物不会被误复用；源码字节和指纹保持不变。
 
 ## 两端如何界定
 
@@ -81,7 +95,7 @@ Nightly Full Checks workflow 会自动运行 `--stage all --browser-feature-flow
 | CLI | 九个创作阶段，以及媒体、同步、Agent、LLM、图片/立绘与工作流任务 | `creation-e2e --stage all` |
 | Tauri Native 生成路径 | 桌面端创建项目、流式生成、离开后返回并读取完成结果 | macOS `tauri-functional` profile |
 
-`browser-ui-functional` 和 `browser-fact-feedback` 在 nightly 与 nightly-quick 执行；Tauri 用例需要设置 `A4N_WDIO_APP_BINARY`、隔离数据库 `A4N_DATABASE_URL`、`A4N_QDRANT_URL` 和 `A4N_JWT_SECRET`，运行命令为 `python3 scripts/tests/run_test_matrix.py --profile tauri-functional`。这些流程只验证用户功能行为，不扩展性能、安全或视觉质量门禁。
+`browser-ui-functional` 和 `browser-fact-feedback` 在 nightly 与 nightly-quick 执行；Tauri 用例需要设置 `A4N_WDIO_APP_BINARY`、隔离数据库 `A4N_DATABASE_URL`、`A4N_QDRANT_URL` 和 `A4N_JWT_SECRET`，运行命令为 `python3 scripts/tests/run_test_matrix.py --profile tauri-functional`。用例通过同目录（macOS 为 `.app/Contents/MacOS`）的 `a4n-migration`、`a4n-server`、`a4n` 完成迁移、隔离账户和个人默认 Mock 模型初始化，也可用 `A4N_MIGRATION_BINARY`、`A4N_SERVER_BINARY`、`A4N_CLI_BINARY` 指定路径；准备 Host 停止后才启动 Native 界面。未提供 `A4N_PROVIDER_CREDENTIAL_KEY` 时，本次隔离运行使用一次性密钥。视频拖动默认使用浏览器；单独验证其原生测试 Host 时设置 `A4N_VIDEO_SCRUB_APP_BINARY`，避免桌面应用路径改变浏览器套件的运行模式。这些流程只验证用户功能行为，不扩展性能、安全或视觉质量门禁。
 
 原 `resume-existing.e2e.mjs` 的独有断言已并入非线性测试，旧文件退役。现在由同一次运行创建项目、导入第 7 章、完成同步，再验证分部归纳保留稀疏章纲和蓝图正式写入；不再依赖人工留下的项目 ID，也不以自动重试掩盖生成或同步失败。
 

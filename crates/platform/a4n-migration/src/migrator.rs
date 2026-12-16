@@ -2,20 +2,12 @@
 //!
 //! 新库通过 PostgreSQL baseline 建表；已部署数据库通过后续幂等迁移补齐新增表。
 
-use sea_orm::{ConnectOptions, Database};
+use a4n_migration_contract::{
+    CANVAS_PROJECT_SPLIT, UpdateDataMigrationPreflight, UpdateMigrationPreflight,
+    migration_requires_data_backup,
+};
+use sea_orm::Statement;
 use sea_orm_migration::prelude::*;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingSchemaMigrations {
-    pub names: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpdateMigrationPreflight {
-    pub pending_schema_migrations: Vec<String>,
-    pub pending_data_migrations: Vec<String>,
-    pub migrations: Vec<crate::migrations::canvas_project_split::DataMigrationPreflight>,
-}
 
 pub struct Migrator;
 
@@ -194,6 +186,17 @@ impl MigratorTrait for Migrator {
             Box::new(crate::migrations::model_provider_access::Migration),
             Box::new(crate::migrations::provider_model_presets::Migration),
             Box::new(crate::migrations::model_manufacturer_catalog::Migration),
+            Box::new(crate::migrations::prompt_definition_v1::Migration),
+            Box::new(crate::migrations::content_documents::Migration),
+            Box::new(crate::migrations::content_document_scopes::Migration),
+            Box::new(crate::migrations::package_artifact_operations::Migration),
+            Box::new(crate::migrations::package_rollback_operations::Migration),
+            Box::new(crate::migrations::package_system_operations::Migration),
+            Box::new(crate::migrations::workflow_initiator_package::Migration),
+            Box::new(crate::migrations::generation_initiator_package::Migration),
+            Box::new(crate::migrations::project_family_after_canvas_split::Migration),
+            Box::new(crate::migrations::package_artifact_identity::Migration),
+            Box::new(crate::migrations::source_sync_decision_history::Migration),
         ]
     }
 }
@@ -202,9 +205,9 @@ pub async fn run_migrations(db: &sea_orm::DatabaseConnection) -> Result<(), sea_
     Migrator::up(db, None).await
 }
 
-pub async fn pending_schema_migrations(
+async fn pending_schema_migrations(
     db: &sea_orm::DatabaseConnection,
-) -> Result<PendingSchemaMigrations, sea_orm::DbErr> {
+) -> Result<Vec<String>, sea_orm::DbErr> {
     let applied = applied_schema_migration_names(db).await?;
     let mut names = Vec::new();
     for migration in Migrator::migrations() {
@@ -214,21 +217,24 @@ pub async fn pending_schema_migrations(
         }
         names.push(name);
     }
-    Ok(PendingSchemaMigrations { names })
+    Ok(names)
 }
 
-pub async fn applied_schema_migration_names(
+async fn applied_schema_migration_names(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<std::collections::HashSet<String>, sea_orm::DbErr> {
-    use sea_orm_migration::prelude::MigratorTrait;
-
-    match Migrator::get_migration_models(db).await {
-        Ok(migrations) => Ok(migrations
-            .into_iter()
-            .map(|migration| migration.version)
-            .collect()),
-        Err(error) => Err(error),
+    // SeaORM's get_migration_models installs the table before reading it.
+    if !SchemaManager::new(db).has_table("seaql_migrations").await? {
+        return Ok(Default::default());
     }
+    db.query_all(Statement::from_string(
+        db.get_database_backend(),
+        "SELECT version FROM seaql_migrations",
+    ))
+    .await?
+    .into_iter()
+    .map(|row| row.try_get_by_index(0))
+    .collect()
 }
 
 pub fn data_migration_names() -> Vec<String> {
@@ -241,22 +247,21 @@ pub fn data_migration_names() -> Vec<String> {
         .collect()
 }
 
-pub async fn pending_data_migrations(
+async fn pending_data_migrations(
     db: &sea_orm::DatabaseConnection,
     names: &[String],
 ) -> Result<Vec<String>, sea_orm::DbErr> {
     let mut pending = Vec::new();
     for name in names {
-        if !migration_requires_data_backup(name) {
-            return Err(sea_orm::DbErr::Custom(format!(
-                "未注册的数据迁移名称：{name}"
-            )));
-        }
         let is_pending = match name.as_str() {
-            "canvas_project_split" => {
+            CANVAS_PROJECT_SPLIT => {
                 crate::migrations::canvas_project_split::data_migration_is_pending(db).await?
             }
-            _ => true,
+            _ => {
+                return Err(sea_orm::DbErr::Custom(format!(
+                    "缺少数据迁移状态查询：{name}"
+                )));
+            }
         };
         if is_pending {
             pending.push(name.clone());
@@ -265,15 +270,11 @@ pub async fn pending_data_migrations(
     Ok(pending)
 }
 
-pub fn migration_requires_data_backup(name: &str) -> bool {
-    name == "canvas_project_split"
-}
-
 pub async fn preflight_data_migrations(
     db: &sea_orm::DatabaseConnection,
     data_dir: &std::path::Path,
     names: &[String],
-) -> Result<Vec<crate::migrations::canvas_project_split::DataMigrationPreflight>, sea_orm::DbErr> {
+) -> Result<Vec<UpdateDataMigrationPreflight>, sea_orm::DbErr> {
     let mut reports = Vec::new();
     for name in names {
         if !migration_requires_data_backup(name) {
@@ -282,7 +283,7 @@ pub async fn preflight_data_migrations(
             )));
         }
         match name.as_str() {
-            "canvas_project_split" => reports.push(
+            CANVAS_PROJECT_SPLIT => reports.push(
                 crate::migrations::canvas_project_split::data_migration_preflight(db, data_dir)
                     .await?,
             ),
@@ -308,7 +309,7 @@ pub async fn apply_data_migrations(
             )));
         }
         match name.as_str() {
-            "canvas_project_split" => {
+            CANVAS_PROJECT_SPLIT => {
                 crate::migrations::canvas_project_split::apply(db, data_dir).await?;
             }
             _ => {
@@ -322,17 +323,31 @@ pub async fn apply_data_migrations(
 }
 
 pub async fn preflight_update_migrations(
-    database_url: &str,
+    db: &sea_orm::DatabaseConnection,
     data_dir: &std::path::Path,
     data_migrations: &[String],
 ) -> Result<UpdateMigrationPreflight, sea_orm::DbErr> {
-    let db = Database::connect(ConnectOptions::new(database_url.to_string())).await?;
-    let pending_schema = pending_schema_migrations(&db).await?;
-    let pending_data = pending_data_migrations(&db, data_migrations).await?;
-    let migrations = preflight_data_migrations(&db, data_dir, &pending_data).await?;
+    if let Some(name) = data_migrations
+        .iter()
+        .find(|name| !migration_requires_data_backup(name))
+    {
+        return Err(sea_orm::DbErr::Custom(format!(
+            "未注册的数据迁移名称：{name}"
+        )));
+    }
+    let pending_schema_migrations = pending_schema_migrations(db).await?;
+    if !pending_schema_migrations.is_empty() {
+        return Ok(UpdateMigrationPreflight {
+            pending_schema_migrations,
+            pending_data_migrations: Vec::new(),
+            migrations: Vec::new(),
+        });
+    }
+    let pending_data_migrations = pending_data_migrations(db, data_migrations).await?;
+    let migrations = preflight_data_migrations(db, data_dir, &pending_data_migrations).await?;
     Ok(UpdateMigrationPreflight {
-        pending_schema_migrations: pending_schema.names,
-        pending_data_migrations: pending_data,
+        pending_schema_migrations,
+        pending_data_migrations,
         migrations,
     })
 }
@@ -530,6 +545,7 @@ mod tests {
 
     #[test]
     fn only_data_migrations_require_a_pre_update_backup() {
+        assert_eq!(super::data_migration_names(), ["canvas_project_split"]);
         assert!(migration_requires_data_backup("canvas_project_split"));
         assert!(!migration_requires_data_backup("profile_record_ownership"));
         assert!(!migration_requires_data_backup(

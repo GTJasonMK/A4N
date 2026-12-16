@@ -1,81 +1,13 @@
-use a4n_api_contract::video::UpdateGeneratedVideoInput;
-
 #[tokio::test]
 async fn list_videos_by_missing_chapter_returns_not_found() {
     let db = Arc::new(setup_db().await);
     let project = insert_video_project(db.as_ref(), "视频项目").await;
-    let service = crate::video::test_video_orchestrator(db).await;
-
-    let err = service
-        .ensure_chapter_belongs_to_project(project.id, 505)
-        .await
-        .expect_err("missing chapter must be visible");
+    let err = a4n_db::video::ensure_video_chapter_belongs_to_project_record(
+        db.as_ref(), project.id, 505,
+    ).await.expect_err("missing chapter must be visible");
     assert!(matches!(
-        err,
+        AppError::from(err),
         AppError::NotFound(message) if message == "章节不存在: 505"
-    ));
-}
-
-#[tokio::test]
-async fn video_update_uses_the_public_nullable_patch_contract() {
-    let db = Arc::new(setup_db().await);
-    let project = insert_video_project(db.as_ref(), "视频项目").await;
-    let service = crate::video::test_video_orchestrator(db.clone()).await;
-    let mut record = video_record_input(project.id);
-    record.negative_prompt = Some("avoid blur".to_string());
-    let video = service.create_video_record(record).await.unwrap();
-    a4n_db::video::mark_generated_video_completed_and_link_prompt_record(
-        db.as_ref(),
-        video.id,
-        "projects/1/videos/video.mp4",
-        None,
-        &a4n_domain::media::VideoFileProperties {
-            file_size: 1024,
-            width: video.width,
-            height: video.height,
-            duration_secs: video.duration_secs,
-            fps: video.fps,
-        },
-        None,
-        None,
-    )
-    .await
-    .unwrap();
-    let current = a4n_db::video::generated_video_by_id(db.as_ref(), video.id)
-        .await
-        .unwrap()
-        .expect("completed video record");
-
-    let updated = service
-        .update_video_record_validated(
-            video.id,
-            UpdateGeneratedVideoInput {
-                prompt: None,
-                negative_prompt: Some(None),
-                is_favorite: Some(true),
-                expected_updated_at: current.updated_at.to_string(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(updated.negative_prompt, None);
-    assert!(updated.is_favorite);
-
-    let error = service
-        .update_video_record_validated(
-            video.id,
-            UpdateGeneratedVideoInput {
-                prompt: None,
-                negative_prompt: None,
-                is_favorite: None,
-                expected_updated_at: updated.updated_at.to_string(),
-            },
-        )
-        .await
-        .expect_err("empty patches must not update timestamps");
-    assert!(matches!(
-        error,
-        AppError::InvalidArgument(message) if message == "视频更新内容不能为空"
     ));
 }
 
@@ -101,10 +33,6 @@ async fn failed_video_records_remain_listed_and_deletable_assets() {
     .unwrap();
 
     assert_eq!(failed.status, "failed");
-    service
-        .ensure_chapter_belongs_to_project(project.id, chapter.id)
-        .await
-        .unwrap();
     let listed = a4n_db::video::generated_videos_for_chapter(db.as_ref(), project.id, chapter.id)
         .await
         .unwrap();
@@ -237,6 +165,7 @@ async fn mark_job_updates_video_and_matching_prompt_together() {
     let mut input = video_record_input(project.id);
     input.chapter_id = Some(chapter.id);
     let video = service.create_video_record(input).await.unwrap();
+    attach_provider_execution(db.as_ref(), &service, &video).await;
 
     let updated = a4n_db::video::mark_generated_video_job_and_prompt_record(
         db.as_ref(),
@@ -567,31 +496,6 @@ async fn video_record_application_completion_projects_duration_and_adopts_duplic
         Some(output_path.as_str())
     );
     assert_eq!(duplicate.summary.duration_secs, 4.5);
-}
-
-#[tokio::test]
-async fn video_record_application_returns_validated_reference_images() {
-    let db = Arc::new(setup_db().await);
-    let project = insert_video_project(db.as_ref(), "视频项目").await;
-    let chapter = insert_video_chapter(db.as_ref(), project.id, 1).await;
-    let image = insert_generated_image(db.as_ref(), project.id).await;
-    let service = crate::video::test_video_orchestrator(db).await;
-
-    let images =
-        <crate::OrchestratorContext as a4n_api_contract::video::VideoRecordReadApplicationPort>::validated_reference_images(
-            &service,
-            1,
-            project.id,
-            Some(chapter.id),
-            Some(&json!([image.id])),
-        )
-        .await
-        .expect("video record application should return validated reference images");
-
-    assert_eq!(
-        images.iter().map(|image| image.id).collect::<Vec<_>>(),
-        [image.id]
-    );
 }
 
 #[tokio::test]

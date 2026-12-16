@@ -9,17 +9,22 @@ mod response;
 mod service_manager;
 mod video;
 
+pub(crate) use service_manager::bundled_binary_path;
+
 pub(crate) use embedding::{
     create_embedding_provider, delete_embedding_model, download_embedding_model_events,
-    embedding_model_download_info, list_embedding_models, prepare_embedding_connectivity_test,
-    test_embedding_config_via_sidecar,
+    embedding_model_download_info, embedding_package, list_embedding_models,
+    prepare_embedding_connectivity_test, test_embedding_config_via_sidecar,
 };
 pub(crate) use image::{generate_image, preview_image_provider_request};
 pub(crate) use llm::create_llm_provider;
-use llm::{missing_sidecar_capability_message, required_sidecar_client};
+use llm::missing_sidecar_capability_message;
+#[cfg(test)]
+use llm::required_sidecar_client;
 pub(crate) use model_discovery::{ModelDiscoveryKind, discover_models};
 pub(crate) use package_io::{
     document_export_renderer, parse_import_document, read_import_media_package_zip,
+    read_import_theme_package_zip,
 };
 pub(crate) use rag::{
     chapter_rag_cleanup_operation_trace_id, character_profile_delete_rag_operation_trace_id,
@@ -42,7 +47,7 @@ use response::{
 };
 pub(crate) use response::{response_payload, typed_response_payload};
 pub(crate) use service_manager::{
-    RuntimeCapabilities, runtime_capabilities, runtime_service_manager,
+    RuntimeCapabilities, refresh_installed_services, runtime_capabilities, runtime_service_manager,
 };
 pub(crate) use video::{
     delete_video_job, generate_video, poll_video, preview_video_provider_request, video_job_status,

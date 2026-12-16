@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::canvas::CanvasDbError;
 
@@ -7,6 +7,12 @@ use super::super::types::{CanvasGraphRecordDocument, CanvasGraphRecordInput};
 pub fn validate_canvas_record_document_is_dag(
     document: &CanvasGraphRecordDocument,
 ) -> Result<(), CanvasDbError> {
+    canvas_record_topological_node_ids(document).map(drop)
+}
+
+pub fn canvas_record_topological_node_ids(
+    document: &CanvasGraphRecordDocument,
+) -> Result<Vec<i64>, CanvasDbError> {
     let mut indegree = BTreeMap::<i64, usize>::new();
     let mut outgoing = BTreeMap::<i64, Vec<i64>>::new();
     for node in &document.nodes {
@@ -14,15 +20,22 @@ pub fn validate_canvas_record_document_is_dag(
         outgoing.insert(node.id, Vec::new());
     }
     for edge in &document.edges {
-        if let Some(value) = indegree.get_mut(&edge.target_node_id) {
-            *value += 1;
-        }
-        outgoing
-            .entry(edge.source_node_id)
-            .or_default()
-            .push(edge.target_node_id);
+        let targets = outgoing.get_mut(&edge.source_node_id).ok_or_else(|| {
+            CanvasDbError::InvalidArgument(format!(
+                "画布连线引用不存在的源节点: {}",
+                edge.source_node_id
+            ))
+        })?;
+        let indegree = indegree.get_mut(&edge.target_node_id).ok_or_else(|| {
+            CanvasDbError::InvalidArgument(format!(
+                "画布连线引用不存在的目标节点: {}",
+                edge.target_node_id
+            ))
+        })?;
+        *indegree += 1;
+        targets.push(edge.target_node_id);
     }
-    validate_canvas_record_dag_from_degrees(indegree, outgoing)
+    topological_order(indegree, outgoing)
 }
 
 pub(super) fn validate_canvas_graph_record_is_dag(
@@ -43,13 +56,13 @@ pub(super) fn validate_canvas_graph_record_is_dag(
         }
         outgoing.entry(source).or_default().push(target);
     }
-    validate_canvas_record_dag_from_degrees(indegree, outgoing)
+    topological_order(indegree, outgoing).map(drop)
 }
 
-fn validate_canvas_record_dag_from_degrees<T>(
+fn topological_order<T>(
     mut indegree: BTreeMap<T, usize>,
     outgoing: BTreeMap<T, Vec<T>>,
-) -> Result<(), CanvasDbError>
+) -> Result<Vec<T>, CanvasDbError>
 where
     T: Clone + Ord,
 {
@@ -57,23 +70,23 @@ where
         .iter()
         .filter(|(_, degree)| **degree == 0)
         .map(|(node, _)| node.clone())
-        .collect::<Vec<_>>();
-    let mut visited = 0usize;
-    while let Some(node) = queue.pop() {
-        visited += 1;
+        .collect::<VecDeque<_>>();
+    let mut order = Vec::with_capacity(indegree.len());
+    while let Some(node) = queue.pop_front() {
         for target in outgoing.get(&node).into_iter().flatten() {
             if let Some(degree) = indegree.get_mut(target) {
                 *degree -= 1;
                 if *degree == 0 {
-                    queue.push(target.clone());
+                    queue.push_back(target.clone());
                 }
             }
         }
+        order.push(node);
     }
-    if visited != indegree.len() {
+    if order.len() != indegree.len() {
         return Err(CanvasDbError::InvalidArgument(
             "画布暂只支持有向无环图，当前连线存在环路".to_string(),
         ));
     }
-    Ok(())
+    Ok(order)
 }

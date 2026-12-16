@@ -1,9 +1,9 @@
 use super::super::{AgentApplication, AgentRunContext};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerExecutionResultReadApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerExecutionResultRequest;
 use a4n_api_contract::agent::{AgentExecutionResultPage, ReadAgentExecutionResultInput};
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerExecutionResultRequest;
 
 impl AgentApplication {
     pub(crate) async fn read_execution_result_for_run(

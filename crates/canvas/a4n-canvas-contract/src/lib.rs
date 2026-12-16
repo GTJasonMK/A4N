@@ -2,8 +2,86 @@ use a4n_domain::CanvasFrameKind;
 use a4n_error::AppError;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub use a4n_api_contract::canvas::GenerateCanvasVideoInput;
+
+pub mod editing_node;
+pub mod input_rules;
+pub mod media_node;
+pub mod result_node;
+pub mod source_checkpoint;
+pub mod source_text;
+pub mod text_node;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasNodeTarget {
+    pub project_id: i64,
+    pub graph_id: i64,
+    pub node_id: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasArtifactResult {
+    pub generation_spec_id: i64,
+    pub artifacts: Option<Value>,
+}
+
+#[async_trait]
+pub trait CanvasNodeWorkerPort: Send + Sync {
+    async fn prepare_node(
+        &self,
+        user_id: i64,
+        input: media_node::PrepareCanvasNodeInput,
+    ) -> Result<media_node::PreparedCanvasNode, AppError>;
+
+    async fn prepare_text_node(
+        &self,
+        user_id: i64,
+        input: text_node::PrepareCanvasTextNodeInput,
+    ) -> Result<text_node::PreparedCanvasTextNode, AppError>;
+
+    async fn apply_text_artifact(
+        &self,
+        user_id: i64,
+        input: text_node::ApplyCanvasTextArtifactInput,
+    ) -> Result<CanvasArtifactResult, AppError>;
+
+    async fn apply_media_artifact(
+        &self,
+        user_id: i64,
+        input: media_node::ApplyCanvasMediaArtifactInput,
+    ) -> Result<CanvasArtifactResult, AppError>;
+
+    async fn register_video_generation(
+        &self,
+        user_id: i64,
+        input: media_node::RegisterCanvasVideoGenerationInput,
+    ) -> Result<a4n_domain::media::GeneratedVideoRecord, AppError>;
+
+    async fn publish_video_file(
+        &self,
+        user_id: i64,
+        input: media_node::PublishCanvasVideoFileInput,
+    ) -> Result<a4n_domain::media::GeneratedVideoRecord, AppError>;
+
+    async fn apply_result_node(
+        &self,
+        user_id: i64,
+        input: result_node::ApplyCanvasResultNodeInput,
+    ) -> Result<Value, AppError>;
+
+    async fn register_imported_media(
+        &self,
+        user_id: i64,
+        input: media_node::RegisterCanvasImportedMediaInput,
+    ) -> Result<
+        a4n_api_contract::canvas::CanvasMediaAssetSummary,
+        media_node::CanvasMediaRegistrationError,
+    >;
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanvasNodeRun {
@@ -14,7 +92,8 @@ pub struct CanvasNodeRun {
 
 pub type CanvasEditingNodeRun = CanvasNodeRun;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CanvasGraphNodeExecutionKind {
     RenderText,
     LlmText,
@@ -28,6 +107,13 @@ pub enum CanvasGraphNodeExecutionKind {
     ImageOutput,
     VideoOutput,
     AudioOutput,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasPlannedNode {
+    pub id: i64,
+    pub kind: CanvasGraphNodeExecutionKind,
 }
 
 impl CanvasGraphNodeExecutionKind {
@@ -52,26 +138,54 @@ impl CanvasGraphNodeExecutionKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CanvasGraphRunPreparationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub target_node_id: Option<i64>,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "action",
+    content = "input",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum CanvasGraphPlanInput {
+    Graph(a4n_api_contract::canvas::RunCanvasGraphInput),
+    SingleNode(a4n_api_contract::canvas::RunCanvasNodeInput),
+    Resume {
+        project_id: i64,
+        workflow_run_id: i64,
+    },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CanvasSingleNodeRunPreparationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node_id: i64,
+impl CanvasGraphPlanInput {
+    pub fn project_id(&self) -> i64 {
+        match self {
+            Self::Graph(input) => input.project_id,
+            Self::SingleNode(input) => input.project_id,
+            Self::Resume { project_id, .. } => *project_id,
+        }
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CanvasGraphResumePreparationInput {
-    pub user_id: i64,
-    pub workflow_run_id: i64,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasGraphPlan {
+    pub project_id: i64,
+    pub graph_id: i64,
+    pub graph_version: i32,
+    pub mode: String,
+    pub runnable_nodes: Vec<CanvasPlannedNode>,
+    pub next_step_key: Option<String>,
+    pub workflow: CanvasWorkflowPlan,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CanvasWorkflowPlan {
+    Begin {
+        business_key: String,
+        input_fingerprint_json: Value,
+    },
+    Resume {
+        workflow_run_id: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +196,7 @@ pub struct PreparedCanvasGraphRun {
     pub graph_id: i64,
     pub graph_version: i32,
     pub mode: String,
-    pub runnable_node_ids: Vec<i64>,
+    pub runnable_nodes: Vec<CanvasPlannedNode>,
 }
 
 impl PreparedCanvasGraphRun {
@@ -114,11 +228,6 @@ pub struct CanvasGraphNodeExecutionInput {
 }
 
 #[async_trait]
-pub trait CanvasGraphPreparationHostPort: Send + Sync {
-    async fn verify_project_editor(&self, user_id: i64, project_id: i64) -> Result<(), String>;
-}
-
-#[async_trait]
 pub trait CanvasGraphExecutionHostPort: Send + Sync {
     async fn execute_node(
         &self,
@@ -126,31 +235,26 @@ pub trait CanvasGraphExecutionHostPort: Send + Sync {
     ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, String>;
 }
 
-/// Runtime-facing Canvas graph preparation boundary.
+/// Read-only plan generated by the installed Canvas worker.
 #[async_trait]
 pub trait CanvasGraphPreparationApplicationPort: Send + Sync {
-    async fn prepare_graph(
+    async fn plan(
         &self,
-        input: CanvasGraphRunPreparationInput,
-        host_port: &dyn CanvasGraphPreparationHostPort,
-    ) -> Result<PreparedCanvasGraphRun, String>;
-
-    async fn prepare_single_node(
-        &self,
-        input: CanvasSingleNodeRunPreparationInput,
-        host_port: &dyn CanvasGraphPreparationHostPort,
-    ) -> Result<PreparedCanvasGraphRun, String>;
-
-    async fn prepare_resume(
-        &self,
-        input: CanvasGraphResumePreparationInput,
-        host_port: &dyn CanvasGraphPreparationHostPort,
-    ) -> Result<PreparedCanvasGraphRun, String>;
+        user_id: i64,
+        input: CanvasGraphPlanInput,
+    ) -> Result<CanvasGraphPlan, AppError>;
 }
 
 /// Runtime-facing Canvas graph execution boundary.
 #[async_trait]
 pub trait CanvasGraphExecutionApplicationPort: Send + Sync {
+    async fn commit_plan(
+        &self,
+        user_id: i64,
+        plan: CanvasGraphPlan,
+        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
+    ) -> Result<PreparedCanvasGraphRun, AppError>;
+
     async fn run_prepared(
         &self,
         prepared: PreparedCanvasGraphRun,
@@ -197,15 +301,6 @@ pub struct CanvasVideoImportHostInput {
     pub data_base64: Option<String>,
 }
 
-#[derive(Debug)]
-pub struct CanvasAudioImportHostInput {
-    pub project_id: i64,
-    pub file_path: Option<String>,
-    pub file_name: Option<String>,
-    pub mime_type: Option<String>,
-    pub data_base64: Option<String>,
-}
-
 #[async_trait]
 pub trait CanvasImageImportHostPort: Send + Sync {
     async fn import_canvas_image(
@@ -240,6 +335,7 @@ pub trait CanvasImageImportApplicationPort: Send + Sync {
     async fn import_image(
         &self,
         host_port: &dyn CanvasImageImportHostPort,
+        worker: &dyn CanvasNodeWorkerPort,
         user_id: i64,
         input: CanvasImageImportHostInput,
     ) -> Result<CanvasImageImportApplicationResult, AppError>;
@@ -251,20 +347,16 @@ pub trait CanvasVideoImportApplicationPort: Send + Sync {
     async fn import_video(
         &self,
         host_port: &dyn CanvasVideoImportHostPort,
+        worker: &dyn CanvasNodeWorkerPort,
         user_id: i64,
         input: CanvasVideoImportHostInput,
     ) -> Result<CanvasVideoImportApplicationResult, AppError>;
 }
 
-/// Host-facing Canvas audio import boundary.
+/// Checks access before the Host reads or stages local files.
 #[async_trait]
-pub trait CanvasAudioImportApplicationPort: Send + Sync {
-    async fn import_audio(
-        &self,
-        host_port: &dyn a4n_api_contract::media::MediaAudioProbeHostPort,
-        user_id: i64,
-        input: CanvasAudioImportHostInput,
-    ) -> Result<a4n_api_contract::canvas::CanvasMediaAssetSummary, AppError>;
+pub trait CanvasMediaImportAuthorizationPort: Send + Sync {
+    async fn authorize_import(&self, user_id: i64, project_id: i64) -> Result<(), AppError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,16 +366,6 @@ pub struct CanvasEditingNodeApplicationInput {
     pub graph_id: i64,
     pub node_id: i64,
     pub shared_run: Option<CanvasEditingNodeRun>,
-    pub mode: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasProbeNodeApplicationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node_id: i64,
-    pub shared_run: Option<CanvasNodeRun>,
     pub mode: String,
 }
 
@@ -349,6 +431,7 @@ pub trait CanvasEditingNodeApplicationPort: Send + Sync {
     async fn run_editing(
         &self,
         input: CanvasEditingNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn CanvasEditingNodeHostPort,
     ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError>;
 }
@@ -382,7 +465,7 @@ pub struct CanvasPreviewNodeApplicationInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasRenderTextNodeApplicationInput {
+pub struct CanvasTextNodeApplicationInput {
     pub user_id: i64,
     pub project_id: i64,
     pub graph_id: i64,
@@ -392,45 +475,10 @@ pub struct CanvasRenderTextNodeApplicationInput {
 }
 
 #[async_trait]
-pub trait CanvasRenderTextNodeApplicationPort: Send + Sync {
-    async fn run_render_text(
+pub trait CanvasResultNodeApplicationPort: Send + Sync {
+    async fn run_result_node(
         &self,
-        input: CanvasRenderTextNodeApplicationInput,
-    ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError>;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasLlmTextNodeApplicationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node_id: i64,
-    pub shared_run: Option<CanvasNodeRun>,
-    pub mode: String,
-}
-
-#[async_trait]
-pub trait CanvasProbeNodeApplicationPort: Send + Sync {
-    async fn run_probe(
-        &self,
-        input: CanvasProbeNodeApplicationInput,
-    ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError>;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasOutputNodeApplicationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node_id: i64,
-    pub shared_run: Option<CanvasNodeRun>,
-    pub mode: String,
-}
-
-#[async_trait]
-pub trait CanvasOutputNodeApplicationPort: Send + Sync {
-    async fn run_output(
-        &self,
-        input: CanvasOutputNodeApplicationInput,
+        input: CanvasGraphNodeExecutionInput,
+        worker: &dyn CanvasNodeWorkerPort,
     ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError>;
 }

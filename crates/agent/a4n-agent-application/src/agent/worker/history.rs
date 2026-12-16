@@ -1,8 +1,8 @@
 use super::super::{AgentApplication, AgentMessageSnapshot};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerHistoryApplicationPort;
+use a4n_agent_runtime_contract::{AgentWorkerHistoryRequest, AgentWorkerHistorySnapshotWire};
 use a4n_error::AppError;
-use a4n_worker_contract::{AgentWorkerHistoryRequest, AgentWorkerHistorySnapshotWire};
 
 impl AgentApplication {
     pub async fn user_messages_for_run(

@@ -1,8 +1,8 @@
 use super::super::{AgentApplication, AgentWorkerRun};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerRecoveryApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerRecoveryRequest;
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerRecoveryRequest;
 
 impl AgentApplication {
     /// Converts expired leases into the explicit recovery terminal state.

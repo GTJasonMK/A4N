@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { remote } from "webdriverio";
 
 const frontend = fileURLToPath(new URL("../..", import.meta.url));
 const artifacts = path.resolve(process.env.A4N_BROWSER_E2E_ARTIFACT_DIR ?? path.join(frontend, "../data/director-ui"));
-const temporary = path.resolve(process.env.TMPDIR ?? path.join(artifacts, "tmp"));
-await mkdir(temporary, { recursive: true });
+const temporary = await mkdtemp(fileURLToPath(new URL("../../../../.director-", import.meta.url)));
 await mkdir(artifacts, { recursive: true });
 const environment = { ...process.env, TMPDIR: temporary };
 const port = 43871;
@@ -476,7 +475,7 @@ try {
   assert.equal(await browser.$(".director-generation").isDisplayed(), true, "generation progress must render in the properties panel");
   assert.equal(await browser.$(".director-generation textarea").isExisting(), false, "generation must not ask for another prompt");
   const generationStart = await browser.execute(() => window.directorCommands.find((call) => call.command === "start_image_generation"));
-  assert.equal(generationStart.input.operation.options.config_id, null, "generation must use the configured system default image model");
+  assert.equal(generationStart.input.operation.options.config_id, 7, "generation must use the configured default image model");
   assert.equal(generationStart.input.operation.options.user_description, "旅人在雨夜走近旧书店。", "generation must reuse the point description");
   assert.deepEqual(generationStart.input.operation.options.size, { width: 1920, height: 1080 }, "generation must use the selected image size");
   const stopGeneration = await browser.$("button=停止生成");
@@ -651,4 +650,5 @@ try {
   if (browser) await browser.deleteSession();
   for (const child of processes) if (child.exitCode == null) child.kill("SIGTERM");
   await writeFile(path.join(artifacts, "process.log"), logs.join(""));
+  await rm(temporary, { recursive: true, force: true });
 }

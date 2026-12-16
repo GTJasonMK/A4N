@@ -1,18 +1,20 @@
+use std::borrow::Cow;
 use std::future::Future;
 use std::path::Path;
 
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use serde_json::{Value, json};
 
-use crate::video::prompts::json::VIDEO_PROMPT_DIALOGUE_BEAT_FIELDS;
 use a4n_domain::prompt_language::PromptOutputLanguage;
 use a4n_prompt::rendering::PromptRenderer;
+use a4n_video_contract::prompt_text::VIDEO_PROMPT_DIALOGUE_BEAT_FIELDS;
+use a4n_video_host_contract::prompt_context::{
+    FinalPromptMode, FramePromptMode, PreparedVideoPromptContext,
+};
 
 use super::{
     FinalVideoPromptContext, FramePromptContext, VideoPlanningPromptContext,
-    build_boundary_video_prompt_user, build_first_frame_video_prompt_user,
-    build_segment_plan_for_shot_user, build_single_frame_prompt_user,
-    render_strict_json_user_prompt,
+    build_segment_plan_for_shot_user, render_strict_json_user_prompt, test_video_preparation,
 };
 
 const PROJECT_ID: i64 = 1;
@@ -40,6 +42,7 @@ fn planning_context<'a>(
     style: &'a str,
 ) -> VideoPlanningPromptContext<'a> {
     VideoPlanningPromptContext {
+        preparation: test_video_preparation(),
         prompt_renderer,
         project_id: PROJECT_ID,
         chapter_summary: None,
@@ -62,20 +65,23 @@ macro_rules! final_video_context {
         $reference_ids:expr $(,)?
     ) => {
         FinalVideoPromptContext {
-            prompt_renderer: $prompt_renderer,
-            project_id: PROJECT_ID,
-            chapter_summary: None,
-            chapter_analysis: None,
-            segment_plan: $segment_plan,
+            common: FramePromptContext {
+                preparation: test_video_preparation(),
+                prompt_renderer: $prompt_renderer,
+                project_id: PROJECT_ID,
+                chapter_summary: None,
+                chapter_analysis: None,
+                segment_plan: $segment_plan,
+                available_assets: $available_assets,
+                style: $style,
+                prompt_output_language: $prompt_output_language,
+                aspect_ratio: $aspect_ratio,
+                reference_ids: $reference_ids,
+            },
             frame_prompts: $frame_prompts,
             current_segment: $current_segment,
             previous_completed_shot: $previous_completed_shot,
-            available_assets: $available_assets,
-            style: $style,
-            prompt_output_language: $prompt_output_language,
             duration_secs: $duration_secs,
-            aspect_ratio: $aspect_ratio,
-            reference_ids: $reference_ids,
         }
     };
 }
@@ -91,6 +97,7 @@ macro_rules! frame_prompt_context {
         $reference_ids:expr $(,)?
     ) => {
         FramePromptContext {
+            preparation: test_video_preparation(),
             prompt_renderer: $prompt_renderer,
             project_id: PROJECT_ID,
             chapter_summary: None,

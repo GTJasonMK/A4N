@@ -23,6 +23,19 @@ struct SceneSessionPromptRenderer;
 
 #[async_trait]
 impl PromptRenderer for SceneSessionPromptRenderer {
+    async fn render_request_definition(
+        &self,
+        _: &str,
+        name: &str,
+        variables: &std::collections::HashMap<String, serde_json::Value>,
+        project_id: Option<i64>,
+    ) -> Result<a4n_domain::prompt::PromptDefinition, a4n_error::AppError> {
+        a4n_prompt_engine::TeraPromptEngine::from_directory(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../prompts"),
+        )?
+        .render_request_definition(name, variables, project_id)
+    }
+
     async fn render_prompt(
         &self,
         template_name: &str,
@@ -579,33 +592,48 @@ fn rejects_scene_profile_without_occurrence() {
 }
 
 #[test]
-fn scene_stage_contracts_explain_scene_occurrence_invariant() {
+fn scene_stage_definitions_resolve_shared_rules_and_keep_the_task_input() {
     assert!(SCENE_CANDIDATE_ACTUAL_OCCURRENCE_RULE.contains("实际出现"));
     assert!(SCENE_CANDIDATE_ACTUAL_OCCURRENCE_RULE.contains("至少一条 occurrences"));
     assert!(SCENE_OCCURRENCE_COVERAGE_RULE.contains("每一个 scene_ref"));
     assert!(SCENE_OCCURRENCE_COVERAGE_RULE.contains("occurrences: []"));
 
-    let candidates_prompt = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../prompts/novel/05_analysis/scene_profile_candidates.md"
-    ));
-    let occurrences_prompt = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../prompts/novel/05_analysis/scene_occurrence_extraction.md"
-    ));
-    let transitions_prompt = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../prompts/novel/05_analysis/scene_transition_extraction.md"
-    ));
-    assert!(candidates_prompt.contains("未实际出场"));
-    assert!(candidates_prompt.contains("至少一条场景出场记录"));
-    assert!(occurrences_prompt.contains("必须为每个 `scene_ref` 至少输出一条出场记录"));
-    assert!(occurrences_prompt.contains("必须覆盖输入 `scenes[]`"));
     assert!(SCENE_TRANSITION_REFERENCE_RULE.contains("to_scene_ref"));
     assert!(SCENE_TRANSITION_REFERENCE_RULE.contains("不得为 null"));
-    assert!(transitions_prompt.contains("`to_scene_ref` 必须"));
-    assert!(transitions_prompt.contains("不得为 `null`"));
-    assert!(transitions_prompt.contains("目标场景时，不要输出该条转场"));
+    let engine = a4n_prompt_engine::TeraPromptEngine::from_directory(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../prompts"),
+    )
+    .unwrap();
+    for name in [
+        "scene_profile_candidates",
+        "scene_occurrence_extraction",
+        "scene_transition_extraction",
+    ] {
+        let definition = engine
+            .render_request_definition(name, &Default::default(), None)
+            .unwrap();
+        let request = a4n_llm_provider_contract::ChatRequest::from_prompt_definition(
+            definition,
+            "chapter-sources-sentinel".into(),
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            request.messages[request.context_input_index.unwrap()].content,
+            "chapter-sources-sentinel"
+        );
+        assert!(
+            request
+                .prompt_definition
+                .as_ref()
+                .unwrap()
+                .regions
+                .iter()
+                .any(|region| region.id.starts_with("session."))
+        );
+    }
 }
 
 #[test]

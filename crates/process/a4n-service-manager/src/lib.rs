@@ -11,9 +11,9 @@ mod tests;
 
 pub use a4n_process_catalog::{MigrationCompatibility, ProcessKind, ProcessMetadata};
 pub use config::{
-    ManagedServiceConfig, RemoteSecurityConfig, RestartPolicy, ServiceMode, is_loopback_http_url,
-    normalize_remote_service_url,
+    ManagedServiceConfig, RemoteSecurityConfig, RequiredExternalBinary, RestartPolicy, ServiceMode,
+    is_loopback_http_url, normalize_remote_service_url,
 };
 pub use errors::ServiceManagerError;
-pub use manager::ServiceManager;
+pub use manager::{ServiceConnection, ServiceManager};
 pub use process::{ManagedSidecarProcess, ManagedSidecarState, ManagedSidecarStatus};

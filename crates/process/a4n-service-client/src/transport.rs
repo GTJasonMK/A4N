@@ -15,7 +15,7 @@ use a4n_service_protocol::{
     SIDECAR_AUTH_HEADER, SIDECAR_REQUEST_ID_HEADER, SIDECAR_TRACE_ID_HEADER, ServiceError,
     ServiceErrorCode, ServiceRequest, SidecarResourcePolicy, redact_sensitive_message,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub type ServiceClientResult<T> = Result<T, ServiceError>;
@@ -46,7 +46,7 @@ pub type HttpClientFactory = Arc<dyn Fn() -> Result<reqwest::Client, String> + S
 #[derive(Clone)]
 pub struct HttpSidecarTransport {
     base_url: String,
-    pub(super) client: reqwest::Client,
+    client: Arc<OnceLock<reqwest::Client>>,
     connect_timeout: Duration,
     request_timeout: Duration,
     stream_idle_timeout: Duration,
@@ -77,10 +77,7 @@ impl HttpSidecarTransport {
         let policy = config.resource_policy;
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            client: reqwest::Client::builder()
-                .connect_timeout(policy.connect_timeout)
-                .build()
-                .expect("static sidecar HTTP client configuration must be valid"),
+            client: Arc::new(OnceLock::new()),
             connect_timeout: policy.connect_timeout,
             request_timeout: policy.request_timeout,
             stream_idle_timeout: policy.stream_idle_timeout,
@@ -164,6 +161,16 @@ impl HttpSidecarTransport {
                     )
                 })
             })
-            .unwrap_or_else(|| Ok(self.client.clone()))
+            .unwrap_or_else(|| {
+                Ok(self
+                    .client
+                    .get_or_init(|| {
+                        reqwest::Client::builder()
+                            .connect_timeout(self.connect_timeout)
+                            .build()
+                            .expect("static sidecar HTTP client configuration must be valid")
+                    })
+                    .clone())
+            })
     }
 }

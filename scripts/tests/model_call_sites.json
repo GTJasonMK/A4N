@@ -41,30 +41,6 @@
       "receiver": "self"
     },
     {
-      "callee": "apply_downstream_cleanup",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "delete_chapter_video_prompt_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "apply_downstream_cleanup",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "update_chapter_video_prompt_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "apply_source_sync_decisions_with_context",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/source_sync/service.rs",
-      "function": "run_source_sync_apply_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "batch_generate_part_outlines_validated",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/outline/generation.rs",
@@ -109,14 +85,6 @@
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/import_reverse/api.rs",
       "function": "reverse_material_sync_warnings",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "build_prepared_galgame_scene_regeneration_plan",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/source_sync/decisions/preparation/execution.rs",
-      "function": "prepare_decision_execution_context",
       "ordinal": 1,
       "receiver": null
     },
@@ -260,7 +228,7 @@
       "callee": "chat_stream",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/generation/stream.rs",
-      "function": "execute_llm_generation",
+      "function": "execute_llm_generation_with_usage",
       "ordinal": 1,
       "receiver": "llm"
     },
@@ -345,33 +313,57 @@
       "receiver": null
     },
     {
+      "callee": "complete_host_startup",
+      "crate": "a4n-control",
+      "file": "crates/host/a4n-control/src/lib.rs",
+      "function": "async_main",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "complete_host_startup",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/media_lifecycle_tests.rs",
+      "function": "state",
+      "ordinal": 1,
+      "receiver": "state"
+    },
+    {
+      "callee": "complete_host_startup",
+      "crate": "a4n-tauri",
+      "file": "crates/host/a4n-tauri/src/app.rs",
+      "function": "setup_local_runtime",
+      "ordinal": 1,
+      "receiver": "app_state"
+    },
+    {
       "callee": "complete_pipeline",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/pipeline/execution.rs",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/pipeline/execution.rs",
       "function": "generate_page_prompts",
       "ordinal": 1,
       "receiver": null
     },
     {
       "callee": "complete_pipeline",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/single_stage.rs",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/single_stage.rs",
       "function": "run_single_stage",
       "ordinal": 1,
       "receiver": null
     },
     {
       "callee": "complete_pipeline",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/single_stage.rs",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/single_stage.rs",
       "function": "run_single_stage",
       "ordinal": 2,
       "receiver": null
     },
     {
       "callee": "complete_pipeline",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/single_stage.rs",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/single_stage.rs",
       "function": "run_single_stage",
       "ordinal": 3,
       "receiver": null
@@ -476,33 +468,9 @@
       "callee": "delete_canvas_video",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/canvas/media_import.rs",
-      "function": "import_canvas_video_validated",
+      "function": "import_video",
       "ordinal": 1,
       "receiver": "host_port"
-    },
-    {
-      "callee": "delete_chapter_video_prompt_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/ports.rs",
-      "function": "delete_chapter_video_prompt",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "delete_downstream_media",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "apply_downstream_cleanup",
-      "ordinal": 1,
-      "receiver": "cleanup"
-    },
-    {
-      "callee": "delete_downstream_media",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/optimization.rs",
-      "function": "optimize_video_prompt_validated",
-      "ordinal": 1,
-      "receiver": "cleanup_port"
     },
     {
       "callee": "delete_video",
@@ -533,14 +501,6 @@
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/config_records/video.rs",
       "function": "remove_video_config",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "delete_video",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/video_prompts.rs",
-      "function": "delete_downstream_media",
       "ordinal": 1,
       "receiver": null
     },
@@ -762,17 +722,9 @@
     },
     {
       "callee": "embed_with_identity",
-      "crate": "a4n-embedding-service",
-      "file": "crates/embedding/a4n-embedding-service/src/handlers/embedding.rs",
+      "crate": "a4n-embedding-sidecar",
+      "file": "crates/embedding/a4n-embedding-sidecar/src/lib.rs",
       "function": "embed_texts",
-      "ordinal": 1,
-      "receiver": "provider"
-    },
-    {
-      "callee": "embed_with_identity",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/chapter_generation/application/novel_evaluation.rs",
-      "function": "execute",
       "ordinal": 1,
       "receiver": "provider"
     },
@@ -811,7 +763,7 @@
     {
       "callee": "embed_with_identity",
       "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/dynamic_embedding.rs",
+      "file": "crates/host/a4n-runtime/src/dynamic_embedding/embedded.rs",
       "function": "embed",
       "ordinal": 1,
       "receiver": "self"
@@ -819,7 +771,7 @@
     {
       "callee": "embed_with_identity",
       "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/dynamic_embedding.rs",
+      "file": "crates/host/a4n-runtime/src/dynamic_embedding/embedded.rs",
       "function": "embed_with_identity",
       "ordinal": 1,
       "receiver": "provider"
@@ -833,18 +785,18 @@
       "receiver": "self"
     },
     {
-      "callee": "ensure_adaptation_plan",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/pipeline/preparation.rs",
-      "function": "prepare_galgame_pipeline",
+      "callee": "ensure_adaptation",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/galgame/pipeline.rs",
+      "function": "run",
       "ordinal": 1,
-      "receiver": "service"
+      "receiver": "host"
     },
     {
       "callee": "ensure_adaptation_plan",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/source_sync/decisions/preparation/plan.rs",
-      "function": "build_prepared_galgame_scene_regeneration_plan",
+      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/llm/stage.rs",
+      "function": "ensure_adaptation",
       "ordinal": 1,
       "receiver": "service"
     },
@@ -884,7 +836,7 @@
       "callee": "execute_canvas_llm_text_call",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/canvas/text_generation/execution.rs",
-      "function": "run_canvas_llm_text_node_validated",
+      "function": "run_text",
       "ordinal": 1,
       "receiver": "self"
     },
@@ -985,12 +937,12 @@
       "receiver": "self"
     },
     {
-      "callee": "execute_galgame_llm_stage",
+      "callee": "execute_generation_task_llm",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/llm/stage.rs",
-      "function": "run_galgame_llm_stage",
+      "file": "crates/host/a4n-orchestrator/src/chapter_visual_plan/generation.rs",
+      "function": "run_visual_plan_prompt_generation",
       "ordinal": 1,
-      "receiver": null
+      "receiver": "self"
     },
     {
       "callee": "execute_image_generation_item",
@@ -1027,14 +979,6 @@
     {
       "callee": "execute_llm_chat_response_with_publisher",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/chapter_generation/application/novel_evaluation.rs",
-      "function": "execute",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "execute_llm_chat_response_with_publisher",
-      "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/context/providers.rs",
       "function": "stream_complete_llm_with_sink",
       "ordinal": 1,
@@ -1044,7 +988,7 @@
       "callee": "execute_llm_chat_response_with_publisher",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/context/providers.rs",
-      "function": "validate_llm_response",
+      "function": "stream_llm_correction",
       "ordinal": 1,
       "receiver": null
     },
@@ -1059,8 +1003,8 @@
     {
       "callee": "execute_llm_generation",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/chapter_visual_plan/generation.rs",
-      "function": "run_visual_plan_prompt_generation",
+      "file": "crates/host/a4n-orchestrator/src/context/generation/accounting.rs",
+      "function": "execute_generation_task_llm",
       "ordinal": 1,
       "receiver": null
     },
@@ -1101,6 +1045,22 @@
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/optimize/agent_loop/executor/decision/execution/call.rs",
       "function": "execute_agent_loop_decision_call",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "execute_llm_generation_with_usage",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/context/generation/accounting.rs",
+      "function": "execute_generation_task_llm",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "execute_llm_generation_with_usage",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/generation/stream.rs",
+      "function": "execute_llm_generation",
       "ordinal": 1,
       "receiver": null
     },
@@ -1329,22 +1289,6 @@
       "receiver": "self"
     },
     {
-      "callee": "execute_video_prompt_generation_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "generate_chapter_video_prompt_stage",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "execute_video_prompt_optimization",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/optimization.rs",
-      "function": "optimize_video_prompt_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "execute_video_prompt_task",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/task.rs",
@@ -1353,18 +1297,10 @@
       "receiver": "self"
     },
     {
-      "callee": "execute_video_prompt_unit",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/unit_workflow.rs",
-      "function": "generate_video_prompt_units",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "execute_workflow_llm_once",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/workflow/llm_once.rs",
-      "function": "run_workflow_llm_once_with_stream_reporter",
+      "function": "run_workflow_llm_once",
       "ordinal": 1,
       "receiver": null
     },
@@ -1538,6 +1474,22 @@
     },
     {
       "callee": "generate",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
+      "function": "run_manga_pipeline_worker",
+      "ordinal": 1,
+      "receiver": "worker"
+    },
+    {
+      "callee": "generate",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/segment_plan_model.rs",
+      "function": "step",
+      "ordinal": 1,
+      "receiver": "self"
+    },
+    {
+      "callee": "generate",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/media_authoring.rs",
       "function": "generate_media_adaptation_plan",
@@ -1578,6 +1530,22 @@
     },
     {
       "callee": "generate",
+      "crate": "a4n-video-record-worker",
+      "file": "crates/video/a4n-video-record-worker/src/frame_generation.rs",
+      "function": "run_single_frame",
+      "ordinal": 1,
+      "receiver": "generation"
+    },
+    {
+      "callee": "generate",
+      "crate": "a4n-video-record-worker",
+      "file": "crates/video/a4n-video-record-worker/src/frame_generation/boundary.rs",
+      "function": "run_boundary_frames",
+      "ordinal": 1,
+      "receiver": "generation"
+    },
+    {
+      "callee": "generate",
       "crate": "a4n-video-service",
       "file": "crates/video/a4n-video-service/src/events.rs",
       "function": "video_generation_event_stream",
@@ -1604,7 +1572,7 @@
       "callee": "generate_adaptation_plan",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/source_sync/decisions/preparation/plan.rs",
-      "function": "build_prepared_galgame_scene_regeneration_plan",
+      "function": "prepare_adaptation",
       "ordinal": 1,
       "receiver": "service"
     },
@@ -1641,84 +1609,12 @@
       "receiver": null
     },
     {
-      "callee": "generate_boundary_frame_workflow",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/layout_dispatch.rs",
-      "function": "generate_frame_layout",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "generate_canvas_text_asset_draft",
       "crate": "a4n-control",
       "file": "crates/host/a4n-control/src/routes/commands/canvas.rs",
       "function": "run_canvas_web_command",
       "ordinal": 1,
       "receiver": null
-    },
-    {
-      "callee": "generate_chapter_boundary_frame_prompts",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/mode_routers.rs",
-      "function": "generate_chapter_frame_prompts_for_mode",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_chat_video_prompts",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/mode_routers.rs",
-      "function": "generate_chapter_video_prompts_for_mode",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_first_frame_prompts",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/mode_routers.rs",
-      "function": "generate_chapter_frame_prompts_for_mode",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_first_frame_video_prompts",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/mode_routers.rs",
-      "function": "generate_chapter_video_prompts_for_mode",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_frame_prompt_chain",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/frame_stages.rs",
-      "function": "generate_chapter_boundary_frame_prompts",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_chapter_frame_prompt_chain",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/frame_stages.rs",
-      "function": "generate_chapter_first_frame_prompts",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_chapter_frame_prompt_chain",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/frame_stages.rs",
-      "function": "generate_chapter_storyboard_prompts",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_chapter_frame_prompts_for_mode",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "execute_video_prompt_generation_stage",
-      "ordinal": 1,
-      "receiver": "self"
     },
     {
       "callee": "generate_chapter_outline_sequence",
@@ -1785,126 +1681,6 @@
       "receiver": "self"
     },
     {
-      "callee": "generate_chapter_segment_plan",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "execute_video_prompt_generation_stage",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_storyboard_prompts",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/mode_routers.rs",
-      "function": "generate_chapter_frame_prompts_for_mode",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_storyboard_video_prompts",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/mode_routers.rs",
-      "function": "generate_chapter_video_prompts_for_mode",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_video_frame_prompts_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/task.rs",
-      "function": "execute_video_prompt_task",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_video_prompt_chain",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/video_stages.rs",
-      "function": "generate_chapter_chat_video_prompts",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_chapter_video_prompt_chain",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/video_stages.rs",
-      "function": "generate_chapter_first_frame_video_prompts",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_chapter_video_prompt_chain",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/video_stages.rs",
-      "function": "generate_chapter_storyboard_video_prompts",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_chapter_video_prompt_chain",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/video_stages.rs",
-      "function": "generate_chapter_video_prompts",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_chapter_video_prompt_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "generate_chapter_video_frame_prompts_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_video_prompt_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "generate_chapter_video_prompts_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_video_prompt_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "generate_chapter_video_segment_plan_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_video_prompts",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/mode_routers.rs",
-      "function": "generate_chapter_video_prompts_for_mode",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_video_prompts_for_mode",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "execute_video_prompt_generation_stage",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_video_prompts_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/task.rs",
-      "function": "generate_video_prompt_for_target",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_chapter_video_segment_plan_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/task.rs",
-      "function": "execute_video_prompt_task",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "generate_direct_image",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/media/image/generation/application/generation.rs",
@@ -1929,26 +1705,10 @@
       "receiver": "self"
     },
     {
-      "callee": "generate_first_frame_workflow",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/layout_dispatch.rs",
-      "function": "generate_frame_layout",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "generate_for_user",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/chapter_scene/generation.rs",
       "function": "generate_chapter_scene",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_frame_layout",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/orchestration.rs",
-      "function": "generate_chapter_frame_prompt_chain",
       "ordinal": 1,
       "receiver": null
     },
@@ -1959,6 +1719,14 @@
       "function": "generate_galgame_image",
       "ordinal": 1,
       "receiver": "self"
+    },
+    {
+      "callee": "generate_image",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/page.rs",
+      "function": "process_manga_page_stages",
+      "ordinal": 1,
+      "receiver": "host"
     },
     {
       "callee": "generate_image",
@@ -2042,11 +1810,11 @@
     },
     {
       "callee": "generate_page_image",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/page.rs",
-      "function": "process_manga_page_stages",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/manga/pipeline.rs",
+      "function": "serve_callback",
       "ordinal": 1,
-      "receiver": "generator"
+      "receiver": null
     },
     {
       "callee": "generate_page_image_attached_validated",
@@ -2082,9 +1850,9 @@
     },
     {
       "callee": "generate_page_prompts",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
-      "function": "run_manga_pipeline_validated",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/pipeline/execution.rs",
+      "function": "run_pipeline",
       "ordinal": 1,
       "receiver": "self"
     },
@@ -2217,14 +1985,6 @@
       "receiver": null
     },
     {
-      "callee": "generate_shared_segment_plan",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/service_facade/frame_stages.rs",
-      "function": "generate_chapter_segment_plan",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "generate_shooting_scene",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/shooting_script/generation.rs",
@@ -2257,58 +2017,10 @@
       "receiver": "self"
     },
     {
-      "callee": "generate_storyboard_frames",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/storyboard_workflow.rs",
-      "function": "generate_storyboard_workflow",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_storyboard_workflow",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/layout_dispatch.rs",
-      "function": "generate_frame_layout",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "generate_video",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/video_generation/provider_host.rs",
       "function": "submit_video",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_video",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/video_generation/provider_host/canvas.rs",
-      "function": "submit_canvas_video",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_video_prompt_draft",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/unit_execution/workflow.rs",
-      "function": "execute_video_prompt_unit",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_video_prompt_for_target",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/task.rs",
-      "function": "execute_video_prompt_task",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_video_prompt_units",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain.rs",
-      "function": "generate_chapter_video_prompt_chain",
       "ordinal": 1,
       "receiver": null
     },
@@ -2327,14 +2039,6 @@
       "function": "import_canvas_media",
       "ordinal": 1,
       "receiver": null
-    },
-    {
-      "callee": "import_canvas_video_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/canvas/media_import.rs",
-      "function": "import_video",
-      "ordinal": 1,
-      "receiver": "self"
     },
     {
       "callee": "import_video",
@@ -2361,14 +2065,6 @@
       "receiver": null
     },
     {
-      "callee": "optimize_chapter_video_prompt_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/ports.rs",
-      "function": "optimize_chapter_video_prompt",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "optimize_manga_prompt_record_validated",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
@@ -2391,14 +2087,6 @@
       "function": "optimize_manga_prompt",
       "ordinal": 1,
       "receiver": null
-    },
-    {
-      "callee": "optimize_video_prompt_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/application/execution.rs",
-      "function": "optimize_chapter_video_prompt_validated",
-      "ordinal": 1,
-      "receiver": "self"
     },
     {
       "callee": "outline_material_sync_warnings",
@@ -2489,6 +2177,14 @@
       "receiver": null
     },
     {
+      "callee": "prepare_adaptation",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/galgame/pipeline.rs",
+      "function": "run",
+      "ordinal": 1,
+      "receiver": "host"
+    },
+    {
       "callee": "prepare_chapter_generation_application",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/chapter_generation/application/generation.rs",
@@ -2503,22 +2199,6 @@
       "function": "run_chapter_generation_task",
       "ordinal": 1,
       "receiver": "self"
-    },
-    {
-      "callee": "prepare_decision_execution_context",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/source_sync/service.rs",
-      "function": "apply_source_sync_decisions_with_context",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "prepare_galgame_pipeline",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/pipeline/orchestration.rs",
-      "function": "run_pipeline",
-      "ordinal": 1,
-      "receiver": null
     },
     {
       "callee": "prepare_patch_generation_result",
@@ -2562,16 +2242,16 @@
     },
     {
       "callee": "process_manga_page",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/completion.rs",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/completion.rs",
       "function": "complete_pipeline",
       "ordinal": 1,
       "receiver": null
     },
     {
       "callee": "process_manga_page_stages",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/page.rs",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/page.rs",
       "function": "process_manga_page",
       "ordinal": 1,
       "receiver": null
@@ -2589,6 +2269,14 @@
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/character_records/profiles.rs",
       "function": "update_character_profile",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "prompt_run_trial",
+      "crate": "a4n-control",
+      "file": "crates/host/a4n-control/src/routes/commands/dispatch/system_and_collaboration.rs",
+      "function": "try_dispatch",
       "ordinal": 1,
       "receiver": null
     },
@@ -2629,6 +2317,14 @@
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/fact_feedback/ports.rs",
       "function": "run_feedback",
+      "ordinal": 1,
+      "receiver": "self"
+    },
+    {
+      "callee": "recover_host",
+      "crate": "a4n-runtime",
+      "file": "crates/host/a4n-runtime/src/state/app/startup.rs",
+      "function": "complete_host_startup",
       "ordinal": 1,
       "receiver": "self"
     },
@@ -2716,7 +2412,7 @@
       "callee": "render_and_chat_trace_with_context",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
-      "function": "render_json_with_validation_with_context",
+      "function": "render_json_using",
       "ordinal": 1,
       "receiver": null
     },
@@ -2724,100 +2420,36 @@
       "callee": "render_and_chat_trace_with_context",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
-      "function": "render_or_restore_json_with_validation_with_context",
+      "function": "render_or_restore_json_using",
       "ordinal": 1,
       "receiver": null
     },
     {
-      "callee": "render_and_validate_manga_call",
+      "callee": "render_json_using",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/drawing_prompt/page.rs",
-      "function": "run_single_page_drawing_prompt",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "render_and_validate_manga_call",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/page.rs",
-      "function": "process_manga_page_stages",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "render_and_validate_manga_call",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/page.rs",
-      "function": "process_manga_page_stages",
-      "ordinal": 2,
-      "receiver": "service"
-    },
-    {
-      "callee": "render_and_validate_manga_call",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/page.rs",
-      "function": "process_manga_page_stages",
-      "ordinal": 3,
-      "receiver": "service"
-    },
-    {
-      "callee": "render_and_validate_manga_call",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/page_slots/progress.rs",
-      "function": "run_call",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "render_and_validate_manga_call",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/preprocessing.rs",
-      "function": "run_step",
-      "ordinal": 1,
-      "receiver": "context"
-    },
-    {
-      "callee": "render_boundary_frame_checkpoint",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/boundary_workflow/execution.rs",
-      "function": "generate_boundary_frame_workflow",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/segment_plan_model.rs",
+      "function": "generate",
       "ordinal": 1,
       "receiver": null
     },
     {
-      "callee": "render_json_with_validation_with_context",
+      "callee": "render_or_restore_frame_prompt",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/staged_segment_plan/shots.rs",
-      "function": "render_segment_plan_shots",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/frame_model.rs",
+      "function": "model",
       "ordinal": 1,
       "receiver": null
     },
     {
-      "callee": "render_or_restore_json_with_validation_with_context",
+      "callee": "render_or_restore_json_using",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/boundary_frames/checkpoint.rs",
-      "function": "render_boundary_frame_checkpoint",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/final_model.rs",
+      "function": "model",
       "ordinal": 1,
       "receiver": null
     },
     {
-      "callee": "render_or_restore_json_with_validation_with_context",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/first_frame_workflow.rs",
-      "function": "generate_first_frame_workflow",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "render_or_restore_json_with_validation_with_context",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/storyboard_workflow/generation/checkpoint.rs",
-      "function": "render_storyboard_frame_checkpoint",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "render_or_restore_json_with_validation_with_context",
+      "callee": "render_or_restore_json_using",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/inserted_segment.rs",
       "function": "generate_inserted_segment_draft",
@@ -2825,42 +2457,10 @@
       "receiver": null
     },
     {
-      "callee": "render_or_restore_json_with_validation_with_context",
+      "callee": "render_or_restore_json_using",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/video_chain/unit_execution/draft.rs",
-      "function": "generate_video_prompt_draft",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "render_segment_plan_from_shooting_script_projection",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/segment_plan.rs",
-      "function": "generate_shared_segment_plan",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "render_segment_plan_shots",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/staged_segment_plan.rs",
-      "function": "render_staged_segment_plan_with_duration",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "render_staged_segment_plan_with_duration",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/shooting_script_projection.rs",
-      "function": "render_segment_plan_from_shooting_script_projection",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "render_storyboard_frame_checkpoint",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/storyboard_workflow/generation.rs",
-      "function": "generate_storyboard_frames",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/prompt_output.rs",
+      "function": "render_or_restore_frame_prompt",
       "ordinal": 1,
       "receiver": null
     },
@@ -3073,12 +2673,12 @@
       "receiver": null
     },
     {
-      "callee": "run_branch_design_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/pipeline/early_stages.rs",
-      "function": "run_galgame_pipeline_early_stages",
+      "callee": "run_boundary_frames",
+      "crate": "a4n-video-record-worker",
+      "file": "crates/video/a4n-video-record-worker/src/frame_generation.rs",
+      "function": "run_frame_prompt",
       "ordinal": 1,
-      "receiver": null
+      "receiver": "self"
     },
     {
       "callee": "run_canonical_chapter_video_batch",
@@ -3121,30 +2721,6 @@
       "receiver": null
     },
     {
-      "callee": "run_canvas_image_node_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/context/canvas.rs",
-      "function": "run_image",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "run_canvas_llm_text_node",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/canvas_workflow/execution/host_port.rs",
-      "function": "execute_node",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "run_canvas_llm_text_node_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/context/canvas.rs",
-      "function": "run_llm_text",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "run_canvas_node_with_origin",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/agent_domains/canvas.rs",
@@ -3159,14 +2735,6 @@
       "function": "run_canvas_node",
       "ordinal": 1,
       "receiver": null
-    },
-    {
-      "callee": "run_canvas_video_node_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/context/canvas.rs",
-      "function": "run_video",
-      "ordinal": 1,
-      "receiver": "self"
     },
     {
       "callee": "run_canvas_web_command",
@@ -3332,7 +2900,7 @@
       "callee": "run_chat_generation",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/optimize/chat.rs",
-      "function": "start_optimize_chat_generation_with_output_limit",
+      "function": "start_optimize_chat_generation_typed",
       "ordinal": 1,
       "receiver": null
     },
@@ -3353,58 +2921,10 @@
       "receiver": null
     },
     {
-      "callee": "run_galgame_llm_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/pipeline/early_stages/branch.rs",
-      "function": "run_branch_design_stage",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "run_galgame_llm_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/pipeline/early_stages/script.rs",
-      "function": "run_script_adaptation_stage",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "run_galgame_llm_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/pipeline/early_stages/staging.rs",
-      "function": "run_character_staging_stage",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "run_galgame_llm_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/pipeline/late_stages/visual.rs",
-      "function": "run_visual_planning_stage",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "run_galgame_pipeline_early_stages",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/pipeline/orchestration.rs",
-      "function": "run_pipeline",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "run_galgame_pipeline_for_user_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline_ports.rs",
-      "function": "start",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "run_galgame_pipeline_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/application.rs",
-      "function": "run_galgame_pipeline_for_user_validated",
+      "callee": "run_frame_prompt",
+      "crate": "a4n-video-record-worker",
+      "file": "crates/video/a4n-video-record-worker/src/timeline/ports.rs",
+      "function": "generate_frame_prompt",
       "ordinal": 1,
       "receiver": "self"
     },
@@ -3413,14 +2933,6 @@
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/agent_runtime/optimization.rs",
       "function": "dispatch_agent_host_command",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "run_graph",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/agent_runtime/optimization.rs",
-      "function": "execute",
       "ordinal": 1,
       "receiver": null
     },
@@ -3444,7 +2956,7 @@
       "callee": "run_image_generation_validated",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/canvas/image_generation/execution.rs",
-      "function": "run_canvas_image_node_validated",
+      "function": "run_image",
       "ordinal": 1,
       "receiver": "self"
     },
@@ -3521,14 +3033,6 @@
       "receiver": null
     },
     {
-      "callee": "run_llm_text",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/canvas_workflow/text_nodes/llm_text.rs",
-      "function": "run_canvas_llm_text_node",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "run_local",
       "crate": "a4n-cli",
       "file": "crates/host/a4n-cli/src/cli/bootstrap.rs",
@@ -3545,20 +3049,12 @@
       "receiver": "self"
     },
     {
-      "callee": "run_manga_pipeline_validated",
+      "callee": "run_manga_pipeline_worker",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
       "function": "run_manga_pipeline_generation_task",
       "ordinal": 1,
       "receiver": "self"
-    },
-    {
-      "callee": "run_manga_preprocessing",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/pipeline/execution.rs",
-      "function": "generate_page_prompts",
-      "ordinal": 1,
-      "receiver": null
     },
     {
       "callee": "run_manga_prompt_optimization_call",
@@ -3569,18 +3065,18 @@
       "receiver": "self"
     },
     {
-      "callee": "run_node",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/agent_runtime/optimization.rs",
-      "function": "dispatch_agent_host_command",
+      "callee": "run_model",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/manga/pipeline.rs",
+      "function": "serve_callback",
       "ordinal": 1,
-      "receiver": null
+      "receiver": "host"
     },
     {
       "callee": "run_node",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/agent_runtime/optimization.rs",
-      "function": "execute",
+      "function": "dispatch_agent_host_command",
       "ordinal": 1,
       "receiver": null
     },
@@ -3641,14 +3137,6 @@
       "receiver": null
     },
     {
-      "callee": "run_pipeline",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/application.rs",
-      "function": "run_galgame_pipeline_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "run_portrait_generation_task",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/portrait/generation.rs",
@@ -3700,7 +3188,7 @@
       "callee": "run_prompt_generation",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/chapter_visual_plan_records/generation.rs",
-      "function": "start_visual_plan_prompt_generation",
+      "function": "start_visual_plan_prompt_generation_with_origin",
       "ordinal": 1,
       "receiver": null
     },
@@ -3817,43 +3305,35 @@
       "receiver": "orchestrator"
     },
     {
-      "callee": "run_single_page_drawing_prompt",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/page.rs",
-      "function": "process_manga_page_stages",
+      "callee": "run_single_frame",
+      "crate": "a4n-video-record-worker",
+      "file": "crates/video/a4n-video-record-worker/src/frame_generation.rs",
+      "function": "run_frame_prompt",
       "ordinal": 1,
-      "receiver": "service"
+      "receiver": "self"
     },
     {
       "callee": "run_single_stage",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/pipeline/execution.rs",
+      "crate": "a4n-manga-record-worker",
+      "file": "crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/pipeline/execution.rs",
       "function": "generate_page_prompts",
       "ordinal": 1,
       "receiver": null
     },
     {
-      "callee": "run_source_sync_apply_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/source_sync.rs",
-      "function": "apply",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "run_step",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/preprocessing.rs",
-      "function": "run_manga_preprocessing",
+      "callee": "run_text",
+      "crate": "a4n-runtime",
+      "file": "crates/host/a4n-runtime/src/actions/canvas_workflow/execution/host_port.rs",
+      "function": "execute_node",
       "ordinal": 1,
       "receiver": null
     },
     {
-      "callee": "run_step",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/run/preprocessing.rs",
-      "function": "run_manga_preprocessing",
-      "ordinal": 2,
+      "callee": "run_trial",
+      "crate": "a4n-runtime",
+      "file": "crates/host/a4n-runtime/src/actions/prompt_records.rs",
+      "function": "prompt_run_trial",
+      "ordinal": 1,
       "receiver": null
     },
     {
@@ -3881,14 +3361,6 @@
       "receiver": null
     },
     {
-      "callee": "run_video_prompt_optimization_call",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/optimization.rs",
-      "function": "execute_video_prompt_optimization",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "run_visual_plan_prompt_generation",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/chapter_visual_plan.rs",
@@ -3899,42 +3371,18 @@
     {
       "callee": "run_workflow_llm_once",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/regeneration/stages/script.rs",
-      "function": "run_script_adaptation_stage",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "run_workflow_llm_once",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/regeneration/stages/staging.rs",
-      "function": "run_character_staging_stage",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "run_workflow_llm_once",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/regeneration/stages/visual.rs",
-      "function": "run_visual_planning_stage",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "run_workflow_llm_once_with_stream_reporter",
-      "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/media_authoring.rs",
       "function": "generate_adaptation_plan",
       "ordinal": 1,
       "receiver": "self"
     },
     {
-      "callee": "run_workflow_llm_once_with_stream_reporter",
+      "callee": "run_workflow_llm_once",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/workflow/llm_once.rs",
-      "function": "run_workflow_llm_once",
+      "file": "crates/host/a4n-orchestrator/src/source_sync/decisions/preparation/plan.rs",
+      "function": "run_model_stage",
       "ordinal": 1,
-      "receiver": "self"
+      "receiver": "service"
     },
     {
       "callee": "save_blueprint",
@@ -3961,10 +3409,18 @@
       "receiver": "self"
     },
     {
+      "callee": "setup_local_runtime",
+      "crate": "a4n-tauri",
+      "file": "crates/host/a4n-tauri/src/app.rs",
+      "function": "run",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
       "callee": "spawn_cleanup_worker",
       "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/state/app/bootstrap.rs",
-      "function": "finish",
+      "file": "crates/host/a4n-runtime/src/state/app/startup.rs",
+      "function": "recover_host",
       "ordinal": 1,
       "receiver": null
     },
@@ -4009,19 +3465,35 @@
       "receiver": null
     },
     {
-      "callee": "start_optimize_chat_generation_with_output_limit",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/optimize/chat.rs",
-      "function": "start_optimize_chat_generation_typed",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "start_visual_plan_prompt_generation",
+      "callee": "start_visual_plan_prompt_generation_with_origin",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/agent_runtime/optimization.rs",
       "function": "dispatch_agent_host_command",
       "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "start_visual_plan_prompt_generation_with_origin",
+      "crate": "a4n-runtime",
+      "file": "crates/host/a4n-runtime/src/actions/chapter_visual_plan_records/generation.rs",
+      "function": "start_visual_plan_prompt_generation",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "state",
+      "crate": "a4n-tauri",
+      "file": "crates/host/a4n-tauri/src/app.rs",
+      "function": "run",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "state",
+      "crate": "a4n-tauri",
+      "file": "crates/host/a4n-tauri/src/app.rs",
+      "function": "run",
+      "ordinal": 2,
       "receiver": null
     },
     {
@@ -4131,8 +3603,8 @@
     {
       "callee": "stream_complete_llm",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/llm/stage/execution.rs",
-      "function": "execute_galgame_llm_stage",
+      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/llm/stage.rs",
+      "function": "run_model_stage",
       "ordinal": 1,
       "receiver": "service"
     },
@@ -4155,10 +3627,18 @@
     {
       "callee": "stream_complete_llm",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/optimization.rs",
-      "function": "run_video_prompt_optimization_call",
+      "file": "crates/host/a4n-orchestrator/src/prompt_records.rs",
+      "function": "run_trial",
       "ordinal": 1,
       "receiver": "self"
+    },
+    {
+      "callee": "stream_complete_llm",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/ports.rs",
+      "function": "model",
+      "ordinal": 1,
+      "receiver": "service"
     },
     {
       "callee": "stream_complete_llm_with_sink",
@@ -4179,10 +3659,10 @@
     {
       "callee": "stream_complete_llm_with_sink",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/prompt/llm/execution.rs",
-      "function": "render_and_validate_manga_call",
+      "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
+      "function": "run_model",
       "ordinal": 1,
-      "receiver": "self"
+      "receiver": "service"
     },
     {
       "callee": "stream_complete_llm_with_sink",
@@ -4191,6 +3671,14 @@
       "function": "execute_workflow_llm_once",
       "ordinal": 1,
       "receiver": "service"
+    },
+    {
+      "callee": "stream_llm_correction",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/context/providers.rs",
+      "function": "validate_llm_response_using",
+      "ordinal": 1,
+      "receiver": "self"
     },
     {
       "callee": "stream_with_provider",
@@ -4204,9 +3692,17 @@
       "callee": "submit_canvas_video",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/canvas/video_generation.rs",
-      "function": "run_canvas_video_node_validated",
+      "function": "submit_canvas_video_generation",
       "ordinal": 1,
       "receiver": "host_port"
+    },
+    {
+      "callee": "submit_canvas_video_generation",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/canvas/video_generation.rs",
+      "function": "run_video",
+      "ordinal": 1,
+      "receiver": "self"
     },
     {
       "callee": "submit_chapter_video",
@@ -4247,6 +3743,14 @@
       "function": "run_reference_media_video_generation_validated",
       "ordinal": 1,
       "receiver": "host_port"
+    },
+    {
+      "callee": "submit_video",
+      "crate": "a4n-runtime",
+      "file": "crates/host/a4n-runtime/src/actions/video_generation/provider_host/canvas.rs",
+      "function": "submit_canvas_video",
+      "ordinal": 1,
+      "receiver": "self"
     },
     {
       "callee": "submit_video",
@@ -4465,14 +3969,6 @@
       "receiver": null
     },
     {
-      "callee": "update_chapter_video_prompt_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/ports.rs",
-      "function": "update_chapter_video_prompt",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "update_character_profile",
       "crate": "a4n-control",
       "file": "crates/host/a4n-control/src/routes/commands/dispatch/system_and_collaboration.rs",
@@ -4539,26 +4035,10 @@
     {
       "callee": "validate_llm_response",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/llm/stage/execution.rs",
-      "function": "execute_galgame_llm_stage",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "validate_llm_response",
-      "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/import_reverse/execution/call.rs",
       "function": "execute_import_reverse_call",
       "ordinal": 1,
       "receiver": "context"
-    },
-    {
-      "callee": "validate_llm_response",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/pipeline/prompt/llm/execution.rs",
-      "function": "render_and_validate_manga_call",
-      "ordinal": 1,
-      "receiver": "self"
     },
     {
       "callee": "validate_llm_response",
@@ -4593,7 +4073,31 @@
       "receiver": "self"
     },
     {
-      "callee": "validate_llm_response",
+      "callee": "validate_llm_response_using",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/context/providers.rs",
+      "function": "validate_llm_response",
+      "ordinal": 1,
+      "receiver": "self"
+    },
+    {
+      "callee": "validate_llm_response_using",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/galgame/pipeline/run/llm/stage.rs",
+      "function": "run_model_stage",
+      "ordinal": 1,
+      "receiver": "service"
+    },
+    {
+      "callee": "validate_llm_response_using",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
+      "function": "run_model",
+      "ordinal": 1,
+      "receiver": "service"
+    },
+    {
+      "callee": "validate_llm_response_using",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
       "function": "validate_video_trace",
@@ -4601,15 +4105,15 @@
       "receiver": "service"
     },
     {
-      "callee": "validate_llm_response",
+      "callee": "validate_llm_response_using",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/optimization.rs",
-      "function": "run_video_prompt_optimization_call",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/ports.rs",
+      "function": "model",
       "ordinal": 1,
-      "receiver": "self"
+      "receiver": "service"
     },
     {
-      "callee": "validate_llm_response",
+      "callee": "validate_llm_response_using",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/workflow/llm_once/execution.rs",
       "function": "execute_workflow_llm_once",
@@ -4620,7 +4124,7 @@
       "callee": "validate_video_trace",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
-      "function": "render_json_with_validation_with_context",
+      "function": "render_json_using",
       "ordinal": 1,
       "receiver": null
     },
@@ -4628,7 +4132,7 @@
       "callee": "validate_video_trace",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
-      "function": "render_or_restore_json_with_validation_with_context",
+      "function": "render_or_restore_json_using",
       "ordinal": 1,
       "receiver": null
     },
@@ -4945,7 +4449,12 @@
     },
     {
       "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/dynamic_embedding.rs",
+      "file": "crates/host/a4n-runtime/src/disabled_embedding.rs",
+      "trait": "EmbeddingProvider"
+    },
+    {
+      "crate": "a4n-runtime",
+      "file": "crates/host/a4n-runtime/src/dynamic_embedding/embedded.rs",
       "trait": "EmbeddingProvider"
     },
     {

@@ -124,11 +124,15 @@ async fn local_image_references_use_small_requests_and_reject_changed_files() {
 
     std::fs::write(media_dir.path().join(relative_path), b"changed").unwrap();
     let (provider, request_started, _body_dropped) = HangingJsonProvider::start().await;
+    request.payload.identity = a4n_test_support::provider_http::provider_identity(
+        "cliproxy-openai-video",
+        &provider.base_url(),
+    );
     request.payload.base_url = provider.base_url();
     let events = video_generation_events(&client, request).await;
     let error = events.last().unwrap().error.as_ref().unwrap();
     assert_eq!(error.code, ServiceErrorCode::ConfigurationError);
-    assert!(error.message.contains("内容已变化"));
+    assert!(error.message.contains("内容已变化"), "{}", error.message);
     assert!(
         request_started.now_or_never().is_none(),
         "changed files must not reach the provider"
@@ -444,6 +448,11 @@ async fn video_service_process_calls_local_fake_provider_and_stops() {
         "data": [{"b64_json": "bWVkaWE=", "format": "mp4"}]
     }))
     .await;
+    let mut remote_identity = a4n_test_support::provider_http::provider_identity(
+        "openai-compatible-video",
+        &remote_provider.base_url(),
+    );
+    remote_identity.api_key_required = false;
     let remote_content_events = video_generation_events(
         &client,
         trusted_remote_request_context(
@@ -451,10 +460,7 @@ async fn video_service_process_calls_local_fake_provider_and_stops() {
             "video-process-remote-content-trace",
             VIDEO_PROVIDER_CAPABILITY_VERSION,
             VideoProviderPayload {
-                identity: a4n_test_support::provider_http::provider_identity(
-                    &("openai-compatible-video".to_string()),
-                    &(remote_provider.base_url()),
-                ),
+                identity: remote_identity,
                 base_url: remote_provider.base_url(),
                 api_key: String::new(),
                 provider_idempotency_key_sha256: None,

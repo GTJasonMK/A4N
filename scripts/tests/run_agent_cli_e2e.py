@@ -25,9 +25,9 @@ from run_cli_contract_e2e import (
     check_provider_contract,
     checked,
     provider_log_entries,
-    runtime_snapshot,
     secure_json,
     start_provider,
+    text_model_snapshot,
 )
 from mock_openai.fixtures.entities import source_marker_pairs
 from specialized_agent_fixture import GENERAL_MARKER, observation_data
@@ -219,7 +219,7 @@ def main() -> int:
             runtime_path = work / "runtime-config.json"
             secure_json(
                 runtime_path,
-                runtime_snapshot(provider.base_url, embedding_dimension=args.embedding_dimension),
+                text_model_snapshot(provider.base_url),
             )
             checked(
                 cli,

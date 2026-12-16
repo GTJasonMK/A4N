@@ -2,18 +2,17 @@ use std::collections::{HashMap, HashSet};
 
 use a4n_domain::rag::RagDataType;
 use a4n_embedding_provider_contract::EmbeddingModelIdentity;
+use a4n_rag_contract::RagProjectRevision;
 use a4n_rag_core::{metadata::content_hash, vector_store::DeleteFilter};
 use serde_json::Value;
 
 use super::identity::current_embedding_identity;
 use crate::{OrchestratorContext, rag::rag_project_prefix};
 use a4n_rag_core::sync::classify_rag_record;
-use a4n_rag_core::{
-    DeleteRagRecordsInput, PreparedRagRecordSync, RagRecord, RagRecordSyncOutcome, RagSyncError,
-};
+use a4n_rag_core::{PreparedRagRecordSync, RagRecord, RagRecordSyncOutcome, RagSyncError};
 
 pub struct RagSyncContext {
-    pub(super) project_id: i64,
+    pub(crate) revision: RagProjectRevision,
     pub(super) embedding_identity: EmbeddingModelIdentity,
     pub(super) stored_metadata: HashMap<String, Value>,
     pub(super) stale_ids: HashSet<String>,
@@ -37,11 +36,11 @@ fn rag_id_prefix(project_id: i64, data_type: RagDataType) -> Result<String, RagS
 impl RagSyncContext {
     pub async fn for_project(
         context: &OrchestratorContext,
-        project_id: i64,
+        revision: RagProjectRevision,
     ) -> Result<Self, RagSyncError> {
         Self::for_filter(
             context,
-            project_id,
+            revision,
             DeleteFilter {
                 ids: Vec::new(),
                 id_prefixes: Vec::new(),
@@ -52,18 +51,18 @@ impl RagSyncContext {
 
     pub(crate) async fn for_ids(
         context: &OrchestratorContext,
-        project_id: i64,
+        revision: RagProjectRevision,
         ids: &[String],
     ) -> Result<Self, RagSyncError> {
         let stored_metadata = context
-            .rag_project_metadata_by_ids(project_id, ids)
+            .rag_project_metadata_by_ids(revision.project_id, ids)
             .await
             .map_err(|error| RagSyncError::ReadStoredMetadata {
                 message: error.to_string(),
             })?;
         let embedding_identity = current_embedding_identity(context).await?;
         Ok(Self {
-            project_id,
+            revision,
             embedding_identity,
             stored_metadata,
             stale_ids: HashSet::new(),
@@ -72,12 +71,12 @@ impl RagSyncContext {
 
     pub(crate) async fn for_id_prefixes(
         context: &OrchestratorContext,
-        project_id: i64,
+        revision: RagProjectRevision,
         prefixes: Vec<String>,
     ) -> Result<Self, RagSyncError> {
         Self::for_filter(
             context,
-            project_id,
+            revision,
             DeleteFilter {
                 ids: Vec::new(),
                 id_prefixes: prefixes,
@@ -88,7 +87,7 @@ impl RagSyncContext {
 
     pub async fn for_data_types(
         context: &OrchestratorContext,
-        project_id: i64,
+        revision: RagProjectRevision,
         data_types: &[RagDataType],
     ) -> Result<Self, RagSyncError> {
         if data_types.is_empty() {
@@ -99,18 +98,18 @@ impl RagSyncContext {
         let prefixes = data_types
             .iter()
             .copied()
-            .map(|data_type| rag_id_prefix(project_id, data_type))
+            .map(|data_type| rag_id_prefix(revision.project_id, data_type))
             .collect::<Result<Vec<_>, _>>()?;
-        Self::for_id_prefixes(context, project_id, prefixes).await
+        Self::for_id_prefixes(context, revision, prefixes).await
     }
 
     async fn for_filter(
         context: &OrchestratorContext,
-        project_id: i64,
+        revision: RagProjectRevision,
         filter: DeleteFilter,
     ) -> Result<Self, RagSyncError> {
         let stored_metadata = context
-            .rag_project_metadata_by_filter(project_id, filter)
+            .rag_project_metadata_by_filter(revision.project_id, filter)
             .await
             .map_err(|error| RagSyncError::ReadStoredMetadata {
                 message: error.to_string(),
@@ -118,7 +117,7 @@ impl RagSyncContext {
         let stale_ids = stored_metadata.keys().cloned().collect();
         let embedding_identity = current_embedding_identity(context).await?;
         Ok(Self {
-            project_id,
+            revision,
             embedding_identity,
             stored_metadata,
             stale_ids,
@@ -160,7 +159,7 @@ impl RagSyncContext {
         if outcome != RagRecordSyncOutcome::Skipped {
             context
                 .rag_embed_and_store_record(
-                    self.project_id,
+                    self.revision,
                     &record.chunk_id,
                     &record.text,
                     record.metadata,
@@ -180,11 +179,13 @@ impl RagSyncContext {
         let mut ids = self.stale_ids.into_iter().collect::<Vec<_>>();
         ids.sort();
         let deleted = context
-            .delete_rag_records(DeleteRagRecordsInput {
-                project_id: self.project_id,
-                ids,
-                id_prefixes: Vec::new(),
-            })
+            .rag_delete_project_records_at_revision(
+                self.revision,
+                DeleteFilter {
+                    ids,
+                    id_prefixes: Vec::new(),
+                },
+            )
             .await
             .map_err(|error| RagSyncError::DeleteStale {
                 message: error.to_string(),

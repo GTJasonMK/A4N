@@ -3,22 +3,10 @@ use a4n_db::source_sync::{
     SourceSyncMediaRefRecordInput as MediaRefInput,
     SourceSyncTextAnchorRefRecordInput as TextAnchorRefInput,
 };
-use a4n_prompt::rendering::PromptRenderer;
 use serde::Deserialize;
 use serde_json::Value;
 
 pub(super) use a4n_api_contract::source_sync::SourceSyncDecisionInput;
-
-#[derive(Clone, Copy, Default)]
-pub struct SourceSyncExecutionContext<'a> {
-    pub galgame: Option<GalgameSourceSyncExecutionContext<'a>>,
-}
-
-#[derive(Clone, Copy)]
-pub struct GalgameSourceSyncExecutionContext<'a> {
-    pub prompt_renderer: &'a dyn PromptRenderer,
-    pub workflow_run_id: i64,
-}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

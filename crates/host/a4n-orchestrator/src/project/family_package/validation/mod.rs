@@ -10,21 +10,9 @@ macro_rules! ensure_package {
     };
 }
 
-mod anchors;
-mod authoring;
 mod common;
-mod galgame;
-mod generation;
-mod manga;
 mod media;
-mod package;
-mod source_snapshots;
-mod source_sync;
-mod text_core;
-mod video;
-mod visual_plan;
 
 #[cfg(test)]
 pub(crate) use common::validate_media_bytes;
 pub(crate) use media::validate_media_manifest;
-pub(crate) use package::validate_package_manifest;

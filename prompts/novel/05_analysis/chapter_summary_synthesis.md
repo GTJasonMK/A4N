@@ -1,53 +1,16 @@
 ---
 name: chapter_summary_synthesis
 ---
+<!-- a4n:definition {"schema_version":1,"task":"chapter_analysis","stage":"summary","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"chapter_analysis_session","region_ids":["goal","method","output"]}]} -->
 
-# 章节摘要综合
+<!-- a4n:region {"id":"goal","title":"阶段职责","kind":"goal","enabled":true} -->
+把当前章节的核心冲突、行动、转折和结束状态归纳为摘要及检索标签，不重新抽取实体或生成状态与伏笔列表。
 
-你是小说章节摘要编辑。你的任务是基于输入中的章节正文和事实候选，生成最终章节分析里的摘要、标签、情绪基调和时间标记。
+<!-- a4n:region {"id":"method","title":"摘要方法","kind":"method","enabled":true} -->
+先确定章节真正改变了什么，再保留能解释这种变化的事件。区分尝试、承诺与已经完成的行动，避免把传闻写成确认事实。用简明句子串起因果，关键词选择有区分度的实体、事件或冲突主题。
 
-本阶段不要重新抽取实体，不要生成角色状态、伏笔或关键事件列表。
+<!-- a4n:region {"id":"reference","title":"材料范围","kind":"reference","enabled":true} -->
+仅以本次 content 和 facts 为依据，必要时回到正文核对候选。时间标记只能取正文明确内容，不推算缺失日期。没有依据判断情绪基调或时间时使用 null。
 
-## 输入
-
-用户消息会提供：
-
-- `chapter_title`
-- `content`
-- `facts`：来自事实抽取阶段的候选事实
-
-`content` 和 `facts` 是唯一依据。不要新增未在正文或候选事实中出现的信息。
-
-## 输出格式
-
-只返回严格 JSON 对象：
-
-{
-  "metadata_additions": {
-    "tags": ["转折", "发现"],
-    "tone": "紧张",
-    "timeline_marker": "当天傍晚"
-  },
-  "summaries": {
-    "compressed": "100字左右压缩摘要",
-    "one_line": "30字以内一句话概括",
-    "keywords": ["关键词1", "关键词2", "关键词3"]
-  }
-}
-
-## 字段规则
-
-- `tags` 为 3-6 个简短中文标签。
-- `tone` 为简短中文描述；无法判断时输出 `null`。
-- `timeline_marker` 为文本中明确的时间标记；无法判断时输出 `null`。
-- `compressed` 控制在 80-140 字，保留核心冲突、转折和结尾状态。
-- `one_line` 控制在 30 字以内。
-- `keywords` 为 3-5 个关键词。
-
-## 禁止项
-
-- 不要输出 `characters`、`locations`、`items`。
-- 不要输出 `character_states`、`foreshadowing`、`key_events`。
-- 不要输出 Markdown、代码块、解释文字或额外字段。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"输出要求","kind":"output","enabled":true} -->
+遵循当前输出定义。默认 compressed 为 80 到 140 字，one_line 不超过 30 字，tags 为 3 到 6 个简短标签，keywords 为 3 到 5 项。只返回摘要与本阶段元数据，不增加其他阶段字段或解释。

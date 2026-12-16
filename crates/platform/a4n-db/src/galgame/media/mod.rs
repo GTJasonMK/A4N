@@ -2,16 +2,16 @@ mod bindings;
 mod cleanup;
 mod context;
 
+#[cfg(test)]
+pub(in crate::galgame) use bindings::validate_galgame_media_asset_id;
 pub use bindings::{
     bind_galgame_media_records, completed_galgame_visual_binding_records,
     unbind_galgame_media_records,
 };
 pub(in crate::galgame) use bindings::{
-    galgame_media_binding_read_model, validate_galgame_media_asset_id,
-    validate_galgame_media_target_ids,
+    galgame_media_binding_read_model, validate_galgame_media_target_ids,
 };
 pub(crate) use cleanup::delete_galgame_target_generation_media_graph_record;
-pub use cleanup::delete_media_asset_with_provenance_records;
 pub(in crate::galgame) use cleanup::{
     delete_galgame_line_generation_media_graph_record,
     delete_galgame_line_visual_generation_media_graph_record,

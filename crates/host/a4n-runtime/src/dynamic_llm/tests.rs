@@ -224,6 +224,7 @@ async fn runtime_writes_adaptive_budget_to_the_wire_and_replans_stale_preparatio
         None,
         None,
     );
+    request.context_input_index = Some(1);
     request.context_manifest_json = Some(budget_test_manifest(&"正文".repeat(1000)));
     request.trace_context = Some(LlmTraceContext {
         project_id: None,
@@ -661,6 +662,9 @@ fn test_chat_request() -> ChatRequest {
         trace_context: None,
         context_manifest_json: None,
         prompt_assembly_key: None,
+        context_input_index: Some(0),
+        prompt_definition: None,
+        protected_output_contract: None,
         tools: None,
         tool_choice: None,
         stop_sequences: None,

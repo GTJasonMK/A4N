@@ -58,6 +58,22 @@ pub fn context_aware_chat_request_trace_json(request: &ChatRequest) -> Result<Va
     let Some(object) = request_json.as_object_mut() else {
         return Ok(request_json);
     };
+    if let Some(definition) = &request.prompt_definition {
+        object.insert(
+            "prompt_definition".into(),
+            serde_json::to_value(definition)?,
+        );
+        object.insert(
+            "prompt_definition_sha256".into(),
+            json!(source_text_hash(&serde_json::to_string(definition)?)),
+        );
+    }
+    if let Some(index) = request.context_input_index {
+        object.insert("context_input_index".into(), json!(index));
+    }
+    if let Some(contract) = &request.protected_output_contract {
+        object.insert("protected_output_contract".into(), contract.clone());
+    }
     if let Some(manifest_json) = request.context_manifest_json.as_ref() {
         object.insert(
             "context_manifest_summary".to_string(),

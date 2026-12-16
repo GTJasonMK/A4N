@@ -2,12 +2,21 @@ use std::time::Instant;
 
 use a4n_llm_provider_contract::{
     ChatImage, ChatMessage, ChatRequest, ChatResponse, LlmProtocolKind, MessageRole,
-    collect_chat_chunks,
+    collect_chat_chunks, encode_stream_request_body, request_body_preview,
 };
 use futures::{executor::block_on, stream};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use super::{chunk_stream, gemini, responses};
+use super::chunk_stream;
+
+fn request_body(
+    protocol: LlmProtocolKind,
+    request: &ChatRequest,
+    model: &str,
+    options: Option<&Map<String, Value>>,
+) -> Result<Value, a4n_error::AppError> {
+    encode_stream_request_body(protocol, model, options, 100, false, request)
+}
 
 #[test]
 fn structured_output_schemas_survive_each_protocol() {
@@ -17,7 +26,7 @@ fn structured_output_schemas_survive_each_protocol() {
         .unwrap();
     assert!(request.output_schema_tokens(|text| text.len()) > 0);
     for provider in ["openai", "openai-responses", "gemini", "anthropic"] {
-        let body = crate::request_body_preview(
+        let body = request_body_preview(
             &a4n_test_support::provider_http::provider_identity(provider, "https://example.test"),
             "model",
             None,
@@ -87,7 +96,7 @@ fn responses_preserves_text_usage_and_reasoning_for_tool_replay() {
     request.tools = Some(vec![
         json!({"type": "function", "function": {"name": "weather", "parameters": {"type": "object"}}}),
     ]);
-    let body = responses::request_body(&request, "model", Default::default()).unwrap();
+    let body = request_body(LlmProtocolKind::OpenAiResponses, &request, "model", None).unwrap();
     assert_eq!(body["input"][0], reasoning);
     assert_eq!(body["input"][2]["call_id"], "call_1");
     assert_eq!(body["input"][3]["type"], "function_call_output");
@@ -155,7 +164,13 @@ fn gemini_preserves_signature_parallel_calls_and_usage_after_finish() {
     let mut observation = ChatMessage::new(MessageRole::Tool, "晴天");
     observation.tool_call_id = Some(calls[0].id.clone());
     let request = ChatRequest::new(vec![result.message, observation], None, Some(100));
-    let body = gemini::request_body(&request, Default::default()).unwrap();
+    let body = request_body(
+        LlmProtocolKind::GeminiGenerateContent,
+        &request,
+        "model",
+        None,
+    )
+    .unwrap();
     assert_eq!(
         body["contents"][0]["parts"][0]["thoughtSignature"],
         "opaque-signature"
@@ -216,23 +231,32 @@ fn native_protocols_reject_missing_terminal_and_surface_truncation_or_errors() {
 fn native_json_requests_map_owned_fields_and_reject_unsupported_options() {
     let mut request = ChatRequest::system_user("JSON only", "hello", Some(0.2), Some(100))
         .with_json_response_format();
-    let responses = responses::request_body(&request, "model", Default::default()).unwrap();
+    let responses =
+        request_body(LlmProtocolKind::OpenAiResponses, &request, "model", None).unwrap();
     assert_eq!(responses["text"]["format"]["type"], "json_object");
-    let gemini = gemini::request_body(&request, Default::default()).unwrap();
+    let gemini = request_body(
+        LlmProtocolKind::GeminiGenerateContent,
+        &request,
+        "model",
+        None,
+    )
+    .unwrap();
     assert_eq!(gemini["systemInstruction"]["parts"][0]["text"], "JSON only");
     assert_eq!(
         gemini["generationConfig"]["responseMimeType"],
         "application/json"
     );
     assert!(
-        gemini::request_body(
+        request_body(
+            LlmProtocolKind::GeminiGenerateContent,
             &request,
-            serde_json::from_value(json!({"generationConfig": {"maxOutputTokens": 1}})).unwrap()
+            "model",
+            json!({"generationConfig": {"maxOutputTokens": 1}}).as_object(),
         )
         .is_err()
     );
     request.stop_sequences = Some(vec!["STOP".into()]);
-    assert!(responses::request_body(&request, "model", Default::default()).is_err());
+    assert!(request_body(LlmProtocolKind::OpenAiResponses, &request, "model", None).is_err());
 }
 
 #[test]
@@ -242,13 +266,20 @@ fn native_vision_requests_encode_images_for_responses_and_gemini() {
         media_type: "image/jpeg".into(),
         data_base64: "aGVsbG8".into(),
     }];
-    let responses = responses::request_body(&request, "model", Default::default()).unwrap();
+    let responses =
+        request_body(LlmProtocolKind::OpenAiResponses, &request, "model", None).unwrap();
     assert_eq!(responses["input"][1]["content"][1]["type"], "input_image");
     assert_eq!(
         responses["input"][1]["content"][1]["image_url"],
         "data:image/jpeg;base64,aGVsbG8"
     );
-    let gemini = gemini::request_body(&request, Default::default()).unwrap();
+    let gemini = request_body(
+        LlmProtocolKind::GeminiGenerateContent,
+        &request,
+        "model",
+        None,
+    )
+    .unwrap();
     assert_eq!(
         gemini["contents"][0]["parts"][1]["inlineData"]["mimeType"],
         "image/jpeg"
@@ -270,7 +301,13 @@ fn responses_preserves_all_stable_boundaries_and_skips_dynamic_cache_writes() {
     request
         .configure_prompt_cache("openai-responses", "proxy-alias", Some(&options), Some(7))
         .unwrap();
-    let body = responses::request_body(&request, "proxy-alias", Default::default()).unwrap();
+    let body = request_body(
+        LlmProtocolKind::OpenAiResponses,
+        &request,
+        "proxy-alias",
+        None,
+    )
+    .unwrap();
     assert_eq!(body["prompt_cache_options"]["mode"], "explicit");
     for (index, text) in [(0, "stable rules"), (1, "shared context")] {
         assert_eq!(body["input"][index]["content"][0]["text"], text);
@@ -294,7 +331,13 @@ fn responses_caches_native_dialogue_from_its_first_user_message() {
     request
         .configure_prompt_cache("openai-responses", "proxy-alias", Some(&options), Some(7))
         .unwrap();
-    let body = responses::request_body(&request, "proxy-alias", Default::default()).unwrap();
+    let body = request_body(
+        LlmProtocolKind::OpenAiResponses,
+        &request,
+        "proxy-alias",
+        None,
+    )
+    .unwrap();
     assert_eq!(body["prompt_cache_options"]["mode"], "implicit");
     assert_eq!(body["input"][1]["content"], "initial task");
 }

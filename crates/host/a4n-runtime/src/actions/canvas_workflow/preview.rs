@@ -16,12 +16,15 @@ pub async fn preview_canvas_node_request(
 ) -> Result<ModelRequestPreview, String> {
     let prepared = state
         .canvas_preview_application()
-        .prepare_node(CanvasPreviewNodeApplicationInput {
-            user_id,
-            project_id: input.project_id,
-            graph_id: input.graph_id,
-            node_id: input.node_id,
-        })
+        .prepare_node(
+            CanvasPreviewNodeApplicationInput {
+                user_id,
+                project_id: input.project_id,
+                graph_id: input.graph_id,
+                node_id: input.node_id,
+            },
+            state.canvas_node_worker(),
+        )
         .await
         .map_err(|error| error.to_string())?;
     match prepared {

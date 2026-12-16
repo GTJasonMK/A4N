@@ -2619,23 +2619,19 @@ describe("Populated media pages and task dialogs", () => {
     this.mediaRecord.interaction = results;
   });
 
-  it("UX-B73 preserves duration drafts and fractional time-block edits", async function () {
+  it("UX-B73 cancels duration changes and preserves fractional time-block edits", async function () {
     const results = [];
     for (const width of [1440, 390]) {
-      this.mediaRecord = { id: `UX-B73-${width}`, title: "视频数值字段键盘编辑", width, task: "清空并重输视频时长和带小数的分段时间" };
+      this.mediaRecord = { id: `UX-B73-${width}`, title: "视频时长与时间段编辑", width, task: "取消时长变更，并清空重输带小数的分段时间" };
       await browser.setWindowSize(width, 1000);
       await openSegment(1);
 
-      const duration = await $('//div[@role="dialog"]//label[.//span[normalize-space()="视频时长"]]//input');
-      assert.equal(await duration.isExisting(), true, "The range-duration field must be available in the selected workflow");
-      const originalDuration = await duration.getValue();
-      await duration.click();
-      await browser.keys(["CTRL", "A"]);
-      await browser.keys("BACKSPACE");
-      assert.equal(await duration.getValue(), "", "An empty duration must remain a draft while the user edits");
-      await duration.setValue("12");
-      assert.equal(await duration.getValue(), "12");
-      await duration.setValue(originalDuration);
+      const duration = await $(`${dialog} button[role="combobox"][aria-label="视频时长"]`);
+      await duration.waitForDisplayed();
+      const originalDuration = await duration.getText();
+      await selectOption(duration, "12 秒");
+      await $(dialog).$('.//button[normalize-space()="取消"]').click();
+      await browser.waitUntil(async () => (await duration.getText()) === originalDuration);
 
       await openVideo("片段规划");
       await buttonText("编辑规划").click();
@@ -2658,7 +2654,7 @@ describe("Populated media pages and task dialogs", () => {
         await field.setValue(original);
       }
       await browser.saveScreenshot(`${output}/${phase}-UX-B73-${width}.png`);
-      results.push({ width, emptyDraftPreserved: true, fractionalSecondsPreserved: true });
+      results.push({ width, cancelledDurationPreserved: true, emptyTimeDraftPreserved: true, fractionalSecondsPreserved: true });
     }
     this.mediaRecord.interaction = results;
   });

@@ -2,6 +2,7 @@
 
 use std::{future::Future, sync::Arc};
 
+use a4n_api_contract::package::PackageId;
 use a4n_domain::cost::{ModelUsageRecordCompletion, ModelUsageRecordStart};
 use a4n_domain::llm::{
     ContextPackReference, RecordLlmCallTraceInput, RecordOrReuseContextPackInput,
@@ -12,12 +13,10 @@ use a4n_provider_contract::{
     EmbeddingProviderConfig, ImageProviderConfig, LlmProviderConfig, VideoProviderConfig,
 };
 use a4n_provider_runtime_contract::{
-    ModelUsageRecordHandle, ProviderRuntimePort, ProviderTaskPriority, TaskLease,
+    ModelUsageRecordHandle, ProviderRuntimePort, ProviderTaskContext, ProviderTaskPriority,
+    TaskLease,
 };
-use a4n_queue::{
-    TaskWorkflowContext,
-    priority::{TaskKind, TaskPriority as QueueTaskPriority},
-};
+use a4n_queue::priority::{TaskKind, TaskPriority as QueueTaskPriority};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
@@ -147,29 +146,6 @@ impl DynamicProviderFacade {
         .await
     }
 
-    pub(crate) async fn queue_run_tracked_with_workflow_context<F, Fut, T>(
-        &self,
-        task_type: TaskKind,
-        priority: QueueTaskPriority,
-        project_id: Option<i64>,
-        workflow: TaskWorkflowContext,
-        operation: F,
-    ) -> Result<T, AppError>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<T, AppError>>,
-    {
-        self.queue_run_tracked_with_workflow_context_and_cancel(
-            task_type,
-            priority,
-            project_id,
-            Some(workflow),
-            CancellationToken::new(),
-            operation,
-        )
-        .await
-    }
-
     pub(crate) async fn queue_run_tracked_with_cancel<F, Fut, T>(
         &self,
         task_type: TaskKind,
@@ -182,23 +158,24 @@ impl DynamicProviderFacade {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, AppError>>,
     {
-        self.queue_run_tracked_with_workflow_context_and_cancel(
+        self.queue_run_tracked_with_context(
             task_type,
             priority,
-            project_id,
-            None,
+            ProviderTaskContext {
+                project_id,
+                ..ProviderTaskContext::default()
+            },
             cancel_token,
             operation,
         )
         .await
     }
 
-    pub(crate) async fn queue_run_tracked_with_workflow_context_and_cancel<F, Fut, T>(
+    pub(crate) async fn queue_run_tracked_with_context<F, Fut, T>(
         &self,
         task_type: TaskKind,
         priority: QueueTaskPriority,
-        project_id: Option<i64>,
-        workflow: Option<TaskWorkflowContext>,
+        context: ProviderTaskContext,
         cancel_token: CancellationToken,
         operation: F,
     ) -> Result<T, AppError>
@@ -211,13 +188,46 @@ impl DynamicProviderFacade {
             .start_task(
                 task_type,
                 provider_task_priority(priority),
-                project_id,
-                workflow.map(|workflow| workflow.workflow_run_id),
+                context,
                 cancel_token,
                 None,
             )
             .await?;
         finish_provider_task(task, operation().await).await
+    }
+
+    pub(crate) async fn queue_run_tracked_for_package<F, Fut, T>(
+        &self,
+        task_type: TaskKind,
+        priority: QueueTaskPriority,
+        package: PackageId,
+        cancel_token: CancellationToken,
+        operation: F,
+    ) -> Result<T, AppError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, AppError>>,
+    {
+        let task = self
+            .port
+            .start_task(
+                task_type,
+                provider_task_priority(priority),
+                ProviderTaskContext {
+                    task_scope: Some(package.as_str()),
+                    ..ProviderTaskContext::default()
+                },
+                cancel_token,
+                None,
+            )
+            .await?;
+        let cancel = task.cancellation_token();
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(AppError::Cancelled),
+            result = operation() => result,
+        };
+        finish_provider_task(task, result).await
     }
 
     pub(crate) async fn queue_start_llm_task(
@@ -230,8 +240,11 @@ impl DynamicProviderFacade {
             .start_task(
                 TaskKind::LlmCall,
                 provider_task_priority(priority),
-                trace.and_then(|trace| trace.project_id),
-                trace.and_then(|trace| trace.workflow_run_id),
+                ProviderTaskContext {
+                    project_id: trace.and_then(|trace| trace.project_id),
+                    workflow_run_id: trace.and_then(|trace| trace.workflow_run_id),
+                    task_scope: None,
+                },
                 CancellationToken::new(),
                 Some(limit),
             )

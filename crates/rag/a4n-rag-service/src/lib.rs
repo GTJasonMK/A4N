@@ -1,6 +1,7 @@
 mod app;
 mod handlers;
 mod protocol;
+mod qdrant;
 
 #[cfg(test)]
 mod tests;

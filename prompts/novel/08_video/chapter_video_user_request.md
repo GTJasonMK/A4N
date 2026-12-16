@@ -1,8 +1,12 @@
 ---
 name: chapter_video_user_request
 ---
+<!-- a4n:definition {"schema_version":1,"task":"video","stage":"stage_input","regions":[],"messages":[],"parameters":{},"request_kind":"component"} -->
 
-{{ instruction | safe }}。只返回 output_contract 要求的严格 JSON 对象，不要输出 Markdown、代码块、解释文字或额外字段。输出的第一个字符必须是 `{`，最后一个非空字符必须是 `}`；禁止以 Markdown 代码围栏包裹 JSON。所有字符串值必须是合法 JSON 字符串；如果字符串内部需要换行，必须写成 \n 转义，不得在字符串内部直接换行。
+<!-- a4n:region {"id":"task","title":"本阶段要求","kind":"task","enabled":true} -->
+{{ instruction | safe }}
+遵循本次输出定义，保留资料与身份的真实含义，只返回当前阶段完整结果。
 
+<!-- a4n:region {"id":"reference","title":"本次实际输入","kind":"reference","enabled":true} -->
 输入：
 {{ payload | safe }}

@@ -14,6 +14,71 @@
 # Prompts
 # ============================================================================
 prompts:
+  canvas_text_asset_draft:
+    path: "media/canvas_text_asset_draft.md"
+    title: "媒体文本素材草稿"
+    category: "media"
+    tags: ["canvas", "text"]
+    version: "1.0"
+    used_by: ["canvas.text_asset_draft"]
+    assembly_call_keys: ["canvas.text_asset_draft"]
+    dependencies: []
+    description: "依据用户指令和版本化素材生成文本草稿"
+
+  image_analysis:
+    path: "media/image_analysis.md"
+    title: "图片与视频帧检查"
+    category: "media"
+    tags: ["image", "analysis"]
+    version: "1.0"
+    used_by: ["media.image_analysis"]
+    assembly_call_keys: ["media.image_analysis"]
+    dependencies: []
+    description: "评估构图、生成缺陷与镜头连续性"
+
+  agent_method:
+    path: "agent/agent_method.md"
+    title: "Agent 执行方法"
+    category: "agent"
+    tags: ["agent", "method"]
+    version: "1.0"
+    used_by: ["agent.runtime"]
+    assembly_call_keys: ["agent.runtime"]
+    dependencies: []
+    description: "主 Agent、导演、内容优化和画布 Agent 的任务方法"
+
+  agent_context_summary:
+    path: "agent/agent_context_summary.md"
+    title: "Agent 历史压缩"
+    category: "agent"
+    tags: ["agent", "context"]
+    version: "1.0"
+    used_by: ["agent.context_summary"]
+    assembly_call_keys: ["agent.context_summary"]
+    dependencies: []
+    description: "保留当前目标、约束和真实状态的历史摘要"
+  canvas_text_transform:
+    path: "media/canvas_text_transform.md"
+    title: "画布文本转换"
+    category: "media"
+    tags: ["canvas", "text"]
+    version: "1.0"
+    used_by: ["canvas.text_transform"]
+    assembly_call_keys: ["canvas.text_transform"]
+    dependencies: []
+    description: "按当前节点指令转换已连接的上游文本"
+
+  director_point_image:
+    path: "media/director_point_image.md"
+    title: "导演图片点"
+    category: "video"
+    tags: ["director", "image"]
+    version: "1.0"
+    used_by: ["chapter_visual_plan.point_image"]
+    assembly_call_keys: ["chapter_visual_plan.point_image"]
+    dependencies: []
+    description: "将导演编排中的图片点和场景资料组织为生图提示词"
+
   manga_preprocessing_facts:
     path: "novel/06_manga/manga_preprocessing_facts.md"
     title: "漫画预处理：原文事件与人物"
@@ -110,7 +175,7 @@ prompts:
   # ============= 02 蓝图 =============
   blueprint:
     path: "novel/02_blueprint/blueprint.md"
-    title: "蓝图生成"
+    title: "蓝图基础规则"
     category: "blueprint"
     tags: ["blueprint", "worldbuilding", "character"]
     version: "1.0"
@@ -122,11 +187,11 @@ prompts:
       - "OrchestratorContext.preview_blueprint_generation_request_for_user_validated"
     dependencies:
       - "inspiration"
-    description: "根据灵感对话记录生成完整故事蓝图（世界观/角色/剧情/主题）"
+    description: "故事核心、世界观、角色与关系四个生成阶段共用的创作基础"
 
   blueprint_stage_system:
     path: "novel/02_blueprint/blueprint_stage_system.md"
-    title: "蓝图分阶段生成 System 约束"
+    title: "蓝图阶段共享规则"
     category: "blueprint"
     tags: ["blueprint", "staged-generation", "system"]
     version: "1.0"
@@ -136,7 +201,51 @@ prompts:
       - "a4n_prompt::blueprint_generation::build_blueprint_stage_request"
     dependencies:
       - "blueprint"
-    description: "在完整蓝图提示词上叠加当前分阶段生成约束，确保模型只完成一个蓝图子阶段"
+    description: "故事核心、世界、角色和关系阶段共用的创作方法与衔接规则"
+
+  blueprint_story_core:
+    path: "novel/02_blueprint/blueprint_story_core.md"
+    title: "蓝图：故事核心"
+    category: "blueprint"
+    tags: ["blueprint", "story_core"]
+    version: "1.0"
+    used_by: ["a4n_prompt::blueprint_generation::build_blueprint_stage_request"]
+    assembly_call_keys: ["a4n_prompt::blueprint_generation::build_blueprint_stage_request"]
+    dependencies: ["blueprint_stage_system"]
+    description: "故事核心阶段的目标、消息布局、资料绑定和输出结构"
+
+  blueprint_world:
+    path: "novel/02_blueprint/blueprint_world.md"
+    title: "蓝图：世界观"
+    category: "blueprint"
+    tags: ["blueprint", "world"]
+    version: "1.0"
+    used_by: ["a4n_prompt::blueprint_generation::build_blueprint_stage_request"]
+    assembly_call_keys: ["a4n_prompt::blueprint_generation::build_blueprint_stage_request"]
+    dependencies: ["blueprint_stage_system"]
+    description: "世界观阶段的目标、消息布局、资料绑定和输出结构"
+
+  blueprint_characters:
+    path: "novel/02_blueprint/blueprint_characters.md"
+    title: "蓝图：主要角色"
+    category: "blueprint"
+    tags: ["blueprint", "characters"]
+    version: "1.0"
+    used_by: ["a4n_prompt::blueprint_generation::build_blueprint_stage_request"]
+    assembly_call_keys: ["a4n_prompt::blueprint_generation::build_blueprint_stage_request"]
+    dependencies: ["blueprint_stage_system"]
+    description: "角色阶段的目标、消息布局、资料绑定和输出结构"
+
+  blueprint_relationships:
+    path: "novel/02_blueprint/blueprint_relationships.md"
+    title: "蓝图：人物关系"
+    category: "blueprint"
+    tags: ["blueprint", "relationships"]
+    version: "1.0"
+    used_by: ["a4n_prompt::blueprint_generation::build_blueprint_stage_request"]
+    assembly_call_keys: ["a4n_prompt::blueprint_generation::build_blueprint_stage_request"]
+    dependencies: ["blueprint_stage_system"]
+    description: "关系阶段的目标、消息布局、资料绑定和输出结构"
 
   blueprint_stage_user:
     path: "novel/02_blueprint/blueprint_stage_user.md"
@@ -1232,19 +1341,6 @@ prompts:
       - "galgame_visual_planning"
     description: "将事件 CG 规划、角色和场景约束渲染为图像生成提示词"
 
-  image_generation_request:
-    path: "media/image_generation_request.md"
-    title: "图片模型请求"
-    category: "media"
-    tags: ["image", "provider", "generation"]
-    version: "1.0"
-    used_by:
-      - "image_generation.provider"
-    assembly_call_keys:
-      - "image_generation.provider"
-    dependencies: []
-    description: "装配实际发送给图片模型的提示词"
-
   video_generation_request:
     path: "media/video_generation_request.md"
     title: "视频模型请求"
@@ -1262,6 +1358,10 @@ prompts:
 # Categories
 # ============================================================================
 categories:
+  agent:
+    label: "Agent"
+    order: 11
+    description: "Agent 执行方法与历史摘要"
   inspiration:
     label: "构思"
     order: 1

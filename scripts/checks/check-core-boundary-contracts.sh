@@ -45,7 +45,7 @@ if rg -n '(^|[[:space:]])(a4n-(core|db|runtime|orchestrator)|sea-orm|sqlx)([[:sp
     exit 1
 fi
 
-for package in a4n-llm-http a4n-llm-gateway a4n-prompt a4n-prompt-git a4n-prompt-service a4n-queue; do
+for package in a4n-llm-http a4n-llm-gateway a4n-prompt a4n-prompt-engine a4n-prompt-git a4n-prompt-service a4n-queue; do
     package_dir="$(cargo_package_dir "$package")"
     if rg -n 'a4n[-_]core' "$package_dir/Cargo.toml" "$package_dir/src"; then
         printf '%s must depend on domain/contracts directly instead of a4n-core\n' "$package" >&2

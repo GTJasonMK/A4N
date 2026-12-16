@@ -1,0 +1,34 @@
+[package]
+name = "a4n-galgame-record-worker"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+a4n-api-contract = { workspace = true }
+a4n-archive-core = { workspace = true }
+a4n-config = { workspace = true }
+a4n-db = { workspace = true }
+a4n-domain = { workspace = true }
+a4n-error = { workspace = true, features = ["database"] }
+a4n-galgame-core = { workspace = true }
+a4n-galgame-host-contract = { workspace = true }
+a4n-storage = { workspace = true }
+a4n-worker-contract = { workspace = true }
+a4n-worker-db-adapter = { workspace = true }
+a4n-worker-runtime = { workspace = true }
+
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+a4n-test-support = { workspace = true }

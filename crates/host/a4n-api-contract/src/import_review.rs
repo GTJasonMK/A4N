@@ -76,7 +76,7 @@ pub struct CheckImportDedupInput {
     pub project_id: i64,
 }
 
-/// Host-facing read boundary for import reviews.
+/// Host-facing reads and archive validation owned by External Import.
 ///
 /// Review creation and state transitions remain with the import-review owner.
 #[async_trait::async_trait]
@@ -104,6 +104,12 @@ pub trait ImportReviewReadApplicationPort: Send + Sync {
         user_id: i64,
         input: CheckImportDedupInput,
     ) -> Result<DedupResult, a4n_error::AppError>;
+
+    async fn validate_family_manifest(
+        &self,
+        user_id: i64,
+        package: &crate::project_transfer::ProjectFamilyPackage,
+    ) -> Result<(), a4n_error::AppError>;
 }
 
 /// Host-facing import-review acceptance boundary.

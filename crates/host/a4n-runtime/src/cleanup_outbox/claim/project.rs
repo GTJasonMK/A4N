@@ -28,7 +28,7 @@ pub(in crate::cleanup_outbox) async fn process_claimed_cleanup(
             state,
             id,
             lease_token,
-            state.rag_ingest().clear_project_rag(project_id),
+            state.rag_ingest().clear_deleted_project_rag(project_id),
         )
         .await
     {
@@ -126,6 +126,7 @@ pub(in crate::cleanup_outbox) async fn process_claimed_cleanup(
     }
 }
 
+#[cfg(any(test, feature = "embedded-transforms"))]
 pub(in crate::cleanup_outbox) async fn process_claimed_file_artifact_cleanup(
     state: &AppState,
     claim: a4n_cleanup_contract::FileArtifactCleanupClaim,

@@ -1,5 +1,5 @@
 use a4n_domain::project::ProjectRecord;
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 
 use crate::project::project_record_from_model;
 
@@ -9,30 +9,24 @@ use super::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 
-pub async fn import_project_family_package_rows<Importer>(
-    db: &impl crate::DbExecutor,
+pub async fn import_project_family_package_rows(
+    db: &DatabaseConnection,
     user_id: i64,
     package: &ProjectFamilyImportPackage,
-    media_importer: &mut Importer,
-) -> Result<Vec<ProjectRecord>, ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<Vec<ProjectRecord>, ProjectFamilyImportError> {
     let (imported_projects, _) =
         import_project_family_package_rows_with_mappings(db, user_id, package, media_importer)
             .await?;
     Ok(imported_projects)
 }
 
-pub async fn import_project_family_package_rows_with_mappings<Importer>(
-    db: &impl crate::DbExecutor,
+pub async fn import_project_family_package_rows_with_mappings(
+    db: &DatabaseConnection,
     user_id: i64,
     package: &ProjectFamilyImportPackage,
-    media_importer: &mut Importer,
-) -> Result<(Vec<ProjectRecord>, ProjectFamilyImportMappings), ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<(Vec<ProjectRecord>, ProjectFamilyImportMappings), ProjectFamilyImportError> {
     let database_package = database_package(package)?;
     let txn = db.begin().await?;
     let (imported_projects, maps) =

@@ -7,7 +7,7 @@ pub async fn rollback_project_status_record(
     expected_from: ProjectStatus,
     to: ProjectStatus,
     changed_at: NaiveDateTime,
-) -> Result<ProjectStatusRollbackOutcome, ProjectResetDbError> {
+) -> Result<a4n_domain::project::ProjectRecord, ProjectResetDbError> {
     use a4n_db_models::models::chapter::{chapter_outline, part_outline};
 
     let tx = db.begin().await?;
@@ -44,9 +44,8 @@ pub async fn rollback_project_status_record(
         });
     }
     let actions = rollback_actions(actual_from, to);
-    let needs_rag_clear = actions
-        .iter()
-        .any(|action| matches!(action, CleanupAction::DeleteChapters));
+    let removes_index_sources = !actions.is_empty();
+    let content_revision = project.content_revision;
     let mut candidate_media_paths = Vec::new();
 
     for action in actions {
@@ -105,9 +104,18 @@ pub async fn rollback_project_status_record(
         format!("project-status-rollback:{project_id}:{}", to.as_str()),
     )
     .await?;
+    if removes_index_sources {
+        let revision = content_revision
+            .checked_add(1)
+            .ok_or_else(|| ProjectResetDbError::Internal("项目内容版本超出范围".into()))?;
+        novel_project::ActiveModel {
+            id: Set(project_id),
+            content_revision: Set(revision),
+            ..Default::default()
+        }
+        .update(&tx)
+        .await?;
+    }
     tx.commit().await?;
-    Ok(ProjectStatusRollbackOutcome {
-        project: updated,
-        needs_rag_clear,
-    })
+    Ok(updated)
 }

@@ -16,7 +16,7 @@ fn parse_video_frame_prompts(raw: &str) -> Result<Vec<VideoFramePrompt>, AppErro
         .map(|index| VideoFramePromptDefaults {
             frame_number: (index + 1) as i32,
             duration_secs: 6,
-            aspect_ratio: "16:9",
+            aspect_ratio: "16:9".into(),
             segment_numbers: vec![1],
             reference_image_ids: vec![3],
         })

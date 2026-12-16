@@ -47,6 +47,13 @@ pub(crate) fn configure_bundled_sidecar_resources(
 ) -> Result<(), AppError> {
     let resources = tauri::utils::platform::resource_dir(package, &tauri::utils::Env::default())
         .map_err(|error| AppError::ConfigError(format!("无法解析 Tauri 资源目录: {error}")))?;
+    let capabilities = resources.join("capabilities");
+    let capabilities_env = a4n_runtime::host_api::package::CAPABILITY_OFFLINE_DIR_ENV;
+    if a4n_config::optional_non_empty_env_path(capabilities_env)?.is_none() && capabilities.is_dir()
+    {
+        // SAFETY: this function runs before application threads start.
+        unsafe { std::env::set_var(capabilities_env, capabilities) };
+    }
     let prompts = resources.join("prompts");
     let prompts_env = a4n_service_protocol::PROMPT_SERVICE_PROMPTS_DIR_ENV;
     if a4n_config::optional_non_empty_env_path(prompts_env)?.is_none()
@@ -56,16 +63,17 @@ pub(crate) fn configure_bundled_sidecar_resources(
         // SAFETY: this function runs before application threads start.
         unsafe { std::env::set_var(prompts_env, prompts) };
     }
+    let loader_variable = a4n_config::onnxruntime::loader_path_variable();
+    prepend_loader_path(loader_variable, &resources.join("bin"))?;
+    prepend_loader_path(loader_variable, &resources)?;
+    let profile =
+        RuntimeProfile::configured_from_env()?.unwrap_or_else(RuntimeProfile::default_for_build);
+    if profile != RuntimeProfile::Full {
+        return Ok(());
+    }
     let configured = a4n_config::optional_non_empty_env_path("A4N_ONNXRUNTIME_ROOT")?;
     let Some(library_dir) = runtime_library_dir(&resources, configured.as_deref())? else {
         return Ok(());
-    };
-    let loader_variable = if cfg!(target_os = "windows") {
-        "PATH"
-    } else if cfg!(target_os = "macos") {
-        "DYLD_LIBRARY_PATH"
-    } else {
-        "LD_LIBRARY_PATH"
     };
     let mut paths = vec![library_dir.clone()];
     if let Some(current) = std::env::var_os(loader_variable) {
@@ -76,7 +84,6 @@ pub(crate) fn configure_bundled_sidecar_resources(
     // SAFETY: app::run calls this before logging, Tauri, or worker threads start.
     unsafe {
         std::env::set_var(loader_variable, value);
-        prepend_loader_path(loader_variable, &resources.join("bin"))?;
         if configured.is_none() {
             std::env::set_var("A4N_ONNXRUNTIME_ROOT", library_dir);
         }
@@ -103,15 +110,7 @@ fn runtime_library_dir(
     resources: &std::path::Path,
     configured: Option<&std::path::Path>,
 ) -> Result<Option<std::path::PathBuf>, AppError> {
-    let library = if cfg!(target_os = "linux") {
-        "libonnxruntime.so.1".to_string()
-    } else {
-        format!(
-            "{}onnxruntime{}",
-            std::env::consts::DLL_PREFIX,
-            std::env::consts::DLL_SUFFIX
-        )
-    };
+    let library = a4n_config::onnxruntime::library_name();
     let root = configured.unwrap_or(resources);
     for directory in [root.join("lib"), root.to_path_buf()] {
         if directory.join(&library).is_file() {

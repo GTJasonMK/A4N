@@ -15,6 +15,8 @@ mod preview;
 mod run;
 mod snapshots;
 
+pub const RESOLVED_BY_REGENERATE_SCENE_ACTION: &str = "resolved_by_regenerate_scene";
+
 pub use candidates::{
     SourceSyncAnchorConflictCandidateRecord, SourceSyncProfileGenerationSpecRefRecord,
     anchor_conflict_candidates_for_run, generation_specs_for_profile_refs,
@@ -108,6 +110,60 @@ pub enum SourceSyncDbError {
     Internal(String),
     #[error(transparent)]
     Database(#[from] DbErr),
+}
+
+impl From<SourceSyncDbError> for a4n_error::AppError {
+    fn from(error: SourceSyncDbError) -> Self {
+        match error {
+            SourceSyncDbError::InvalidArgument(message) => Self::InvalidArgument(message),
+            SourceSyncDbError::InvalidState { current, operation } => {
+                Self::InvalidState { current, operation }
+            }
+            SourceSyncDbError::NotFound(message) => Self::NotFound(message),
+            SourceSyncDbError::Forbidden(message) => Self::Forbidden(message),
+            SourceSyncDbError::Internal(message) => Self::Internal(anyhow::anyhow!(message)),
+            SourceSyncDbError::Database(error) => Self::database(error),
+        }
+    }
+}
+
+pub async fn load_source_sync_apply_workflow(
+    db: &impl sea_orm::ConnectionTrait,
+    workflow_run_id: i64,
+) -> Result<a4n_domain::source_sync::SourceSyncRunRecord, SourceSyncDbError> {
+    use a4n_db_models::models::generation::workflow_run;
+    use a4n_domain::{
+        source_sync::SOURCE_SYNC_APPLY_WORKFLOW_KIND, workflow::WORKFLOW_STATUS_RUNNING,
+    };
+    use sea_orm::EntityTrait;
+
+    let workflow = workflow_run::Entity::find_by_id(workflow_run_id)
+        .one(db)
+        .await?
+        .ok_or_else(|| {
+            SourceSyncDbError::NotFound(format!("源同步工作流不存在: {workflow_run_id}"))
+        })?;
+    let sync_run_id = workflow
+        .scope_id
+        .filter(|_| {
+            workflow.scope_table.as_deref() == Some("source_sync_run")
+                && workflow.workflow_kind == SOURCE_SYNC_APPLY_WORKFLOW_KIND
+                && workflow.status == WORKFLOW_STATUS_RUNNING
+        })
+        .ok_or_else(|| SourceSyncDbError::InvalidState {
+            current: "source_sync_apply_workflow_inactive".into(),
+            operation: "准备源同步".into(),
+        })?;
+    let run = load_source_sync_apply_run_domain_record(db, sync_run_id).await?;
+    if workflow.project_id != Some(run.derived_project_id)
+        || workflow.root_project_id != Some(run.root_project_id)
+        || workflow.source_snapshot_id != Some(run.to_snapshot_id)
+    {
+        return Err(SourceSyncDbError::Forbidden(
+            "工作流与本次源同步范围不同".into(),
+        ));
+    }
+    Ok(run)
 }
 
 impl From<crate::project::ProjectMutationError> for SourceSyncDbError {

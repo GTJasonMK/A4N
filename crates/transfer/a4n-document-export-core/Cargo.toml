@@ -9,4 +9,4 @@ a4n-export-contract = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
-zip = { workspace = true, features = ["deflate"] }
+zip = { workspace = true, features = ["deflate", "time"] }

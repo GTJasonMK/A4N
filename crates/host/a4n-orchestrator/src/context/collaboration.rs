@@ -1,8 +1,6 @@
 use a4n_db::{
     DbHandle,
-    collaboration::{
-        CollaborationDbError, CollaborationRootProject, ProjectAccessInfo, ProjectAccessInfoQuery,
-    },
+    collaboration::{CollaborationDbError, ProjectAccessInfo, ProjectAccessInfoQuery},
 };
 use a4n_domain::collaboration::ProjectAccessRole;
 use a4n_error::AppError;
@@ -10,17 +8,7 @@ use a4n_error::AppError;
 use super::OrchestratorContext;
 
 fn collaboration_db_error_to_app_error(error: CollaborationDbError) -> AppError {
-    match error {
-        CollaborationDbError::InvalidArgument(message) => AppError::InvalidArgument(message),
-        CollaborationDbError::NotFound(message) => AppError::NotFound(message),
-        CollaborationDbError::Forbidden(message) => AppError::Forbidden(message),
-        CollaborationDbError::InvalidState(message) => AppError::InvalidState {
-            current: message,
-            operation: "执行项目协作操作".to_string(),
-        },
-        CollaborationDbError::Internal(message) => AppError::Internal(anyhow::anyhow!(message)),
-        CollaborationDbError::Database(error) => AppError::database(error),
-    }
+    error.into()
 }
 
 #[derive(Clone)]
@@ -39,15 +27,6 @@ impl CollaborationApplication {
         user_id: i64,
     ) -> Result<ProjectAccessInfo, AppError> {
         a4n_db::collaboration::project_access_info(self.database.executor(), query, user_id)
-            .await
-            .map_err(collaboration_db_error_to_app_error)
-    }
-
-    async fn collaboration_root_project(
-        &self,
-        project_id: i64,
-    ) -> Result<CollaborationRootProject, AppError> {
-        a4n_db::collaboration::resolve_root_project(self.database.executor(), project_id)
             .await
             .map_err(collaboration_db_error_to_app_error)
     }
@@ -108,15 +87,6 @@ impl OrchestratorContext {
         user_id: i64,
     ) -> Result<ProjectAccessInfo, AppError> {
         self.collaboration.project_access_info(query, user_id).await
-    }
-
-    pub(crate) async fn collaboration_root_project(
-        &self,
-        project_id: i64,
-    ) -> Result<CollaborationRootProject, AppError> {
-        self.collaboration
-            .collaboration_root_project(project_id)
-            .await
     }
 
     pub(crate) async fn verify_project_permission(

@@ -50,6 +50,7 @@ pub(crate) fn spawn_managed_worker(config: &ManagedWorkerConfig) -> anyhow::Resu
         .stderr(Stdio::inherit());
     #[cfg(feature = "test-embedded-processes")]
     command.env(managed_worker_env(config.metadata, "PROCESS"), "1");
+    a4n_process_catalog::configure_component_library_path(&mut command, &config.binary)?;
     a4n_worker_runtime::configure_parent_death_signal(&mut command);
     command.spawn().map_err(|error| {
         anyhow::anyhow!(

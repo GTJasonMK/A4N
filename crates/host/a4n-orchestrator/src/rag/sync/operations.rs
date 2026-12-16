@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use a4n_rag_contract::RagProjectRevision;
 use a4n_rag_core::vector_store::DeleteFilter;
 use serde_json::Value;
 
@@ -124,7 +125,7 @@ impl OrchestratorContext {
 
     pub async fn store_prepared_rag_records<I>(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         records: I,
     ) -> Result<(), RagSyncError>
     where
@@ -145,7 +146,7 @@ impl OrchestratorContext {
         if inputs.is_empty() {
             return Ok(());
         }
-        self.rag_embed_and_store_records(project_id, inputs)
+        self.rag_embed_and_store_records(revision, inputs)
             .await
             .map_err(|error| RagSyncError::Store {
                 message: error.to_string(),

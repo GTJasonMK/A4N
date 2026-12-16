@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub mod video;
+
 pub const ARTIFACT_MEDIA_WORKER_ID: &str = "artifact-media-worker";
 pub const ARTIFACT_MEDIA_WORKER_URL_ENV: &str = "A4N_ARTIFACT_MEDIA_WORKER_URL";
 pub const ARTIFACT_MEDIA_WORKER_TOKEN_ENV: &str = "A4N_ARTIFACT_MEDIA_WORKER_TOKEN";
@@ -16,7 +18,7 @@ pub const ARTIFACT_MEDIA_IMAGE_LIST_CHAPTER_COMMAND: &str = "image-list-chapter"
 pub const ARTIFACT_MEDIA_IMAGE_REFERENCE_IDS_COMMAND: &str = "image-reference-ids";
 pub const ARTIFACT_MEDIA_IMAGE_UPDATE_COMMAND: &str = "image-update";
 pub const ARTIFACT_MEDIA_IMAGE_DELETE_COMMAND: &str = "image-delete";
-pub const ARTIFACT_MEDIA_CAPABILITY_VERSION: &str = "artifact-media-v1";
+pub const ARTIFACT_MEDIA_CAPABILITY_VERSION: &str = "artifact-media-v2";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ArtifactMediaContractError {

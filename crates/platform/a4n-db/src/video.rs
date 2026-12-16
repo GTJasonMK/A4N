@@ -5,8 +5,7 @@ use sea_orm::{ConnectionTrait, DbErr};
 pub use prompts::record_mapping::chapter_video_prompt_model_from_record;
 pub use prompts::records::{
     ChapterVideoPromptCandidateRecord, ChapterVideoPromptTimelineRecord,
-    chapter_video_boundary_frame_prompt_candidates,
-    chapter_video_first_frame_chain_prompt_candidates, chapter_video_first_frame_prompt_candidates,
+    chapter_video_boundary_frame_prompt_candidates, chapter_video_first_frame_prompt_candidates,
     chapter_video_prompt_by_id, chapter_video_prompt_ids_for_types,
     chapter_video_prompt_records_for_types, chapter_video_prompt_scope_by_id,
     chapter_video_prompt_segment_plan_records, chapter_video_prompt_timeline_records_for_chapter,
@@ -35,10 +34,11 @@ pub(crate) use generated_images::video_project_record;
 pub use generated_images::{
     ImagePublicationRequest, VideoProfileMaterialReadModel, VideoProfilePrimaryMaterialRow,
     VideoProfileRelevanceRow, VideoProjectContextReadModel, VideoProjectIdentity,
-    VideoPromptBlueprintCharacterRecord, VideoPromptProtagonistProfileRecord,
-    create_generated_image_record, create_image_publication_intent,
-    create_image_publication_intent_record, delete_generated_image_record_with_cleanup,
-    delete_manga_page_image_records, ensure_image_chapter_belongs_to_project_record,
+    VideoPromptBlueprintCharacterRecord, VideoPromptBlueprintRecord,
+    VideoPromptProtagonistProfileRecord, create_generated_image_record,
+    create_image_publication_intent, create_image_publication_intent_record,
+    delete_generated_image_record_with_cleanup, delete_manga_page_image_records,
+    delete_video_tail_frame_assets, ensure_image_chapter_belongs_to_project_record,
     ensure_video_chapter_belongs_to_project_record, ensure_video_reference_images_available_record,
     generated_image_by_id, generated_image_ids_by_ids, generated_images_by_ids,
     generated_images_for_chapter, generated_images_for_project, generated_images_for_projects,
@@ -53,10 +53,9 @@ pub use generated_images::{
     update_image_publication_metadata, update_image_publication_metadata_record,
     validate_image_publication_record_request, validate_image_publication_request,
     validated_video_reference_image_records, video_asset_project_ids_record,
-    video_chapter_domain_record, video_chapter_record, video_library_chapter_image_records,
+    video_chapter_number_in_project, video_chapter_record, video_library_chapter_image_records,
     video_library_explicit_image_records, video_profile_material_read_model,
     video_project_context_read_model, video_reference_candidate_image_records,
-    video_tail_frame_images,
 };
 pub use generated_images::{
     ImageReferenceCleanupIds, delete_generated_image_record_with_cleanup_effects,
@@ -78,13 +77,14 @@ pub use generated_videos::{
     create_prompt_generated_video_record_with_generation_run,
     delete_generated_video_record_with_cleanup, delete_missing_generated_video_references_record,
     delete_missing_generated_video_references_with_effects_record, generated_video_by_id,
-    generated_videos_by_ids, generated_videos_by_provider_job_id, generated_videos_for_chapter,
-    mark_generated_video_completed_and_link_prompt_record,
+    generated_video_is_pushed_source, generated_videos_by_ids, generated_videos_by_provider_job_id,
+    generated_videos_for_chapter, mark_generated_video_completed_and_link_prompt_record,
     mark_generated_video_error_status_and_prompt_record,
     mark_generated_video_job_and_prompt_record,
     mark_generated_videos_error_status_and_prompt_records, merge_video_provider_response_metadata,
     missing_video_reference_project_ids, recover_stale_generated_videos_without_provider_job,
-    update_generated_video_record, update_generated_video_waiting_status_and_prompt_record,
+    started_video_generation_run_input, update_generated_video_record,
+    update_generated_video_waiting_status_and_prompt_record,
     validate_video_metadata_update_preserves_system_fields,
 };
 
@@ -115,6 +115,20 @@ pub enum VideoDbError {
     Forbidden(String),
     #[error(transparent)]
     Database(#[from] DbErr),
+}
+
+impl From<VideoDbError> for a4n_error::AppError {
+    fn from(error: VideoDbError) -> Self {
+        match error {
+            VideoDbError::InvalidArgument(message) => Self::InvalidArgument(message),
+            VideoDbError::InvalidState { current, operation } => {
+                Self::InvalidState { current, operation }
+            }
+            VideoDbError::NotFound(message) => Self::NotFound(message),
+            VideoDbError::Forbidden(message) => Self::Forbidden(message),
+            VideoDbError::Database(error) => Self::database(error),
+        }
+    }
 }
 
 impl From<crate::generation::GenerationLifecycleGateError> for VideoDbError {
@@ -261,8 +275,8 @@ pub(super) fn validate_positive_video_ids(values: &[i64], field: &str) -> Result
 
 mod source_context;
 pub use source_context::{
-    project_and_chapter_for_video_source, project_and_chapter_for_video_source_records,
-    source_snapshot_chapter_for_video_source,
+    chapter_video_source, project_and_chapter_for_video_source,
+    project_and_chapter_for_video_source_records, source_snapshot_chapter_for_video_source,
 };
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ pub(in crate::actions::canvas_workflow) async fn run_canvas_generate_video_node(
                 shared_run: run_handle,
                 mode: mode.to_string(),
             },
+            state.canvas_node_worker(),
             &host_port,
         )
         .await

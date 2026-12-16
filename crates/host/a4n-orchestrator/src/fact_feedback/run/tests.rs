@@ -73,6 +73,19 @@ fn unsupported_world_feedback_is_rejected_during_model_output_validation() {
 
 #[async_trait]
 impl PromptRenderer for Template {
+    async fn render_request_definition(
+        &self,
+        call_key: &str,
+        name: &str,
+        variables: &std::collections::HashMap<String, serde_json::Value>,
+        project_id: Option<i64>,
+    ) -> Result<a4n_domain::prompt::PromptDefinition, a4n_error::AppError> {
+        Ok(a4n_domain::prompt::PromptDefinition::text(
+            self.render_prompt_for_call(call_key, name, variables, project_id)
+                .await?,
+        ))
+    }
+
     async fn render_prompt(
         &self,
         name: &str,
@@ -102,6 +115,10 @@ struct UnusedMaterialIndex;
 
 #[async_trait]
 impl ChapterDerivedCleanupHostPort for UnusedMaterialIndex {
+    async fn chapter_embedding_available(&self) -> Result<bool, AppError> {
+        unreachable!()
+    }
+
     async fn finish_chapter_derived_cleanup(
         &self,
         _: i64,

@@ -45,7 +45,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM source_sync_conflict sync_conflict
         WHERE sync_conflict.id = NEW.conflict_id
-          AND sync_conflict.status IN ('resolved','ignored')
+          AND sync_conflict.status IN ('resolved','ignored','obsolete')
           AND sync_conflict.resolution_strategy = NEW.strategy
     ) THEN
         RAISE EXCEPTION '源同步决策必须指向已按同一策略处理的冲突';

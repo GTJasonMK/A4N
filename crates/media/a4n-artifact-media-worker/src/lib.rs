@@ -95,6 +95,7 @@ async fn async_main() -> anyhow::Result<()> {
         .route(WORKER_HEALTH_PATH, get(health))
         .route(WORKER_CAPABILITIES_PATH, get(capabilities))
         .route("/v1/commands/{command}", post(command))
+        .merge(video::routes())
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(worker_id = ARTIFACT_MEDIA_WORKER_ID, %addr, "artifact media worker listening");
@@ -340,6 +341,7 @@ mod publication;
 mod recovery;
 mod references;
 mod support;
+mod video;
 use support::*;
 
 #[cfg(test)]

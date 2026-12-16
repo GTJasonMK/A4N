@@ -12,7 +12,7 @@ use a4n_api_contract::{
     },
     manga::MangaPipelineStatusSummary,
 };
-use a4n_domain::generation::GenerationLifecycleTask;
+use a4n_domain::{collaboration::ProjectAccessRole, generation::GenerationLifecycleTask};
 use a4n_manga_record_worker_contract::{
     MANGA_PIPELINE_STATUS_OPERATION, MANGA_PIPELINE_STATUSES_OPERATION, MangaChapterInput,
     MangaPipelineStatusesInput,
@@ -21,7 +21,7 @@ use a4n_worker_contract::WorkerEnvelope;
 
 use super::{
     WorkerState,
-    access::verify_manga_viewer,
+    access::verify_manga_access,
     protocol::{WorkerFailure, manga_error, validate_request},
 };
 
@@ -59,7 +59,13 @@ impl WorkerState {
         chapter_ids: &[i64],
     ) -> Result<Vec<MangaPipelineStatusSummary>, WorkerFailure> {
         WorkerFailure::require_positive_id(project_id, "project_id")?;
-        verify_manga_viewer(&self.database, project_id, user_id).await?;
+        verify_manga_access(
+            self.database.executor(),
+            project_id,
+            user_id,
+            ProjectAccessRole::Viewer,
+        )
+        .await?;
         if chapter_ids.is_empty() {
             return Err(WorkerFailure::invalid_request("chapter_ids 不能为空"));
         }

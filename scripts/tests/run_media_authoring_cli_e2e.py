@@ -3,6 +3,7 @@
 
 import base64
 import copy
+import hashlib
 import io
 import json
 import tempfile
@@ -36,12 +37,12 @@ def main():
                 args.provider_url,
                 embedding_dimension=args.embedding_dimension,
             )
-            report["runtime_config_snapshot"] = mock_runtime
             secure_json(
                 work / "runtime.json",
                 mock_runtime,
             )
             configure_mock_models(cli, work / "runtime.json")
+            report["runtime_config_snapshot"] = json.loads((work / "runtime-context.json").read_text())
             described = set()
 
             def call(name, value, *, raw=False, destructive=False, reject=None):
@@ -115,6 +116,25 @@ def main():
 
             comic, game = derive("comic"), derive("galgame")
             assert call("list_video_adaptation_references", {"project_id": comic, "chapter_id": chapter_id}) == []
+
+            standalone = call("create_standalone_comic_project", {"title": "独立漫画来源"})["id"]
+            other_comic = call("create_standalone_comic_project", {"title": "另一独立漫画"})["id"]
+            report["projects"].extend([standalone, other_comic])
+            selected_text = "# 第二段\n钟声再次响起。"
+            asset = call("save_canvas_text_asset", {
+                "project_id": standalone,
+                "text_asset": {"title": "待改编原文", "text_kind": "script",
+                               "content": f"# 第一段\n她推开车站的门。\n{selected_text}"},
+            })
+            source_input = {"project_id": standalone, "asset_id": asset["id"],
+                            "version": asset["current_version"], "start_section": 1, "end_section": 1}
+            prepared = call("prepare_standalone_comic_source", source_input)
+            assert prepared["content"] == selected_text
+            assert prepared["content_sha256"] == hashlib.sha256(selected_text.encode()).hexdigest()
+            assert call("prepare_standalone_comic_source", source_input) == prepared
+            call("prepare_standalone_comic_source", {**source_input, "project_id": other_comic},
+                 reject="文本素材不属于当前漫画项目")
+            passed("独立漫画来源通过已保存的素材版本截取正文，重复准备返回同一章节，拒绝跨项目素材")
 
             def manga_run(project_id=comic, stop_after=None, page_number=None, run_stage=None, expected_error=None, resume=False):
                 pipeline_input = {
@@ -222,10 +242,18 @@ def main():
 
             parallel_project = planning_project("分页逐页并发")
             preprocessing_model("a4n-page-planning-parallel")
+            before = len(provider_log_entries(args.provider_log))
+            scope = {"project_id": parallel_project, "chapter_id": chapter_id}
+            saved_before = call("list_manga_pipeline_artifacts", scope)
+            status_before = call("get_manga_pipeline_status", scope)
             preview = call("preview_start_manga_pipeline_request", {"project_id": parallel_project, "chapter_number": 1, "run_stage": "page_slots"})
             assert [step["state"] for step in preview["steps"]] == ["ready", "waiting_dependencies", "waiting_dependencies"]
             assert [step["prompt_name"] for step in preview["steps"]] == ["manga_page_outline", "manga_page_content", "manga_page_content"]
             assert preview["steps"][0]["request"]["max_tokens"] == 20000
+            assert len(provider_log_entries(args.provider_log)) == before
+            assert call("list_manga_pipeline_artifacts", scope) == saved_before
+            assert call("get_manga_pipeline_status", scope) == status_before
+            passed("漫画预览保留阶段产物及任务状态，未调用模型")
             before = len(llm_calls())
             manga_run(parallel_project, run_stage="page_slots")
             observed = planning_calls(before)
@@ -494,7 +522,11 @@ def main():
                 impact = call("preview_delete_manga_pipeline_artifact", delete_scope)
                 expected_deleted = [item for item in original_artifacts if item["stage"] in removed_stages and (target_page is None or item["page_number"] == target_page)]
                 assert {item["artifact_id"] for item in [impact["target"], *impact["downstream"]] if item["artifact_id"] is not None} == {item["id"] for item in expected_deleted}, (deleted_stage, impact)
-                call("delete_manga_pipeline_artifact", {**delete_scope, "expected_impact_fingerprint": impact["fingerprint"]}, destructive=True)
+                if deleted_stage == "drawing_prompt" and target_page == 1:
+                    prompt = next(page for page in original_pages if page["page_number"] == target_page)
+                    call("delete_manga_prompt", {"prompt_id": prompt["id"]}, destructive=True)
+                else:
+                    call("delete_manga_pipeline_artifact", {**delete_scope, "expected_impact_fingerprint": impact["fingerprint"]}, destructive=True)
                 retained = call("list_manga_pipeline_artifacts", artifact_scope)
                 assert retained == [item for item in original_artifacts if item not in expected_deleted], deleted_stage
                 cleared_pages = call("list_manga_page_prompts", artifact_scope)
@@ -530,6 +562,9 @@ def main():
             mixed_scope = {"project_id": mixed_project, "chapter_id": chapter_id}
             mixed_pages = call("list_manga_page_prompts", mixed_scope)
             assert mixed_pages[0]["drawing_prompt"] and not mixed_pages[1]["page_plan"]
+            call("delete_manga_page", {**mixed_scope, "page_number": 1}, destructive=True,
+                 reject="当前分页计划仍包含该页面")
+            assert call("list_manga_page_prompts", mixed_scope) == mixed_pages
             bulk_scope = {**mixed_scope, "stage": "drawing_prompt", "page_number": None}
             impact = call("preview_delete_manga_pipeline_artifact", bulk_scope)
             edited_prompt = copy.deepcopy(mixed_pages[0]["drawing_prompt"])

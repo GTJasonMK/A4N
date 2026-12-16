@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "modules": [
+  { "id": "react", "source": "react" },
+  { "id": "react/jsx-runtime", "source": "react/jsx-runtime" },
+  { "id": "react/jsx-dev-runtime", "source": "react/jsx-dev-runtime" },
+  { "id": "react-dom", "source": "react-dom" },
+  { "id": "react-dom/client", "source": "react-dom/client" },
+  { "id": "react-router-dom", "source": "react-router-dom" },
+  { "id": "react-router", "source": "react-router" },
+  { "id": "host-api", "source": "src/api/index.ts" },
+  { "id": "i18n", "source": "src/i18n/index.ts" },
+  { "id": "i18n-translate", "source": "src/i18n/translate.ts" },
+  { "id": "portable-storage", "source": "src/utils/portableStorage.ts" },
+  { "id": "auth-store", "source": "src/store/auth.ts" },
+  { "id": "generation-task-store", "source": "src/store/generationTasks.ts" },
+  { "id": "toast-store", "source": "src/components/feedback/toastStore.ts" },
+  { "id": "confirm-dialog", "source": "src/components/feedback/ConfirmDialog.tsx" },
+  { "id": "prompt-dialog", "source": "src/components/feedback/PromptDialog.tsx" },
+  { "id": "dirty-registry", "source": "src/components/navigation/dirtyRegistry.ts" },
+  { "id": "context-menu", "source": "src/components/ui/ContextMenu.tsx" },
+  { "id": "image-lightbox", "source": "src/components/ui/ImageLightbox.tsx" },
+  { "id": "progress-task", "source": "src/hooks/useProgressTask.tsx" },
+  { "id": "status-bar", "source": "src/components/ui/StatusBar.tsx" },
+  { "id": "standalone-window", "source": "src/utils/standaloneWindow.ts" }
+  ]
+}

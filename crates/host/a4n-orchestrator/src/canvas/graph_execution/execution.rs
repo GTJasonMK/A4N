@@ -1,9 +1,7 @@
 use a4n_api_contract::canvas::CanvasRunSummary;
 use a4n_canvas_contract::{
-    CanvasGraphExecutionHostPort, CanvasGraphNodeExecutionInput, CanvasGraphNodeExecutionKind,
-    PreparedCanvasGraphRun,
+    CanvasGraphExecutionHostPort, CanvasGraphNodeExecutionInput, PreparedCanvasGraphRun,
 };
-use a4n_db::canvas::validate_canvas_record_document_edge_contract;
 
 use crate::{
     OrchestratorContext,
@@ -66,7 +64,7 @@ impl OrchestratorContext {
             graph_version: prepared.graph_version,
         };
         let mut last_summary = None;
-        for node_id in prepared.runnable_node_ids.iter().copied() {
+        for node in &prepared.runnable_nodes {
             if let Some(reason) = self
                 .canvas_workflow_cancellation_reason(prepared.workflow_run_id)
                 .await
@@ -74,31 +72,11 @@ impl OrchestratorContext {
             {
                 return Ok(cancelled_canvas_graph_summary(prepared, reason));
             }
-            let current_document = self
-                .get_or_create_canvas_graph_record(
-                    prepared.project_id,
-                    Some(prepared.graph_id),
-                    chrono::Utc::now().naive_utc(),
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-            if current_document.graph.version != prepared.graph_version {
-                return Err(format!(
-                    "画布在工作流运行期间已更改: workflow_graph_version={}, current={}",
-                    prepared.graph_version, current_document.graph.version
-                ));
-            }
-            validate_canvas_record_document_edge_contract(&current_document)
-                .map_err(|error| error.to_string())?;
-            let node = current_document
-                .nodes
-                .iter()
-                .find(|node| node.id == node_id)
-                .ok_or_else(|| format!("画布节点不存在: {node_id}"))?;
-            let kind = CanvasGraphNodeExecutionKind::from_node_kind(&node.node_kind)?;
+            self.require_canvas_run_graph_version(prepared, "画布在工作流运行期间已更改")
+                .await?;
             let summary = host_port
                 .execute_node(CanvasGraphNodeExecutionInput {
-                    kind,
+                    kind: node.kind,
                     user_id: prepared.user_id,
                     project_id: prepared.project_id,
                     graph_id: prepared.graph_id,
@@ -133,20 +111,8 @@ impl OrchestratorContext {
             return Ok(cancelled_canvas_graph_summary(prepared, reason));
         }
         if summary.status == WORKFLOW_STATUS_COMPLETED {
-            let current_document = self
-                .get_or_create_canvas_graph_record(
-                    prepared.project_id,
-                    Some(prepared.graph_id),
-                    chrono::Utc::now().naive_utc(),
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-            if current_document.graph.version != prepared.graph_version {
-                return Err(format!(
-                    "画布在工作流完成前已更改: workflow_graph_version={}, current={}",
-                    prepared.graph_version, current_document.graph.version
-                ));
-            }
+            self.require_canvas_run_graph_version(prepared, "画布在工作流完成前已更改")
+                .await?;
             let completed = self
                 .complete_canvas_graph_workflow_validated(prepared.workflow_run_id)
                 .await
@@ -161,6 +127,27 @@ impl OrchestratorContext {
             });
         }
         Ok(summary)
+    }
+
+    async fn require_canvas_run_graph_version(
+        &self,
+        prepared: &PreparedCanvasGraphRun,
+        message: &str,
+    ) -> Result<(), String> {
+        let current = a4n_db::canvas::canvas_graph_version(
+            self.database.executor(),
+            prepared.project_id,
+            prepared.graph_id,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        if current != prepared.graph_version {
+            return Err(format!(
+                "{message}: workflow_graph_version={}, current={current}",
+                prepared.graph_version
+            ));
+        }
+        Ok(())
     }
 }
 

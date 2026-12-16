@@ -8,7 +8,7 @@ mod save;
 mod text_assets;
 mod topology;
 
-pub use document::get_or_create_canvas_graph_record;
+pub use document::{canvas_graph_version, get_or_create_canvas_graph_record};
 pub use save::save_canvas_graph_record;
 pub use text_assets::{
     canvas_text_asset_versions_by_project_record, canvas_text_asset_versions_record,

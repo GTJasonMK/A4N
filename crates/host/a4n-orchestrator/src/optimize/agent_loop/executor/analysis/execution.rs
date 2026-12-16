@@ -93,11 +93,9 @@ impl OrchestratorContext {
                     )
                     .await?;
                     let result = match self
-                        .execute_accounted_optimization_tool(
-                            generation,
+                        .execute_optimization_tool(
                             &session,
                             turn_id,
-                            step,
                             &tool_name,
                             tool_arguments.clone(),
                             &analysis_context,
@@ -140,13 +138,6 @@ impl OrchestratorContext {
                     observations.push(observation);
                 }
                 ValidatedAgentLoopAction::Final(output) => {
-                    if crate::optimize::runtime_tools::accounting::has_new_user_input(
-                        self, generation,
-                    )
-                    .await?
-                    {
-                        continue;
-                    }
                     return self
                         .finish_explicit_analysis_agent_loop(session, turn_id, output)
                         .await

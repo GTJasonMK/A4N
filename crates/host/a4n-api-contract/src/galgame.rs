@@ -12,7 +12,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::media::MediaAudioProbeHostPort;
 use crate::serde_update::{deserialize_non_null_update_field, deserialize_nullable_update_field};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -41,40 +40,6 @@ pub struct StartGalgamePipelineInput {
 pub enum GalgamePipelineStopAfter {
     BranchDesign,
     Script,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-pub struct GalgamePipelinePreviewStep {
-    pub key: String,
-    pub title: String,
-    pub prompt_name: String,
-    pub request: Option<Value>,
-}
-
-/// Host-facing Galgame pipeline execution boundary.
-///
-/// Authorization and workflow persistence remain with the Galgame owner;
-/// Runtime supplies rendering/progress capabilities and routes the result.
-#[async_trait::async_trait]
-pub trait GalgamePipelineExecutionApplicationPort: Send + Sync {
-    async fn start(
-        &self,
-        user_id: i64,
-        input: StartGalgamePipelineInput,
-        progress_reporter: Option<GalgameProgressReporter>,
-        prompt_renderer: &dyn crate::prompt::PromptRenderPort,
-    ) -> Result<Option<GalgameScriptDetail>, a4n_error::AppError>;
-}
-
-/// Host-facing Galgame pipeline request-preview boundary.
-#[async_trait::async_trait]
-pub trait GalgamePipelinePreviewApplicationPort: Send + Sync {
-    async fn preview(
-        &self,
-        user_id: i64,
-        input: PreviewGalgamePipelineInput,
-        prompt_renderer: &dyn crate::prompt::PromptRenderPort,
-    ) -> Result<Vec<GalgamePipelinePreviewStep>, a4n_error::AppError>;
 }
 
 /// Host-facing Galgame pipeline status-read boundary.
@@ -214,26 +179,15 @@ pub struct GalgameStoryRuntimeView {
 
 /// Host-facing Galgame read boundary.
 ///
-/// Authorization, persistence reads, and DTO projection stay with the
-/// Galgame owner; Runtime only routes the typed query.
+/// Host-facing Galgame script read and edit boundary.
 #[async_trait::async_trait]
-pub trait GalgameReadApplicationPort: Send + Sync {
+pub trait GalgameScriptApplicationPort: Send + Sync {
     async fn script(
         &self,
         user_id: i64,
         project_id: i64,
     ) -> Result<Option<GalgameScriptDetail>, a4n_error::AppError>;
 
-    async fn asset_plan(
-        &self,
-        user_id: i64,
-        project_id: i64,
-    ) -> Result<Option<GalgameAssetPlan>, a4n_error::AppError>;
-}
-
-/// Host-facing Galgame script-record mutation boundary.
-#[async_trait::async_trait]
-pub trait GalgameRecordMutationApplicationPort: Send + Sync {
     async fn update_line(
         &self,
         user_id: i64,
@@ -307,32 +261,6 @@ pub trait GalgameStoryGraphMutationApplicationPort: Send + Sync {
         project_id: i64,
         input: AdvanceGalgameStoryRuntimeInput,
     ) -> Result<GalgameStoryRuntimeView, a4n_error::AppError>;
-}
-
-/// Host-facing Galgame media-binding mutation boundary.
-///
-/// Media authorization, persistence, and DTO projection stay with the
-/// Galgame owner; Runtime only routes the typed commands.
-#[async_trait::async_trait]
-pub trait GalgameMediaMutationApplicationPort: Send + Sync {
-    async fn bind_media(
-        &self,
-        user_id: i64,
-        input: BindGalgameMediaInput,
-    ) -> Result<GalgameMediaBindingSummary, a4n_error::AppError>;
-
-    async fn unbind_media(
-        &self,
-        user_id: i64,
-        input: UnbindGalgameMediaInput,
-    ) -> Result<u64, a4n_error::AppError>;
-
-    async fn import_audio(
-        &self,
-        host_port: &dyn MediaAudioProbeHostPort,
-        user_id: i64,
-        input: ImportGalgameAudioInput,
-    ) -> Result<GalgameMediaBindingSummary, a4n_error::AppError>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -467,6 +395,12 @@ pub enum GalgameAssetPlanOutcome {
 /// owner; Runtime only routes the typed planning command.
 #[async_trait::async_trait]
 pub trait GalgameAssetPlanApplicationPort: Send + Sync {
+    async fn asset_plan(
+        &self,
+        user_id: i64,
+        project_id: i64,
+    ) -> Result<Option<GalgameAssetPlan>, a4n_error::AppError>;
+
     async fn plan(
         &self,
         user_id: i64,
@@ -557,19 +491,39 @@ pub struct ImportGalgameAudioInput {
 pub struct UpdateGalgameLineInput {
     #[schemars(range(min = 1))]
     pub line_id: i64,
-    #[serde(default, deserialize_with = "deserialize_non_null_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_update_field"
+    )]
     #[schemars(with = "GalgameLineType")]
     pub line_type: Option<GalgameLineType>,
-    #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_nullable_update_field"
+    )]
     #[schemars(with = "Option<i64>")]
     pub speaker_profile_id: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "deserialize_non_null_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_update_field"
+    )]
     #[schemars(with = "String")]
     pub text: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_non_null_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_update_field"
+    )]
     #[schemars(with = "GalgameLinePresentationDocumentV3")]
     pub presentation: Option<GalgameLinePresentationDocumentV3>,
-    #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_nullable_update_field"
+    )]
     #[schemars(with = "Option<i64>")]
     pub text_anchor_id: Option<Option<i64>>,
 }
@@ -579,19 +533,39 @@ pub struct UpdateGalgameLineInput {
 pub struct UpdateGalgameSceneInput {
     #[schemars(range(min = 1))]
     pub scene_id: i64,
-    #[serde(default, deserialize_with = "deserialize_non_null_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_update_field"
+    )]
     #[schemars(with = "String")]
     pub title: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_nullable_update_field"
+    )]
     #[schemars(with = "Option<String>")]
     pub location: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_nullable_update_field"
+    )]
     #[schemars(with = "Option<String>")]
     pub time_of_day: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_nullable_update_field"
+    )]
     #[schemars(with = "Option<String>")]
     pub background_note: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_nullable_update_field")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_nullable_update_field"
+    )]
     #[schemars(with = "Option<i64>")]
     pub next_scene_id: Option<Option<i64>>,
 }

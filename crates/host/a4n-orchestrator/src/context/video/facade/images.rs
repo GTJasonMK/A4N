@@ -3,28 +3,11 @@
 use super::*;
 
 impl OrchestratorContext {
-    pub(crate) async fn generated_images_for_video_prompt_references(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<Vec<GeneratedImageReferenceRecord>, AppError> {
-        self.video
-            .generated_images_for_video_prompt_references(project_id, chapter_id)
-            .await
-    }
-
     pub(crate) async fn generated_images_by_ids(
         &self,
         image_ids: &[i64],
     ) -> Result<Vec<GeneratedImageRecord>, AppError> {
         self.video.generated_images_by_ids(image_ids).await
-    }
-
-    pub(crate) async fn generated_image_ids_by_ids(
-        &self,
-        image_ids: &[i64],
-    ) -> Result<Vec<i64>, AppError> {
-        self.video.generated_image_ids_by_ids(image_ids).await
     }
 
     pub(crate) async fn generated_images_for_project(
@@ -133,10 +116,11 @@ impl OrchestratorContext {
             .await
     }
 
-    pub(crate) async fn video_tail_frame_images(
+    pub(crate) async fn delete_video_tail_frame_records(
         &self,
-    ) -> Result<Vec<(i64, String, Option<serde_json::Value>)>, AppError> {
-        self.video.video_tail_frame_images().await
+        video_id: i64,
+    ) -> Result<(), AppError> {
+        self.video.delete_video_tail_frame_records(video_id).await
     }
 
     pub(crate) async fn create_generated_image_record(

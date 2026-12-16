@@ -3,7 +3,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use a4n_canvas_contract::CanvasImageNodeApplicationInput;
+use a4n_canvas_contract::{CanvasImageNodeApplicationInput, CanvasNodeRun};
+use a4n_canvas_host_contract::CanvasImageNodeApplicationPort;
 use a4n_db::{
     DatabaseConnection,
     canvas::{
@@ -33,12 +34,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    OrchestratorContext, canvas::CanvasNodeRunHandle, test_support::TestOrchestratorBuilder,
-};
-
-use super::{
-    CanvasImageNodeApplicationPort, CanvasImageNodeExecutionInput,
-    build_canvas_image_node_input_for_preview,
+    OrchestratorContext, canvas::test_support::canvas_worker, test_support::TestOrchestratorBuilder,
 };
 
 const PNG_1X1_B64: &str =
@@ -192,6 +188,9 @@ fn image_config() -> ImageProviderConfig {
 
 async fn setup_context() -> (Arc<DatabaseConnection>, OrchestratorContext, i64) {
     let database = Arc::new(a4n_migration::test_support::connect_test_database().await);
+    a4n_db::package::ensure_host_package_states(database.as_ref(), &["canvas".into()])
+        .await
+        .unwrap();
     let suffix = Uuid::new_v4().simple().to_string();
     let user = a4n_db::auth::create_user_summary(
         database.as_ref(),
@@ -277,139 +276,6 @@ fn target_node(document: &CanvasGraphRecordDocument) -> &a4n_domain::canvas::Can
         .expect("图片节点应存在")
 }
 
-#[test]
-fn canvas_image_input_rules_are_owned_by_orchestrator() {
-    let now = chrono::Utc::now().naive_utc();
-    let graph = a4n_domain::canvas::CanvasGraphRecord {
-        id: 1,
-        project_id: 2,
-        name: "测试".to_string(),
-        graph_kind: "video_studio".to_string(),
-        version: 1,
-        viewport_json: None,
-        created_at: now,
-        updated_at: now,
-    };
-    let source = a4n_domain::canvas::CanvasNodeRecord {
-        id: 10,
-        graph_id: 1,
-        node_kind: "TextInputNode".to_string(),
-        ref_type: None,
-        ref_id: None,
-        config_json: json!({"content": "画布图片提示词"}),
-        position_json: json!({"x": 0, "y": 0}),
-        state: "idle".to_string(),
-        created_at: now,
-        updated_at: now,
-    };
-    let image = a4n_domain::canvas::CanvasNodeRecord {
-        id: 11,
-        graph_id: 1,
-        node_kind: "GenerateImageNode".to_string(),
-        ref_type: None,
-        ref_id: None,
-        config_json: json!({"image_config_id": 7, "config_id": 99, "prompt": "隐藏提示词", "width": 1024, "height": 576}),
-        position_json: json!({"x": 0, "y": 0}),
-        state: "idle".to_string(),
-        created_at: now,
-        updated_at: now,
-    };
-    let document = CanvasGraphRecordDocument {
-        graph,
-        nodes: vec![source, image.clone()],
-        edges: vec![a4n_domain::canvas::CanvasEdgeRecord {
-            id: 1,
-            graph_id: 1,
-            source_node_id: 10,
-            target_node_id: image.id,
-            source_port: "text".to_string(),
-            target_port: "text".to_string(),
-            role: "context".to_string(),
-            config_json: json!({}),
-        }],
-        text_assets: Vec::new(),
-    };
-
-    let input = build_canvas_image_node_input_for_preview(&image, &document)
-        .expect("图片节点输入应构造成功");
-
-    assert_eq!(input.prompt, "画布图片提示词");
-    assert_eq!(input.config_id, Some(7));
-    assert_eq!(input.source_node_ids, vec![10]);
-
-    let mut unresolved_provider = image;
-    unresolved_provider.config_json = json!({
-        "a4n_provider_slot_unresolved": true,
-        "image_config_id": 7,
-        "width": 1024,
-        "height": 576,
-    });
-    let provider_error = build_canvas_image_node_input_for_preview(&unresolved_provider, &document)
-        .expect_err("未绑定的图片 Provider 必须在输入构造阶段失败");
-    assert!(provider_error.contains("缺少可用的 图片 模型配置"));
-}
-
-#[test]
-fn canvas_image_input_rejects_inline_prompt_and_unresolved_operation_source() {
-    let now = chrono::Utc::now().naive_utc();
-    let graph = a4n_domain::canvas::CanvasGraphRecord {
-        id: 1,
-        project_id: 2,
-        name: "测试".to_string(),
-        graph_kind: "video_studio".to_string(),
-        version: 1,
-        viewport_json: None,
-        created_at: now,
-        updated_at: now,
-    };
-    let image = a4n_domain::canvas::CanvasNodeRecord {
-        id: 11,
-        graph_id: 1,
-        node_kind: "GenerateImageNode".to_string(),
-        ref_type: None,
-        ref_id: None,
-        config_json: json!({"prompt": "隐藏提示词", "width": 1024, "height": 576}),
-        position_json: json!({"x": 0, "y": 0}),
-        state: "idle".to_string(),
-        created_at: now,
-        updated_at: now,
-    };
-    let empty = CanvasGraphRecordDocument {
-        graph: graph.clone(),
-        nodes: vec![image.clone()],
-        edges: Vec::new(),
-        text_assets: Vec::new(),
-    };
-    let inline_error = build_canvas_image_node_input_for_preview(&image, &empty)
-        .expect_err("内联 prompt 不能作为操作输入");
-    assert!(inline_error.contains("缺少 prompt 输入"));
-
-    let source = a4n_domain::canvas::CanvasNodeRecord {
-        id: 10,
-        node_kind: "RenderTextNode".to_string(),
-        config_json: json!({"content": "旧结果"}),
-        ..image.clone()
-    };
-    let unresolved = CanvasGraphRecordDocument {
-        graph,
-        nodes: vec![source, image.clone()],
-        edges: vec![a4n_domain::canvas::CanvasEdgeRecord {
-            id: 1,
-            graph_id: 1,
-            source_node_id: 10,
-            target_node_id: image.id,
-            source_port: "text".to_string(),
-            target_port: "text".to_string(),
-            role: "context".to_string(),
-            config_json: json!({}),
-        }],
-        text_assets: Vec::new(),
-    };
-    let checkpoint_error = build_canvas_image_node_input_for_preview(&image, &unresolved)
-        .expect_err("未运行的上游操作节点必须失败");
-    assert!(checkpoint_error.contains("当前 workflow checkpoint"));
-}
-
 #[tokio::test]
 async fn canvas_image_application_persists_complete_artifact_chain() {
     let (database, context, user_id) = setup_context().await;
@@ -433,6 +299,7 @@ async fn canvas_image_application_persists_complete_artifact_chain() {
                 shared_run: None,
                 mode: "single_node".to_string(),
             },
+            &canvas_worker(&database),
             &host,
             &ImageGenerationProgress::none(),
         )
@@ -487,6 +354,16 @@ async fn canvas_image_application_persists_complete_artifact_chain() {
     assert!(checkpoints.iter().any(|row| {
         row.step_key.contains("generate_canvas_image") && row.status == "completed"
     }));
+    context
+        .mark_canvas_generation_spec_status_record(spec.id, "failed")
+        .await
+        .expect("发布后的迟到失败不应覆盖已提交的规格");
+    let published = generation_spec::Entity::find_by_id(spec.id)
+        .one(database.as_ref())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(published.status, "completed");
 }
 
 #[tokio::test]
@@ -502,41 +379,50 @@ async fn canvas_image_shared_run_completes_node_without_finalizing_graph_workflo
     let node = target_node(&document);
     let step_key = format!("canvas_node:{}", node.id);
     let graph_run = context
-        .begin_canvas_graph_workflow_validated(
+        .begin_canvas_node_step_workflow_validated(
             project_id,
             document.graph.id,
             "full_graph",
-            chrono::Utc::now().timestamp_micros(),
+            &step_key,
             json!({
                 "project_id": project_id,
                 "graph_id": document.graph.id,
                 "graph_version": document.graph.version,
                 "runnable_node_ids": [node.id],
             }),
-            Some(step_key.clone()),
         )
         .await
         .expect("共享画布 workflow 应创建成功");
     let host = TestImageHost::success();
+    let execution = CanvasImageNodeApplicationInput {
+        user_id,
+        project_id,
+        graph_id: document.graph.id,
+        node_id: node.id,
+        shared_run: Some(CanvasNodeRun {
+            workflow_run_id: graph_run.id,
+            finalize_on_success: false,
+            graph_version: document.graph.version,
+        }),
+        mode: "full_graph".into(),
+    };
+    let mut stale = execution.clone();
+    stale.shared_run.as_mut().unwrap().graph_version -= 1;
+    let worker = canvas_worker(&database);
+    let rejected = context
+        .run_image(stale, &worker, &host, &ImageGenerationProgress::none())
+        .await
+        .expect_err("过期图版本必须在发起模型调用前拒绝");
+    assert!(
+        rejected
+            .to_string()
+            .contains("canvas_graph_version_conflict"),
+        "{rejected}"
+    );
+    assert_eq!(host.calls.load(Ordering::SeqCst), 0);
 
     let summary = context
-        .run_canvas_image_node_validated(
-            CanvasImageNodeExecutionInput {
-                requested_by_user_id: user_id,
-                project_id,
-                graph_id: document.graph.id,
-                node,
-                document: &document,
-                shared_run: Some(CanvasNodeRunHandle {
-                    workflow_run_id: graph_run.id,
-                    finalize_on_success: false,
-                    graph_version: document.graph.version,
-                }),
-                mode: "full_graph",
-            },
-            &host,
-            &ImageGenerationProgress::none(),
-        )
+        .run_image(execution, &worker, &host, &ImageGenerationProgress::none())
         .await
         .expect("共享 workflow 中的 Canvas 图片节点应成功");
 
@@ -574,16 +460,16 @@ async fn canvas_image_provider_failure_marks_spec_and_workflow_failed() {
     let host = TestImageHost::failure();
 
     let summary = context
-        .run_canvas_image_node_validated(
-            CanvasImageNodeExecutionInput {
-                requested_by_user_id: 1,
+        .run_image(
+            CanvasImageNodeApplicationInput {
+                user_id,
                 project_id,
                 graph_id: document.graph.id,
-                node,
-                document: &document,
+                node_id: node.id,
                 shared_run: None,
-                mode: "single_node",
+                mode: "single_node".into(),
             },
+            &canvas_worker(&database),
             &host,
             &ImageGenerationProgress::none(),
         )

@@ -1,79 +1,5 @@
 use super::super::*;
 
-pub async fn list_agent_external_task_waits(
-    state: &AppState,
-    request: &AgentWorkerExternalTaskWaitScanRequest,
-) -> Result<Vec<AgentWorkerExternalTaskWaitSnapshotWire>, AppError> {
-    request.validate().map_err(|error| {
-        AppError::InvalidArgument(format!("Agent external task wait scan 无效: {error}"))
-    })?;
-    state
-        .agent_external_task_wait_application()
-        .external_task_waits(request.after_run_id)
-        .await
-        .map(|waits| {
-            waits
-                .into_iter()
-                .map(|wait| AgentWorkerExternalTaskWaitSnapshotWire {
-                    run_id: wait.run_id,
-                    owner_user_id: wait.owner_user_id,
-                    scope: wait.scope,
-                    execution_id: wait.execution_id,
-                    tool_name: wait.tool_name,
-                    arguments_json: wait.arguments_json,
-                    duration_exhausted: wait.duration_exhausted,
-                })
-                .collect()
-        })
-}
-
-pub async fn list_agent_generation_cancel_candidates(
-    state: &AppState,
-    request: &AgentWorkerGenerationCancelScanRequest,
-) -> Result<Vec<AgentWorkerGenerationCancelSnapshotWire>, AppError> {
-    request.validate().map_err(|error| {
-        AppError::InvalidArgument(format!("Agent generation cancel scan 无效: {error}"))
-    })?;
-    state
-        .agent_generation_cancel_application()
-        .generation_cancel_candidates(&request.after_task_id)
-        .await
-        .map(|tasks| {
-            tasks
-                .into_iter()
-                .map(|task| AgentWorkerGenerationCancelSnapshotWire {
-                    task_id: task.task_id,
-                    attempt: task.attempt,
-                    requested_by_user_id: task.requested_by_user_id,
-                    status: task.status,
-                    owner_stopped: task.owner_stopped,
-                })
-                .collect()
-        })
-}
-
-pub async fn list_agent_workflow_cancel_candidates(
-    state: &AppState,
-    request: &AgentWorkerWorkflowCancelScanRequest,
-) -> Result<Vec<AgentWorkerWorkflowCancelSnapshotWire>, AppError> {
-    request.validate().map_err(|error| {
-        AppError::InvalidArgument(format!("Agent workflow cancel scan 无效: {error}"))
-    })?;
-    state
-        .agent_workflow_cancel_application()
-        .workflow_cancel_candidates(request.after_workflow_run_id)
-        .await
-        .map(|workflows| {
-            workflows
-                .into_iter()
-                .map(|workflow| AgentWorkerWorkflowCancelSnapshotWire {
-                    workflow_run_id: workflow.workflow_run_id,
-                    owner_stopped: workflow.owner_stopped,
-                })
-                .collect()
-        })
-}
-
 pub async fn read_external_task_wait(
     state: &AppState,
     requested: AgentExternalTaskWaitSnapshot,
@@ -85,6 +11,8 @@ pub async fn read_external_task_wait(
         .await?
         .ok_or_else(|| AppError::Forbidden("Agent wait 不再属于可访问的 durable Run".into()))?;
     let owner_matches = authoritative.owner_user_id == requested.owner_user_id;
+    let execution_matches = authoritative.run_id == requested.run_id
+        && authoritative.execution_id == requested.execution_id;
     // Restricted capabilities hydrate their default tool catalog while the
     // worker builds AgentRunContext. The durable thread scope intentionally
     // stores an empty allowlist in that case; compare the resource fence and
@@ -98,10 +26,11 @@ pub async fn read_external_task_wait(
             || authoritative.scope.allowed_tools == requested.scope.allowed_tools);
     let tool_matches = authoritative.tool_name == requested.tool_name;
     let arguments_match = authoritative.arguments_json == requested.arguments_json;
-    if !(owner_matches && scope_matches && tool_matches && arguments_match) {
+    if !(execution_matches && owner_matches && scope_matches && tool_matches && arguments_match) {
         tracing::warn!(
             run_id = requested.run_id,
             execution_id = requested.execution_id,
+            execution_matches,
             owner_matches,
             scope_matches,
             tool_matches,
@@ -254,32 +183,6 @@ pub async fn list_skill_settings(
     state
         .agent_skill_application()
         .list_skill_settings(user_id)
-        .await
-}
-
-pub async fn search_agent_skills_for_worker(
-    state: &AppState,
-    request: &AgentWorkerSkillSearchRequest,
-) -> Result<AgentSkillSearchResult, AppError> {
-    request
-        .validate()
-        .map_err(|error| AppError::InvalidArgument(format!("Agent Skill search 无效: {error}")))?;
-    state
-        .agent_worker_skill_read_application()
-        .search_skills_for_worker(request)
-        .await
-}
-
-pub async fn load_agent_skill_for_worker(
-    state: &AppState,
-    request: &AgentWorkerSkillLoadRequest,
-) -> Result<AgentSkillContent, AppError> {
-    request
-        .validate()
-        .map_err(|error| AppError::InvalidArgument(format!("Agent Skill load 无效: {error}")))?;
-    state
-        .agent_worker_skill_read_application()
-        .load_skill_for_worker(request)
         .await
 }
 

@@ -60,7 +60,7 @@ impl OrchestratorContext {
             .await?;
         let assembly_call_key = "OrchestratorContext.prepare_chapter_shooting_script_request";
         let layout_unit_system_prompt = self
-            .render_prompt_for_call(
+            .render_request_definition(
                 assembly_call_key,
                 CHAPTER_SCREENPLAY_LAYOUT_UNIT_PROMPT,
                 &HashMap::new(),
@@ -68,7 +68,7 @@ impl OrchestratorContext {
             )
             .await?;
         let unit_adaptation_system_prompt = self
-            .render_prompt_for_call(
+            .render_request_definition(
                 assembly_call_key,
                 CHAPTER_SCREENPLAY_UNIT_ADAPTATION_PROMPT,
                 &HashMap::new(),
@@ -76,7 +76,7 @@ impl OrchestratorContext {
             )
             .await?;
         let design_unit_system_prompt = self
-            .render_prompt_for_call(
+            .render_request_definition(
                 assembly_call_key,
                 CHAPTER_SHOOTING_DESIGN_UNIT_PROMPT,
                 &HashMap::new(),

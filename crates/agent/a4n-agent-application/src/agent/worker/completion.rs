@@ -3,11 +3,11 @@
 use super::super::{AgentApplication, AgentWorkerRun};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerCompletionApplicationPort;
-use a4n_error::AppError;
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentWorkerCompletionRequest, AgentWorkerCompletionSnapshotWire, AgentWorkerResultRefsRequest,
     AgentWorkerResultRefsSnapshotWire, AgentWorkerRunLeaseRequest,
 };
+use a4n_error::AppError;
 use serde_json::Value;
 
 impl AgentApplication {

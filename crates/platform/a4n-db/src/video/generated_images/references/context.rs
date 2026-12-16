@@ -45,18 +45,6 @@ where
         .ok_or_else(|| VideoDbError::NotFound(format!("章节不存在: {chapter_id}")))
 }
 
-pub async fn video_chapter_domain_record<C>(
-    db: &C,
-    chapter_id: i64,
-) -> Result<a4n_domain::chapter::ChapterRecord, VideoDbError>
-where
-    C: ConnectionTrait,
-{
-    video_chapter_record(db, chapter_id)
-        .await
-        .map(crate::project::chapter_record)
-}
-
 pub(crate) async fn video_chapter_project_id_record<C>(
     db: &C,
     chapter_id: i64,
@@ -64,11 +52,21 @@ pub(crate) async fn video_chapter_project_id_record<C>(
 where
     C: ConnectionTrait,
 {
+    video_chapter_scope(db, chapter_id)
+        .await
+        .map(|(project_id, _)| project_id)
+}
+
+async fn video_chapter_scope(
+    db: &impl ConnectionTrait,
+    chapter_id: i64,
+) -> Result<(i64, i32), VideoDbError> {
     validate_positive_video_i64(chapter_id, "chapter_id")?;
     chapter::Entity::find_by_id(chapter_id)
         .select_only()
         .column(chapter::Column::ProjectId)
-        .into_tuple::<i64>()
+        .column(chapter::Column::ChapterNumber)
+        .into_tuple::<(i64, i32)>()
         .one(db)
         .await?
         .ok_or_else(|| VideoDbError::NotFound(format!("章节不存在: {chapter_id}")))
@@ -82,18 +80,28 @@ pub async fn ensure_video_chapter_belongs_to_project_record<C>(
 where
     C: ConnectionTrait,
 {
-    let (project_result, chapter_project_result) = futures::join!(
+    video_chapter_number_in_project(db, project_id, chapter_id)
+        .await
+        .map(|_| ())
+}
+
+pub async fn video_chapter_number_in_project(
+    db: &impl ConnectionTrait,
+    project_id: i64,
+    chapter_id: i64,
+) -> Result<i32, VideoDbError> {
+    let (project_result, chapter_scope_result) = futures::join!(
         video_project_record(db, project_id),
-        video_chapter_project_id_record(db, chapter_id),
+        video_chapter_scope(db, chapter_id),
     );
     let project = project_result?;
-    let chapter_project_id = chapter_project_result?;
+    let (chapter_project_id, chapter_number) = chapter_scope_result?;
     match project.project_kind.as_str() {
-        "text" if chapter_project_id == project.id => Ok(()),
+        "text" if chapter_project_id == project.id => Ok(chapter_number),
         "text" => Err(VideoDbError::InvalidArgument(format!(
             "章节 #{chapter_id} 不属于文本项目 {project_id}"
         ))),
-        "video" if project.root_project_id == Some(chapter_project_id) => Ok(()),
+        "video" if project.root_project_id == Some(chapter_project_id) => Ok(chapter_number),
         "video" => Err(VideoDbError::InvalidArgument(format!(
             "章节 #{chapter_id} 不属于视频项目 {project_id} 绑定的根文本项目"
         ))),

@@ -26,10 +26,7 @@ use super::{
         CharacterProfileSyncStageTraceInput, CharacterProfileSyncStageTracePort,
     },
     output::parse_character_profile_sync_stage_output,
-    request::{
-        CHARACTER_PROFILE_SYNC_SESSION_PROMPT, build_character_profile_sync_stage_request,
-        character_profile_sync_stage_contract,
-    },
+    request::{build_character_profile_sync_stage_request, character_profile_sync_stage_contract},
 };
 use crate::{OrchestratorContext, test_support::TestOrchestratorBuilder};
 
@@ -39,6 +36,19 @@ struct TestPromptRenderer;
 
 #[async_trait]
 impl PromptRenderer for TestPromptRenderer {
+    async fn render_request_definition(
+        &self,
+        _: &str,
+        name: &str,
+        variables: &std::collections::HashMap<String, serde_json::Value>,
+        project_id: Option<i64>,
+    ) -> Result<a4n_domain::prompt::PromptDefinition, a4n_error::AppError> {
+        a4n_prompt_engine::TeraPromptEngine::from_directory(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../prompts"),
+        )?
+        .render_request_definition(name, variables, project_id)
+    }
+
     async fn render_prompt(
         &self,
         template_name: &str,
@@ -46,10 +56,9 @@ impl PromptRenderer for TestPromptRenderer {
         _project_id: Option<i64>,
     ) -> Result<String, AppError> {
         assert!(
-            template_name == CHARACTER_PROFILE_SYNC_SESSION_PROMPT
-                || CharacterProfileSyncStage::ALL
-                    .iter()
-                    .any(|stage| stage.prompt_name() == template_name)
+            CharacterProfileSyncStage::ALL
+                .iter()
+                .any(|stage| stage.prompt_name() == template_name)
         );
         Ok(format!("system prompt for {template_name}"))
     }
@@ -336,15 +345,13 @@ async fn stage_requests_share_chapters_across_characters_and_keep_subjects_separ
     .expect("attribute request");
 
     assert_eq!(evidence.messages[0].content, attributes.messages[0].content);
-    assert!(
-        evidence.messages[1]
-            .content
-            .contains("system prompt for character_sync_evidence_events")
+    assert_eq!(
+        evidence.prompt_definition.as_ref().unwrap().stage,
+        "evidence_events"
     );
-    assert!(
-        attributes.messages[1]
-            .content
-            .contains("system prompt for character_sync_attribute_changes")
+    assert_eq!(
+        attributes.prompt_definition.as_ref().unwrap().stage,
+        "attribute_changes"
     );
     let evidence_pack = &evidence.context_manifest_json.as_ref().unwrap()["packs"][0];
     let attributes_pack = &attributes.context_manifest_json.as_ref().unwrap()["packs"][0];
@@ -417,7 +424,7 @@ async fn application_persists_restores_and_revalidates_all_stage_checkpoints() {
         )
         .await
         .expect("staged sync application should succeed");
-    assert_eq!(provider.captured_user_messages().len(), 5);
+    assert_eq!(provider.captured_requests().len(), 5);
     assert_eq!(
         output.extraction.changes[0]["evidence"],
         json!("林夏停在巷口观察后，快步挡在少女身前。")
@@ -458,7 +465,7 @@ async fn application_persists_restores_and_revalidates_all_stage_checkpoints() {
         .await
         .expect("matching checkpoints should restore");
     assert_eq!(restored.extraction, output.extraction);
-    assert_eq!(provider.captured_user_messages().len(), 5);
+    assert_eq!(provider.captured_requests().len(), 5);
 
     let first = checkpoints
         .into_iter()
@@ -494,7 +501,7 @@ async fn application_persists_restores_and_revalidates_all_stage_checkpoints() {
             .to_string()
             .contains("checkpoint_parsed_output_mismatch")
     );
-    assert_eq!(provider.captured_user_messages().len(), 5);
+    assert_eq!(provider.captured_requests().len(), 5);
     let rejected = workflow_checkpoint::Entity::find()
         .filter(workflow_checkpoint::Column::WorkflowRunId.eq(workflow_run_id))
         .filter(workflow_checkpoint::Column::Status.eq("failed"))
@@ -513,7 +520,7 @@ async fn application_persists_restores_and_revalidates_all_stage_checkpoints() {
         .run_character_profile_sync_stages_validated(input, &TestPromptRenderer, None, None)
         .await
         .expect("retry must regenerate only the rejected call");
-    assert_eq!(provider.captured_user_messages().len(), 6);
+    assert_eq!(provider.captured_requests().len(), 6);
 }
 
 #[tokio::test]
@@ -674,16 +681,19 @@ async fn invalid_stage_stops_calls_and_retry_reuses_completed_calls() {
             )
             .await
             .expect_err("invalid call must stop the pipeline");
-        let captured = provider.captured_user_messages();
+        let captured = provider.captured_requests();
         assert_eq!(
             captured.len(),
-            stage_index + 3,
-            "failed call plus its correction both retain the original task; correction adds one feedback message"
+            stage_index + 2,
+            "completed stages, the failed call and its single correction"
         );
         assert_eq!(
             captured
                 .iter()
-                .filter(|message| message.contains("model_output_correction"))
+                .filter(|request| request
+                    .messages
+                    .iter()
+                    .any(|message| message.content.contains("model_output_correction")))
                 .count(),
             1
         );
@@ -699,9 +709,9 @@ async fn invalid_stage_stops_calls_and_retry_reuses_completed_calls() {
             .await
             .expect("retry must reuse valid calls and regenerate the failed call");
         assert_eq!(
-            provider.captured_user_messages().len(),
-            8,
-            "seven model calls and one correction feedback, without repeating valid stages"
+            provider.captured_requests().len(),
+            7,
+            "seven model calls without repeating valid stages"
         );
     }
 }
@@ -727,16 +737,19 @@ async fn one_corrected_response_finishes_sync_and_saves_only_valid_checkpoints()
         .await
         .unwrap();
     assert_eq!(output.extraction.changes.len(), 1);
-    let captured = provider.captured_user_messages();
+    let captured = provider.captured_requests();
     assert_eq!(
         captured.len(),
-        7,
-        "six model calls and one correction feedback"
+        6,
+        "six model calls including one correction"
     );
     assert_eq!(
         captured
             .iter()
-            .filter(|message| message.contains("model_output_correction"))
+            .filter(|request| request
+                .messages
+                .iter()
+                .any(|message| message.content.contains("model_output_correction")))
             .count(),
         1
     );

@@ -125,6 +125,174 @@ fn budget_execution(run_id: i64, key: &str, model: bool) -> AgentExecutionInput 
 }
 
 #[tokio::test]
+async fn canvas_binding_persists_initiator_before_inner_execution() {
+    use a4n_db::agent::{bind_owned_workflow, workflow_owner};
+    use a4n_db::workflow::{workflow_run_initiator_package_id, workflow_run_model_by_id};
+    use a4n_domain::agent::AgentWorkflowOrigin;
+    use a4n_test_support::workflow::WorkflowRunModelBuilder;
+    use sea_orm::IntoActiveModel;
+
+    let db = setup_db().await;
+    a4n_db::package::ensure_host_package_states(&db, &["canvas".into()])
+        .await
+        .unwrap();
+    let thread = create_test_thread(&db, "canvas").await;
+    let (_, owner) = create_test_run(&db, thread.id, "user").await;
+    let claimed = claim_runnable_run(&db, "canvas-binding")
+        .await
+        .unwrap()
+        .unwrap();
+    let token = claimed.lease_token.as_deref().unwrap();
+    let mut start = budget_execution(owner.id, "canvas-start", false);
+    start.tool_name = Some("run_canvas_graph".into());
+    start.arguments_json = Some(json!({"input": {"graph_id": 7}}));
+    let execution = create_execution_for_run_lease(&db, start, token)
+        .await
+        .unwrap();
+    update_execution_for_run_lease(
+        &db,
+        owner.id,
+        token,
+        execution.id,
+        "running",
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let mut workflows = Vec::new();
+    for (index, graph_id) in [7, 8, 7, 7].into_iter().enumerate() {
+        let mut workflow = WorkflowRunModelBuilder::new(
+            1,
+            format!("canvas-binding:{}", Uuid::new_v4()),
+            "video_canvas_graph",
+            "running",
+            Utc::now().naive_utc(),
+        )
+        .with_scope("canvas_graph", graph_id)
+        .build()
+        .into_active_model();
+        workflow.id = sea_orm::NotSet;
+        workflow.initiator_package_id = Set((index != 3).then(|| "agent".to_string()));
+        workflows.push(workflow.insert(&db).await.unwrap().id);
+    }
+    let mut origin = AgentWorkflowOrigin {
+        run_id: owner.id,
+        execution_id: execution.id,
+        lease_token: "stale".into(),
+    };
+    assert!(
+        bind_owned_workflow(&db, &origin, workflows[0])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        workflow_run_initiator_package_id(&db, workflows[0])
+            .await
+            .unwrap(),
+        Some("agent".to_string())
+    );
+    origin.lease_token = token.into();
+    assert!(
+        bind_owned_workflow(&db, &origin, workflows[3])
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("未声明")
+    );
+    assert!(
+        bind_owned_workflow(&db, &origin, workflows[1])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        workflow_run_initiator_package_id(&db, workflows[1])
+            .await
+            .unwrap(),
+        Some("agent".to_string())
+    );
+    bind_owned_workflow(&db, &origin, workflows[0])
+        .await
+        .unwrap();
+    bind_owned_workflow(&db, &origin, workflows[0])
+        .await
+        .unwrap();
+    assert_eq!(
+        workflow_run_initiator_package_id(&db, workflows[0])
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("agent")
+    );
+    assert_eq!(
+        workflow_owner(&db, workflows[0]).await.unwrap().unwrap().id,
+        owner.id
+    );
+    a4n_db::workflow::mark_workflow_status(
+        &db,
+        workflows[0],
+        "failed",
+        true,
+        Some("binding RPC acknowledged too late"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        bind_owned_workflow(&db, &origin, workflows[0])
+            .await
+            .is_err(),
+        "a delayed binding must not revive a run rejected by Core"
+    );
+    assert_eq!(
+        workflow_owner(&db, workflows[0]).await.unwrap().unwrap().id,
+        owner.id
+    );
+    a4n_db::workflow::resume_workflow_run(&db, workflows[0])
+        .await
+        .unwrap();
+    assert!(
+        bind_owned_workflow(&db, &origin, workflows[2])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        workflow_run_initiator_package_id(&db, workflows[2])
+            .await
+            .unwrap(),
+        Some("agent".to_string())
+    );
+    a4n_db::workflow::mark_workflow_status(
+        &db,
+        workflows[0],
+        "interrupted",
+        true,
+        Some("test restart"),
+    )
+    .await
+    .unwrap();
+    let resumed = a4n_db::workflow::resume_workflow_run(&db, workflows[0])
+        .await
+        .unwrap();
+    assert_eq!(resumed.id, workflows[0]);
+    assert_eq!(resumed.status, "running");
+    assert_eq!(
+        workflow_run_model_by_id(&db, workflows[0])
+            .await
+            .unwrap()
+            .initiator_package_id
+            .as_deref(),
+        Some("agent")
+    );
+    assert!(
+        workflow_run_initiator_package_id(&db, i64::MAX)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn failed_duration_budget_keeps_its_usage_readable() {
     use a4n_db::agent::run_budget_snapshot;
     let db = setup_db().await;
@@ -404,6 +572,7 @@ async fn generation_ownership_fences_attempts_and_keeps_cancelled_call_cost() {
     let claimed = claim_runnable_run(&db, "owner").await.unwrap().unwrap();
     let request_id = Uuid::new_v4().to_string();
     let reservation = ReserveGenerationTaskInput {
+        initiator_package_id: Some("agent".into()),
         requested_by_user_id: 1,
         start_request_id: request_id,
         business_key_json: json!({"version": 1, "agent_test": owner.id}),
@@ -430,6 +599,56 @@ async fn generation_ownership_fences_attempts_and_keeps_cancelled_call_cost() {
         .task;
     let attempt = task.checkpoint.attempt as u32;
     let task_id = task.checkpoint.task_id.clone();
+    let mut ordinary = reservation.clone();
+    ordinary.start_request_id = Uuid::new_v4().to_string();
+    ordinary.business_key_json = json!({"version":1, "ordinary_origin":owner.id});
+    ordinary.initiator_package_id = None;
+    let ordinary = reserve_generation_task(&db, ordinary).await.unwrap().task;
+    for (key, task_id, attempt) in [
+        ("ordinary-origin", ordinary.checkpoint.task_id.as_str(), 1),
+        ("wrong-attempt-origin", task_id.as_str(), 2),
+    ] {
+        let mut start = budget_execution(owner.id, key, false);
+        start.resource_preconditions_json = Some(
+            AgentOwnedTask::Generation {
+                task_id: task_id.into(),
+                attempt,
+            }
+            .preconditions(),
+        );
+        assert!(
+            create_execution_for_run_lease(&db, start, claimed.lease_token.as_deref().unwrap())
+                .await
+                .is_err()
+        );
+    }
+    let other_user = a4n_db::auth::create_user_summary(
+        &db,
+        "other-origin",
+        "other-origin@example.invalid",
+        "test",
+        "user",
+    )
+    .await
+    .unwrap();
+    let mut foreign = reservation.clone();
+    foreign.requested_by_user_id = other_user.id;
+    foreign.start_request_id = Uuid::new_v4().to_string();
+    foreign.business_key_json = json!({"version":1, "foreign_user_origin":other_user.id});
+    let foreign = reserve_generation_task(&db, foreign).await.unwrap().task;
+    let mut start = budget_execution(owner.id, "foreign-user-origin", false);
+    start.resource_preconditions_json = Some(
+        AgentOwnedTask::Generation {
+            task_id: foreign.checkpoint.task_id,
+            attempt: 1,
+        }
+        .preconditions(),
+    );
+    assert!(
+        create_execution_for_run_lease(&db, start, claimed.lease_token.as_deref().unwrap())
+            .await
+            .is_err()
+    );
     for unowned_task_id in [task_id.as_str(), "unknown-task"] {
         assert!(
             generation_owner(&db, unowned_task_id, attempt)
@@ -563,6 +782,20 @@ async fn generation_ownership_fences_attempts_and_keeps_cancelled_call_cost() {
     .await
     .unwrap();
     let usage = run_budget_snapshot(&db, owner.id).await.unwrap().usage;
+    update_task_execution(
+        &db,
+        &owned_task,
+        model.id,
+        Some(json!({"usage": {"total_tokens": 125}})),
+        None,
+        None,
+    )
+    .await
+    .expect("an identical late receipt must be safe to replay after a lost RPC response");
+    assert_eq!(
+        run_budget_snapshot(&db, owner.id).await.unwrap().usage,
+        usage
+    );
     assert_eq!(usage["tokens_used"], 125);
     assert_eq!(usage["tokens_reserved"], 0);
     assert_eq!(usage["model_calls_used"], 1);
@@ -617,6 +850,7 @@ async fn performance_generation_cancel_scan_32_candidates() {
         let task = reserve_generation_task(
             &db,
             ReserveGenerationTaskInput {
+                initiator_package_id: Some("agent".into()),
                 requested_by_user_id: user.id,
                 start_request_id: Uuid::new_v4().to_string(),
                 business_key_json: json!({"version": 1, "benchmark": index}),
@@ -923,6 +1157,7 @@ async fn performance_agent_owner_json_lookup_50000_noise_executions() {
     let generation = reserve_generation_task(
         &db,
         ReserveGenerationTaskInput {
+            initiator_package_id: Some("agent".into()),
             requested_by_user_id: user.id,
             start_request_id: Uuid::new_v4().to_string(),
             business_key_json: json!({"version": 1, "owner_index_perf": "generation"}),

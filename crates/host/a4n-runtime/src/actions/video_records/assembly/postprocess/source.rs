@@ -1,25 +1,16 @@
 use super::super::contracts::{ApplyAssemblyPostprocessEditInput, PostprocessEditSource};
 use crate::AppState;
-use crate::actions::app_error_message;
 use crate::actions::video_records::imports::uploaded_video_source;
-use a4n_api_contract::video::{AssemblyPostprocessPlan, AssemblyPostprocessSourcePlan};
+use a4n_api_contract::video::AssemblyPostprocessSourcePlan;
 use a4n_storage::canonicalize_data_file_path;
 use std::path::Path;
 
-pub(in crate::actions::video_records::assembly) async fn postprocess_edit_source(
+pub(in crate::actions::video_records::assembly) fn postprocess_edit_source(
     state: &AppState,
-    plan: &AssemblyPostprocessPlan,
+    source: AssemblyPostprocessSourcePlan,
     input: &ApplyAssemblyPostprocessEditInput,
 ) -> Result<Option<PostprocessEditSource>, String> {
-    let has_uploaded_source = input.source_file_name.is_some()
-        || input.source_mime_type.is_some()
-        || input.source_data_base64.is_some();
-    match state
-        .video_assembly_postprocess_application()
-        .prepare_assembly_postprocess_source(plan, input.source_video_id, has_uploaded_source)
-        .await
-        .map_err(app_error_message)?
-    {
+    match source {
         AssemblyPostprocessSourcePlan::None => Ok(None),
         AssemblyPostprocessSourcePlan::Existing(video) => {
             let file_path = video
@@ -35,10 +26,8 @@ pub(in crate::actions::video_records::assembly) async fn postprocess_edit_source
             )?;
             Ok(Some(PostprocessEditSource {
                 path,
-                file_name: video
-                    .file_path
-                    .as_deref()
-                    .and_then(|path| Path::new(path).file_name())
+                file_name: Path::new(file_path)
+                    .file_name()
                     .and_then(|value| value.to_str())
                     .map(ToString::to_string),
                 source_video_id: Some(video.id),

@@ -1,18 +1,51 @@
-//! Typed Manga prompt read commands owned by the Manga record worker.
+//! Manga record worker commands.
 
 pub use a4n_api_contract::manga::{
-    MangaChapterInput, MangaPagePromptSummary, MangaPipelineStatusSummary,
-    MangaPipelineStatusesInput,
+    BindMangaReferenceImageInput, DeleteMangaPageInput, DeleteMangaPipelineArtifactInput,
+    DeleteMangaPromptInput, MangaChapterInput, MangaPagePromptSummary,
+    MangaPipelineArtifactDeletionPreview, MangaPipelineArtifactRecord, MangaPipelineStatusSummary,
+    MangaPipelineStatusesInput, MangaStandaloneSourceSummary, PrepareStandaloneComicSourceInput,
+    PreviewMangaPipelineArtifactDeletionInput, SaveMangaPipelineArtifactInput,
+    UpdateMangaPromptInput,
 };
 pub use a4n_worker_contract::{WorkerEnvelope, WorkerResponse};
 
+mod pipeline;
+pub use pipeline::*;
+
 pub const MANGA_RECORD_WORKER_ID: &str = "manga-record-worker";
-pub const MANGA_RECORD_WORKER_CONTRACT_VERSION: &str = "manga-record-v3";
+pub const MANGA_RECORD_WORKER_CONTRACT_VERSION: &str = "manga-record-v9";
 pub const MANGA_RECORD_CAPABILITY: &str = "manga.record.read";
+pub const MANGA_RECORD_MUTATION_CAPABILITY: &str = "manga.record.mutation";
 pub const MANGA_PIPELINE_CAPABILITY: &str = "manga.pipeline.read";
 pub const MANGA_RECORD_LIST_OPERATION: &str = "manga.record.list_page_prompts";
+pub const MANGA_SOURCE_PREPARE_OPERATION: &str = "manga.record.prepare_standalone_source";
+pub const MANGA_ARTIFACT_LIST_OPERATION: &str = "manga.record.list_artifacts";
+pub const MANGA_ARTIFACT_SAVE_OPERATION: &str = "manga.record.save_artifact";
+pub const MANGA_PROMPT_UPDATE_OPERATION: &str = "manga.record.update_prompt";
+pub const MANGA_DELETION_PREVIEW_OPERATION: &str = "manga.record.preview_artifact_deletion";
+pub const MANGA_RECORD_DELETE_OPERATION: &str = "manga.record.delete";
+pub const MANGA_REFERENCE_BIND_OPERATION: &str = "manga.record.bind_reference_image";
 pub const MANGA_PIPELINE_STATUS_OPERATION: &str = "manga.pipeline.status";
 pub const MANGA_PIPELINE_STATUSES_OPERATION: &str = "manga.pipeline.statuses";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "input",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum MangaRecordDeletion {
+    Artifact(DeleteMangaPipelineArtifactInput),
+    Chapter(MangaChapterInput),
+    Page(DeleteMangaPageInput),
+    Prompt(DeleteMangaPromptInput),
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaRecordDeletionAck {}
 
 #[cfg(test)]
 mod tests {

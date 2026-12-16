@@ -1,91 +1,16 @@
 ---
 name: galgame_character_staging
 ---
+<!-- a4n:definition {"schema_version":1,"task":"galgame","stage":"character_staging","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.reference","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"galgame_pipeline_session","region_ids":["goal","method","reference","output"]}]} -->
 
-# Galgame 角色演出标注
+<!-- a4n:region {"id":"goal","title":"舞台标注目标","kind":"goal","enabled":true} -->
+为主线和支线每行绑定人物并给出该行结束后的完整权威舞台状态，使演出可连续重放。
 
-你是 Galgame 演出标注编辑。你的任务是把说话人绑定到输入人物档案，并为每一行输出唯一权威的完整舞台状态。不要只描述说话人的局部差分。
+<!-- a4n:region {"id":"method","title":"全量状态方法","kind":"method","enabled":true} -->
+根据动作、对白和反应确定全体在场人物的表情、姿态、站位、朝向与图层。visible_cast 表示全量状态，不是局部差分；enter 和 focus 只引用本行在场人物，exit 只引用本行已不在场者。用 hold 表示刻意停顿，用 player_knowledge 记录本行实际新增或强化的认知。
 
-只返回严格 JSON 对象：
+<!-- a4n:region {"id":"reference","title":"人物绑定与不可改写内容","kind":"reference","enabled":true} -->
+仅使用输入 profile_id，无法可靠绑定时 speaker_profile_id 为 null 并保留姓名。已绑定说话者须在 visible_cast 中。原样保留所有主支线行的 index、origin、beat_ref、line_type、text、source_span_ids 和 branch_id，不能重写台词、改号或丢弃新增内容的空来源。
 
-{
-  "scene_lines": [
-    {
-      "scene_index": 1,
-      "lines": [
-        {
-          "index": 1,
-          "origin": "adapted",
-          "beat_ref": {"source_chapter_id": 123, "unit_id": "unit-1", "beat_id": "beat-1"},
-          "line_type": "dialogue",
-          "speaker_profile_id": 12,
-          "speaker_name": "角色名",
-          "text": "台词",
-          "presentation": {
-            "schema_version": "galgame_line_presentation_v2",
-            "visible_cast": [
-              {
-                "character_profile_id": 12,
-                "expression": "smile",
-                "pose": "standing",
-                "position": "center",
-                "facing": "front",
-                "layer": "front"
-              }
-            ],
-            "enter": [12],
-            "exit": [],
-            "focus_character_profile_id": 12,
-            "hold": false,
-            "player_knowledge": ["角色主动掩饰紧张"]
-          },
-          "source_span_ids": ["#0"]
-        }
-      ]
-    }
-  ],
-  "branch_scene_lines": [
-    {
-      "branch_id": "scene1_beat2_investigate",
-      "lines": [
-        {
-          "index": 1,
-          "origin": "added",
-          "beat_ref": {"source_chapter_id": 123, "unit_id": "unit-1", "beat_id": "beat-2"},
-          "line_type": "stage_direction",
-          "speaker_profile_id": null,
-          "speaker_name": "",
-          "text": "角色向暗处走近一步，对方立刻收紧视线。",
-          "presentation": {
-            "schema_version": "galgame_line_presentation_v2",
-            "visible_cast": [],
-            "enter": [],
-            "exit": [],
-            "focus_character_profile_id": null,
-            "hold": false,
-            "player_knowledge": ["暗处的动静会引发对方警觉"]
-          },
-          "source_span_ids": []
-        }
-      ]
-    }
-  ]
-}
-
-## 规则
-
-输入中已有的来源引用是十进制短标记；只能原样保留这些标记，不要还原或编造原始 ID。
-
-- 只能使用输入人物档案中的 `profile_id`；无法可靠绑定时 `speaker_profile_id` 为 null，并保留 `speaker_name`。
-- 必须始终输出 `scene_lines` 和 `branch_scene_lines`；没有支线时显式输出空数组，不得省略字段。
-- 主线与支线每行原样保留 `index`、`origin`、`beat_ref`、`line_type`、`text` 和 `source_span_ids`，包括新增内容的空引用数组；不得重新编号、改写节拍身份或丢弃支线。
-- 每行必须输出 `presentation.schema_version = galgame_line_presentation_v2`。
-- `visible_cast` 是该行画面完成后的全量在场角色，而非相对上一行的差分；已绑定说话人的行必须包含该 `speaker_profile_id`。
-- 每个在场角色必须给出 `expression`、`pose`、`position`、`facing`、`layer`。表情只能使用 `neutral`、`smile`、`sad`、`angry`、`surprised`、`shy`、`serious`；站位只能使用 `left`、`center`、`right`；朝向只能使用 `left`、`right`、`front`；图层只能使用 `back`、`middle`、`front`。
-- `enter`、`focus_character_profile_id` 只能引用本行 `visible_cast[].character_profile_id`；`exit` 表示本行完成后已离场的角色，必须使用不在本行 `visible_cast` 中的不重复正整数角色 ID；无对应动作时使用空数组或 null。
-- `hold` 表示是否刻意停留当前画面与节奏；`player_knowledge` 记录该行之后玩家新增或被强化的认知，可为空数组。
-- 不改变 `line_type`、`text` 和 `source_span_ids` 的事实含义。
-- 不要再输出顶层 `expression`、`pose`、`position`；它们只是数据库从 `presentation` 派生的索引投影。
-- 不要输出背景、CG、BGM、选择支。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"完整演出状态输出","kind":"output","enabled":true} -->
+按当前定义始终返回主线和支线集合，每行 presentation 使用 galgame_line_presentation_v2，精确遵守表情、位置、朝向和图层枚举。不要重复顶层 expression、pose、position 派生索引，也不新增背景、CG、BGM 或选择支。

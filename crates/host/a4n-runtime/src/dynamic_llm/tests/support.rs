@@ -132,8 +132,7 @@ impl ProviderRuntimePort for TestProviderPort {
         &self,
         task_type: TaskKind,
         _priority: ProviderTaskPriority,
-        _project: Option<i64>,
-        _workflow: Option<i64>,
+        _context: a4n_provider_runtime_contract::ProviderTaskContext,
         _cancel: CancellationToken,
         limit: Option<LlmConcurrencyLimit>,
     ) -> Result<Box<dyn TaskLease>, AppError> {

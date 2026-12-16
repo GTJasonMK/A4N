@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use a4n_domain::source_text_hash as source_content_sha256;
 use a4n_llm_context::{
     COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, LlmContextLedgerPackInput,
-    context_aware_system_user_request,
+    context_aware_prompt_request,
 };
 
 use a4n_api_contract::portrait::PortraitType;
@@ -27,7 +27,7 @@ pub async fn build_generate_prompt_request(
         variables,
     } = input;
     let prompt_content = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "PortraitService.generate",
             "character_portrait_generation",
             variables,
@@ -96,7 +96,7 @@ pub async fn build_generate_prompt_request(
     }))?);
 
     Ok(
-        context_aware_system_user_request(prompt_content, manifest, Some(0.8), None)?
+        context_aware_prompt_request(prompt_content, manifest, Some(0.8), None)?
             .with_prompt_assembly_key("PortraitService.generate")
             .with_trace_context(LlmTraceContext {
                 project_id: Some(project_id),

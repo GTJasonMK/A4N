@@ -5,7 +5,7 @@ const frontendRoot = fileURLToPath(new URL("../..", import.meta.url));
 const wdio = fileURLToPath(new URL("../../node_modules/@wdio/cli/bin/wdio.js", import.meta.url));
 const config = "./e2e/ui-presentation/wdio.conf.mjs";
 const runs = [
-  { preview: true, specs: ["./e2e/ui-presentation/ui-presentation.e2e.mjs"] },
+  { preview: true, specs: ["./e2e/ui-presentation/ui-presentation.e2e.mjs", "./e2e/ui-presentation/capability-modules.e2e.mjs"] },
   {
     preview: false,
     specs: [

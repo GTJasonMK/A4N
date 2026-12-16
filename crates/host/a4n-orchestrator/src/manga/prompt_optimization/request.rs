@@ -20,7 +20,7 @@ pub(super) async fn build_manga_prompt_optimization_request(
     instruction: &str,
 ) -> Result<ChatRequest, AppError> {
     let system_prompt = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "manga_records::optimize_manga_prompt",
             MANGA_PROMPT_OPTIMIZATION_PROMPT_NAME,
             &HashMap::new(),
@@ -54,13 +54,19 @@ pub(super) async fn build_manga_prompt_optimization_request(
             Some(prompt.project_id),
         )
         .await?;
-    let mut request = ChatRequest::system_user(system_prompt, user_prompt, Some(0.25), None)
-        .with_prompt_assembly_key("manga_records::optimize_manga_prompt")
-        .with_json_schema_response_format(
-            MANGA_PROMPT_OPTIMIZATION_PROMPT_NAME,
-            manga_prompt_optimization_output_schema(),
-            false,
-        )?;
+    let mut request = ChatRequest::from_prompt_definition(
+        system_prompt,
+        user_prompt,
+        Vec::new(),
+        Some(0.25),
+        None,
+    )?
+    .with_prompt_assembly_key("manga_records::optimize_manga_prompt")
+    .with_json_schema_response_format(
+        MANGA_PROMPT_OPTIMIZATION_PROMPT_NAME,
+        manga_prompt_optimization_output_schema(),
+        false,
+    )?;
     let input_fingerprint_sha256 =
         source_text_hash(&serde_json::to_string(&request).map_err(AppError::Serialization)?);
     request = request.with_trace_context(LlmTraceContext {
@@ -78,7 +84,7 @@ pub(super) async fn build_manga_prompt_optimization_request(
     Ok(request)
 }
 
-pub(super) fn manga_prompt_optimization_output_schema() -> serde_json::Value {
+pub(crate) fn manga_prompt_optimization_output_schema() -> serde_json::Value {
     a4n_domain::json_contract::typed_output_schema::<super::execution::OptimizedMangaPromptFields>()
 }
 

@@ -14,7 +14,7 @@ export async function testEmbeddingConfig(id: ApiId, scope: ConfigScope = "perso
   if (scope === "personal" && canUseLocalDesktopEmbedding()) {
     const config = (await listEmbeddingConfig(scope)).find((config) => config.id === configId);
     if (!config) throw new Error("Embedding 配置不存在");
-    if (config.backend === "fastembed" || config.backend === "local_hash") {
+    if (config.backend === "fastembed") {
       return runtimeInvoke("local_test_embedding_config", { input: localEmbeddingConfigInput(config) });
     }
   }
@@ -29,7 +29,7 @@ export async function activeAccountEmbeddingConfig(): Promise<EmbeddingConfig> {
 export async function localAccountEmbeddingConfig(): Promise<EmbeddingConfig | null> {
   if (!canUseLocalDesktopEmbedding()) return null;
   const config = await activeAccountEmbeddingConfig();
-  return config.backend === "fastembed" || config.backend === "local_hash" ? config : null;
+  return config.backend === "fastembed" ? config : null;
 }
 function usesScopedLocalDesktopEmbedding(scope: ModelConfigScope): boolean {
   return scope === "personal" && canUseLocalDesktopEmbedding();

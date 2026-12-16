@@ -34,7 +34,10 @@ async fn provider_search_rejects_query_embedding_count_mismatch() {
         .await
         .expect_err("extra query embeddings should reject");
 
-    assert!(error.to_string().contains("嵌入返回数量不匹配"));
+    assert!(
+        error.to_string().contains("嵌入返回 2 个向量，期望 1 个"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

@@ -9,13 +9,23 @@ use axum::{
 use serde::Serialize;
 use subtle::ConstantTimeEq;
 
+mod callback;
+pub use callback::{callback_app_error, callback_failure};
+
+mod stream;
+pub use stream::{accept_worker_stream, worker_frames, write_worker_frames};
+
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 
 pub fn worker_token_authorized(headers: &HeaderMap, header_name: &str, token: &[u8]) -> bool {
     headers
         .get(header_name)
-        .is_some_and(|value| bool::from(value.as_bytes().ct_eq(token)))
+        .is_some_and(|value| worker_token_matches(token, value.as_bytes()))
+}
+
+pub fn worker_token_matches(expected: &[u8], provided: &[u8]) -> bool {
+    bool::from(expected.ct_eq(provided))
 }
 
 pub async fn worker_command_response<T, O, F, Fut, U>(
@@ -25,7 +35,6 @@ pub async fn worker_command_response<T, O, F, Fut, U>(
     unauthorized: U,
 ) -> Response
 where
-    T: Serialize + Clone,
     O: Serialize,
     F: FnOnce(WorkerEnvelope<T>) -> Fut,
     Fut: Future<Output = Result<O, WorkerFailure>>,
@@ -35,9 +44,16 @@ where
         return unauthorized();
     }
 
-    let response = match command(request.clone()).await {
-        Ok(payload) => WorkerResponse::completed_for(&request, payload),
-        Err(error) => WorkerResponse::<O>::failed_for(&request, error.into()),
+    let request_id = request.request_id.clone();
+    let trace_id = request.trace_id.clone();
+    let operation_id = request.operation_id.clone();
+    let response = match command(request).await {
+        Ok(payload) => {
+            WorkerResponse::completed_for_parts(request_id, trace_id, operation_id, payload)
+        }
+        Err(error) => {
+            WorkerResponse::<O>::failed_for_parts(request_id, trace_id, operation_id, error.into())
+        }
     };
     Json(response).into_response()
 }

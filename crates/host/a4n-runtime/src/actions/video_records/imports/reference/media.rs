@@ -10,6 +10,7 @@ use crate::actions::video_records::{
     VideoRecordCompletionAttempt, complete_video_record, video_record_output_path,
 };
 use a4n_video_host_contract::ImportedVideoRecordFacts;
+use a4n_video_host_contract::preparation::ReferenceMediaVideoTarget;
 use chrono::Utc;
 
 pub async fn upload_reference_media_video(
@@ -50,34 +51,37 @@ async fn create_imported_reference_media_video(
     access::verify_project_editor_string(state, user_id, project_id).await?;
     let properties = probe_imported_video_properties(state, &source, "导入参考媒体视频").await?;
     let imported_at = Utc::now().to_rfc3339();
-    let record = state
+    let video_id = state
         .video_reference_media_import_application()
         .create_imported_reference_media_video_record(
-            project_id,
-            chapter_id,
+            user_id,
+            ReferenceMediaVideoTarget {
+                project_id,
+                chapter_id,
+                segment_plan_prompt_id: segment_prompt_id,
+                source_shot_id: target_segment.source_shot_id.into(),
+                segment_index_in_shot: target_segment.segment_index_in_shot,
+            },
             ImportedVideoRecordFacts {
                 properties,
                 source_file_name: &source.file_name,
                 source_extension: source.extension,
                 imported_at: &imported_at,
             },
-            segment_prompt_id,
-            &target_segment.source_shot_id,
-            target_segment.segment_index_in_shot,
         )
         .await
         .map_err(crate::actions::app_error_message)?;
 
     let (output, output_path_str) = persist_imported_video_file(
         state,
-        record.id,
+        video_id,
         &source.path,
         || {
             video_record_output_path(
                 state.data_dir(),
                 project_id,
                 Some(chapter_id),
-                record.id,
+                video_id,
                 "reference_media_import",
                 source.extension,
             )
@@ -88,11 +92,11 @@ async fn create_imported_reference_media_video(
     )
     .await?;
     let thumbnail_path =
-        best_effort_video_thumbnail_path(state, project_id, chapter_id, record.id, &output).await;
+        best_effort_video_thumbnail_path(state, project_id, chapter_id, video_id, &output).await;
     let updated = complete_video_record(
         state,
         VideoRecordCompletionAttempt {
-            record_id: record.id,
+            record_id: video_id,
             output_path: &output_path_str,
             thumbnail_path: thumbnail_path.as_deref(),
             file_size: source.file_size,

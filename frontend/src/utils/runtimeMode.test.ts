@@ -45,10 +45,12 @@ it("uses local runtime settings in browser HTTP mode", async () => {
   expect(usesLocalRuntimeSettings()).toBe(true);
 });
 
-it("uses the client embedding runtime only for a desktop attached to an HTTP backend", async () => {
+it("uses server Embedding until the desktop advertises an available device runtime", async () => {
   const { canUseLocalDesktopEmbedding } = await import("./runtimeMode");
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
   vi.stubEnv("VITE_A4N_API_TRANSPORT", "web");
+  expect(canUseLocalDesktopEmbedding()).toBe(false);
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, __A4N_DEVICE_EMBEDDING__: true });
   expect(canUseLocalDesktopEmbedding()).toBe(true);
   vi.stubEnv("VITE_A4N_API_TRANSPORT", "tauri");
   expect(canUseLocalDesktopEmbedding()).toBe(false);
@@ -60,7 +62,7 @@ it("uses the client embedding runtime only for a desktop attached to an HTTP bac
 it.each(["Android", "iPhone", "iPad"])(
   "uses server embedding from a mobile Tauri shell on %s",
   async (userAgent) => {
-    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, __A4N_DEVICE_EMBEDDING__: true });
     vi.stubGlobal("navigator", { userAgent });
     vi.stubEnv("VITE_A4N_API_TRANSPORT", "web");
     const { canUseLocalDesktopEmbedding, usesLocalRuntimeSettings } =

@@ -4,55 +4,35 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use a4n_domain::json_contract::{CustomOutputContract, OutputProjection};
-pub use a4n_prompt_contract::PromptEntry;
-pub use a4n_prompt_contract::{
-    PromptAssemblyBlock, PromptAssemblyBlockKind, PromptAssemblyConfig, PromptAssemblySnapshot,
-    PromptAssemblySource,
+pub use a4n_domain::content::{
+    ContentDocument, ContentDocumentDraft, ContentDocumentRecord, ContentDocumentSummary,
+    ContentFieldBinding, ContentSchemaDefinition, ContentSchemaRevision,
 };
+pub use a4n_domain::json_contract::{CustomOutputContract, OutputProjection};
+pub use a4n_domain::prompt::{
+    PromptBoundSource, PromptDefinition, PromptMessageDefinition, PromptMessageRole,
+    PromptMessageSource, PromptRegion, PromptRegionImport, PromptRegionKind, PromptRequestKind,
+    PromptRequestParameters,
+};
+pub use a4n_prompt_contract::PromptEntry;
 
-/// Host-provided prompt rendering capability used by application owners.
-#[async_trait::async_trait]
-pub trait PromptRenderPort: Send + Sync {
-    async fn render_prompt(
-        &self,
-        template_name: &str,
-        variables: &HashMap<String, Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, a4n_error::AppError>;
-
-    async fn render_prompt_for_call(
-        &self,
-        call_key: &str,
-        template_name: &str,
-        variables: &HashMap<String, Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, a4n_error::AppError>;
-}
+pub use a4n_prompt_contract::rendering::PromptRenderer as PromptRenderPort;
 
 /// Runtime-supplied execution context for the prompt owner.
 #[derive(Debug, Clone)]
 pub struct PromptExecutionContext {
-    use_sidecar: bool,
     user_id: Option<i64>,
     runtime_config_snapshot: Option<Value>,
 }
 
+pub type PromptContextSource = std::sync::Arc<dyn Fn() -> PromptExecutionContext + Send + Sync>;
+
 impl PromptExecutionContext {
-    pub fn new(
-        use_sidecar: bool,
-        user_id: Option<i64>,
-        runtime_config_snapshot: Option<Value>,
-    ) -> Self {
+    pub fn new(user_id: Option<i64>, runtime_config_snapshot: Option<Value>) -> Self {
         Self {
-            use_sidecar,
             user_id,
             runtime_config_snapshot,
         }
-    }
-
-    pub fn use_sidecar(&self) -> bool {
-        self.use_sidecar
     }
 
     pub fn user_id(&self) -> Option<i64> {
@@ -69,7 +49,6 @@ impl PromptExecutionContext {
 pub struct PromptEntrySummary {
     pub name: String,
     pub title: String,
-    pub content: String,
     pub description: String,
     pub tags: Vec<String>,
     pub category: String,
@@ -78,6 +57,9 @@ pub struct PromptEntrySummary {
     pub version: String,
     pub used_by: Vec<String>,
     pub path: String,
+    pub definition: PromptDefinition,
+    pub default_definition: PromptDefinition,
+    pub output_definitions: Vec<PromptOutputDefinition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -113,8 +95,87 @@ pub struct RenderInput {
 pub struct UpdatePromptInput {
     #[schemars(length(min = 1, max = 255))]
     pub name: String,
-    #[schemars(length(min = 1))]
-    pub content: String,
+    pub definition: PromptDefinition,
+    #[schemars(length(min = 1, max = 120))]
+    pub expected_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResetPromptInput {
+    pub name: String,
+    pub expected_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("required" = ["project_id", "output_name"]))]
+pub struct PreviewPromptInput {
+    pub name: String,
+    pub definition: PromptDefinition,
+    pub variables: HashMap<String, Value>,
+    pub input: String,
+    #[serde(deserialize_with = "crate::serde_update::deserialize_required_nullable_field")]
+    pub project_id: Option<i64>,
+    #[serde(deserialize_with = "crate::serde_update::deserialize_required_nullable_field")]
+    pub output_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PromptPreview {
+    pub definition: PromptDefinition,
+    pub request: Value,
+    pub estimated_input_tokens: usize,
+    pub output_definitions: Vec<PromptOutputDefinition>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RunPromptTrialInput {
+    pub trial_id: String,
+    pub preview: PreviewPromptInput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PromptTrialResult {
+    pub trial_id: String,
+    pub status: String,
+    pub preview: Option<PromptPreview>,
+    pub response: Option<String>,
+    pub usage: Option<Value>,
+    pub validation_error: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ListContentDocumentsInput {
+    #[schemars(range(min = 1))]
+    pub project_id: i64,
+    pub producer: Option<String>,
+    pub chapter_id: Option<i64>,
+    pub before_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ReadContentDocumentInput {
+    #[schemars(range(min = 1))]
+    pub project_id: i64,
+    #[schemars(range(min = 1))]
+    pub document_id: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SaveContentDocumentInput {
+    #[schemars(range(min = 1))]
+    pub project_id: i64,
+    pub document_id: Option<i64>,
+    pub expected_revision: Option<i64>,
+    pub document: ContentDocumentDraft,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -124,8 +185,9 @@ pub struct SetOverrideInput {
     pub project_id: i64,
     #[schemars(length(min = 1, max = 255))]
     pub name: String,
-    #[schemars(length(min = 1))]
-    pub content: String,
+    pub definition: PromptDefinition,
+    #[serde(deserialize_with = "crate::serde_update::deserialize_required_nullable_field")]
+    pub expected_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -135,6 +197,8 @@ pub struct RemoveOverrideInput {
     pub project_id: i64,
     #[schemars(length(min = 1, max = 255))]
     pub name: String,
+    #[serde(deserialize_with = "crate::serde_update::deserialize_required_nullable_field")]
+    pub expected_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -170,85 +234,48 @@ pub struct CategoryInfo {
 pub struct ProjectPromptOverrideSummary {
     pub prompt_name: String,
     pub updated_at: String,
+    pub definition: PromptDefinition,
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct PromptAssemblySummary {
-    pub call_key: String,
-    pub prompt_name: String,
-    pub variables: Vec<String>,
-    pub project_context_variables: Vec<String>,
-    pub available_templates: Vec<PromptAssemblyTemplateOption>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PromptAssemblyTemplateOption {
+pub struct ProjectPromptHistoryInput {
+    pub project_id: i64,
     pub name: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[schemars(extend("required" = ["project_id", "prompt_name"]))]
-pub struct PromptAssemblyInput {
-    #[schemars(length(min = 1, max = 255))]
-    pub call_key: String,
-    #[schemars(length(min = 1, max = 255))]
-    pub prompt_name: String,
-    #[serde(deserialize_with = "crate::serde_update::deserialize_required_nullable_field")]
-    #[schemars(range(min = 1))]
-    pub project_id: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview_config: Option<PromptAssemblyConfig>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::serde_update::deserialize_non_null_update_field"
-    )]
-    pub preview_output: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct SavePromptAssemblyInput {
-    #[schemars(length(min = 1, max = 255))]
-    pub call_key: String,
-    #[schemars(length(min = 1, max = 255))]
-    pub prompt_name: String,
-    #[serde(deserialize_with = "crate::serde_update::deserialize_required_nullable_field")]
-    #[schemars(range(min = 1))]
-    pub project_id: Option<i64>,
-    pub config: PromptAssemblyConfig,
+pub struct ProjectPromptRevisionSummary {
+    pub id: i64,
+    pub definition: PromptDefinition,
+    pub is_override: bool,
+    pub author: String,
+    pub timestamp: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PromptAssemblyOutput {
-    pub config: PromptAssemblyConfig,
-    pub template_sources: Vec<PromptAssemblyTemplateSource>,
-    pub output_definitions: Vec<PromptOutputDefinition>,
-    pub source: PromptAssemblySource,
-    pub project_context: Value,
-    pub rendered_preview: String,
-    pub preview_error: Option<String>,
-    pub projected_output: Option<Value>,
+#[serde(tag = "format", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PromptOutputDefinition {
+    Json { name: String, schema: Value },
+    Text { name: String },
+    ToolCalls { name: String },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PromptAssemblyTemplateSource {
-    pub name: String,
-    pub title: String,
-    pub content: String,
-}
+impl PromptOutputDefinition {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Json { name, .. } | Self::Text { name } | Self::ToolCalls { name } => name,
+        }
+    }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PromptOutputDefinition {
-    pub name: String,
-    pub schema: Value,
+    pub fn schema(&self) -> Option<&Value> {
+        match self {
+            Self::Json { schema, .. } => Some(schema),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -258,48 +285,46 @@ pub struct PromptNameArgs {
     pub name: String,
 }
 
-#[cfg(test)]
-mod custom_output_tests {
-    use super::*;
-
-    #[test]
-    fn an_explicit_null_sample_is_validated_instead_of_being_treated_as_absent() {
-        let value = serde_json::json!({"call_key":"call","prompt_name":"prompt","project_id":null,"preview_output":null});
-        let input: PromptAssemblyInput = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(input.preview_output, Some(Value::Null));
-        let mut absent = value;
-        absent.as_object_mut().unwrap().remove("preview_output");
-        assert_eq!(
-            serde_json::from_value::<PromptAssemblyInput>(absent)
-                .unwrap()
-                .preview_output,
-            None
-        );
-    }
-}
-
 /// Prompt record read boundary owned by the prompt application.
 #[async_trait::async_trait]
 pub trait PromptReadApplicationPort: Send + Sync {
-    async fn list_assembly_records(
+    async fn project_history(
         &self,
-        context: &PromptExecutionContext,
-    ) -> Result<Vec<PromptAssemblySummary>, a4n_error::AppError>;
+        user_id: i64,
+        input: ProjectPromptHistoryInput,
+    ) -> Result<Vec<ProjectPromptRevisionSummary>, a4n_error::AppError>;
+    async fn content_documents(
+        &self,
+        user_id: i64,
+        input: ListContentDocumentsInput,
+    ) -> Result<Vec<ContentDocumentSummary>, a4n_error::AppError>;
 
-    async fn get_assembly_record(
+    async fn content_document(
+        &self,
+        user_id: i64,
+        input: ReadContentDocumentInput,
+    ) -> Result<ContentDocumentRecord, a4n_error::AppError>;
+    async fn trial_history(
+        &self,
+        user_id: i64,
+        name: &str,
+    ) -> Result<Vec<PromptTrialResult>, a4n_error::AppError>;
+
+    async fn preview_request(
         &self,
         context: &PromptExecutionContext,
         user_id: i64,
-        input: PromptAssemblyInput,
-    ) -> Result<PromptAssemblyOutput, a4n_error::AppError>;
+        input: PreviewPromptInput,
+    ) -> Result<PromptPreview, a4n_error::AppError>;
 
-    async fn resolve_assembly_record(
+    async fn render_request_definition(
         &self,
         context: &PromptExecutionContext,
         call_key: &str,
-        prompt_name: &str,
+        template_name: &str,
+        variables: HashMap<String, Value>,
         project_id: Option<i64>,
-    ) -> Result<PromptAssemblySnapshot, a4n_error::AppError>;
+    ) -> Result<PromptDefinition, a4n_error::AppError>;
 
     async fn render_template(
         &self,
@@ -382,20 +407,19 @@ pub trait PromptReadApplicationPort: Send + Sync {
 /// Prompt record mutation boundary owned by the prompt application.
 #[async_trait::async_trait]
 pub trait PromptMutationApplicationPort: Send + Sync {
-    async fn save_assembly_record(
+    async fn recover_interrupted_trials(&self) -> Result<(), a4n_error::AppError>;
+    async fn save_content_document(
         &self,
         context: &PromptExecutionContext,
         user_id: i64,
-        input: SavePromptAssemblyInput,
-    ) -> Result<(), a4n_error::AppError>;
-
-    async fn reset_assembly_record(
+        input: SaveContentDocumentInput,
+    ) -> Result<ContentDocumentRecord, a4n_error::AppError>;
+    async fn run_trial(
         &self,
         context: &PromptExecutionContext,
         user_id: i64,
-        input: PromptAssemblyInput,
-    ) -> Result<(), a4n_error::AppError>;
-    async fn hydrate_overrides(&self) -> Result<(), a4n_error::AppError>;
+        input: RunPromptTrialInput,
+    ) -> Result<PromptTrialResult, a4n_error::AppError>;
 
     async fn load_defaults(
         &self,
@@ -412,7 +436,8 @@ pub trait PromptMutationApplicationPort: Send + Sync {
     async fn reset_record(
         &self,
         context: &PromptExecutionContext,
-        name: &str,
+        user_id: i64,
+        input: ResetPromptInput,
     ) -> Result<PromptEntrySummary, a4n_error::AppError>;
 
     async fn set_project_override(
@@ -427,6 +452,12 @@ pub trait PromptMutationApplicationPort: Send + Sync {
         context: &PromptExecutionContext,
         user_id: i64,
         input: RemoveOverrideInput,
+    ) -> Result<(), a4n_error::AppError>;
+
+    async fn validate_runtime_sources(
+        &self,
+        context: &PromptExecutionContext,
+        sources: HashMap<String, String>,
     ) -> Result<(), a4n_error::AppError>;
 
     async fn update_many_runtime(

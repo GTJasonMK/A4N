@@ -8,6 +8,7 @@ use super::download::{
     prepare_embedding_connectivity_test, test_embedding_config_via_sidecar,
 };
 use crate::state::RuntimeProfile;
+use a4n_api_contract::package::PackageId;
 use a4n_embedding_provider_contract::EmbeddingModelIdentity;
 use a4n_error::AppError;
 use a4n_provider_contract::EmbeddingProviderConfig;
@@ -177,9 +178,10 @@ async fn embedding_connectivity_uses_typed_capability_and_deny_all_request() {
     let mut model = embedding_model("fastembed");
     model.local_model_path = Some("/host/private/cache".to_string());
 
-    let (sidecar_client, payload) =
-        prepare_embedding_connectivity_test(Some(client.clone()), &model)
+    let (sidecar_client, payload, package) =
+        prepare_embedding_connectivity_test(None, Some(client.clone()), &model)
             .expect("embedding connectivity preflight");
+    assert_eq!(package, PackageId::EmbeddingLocal);
     test_embedding_config_via_sidecar(sidecar_client, payload)
         .await
         .expect("sidecar connectivity test");
@@ -202,9 +204,10 @@ async fn api_embedding_connectivity_forwards_secret_only_with_local_user_policy(
     model.base_url = Some("https://provider.example/v1".to_string());
     model.api_key = Some("secret-key".to_string());
 
-    let (sidecar_client, payload) =
-        prepare_embedding_connectivity_test(Some(client.clone()), &model)
+    let (sidecar_client, payload, package) =
+        prepare_embedding_connectivity_test(Some(client.clone()), None, &model)
             .expect("embedding connectivity preflight");
+    assert_eq!(package, PackageId::EmbeddingApi);
     test_embedding_config_via_sidecar(sidecar_client, payload)
         .await
         .expect("API embedding connectivity test");

@@ -1,14 +1,9 @@
-//! Prompt rendering, registry, request helpers, and prompt engine contracts.
+//! Prompt definitions, shared components and request assembly.
 
 pub mod blueprint_generation;
 pub mod chapter_analysis;
 pub mod chapter_generation;
-pub mod engine;
-mod includes;
-mod markdown;
-mod registry;
+pub mod definition;
 pub mod rendering;
 pub mod request;
-pub mod tera_engine;
 pub mod variables;
-pub mod version_store;

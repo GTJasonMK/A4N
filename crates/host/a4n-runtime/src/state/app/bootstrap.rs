@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 /// Runtime-owned resources prepared before a Host binds application behavior.
@@ -7,10 +9,13 @@ pub struct RuntimeBootstrap {
     runtime_role: RuntimeRole,
     db: a4n_db_session::DbHandle,
     capabilities: RuntimeCapabilities,
+    /// Worker selection comes from the installation lock, or the original
+    /// release manifest before the first optional package is installed.
+    selected_workers: Option<HashSet<String>>,
     service_manager: Arc<a4n_service_manager::ServiceManager>,
+    package_workers: Arc<crate::PackageWorkerRegistry>,
     event_bus: Arc<BroadcastEventBus>,
     task_manager: Arc<a4n_task_runtime::channel::TaskManager>,
-    prompt_engine: Arc<a4n_prompt::tera_engine::TeraPromptEngine>,
     rag_store: Arc<dyn a4n_rag_core::vector_store::VectorStore>,
     generation_owner_lock: Option<a4n_db_session::DbHandle>,
     data_dir_lock: Option<Arc<File>>,
@@ -45,18 +50,27 @@ impl RuntimeBootstrap {
         }
 
         let service_manager = Arc::new(
-            crate::sidecar_clients::runtime_service_manager(runtime_profile, &config)
+            crate::sidecar_clients::runtime_service_manager(runtime_profile)
                 .map_err(a4n_error::AppError::ConfigError)?,
         );
+        let selected_workers = load_selected_workers(&config.data_dir)?;
+        let package_workers = Arc::new(crate::PackageWorkerRegistry::new(
+            config.clone(),
+            service_manager.clone(),
+        )?);
         let capabilities =
-            crate::sidecar_clients::runtime_capabilities(runtime_profile, service_manager.as_ref())
-                .map_err(a4n_error::AppError::ConfigError)?;
+            crate::sidecar_clients::runtime_capabilities(runtime_profile, service_manager.clone());
+        #[cfg(feature = "embedded-prompt")]
+        let mut capabilities = capabilities;
+        #[cfg(feature = "embedded-prompt")]
+        if !runtime_profile.uses_sidecars() {
+            capabilities.prompt = Some(super::super::prompt_engine::create_embedded_prompt_client(
+                &config,
+            )?);
+        }
         let event_bus = Arc::new(BroadcastEventBus::new(config.system.event_bus_capacity));
         let task_manager = Arc::new(a4n_task_runtime::channel::TaskManager::new());
-        let (prompt_engine_result, rag_store_result) = futures::join!(
-            async { create_prompt_engine(&config) },
-            create_rag_store(runtime_profile, capabilities.rag.clone()),
-        );
+        let rag_store = create_rag_store(runtime_profile, capabilities.rag.clone()).await?;
 
         Ok(Self {
             config,
@@ -64,11 +78,12 @@ impl RuntimeBootstrap {
             runtime_role,
             db,
             capabilities,
+            selected_workers,
             service_manager,
+            package_workers,
             event_bus,
             task_manager,
-            prompt_engine: Arc::new(prompt_engine_result?),
-            rag_store: rag_store_result?,
+            rag_store,
             generation_owner_lock,
             data_dir_lock,
         })
@@ -82,12 +97,21 @@ impl RuntimeBootstrap {
         &self.config
     }
 
-    pub fn prompt_client(&self) -> Option<Arc<dyn a4n_prompt_client::PromptClient>> {
-        self.capabilities.prompt.clone()
+    pub fn prompt_client(
+        &self,
+    ) -> Result<Arc<dyn a4n_prompt_client::PromptClient>, a4n_error::AppError> {
+        self.capabilities
+            .prompt
+            .clone()
+            .ok_or_else(|| a4n_error::AppError::ConfigError("未配置提示词能力".into()))
     }
 
     pub fn service_manager(&self) -> Arc<a4n_service_manager::ServiceManager> {
         self.service_manager.clone()
+    }
+
+    pub fn package_workers(&self) -> Arc<crate::PackageWorkerRegistry> {
+        self.package_workers.clone()
     }
 
     pub fn event_bus(&self) -> Arc<BroadcastEventBus> {
@@ -102,10 +126,6 @@ impl RuntimeBootstrap {
         self.rag_store.clone()
     }
 
-    pub fn prompt_engine(&self) -> Arc<a4n_prompt::tera_engine::TeraPromptEngine> {
-        self.prompt_engine.clone()
-    }
-
     pub fn document_export_renderer(
         &self,
     ) -> Result<Arc<dyn a4n_export_contract::ExportDocumentRenderer>, a4n_error::AppError> {
@@ -114,6 +134,12 @@ impl RuntimeBootstrap {
             self.capabilities.export.clone(),
         )
         .map_err(a4n_error::AppError::ConfigError)
+    }
+
+    pub fn worker_enabled(&self, worker_name: &str) -> bool {
+        self.selected_workers
+            .as_ref()
+            .is_none_or(|workers| workers.contains(worker_name))
     }
 
     pub fn create_provider(
@@ -133,6 +159,7 @@ impl RuntimeBootstrap {
             &self.config,
             self.runtime_profile,
             self.capabilities.embedding.clone(),
+            self.capabilities.embedding_local.clone(),
         )?;
         let llm = crate::sidecar_clients::create_llm_provider(
             provider_facade.clone(),
@@ -155,6 +182,7 @@ impl RuntimeBootstrap {
             runtime_role,
             capabilities,
             service_manager,
+            package_workers,
             event_bus,
             task_manager,
             generation_owner_lock,
@@ -162,15 +190,18 @@ impl RuntimeBootstrap {
             ..
         } = self;
 
-        application_ports
-            .prompt_mutation_application
-            .hydrate_overrides()
-            .await?;
-
         if runtime_role.is_host() {
+            application_ports
+                .prompt_mutation_application
+                .recover_interrupted_trials()
+                .await?;
             application_ports
                 .package_mutation_application
                 .initialize_states()
+                .await?;
+            application_ports
+                .package_mutation_application
+                .prepare_startup()
                 .await?;
             crate::baseline_configs::ensure_baseline_model_configs(
                 application_ports.config_read_application.as_ref(),
@@ -197,6 +228,7 @@ impl RuntimeBootstrap {
             rag_ingest,
             runtime_profile,
             service_manager,
+            package_workers,
             destructive_lifecycle: Arc::new(
                 crate::actions::generation_tasks::destructive_lifecycle::DestructiveLifecycleCoordinator::default(),
             ),
@@ -204,50 +236,24 @@ impl RuntimeBootstrap {
             _data_dir_lock: data_dir_lock,
             managed_sidecars,
             managed_sidecar_lifecycle: Arc::new(tokio::sync::Mutex::new(())),
-            agent_worker_cancel: tokio_util::sync::CancellationToken::new(),
-            agent_worker_notify: Arc::new(tokio::sync::Notify::new()),
-            agent_worker_handle: Arc::new(tokio::sync::Mutex::new(None)),
+            package_lifecycle: Arc::new(tokio::sync::Mutex::new(())),
+            host_startup_completed: Arc::new(tokio::sync::OnceCell::new()),
             agent_runtime_shared: AgentRuntimeShared::new(),
             agent_host_dispatcher: Arc::new(tokio::sync::RwLock::new(None)),
         };
 
         if runtime_role.is_host() {
-            let mut enabled_services = state.package_read_application().enabled_services().await?;
-            include_runtime_sidecar_services(runtime_profile, &mut enabled_services);
-            state
-                .start_managed_sidecars_for_services(&enabled_services)
-                .await
-                .map_err(a4n_error::AppError::ConfigError)?;
-            state
-                .destructive_lifecycle()
-                .continue_pending(&state)
-                .await
-                .map_err(|current| a4n_error::AppError::InvalidState {
-                    current,
-                    operation: "恢复未完成 generation lifecycle operation".to_string(),
-                })?;
-            crate::actions::video_records::recover_expired_uploaded_video_sources(state.temp_dir());
-            crate::actions::video_records::recover_expired_assembly_caches(&state).await;
-            crate::cleanup_outbox::recover_cleanup_outbox(&state).await;
-            crate::cleanup_outbox::spawn_cleanup_worker(state.clone());
-            crate::actions::package::spawn_package_lifecycle_worker(state.clone());
+            crate::actions::package::start_required_package_processes(&state).await?;
+            state.package_workers.supervise();
         }
 
         Ok(state)
     }
 }
 
-pub(super) fn include_runtime_sidecar_services(
-    profile: RuntimeProfile,
-    services: &mut Vec<String>,
-) {
-    if profile.uses_sidecars()
-        && !services
-            .iter()
-            .any(|service| service == a4n_media_contract::MEDIA_SERVICE_NAME)
-    {
-        services.push(a4n_media_contract::MEDIA_SERVICE_NAME.to_string());
-    }
+fn load_selected_workers(data_dir: &Path) -> Result<Option<HashSet<String>>, a4n_error::AppError> {
+    a4n_process_catalog::selected_worker_names_for_installation(data_dir)
+        .map_err(a4n_error::AppError::ConfigError)
 }
 
 pub(super) fn acquire_data_dir_lock(data_dir: &Path) -> Result<File, a4n_error::AppError> {

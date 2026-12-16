@@ -1,4 +1,4 @@
-//! PostgreSQL-backed Manga page prompt read worker.
+//! PostgreSQL-backed Manga source and record maintenance.
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -24,9 +24,16 @@ struct WorkerState {
 }
 
 mod access;
+mod artifact_writes;
+mod artifacts;
+mod generation_writes;
+mod manga;
 mod pipeline;
+mod pipeline_session;
 mod prompts;
 mod protocol;
+mod records;
+mod reference_bindings;
 mod routes;
 
 impl MangaRecordWorker {

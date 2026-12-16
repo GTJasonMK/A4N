@@ -35,8 +35,9 @@ mod history;
 mod reservation;
 
 pub use checkpoint::{
-    bind_generation_task_to_workflow, extend_generation_sequence_lease, load_generation_task,
-    load_generation_task_checkpoint, persist_generation_checkpoint,
+    bind_generation_task_to_workflow, extend_generation_sequence_lease,
+    generation_task_initiator_package_id, load_generation_task, load_generation_task_checkpoint,
+    persist_generation_checkpoint,
 };
 #[cfg(test)]
 use history::generation_public_snapshot_for_summary;
@@ -104,6 +105,7 @@ RETURNING checkpoint_revision, covers_through_sequence, reserved_through_sequenc
 #[derive(Debug, Clone)]
 pub struct ReserveGenerationTaskInput {
     pub requested_by_user_id: i64,
+    pub initiator_package_id: Option<String>,
     pub start_request_id: String,
     pub business_key_json: Value,
     pub input_fingerprint_json: Value,
@@ -179,6 +181,7 @@ struct GenerationTaskLineageRow {
     business_key: String,
     attempt: i32,
     requested_by_user_id: i64,
+    initiator_package_id: Option<String>,
     project_id: Option<i64>,
     root_project_id: Option<i64>,
     root_task_id: String,
@@ -402,7 +405,7 @@ pub fn started_event_from_summary_record(
     started_event_from_checkpoint(&generation_task_summary_model(checkpoint))
 }
 
-pub(super) fn generation_task_checkpoint_record(
+pub(crate) fn generation_task_checkpoint_record(
     model: generation_task_checkpoint::Model,
 ) -> GenerationTaskCheckpointRecord {
     GenerationTaskCheckpointRecord {
@@ -410,6 +413,7 @@ pub(super) fn generation_task_checkpoint_record(
         business_key: model.business_key,
         attempt: model.attempt,
         requested_by_user_id: model.requested_by_user_id,
+        initiator_package_id: model.initiator_package_id,
         task_kind: model.task_kind,
         delivery_mode: model.delivery_mode,
         batch_policy: model.batch_policy,
@@ -458,6 +462,7 @@ fn generation_task_checkpoint_model(
         business_key: record.business_key.clone(),
         attempt: record.attempt,
         requested_by_user_id: record.requested_by_user_id,
+        initiator_package_id: record.initiator_package_id.clone(),
         task_kind: record.task_kind.clone(),
         delivery_mode: record.delivery_mode.clone(),
         batch_policy: record.batch_policy.clone(),
@@ -506,6 +511,7 @@ fn generation_task_summary_model(
         business_key: String::new(),
         attempt: record.attempt,
         requested_by_user_id: record.requested_by_user_id,
+        initiator_package_id: None,
         task_kind: record.task_kind.clone(),
         delivery_mode: record.delivery_mode.clone(),
         batch_policy: record.batch_policy.clone(),
@@ -759,6 +765,7 @@ mod tests {
 
     fn reservation_input() -> ReserveGenerationTaskInput {
         ReserveGenerationTaskInput {
+            initiator_package_id: None,
             requested_by_user_id: 7,
             start_request_id: "f1c30de8-8a81-4bf2-bb6b-11957c30fd35".to_string(),
             business_key_json: json!({

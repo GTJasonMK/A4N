@@ -20,18 +20,18 @@ fi
 
 if rg -n 'a4n_orchestrator|OrchestratorContext|state\.orchestrator\(\)' \
     crates/host/a4n-runtime/src/actions/galgame_records/queries.rs; then
-    printf 'Runtime Galgame read actions must consume GalgameReadApplicationPort\n' >&2
+    printf 'Runtime Galgame read actions must use the Worker-backed application ports\n' >&2
     exit 1
 fi
 
-if ! rg -n 'galgame_read_application\(\)' \
+if ! rg -n 'galgame_script_application\(\)' \
     crates/host/a4n-runtime/src/actions/galgame_records/queries.rs; then
-    printf 'Runtime Galgame read actions must route through GalgameReadApplicationPort\n' >&2
+    printf 'Runtime Galgame script reads must route through GalgameScriptApplicationPort\n' >&2
     exit 1
 fi
 
-if ! rg -n 'pub trait GalgameReadApplicationPort' crates/host/a4n-api-contract/src/galgame.rs; then
-    printf 'GalgameReadApplicationPort contract is missing\n' >&2
+if ! rg -n 'pub trait GalgameScriptApplicationPort' crates/host/a4n-api-contract/src/galgame.rs; then
+    printf 'GalgameScriptApplicationPort contract is missing\n' >&2
     exit 1
 fi
 
@@ -237,15 +237,15 @@ if rg -n 'a4n_orchestrator::video::VideoPrompt(Timeline|Draft)ApplicationPort|Vi
     exit 1
 fi
 
-if ! rg -n 'pub trait VideoPromptDownstreamCleanupPort' \
-    crates/host/a4n-api-contract/src/video.rs crates/host/a4n-api-contract/src/video/prompt_ports.rs; then
-    printf 'VideoPromptDownstreamCleanupPort contract is missing\n' >&2
+if ! rg -n 'impl VideoPromptWritePort for VideoRpcClient' \
+    crates/host/a4n-host-assembly/src/rpc/video.rs; then
+    printf 'Host video prompt writes must route to the Video Worker\n' >&2
     exit 1
 fi
 
-if rg -n 'a4n_orchestrator::video::VideoPromptDownstreamCleanupPort' \
-    crates/host/a4n-runtime/src crates/host/a4n-server/src crates/host/a4n-tauri/src; then
-    printf 'Runtime/Host must consume VideoPromptDownstreamCleanupPort from the API contract\n' >&2
+if rg -n 'VideoPromptDownstreamCleanupPort|RuntimeVideoPromptCleanup' \
+    crates/host/a4n-api-contract/src crates/host/a4n-runtime/src crates/host/a4n-orchestrator/src; then
+    printf 'Video prompt cascades belong to the Video Worker transaction\n' >&2
     exit 1
 fi
 

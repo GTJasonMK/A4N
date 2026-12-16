@@ -1,6 +1,7 @@
 import { mergeConfig } from "vite";
 import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { join } from "node:path";
 import base from "../../vite.config.ts";
 
 // Other debug services use the default optimizer cache; audit imports must stay consistent.
@@ -101,15 +102,37 @@ function proxySourceModule(request, response, next) {
   request.pipe(upstream);
 }
 
+function serveCapabilityFixture(request, response, next) {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1");
+  const match = url.pathname.match(/^\/__ui-audit-capabilities\/([a-z0-9-]+)\.js$/);
+  if (!match) return next();
+  const root = process.env.A4N_UI_CAPABILITY_MODULE_DIR;
+  if (!root) {
+    response.statusCode = 503;
+    response.end("Capability module fixtures are not configured");
+    return;
+  }
+  try {
+    const bytes = readFileSync(join(root, "frontend", match[1], "module.js"));
+    response.setHeader("Content-Type", "text/javascript; charset=utf-8");
+    response.end(bytes);
+  } catch (error) {
+    response.statusCode = 500;
+    response.end(error.message);
+  }
+}
+
 const imageFixtures = {
   name: "ui-page-audit-image-fixtures",
   configureServer(server) {
     server.middlewares.use(serveFixtureDocument);
     server.middlewares.use(serveImageFixture);
+    server.middlewares.use(serveCapabilityFixture);
   },
   configurePreviewServer(server) {
     server.middlewares.use(serveFixtureDocument);
     server.middlewares.use(serveImageFixture);
+    server.middlewares.use(serveCapabilityFixture);
     server.middlewares.use(proxySourceModule);
   },
 };

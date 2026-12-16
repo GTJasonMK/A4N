@@ -57,7 +57,7 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
         "image-process-contract-trace",
         IMAGE_PROVIDER_CAPABILITY_VERSION,
         serde_json::json!({
-            "backend": "openai-compatible-image",
+            "identity": a4n_test_support::provider_http::provider_identity("openai-compatible-image", "http://127.0.0.1:1"),
             "base_url": "http://127.0.0.1:1",
             "api_key": "process-provider-secret",
             "request": {"prompt": "contract test", "width": 1, "height": 1, "model": "fake-image", "reference_images": []}
@@ -76,7 +76,7 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
         "image-process-cancel-trace",
         IMAGE_PROVIDER_CAPABILITY_VERSION,
         serde_json::json!({
-            "backend": "openai-compatible-image",
+            "identity": a4n_test_support::provider_http::provider_identity("openai-compatible-image", &hanging_provider.base_url()),
             "base_url": hanging_provider.base_url(),
             "api_key": "process-provider-secret",
             "request": {"prompt": "cancel process test", "width": 1, "height": 1, "model": "fake-image", "reference_images": []}
@@ -124,7 +124,7 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
         "image-process-stream-idle-trace",
         IMAGE_PROVIDER_CAPABILITY_VERSION,
         serde_json::json!({
-            "backend": "openai-compatible-image",
+            "identity": a4n_test_support::provider_http::provider_identity("openai-compatible-image", &idle_provider.base_url()),
             "base_url": idle_provider.base_url(),
             "api_key": "process-provider-secret",
             "request": {"prompt": "stream idle process test", "width": 1, "height": 1, "model": "fake-image", "reference_images": []}
@@ -171,7 +171,7 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
         "image-process-heartbeat-trace",
         IMAGE_PROVIDER_CAPABILITY_VERSION,
         serde_json::json!({
-            "backend": "openai-compatible-image",
+            "identity": a4n_test_support::provider_http::provider_identity("openai-compatible-image", &heartbeat_provider.base_url()),
             "base_url": heartbeat_provider.base_url(),
             "api_key": "process-provider-secret",
             "request": {"prompt": "heartbeat test", "width": 1, "height": 1, "model": "fake-image", "reference_images": []}
@@ -228,7 +228,7 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
             "image-process-remote-secret-trace",
             IMAGE_PROVIDER_CAPABILITY_VERSION,
             serde_json::json!({
-                "backend": "openai-compatible-image",
+                "identity": a4n_test_support::provider_http::provider_identity("openai-compatible-image", "http://127.0.0.1:1"),
                 "base_url": "http://127.0.0.1:1",
                 "api_key": "process-provider-secret",
                 "request": {"prompt": "remote secret must stop", "width": 1, "height": 1, "model": "fake-image", "reference_images": []}
@@ -260,10 +260,10 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
             "image-process-remote-content-trace",
             IMAGE_PROVIDER_CAPABILITY_VERSION,
             serde_json::json!({
-                "backend": "stable-diffusion",
+                "identity": a4n_test_support::provider_http::provider_identity("stable-diffusion", &remote_provider.base_url()),
                 "base_url": remote_provider.base_url(),
                 "api_key": "",
-                "request": {"prompt": "remote image content", "width": 1, "height": 1, "model": "", "reference_images": []}
+                "request": {"prompt": "remote image content", "width": 1, "height": 1, "model": "stable-diffusion-test", "reference_images": []}
             }),
         ),
     )
@@ -284,7 +284,7 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
         "image-process-preview-trace",
         IMAGE_PROVIDER_CAPABILITY_VERSION,
         serde_json::json!({
-            "backend": "openai-compatible-image",
+            "identity": a4n_test_support::provider_http::provider_identity("openai-compatible-image", &provider.base_url()),
             "base_url": provider.base_url(),
             "api_key": "process-provider-secret",
             "request": {"prompt": "preview test", "width": 1, "height": 1, "model": "fake-image", "reference_images": []}
@@ -336,7 +336,7 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
         "image-process-provider-failure-trace",
         IMAGE_PROVIDER_CAPABILITY_VERSION,
         serde_json::json!({
-            "backend": "openai-compatible-image",
+            "identity": a4n_test_support::provider_http::provider_identity("openai-compatible-image", &sidecar_base_url(failed_provider_addr)),
             "base_url": sidecar_base_url(failed_provider_addr),
             "api_key": "process-provider-secret",
             "request": {"prompt": "failure test", "width": 1, "height": 1, "model": "fake-image", "reference_images": []}
@@ -362,7 +362,7 @@ async fn image_service_process_calls_local_fake_provider_and_stops() {
         "image-process-trace",
         IMAGE_PROVIDER_CAPABILITY_VERSION,
         serde_json::json!({
-            "backend": "openai-compatible-image",
+            "identity": a4n_test_support::provider_http::provider_identity("openai-compatible-image", &provider.base_url()),
             "base_url": provider.base_url(),
             "api_key": "process-provider-secret",
             "request": {"prompt": "process test", "width": 1, "height": 1, "model": "fake-image", "reference_images": []}

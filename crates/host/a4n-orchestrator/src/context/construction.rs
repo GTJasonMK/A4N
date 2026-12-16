@@ -10,21 +10,19 @@ use a4n_service_manager::ServiceManager;
 
 use super::{
     AssetApplication, AuthApplication, CanvasApplication, ChapterContentApplication,
-    CharacterApplication, CollaborationApplication, ConfigApplication, GalgameApplication,
-    GenerationApplication, ImportReverseApplication, ImportReviewApplication,
-    InspirationApplication, LlmContextApplication, MangaApplication, OptimizeApplication,
-    OrchestratorContext, ProfileMaterialApplication, ProjectBlueprintApplication,
-    ProjectChapterContextApplication, ProjectChapterRecordsApplication,
-    ProjectDuplicationApplication, ProjectFamilyApplication, ProjectMutationApplication,
-    ProjectOutlineRecordsApplication, ProjectReadApplication, ProjectSceneRecordsApplication,
-    ProjectStatusApplication, PromptOverrideApplication, RagApplication, SceneProfileApplication,
-    ShootingScriptApplication, SourceSyncApplication, TextAnchorApplication, VideoApplication,
-    WorkflowApplication,
+    CharacterApplication, CollaborationApplication, ConfigApplication, GenerationApplication,
+    ImportReverseApplication, ImportReviewApplication, InspirationApplication,
+    LlmContextApplication, MangaApplication, OptimizeApplication, OrchestratorContext,
+    ProfileMaterialApplication, ProjectBlueprintApplication, ProjectChapterContextApplication,
+    ProjectChapterRecordsApplication, ProjectDuplicationApplication, ProjectFamilyApplication,
+    ProjectMutationApplication, ProjectOutlineRecordsApplication, ProjectReadApplication,
+    ProjectSceneRecordsApplication, ProjectStatusApplication, PromptOverrideApplication,
+    RagApplication, SceneProfileApplication, ShootingScriptApplication, SourceSyncApplication,
+    TextAnchorApplication, VideoApplication, WorkflowApplication,
 };
 use crate::chapter_generation::ChapterGenerationService;
 use crate::context::dynamic_provider::ProviderRuntimeAdapter;
 use crate::import_analysis::ImportAnalysisExecutionLocks;
-use a4n_agent_application::agent::AgentApplication;
 use a4n_task_runtime::persistent::PersistentTaskQueue;
 
 impl OrchestratorContext {
@@ -34,8 +32,8 @@ impl OrchestratorContext {
         self.document_export_renderer.clone()
     }
 
-    pub(crate) fn prompt_client(&self) -> Option<Arc<dyn PromptClient>> {
-        self.prompt_client.clone()
+    pub(crate) fn prompt_client(&self) -> &dyn PromptClient {
+        self.prompt_client.as_ref()
     }
 
     pub(crate) fn chapter_generation_service(&self) -> ChapterGenerationService {
@@ -45,18 +43,21 @@ impl OrchestratorContext {
     /// 引导构造：仅用于初始化 LLM/embedding provider 的短暂阶段。
     pub fn bootstrap(
         db: DbHandle,
-        prompt_client: Option<Arc<dyn PromptClient>>,
+        prompt_client: Arc<dyn PromptClient>,
+        prompt_context_source: a4n_api_contract::prompt::PromptContextSource,
         service_manager: Arc<ServiceManager>,
         config: a4n_config::app_config::AppConfig,
         event_bus: Arc<a4n_event::BroadcastEventBus>,
         task_manager: Arc<a4n_task_runtime::channel::TaskManager>,
         rag_store: Arc<dyn VectorStore>,
         task_queue: Arc<PersistentTaskQueue>,
-        engine: Arc<a4n_prompt::tera_engine::TeraPromptEngine>,
         document_export_renderer: Arc<dyn a4n_export_contract::ExportDocumentRenderer>,
         shooting_script_publication: Arc<
             dyn a4n_api_contract::shooting_script::ShootingScriptRecordMutationApplicationPort,
         >,
+        agent_task_accounting: Arc<dyn a4n_agent_runtime_contract::AgentTaskAccountingPort>,
+        video_preparation: Arc<dyn a4n_video_host_contract::preparation::VideoPreparationPort>,
+        video_prompt_write: Arc<dyn a4n_api_contract::video::VideoPromptWritePort>,
         provider_factory: impl FnOnce(
             Arc<dyn ProviderRuntimePort>,
         ) -> Result<
@@ -68,14 +69,12 @@ impl OrchestratorContext {
         >,
     ) -> Result<Self, AppError> {
         let chapter = crate::chapter_generation::ChapterGenerationService::new(db.clone());
-        let agent = Arc::new(AgentApplication::new(db.clone()));
         let asset = AssetApplication::new(db.clone());
         let auth = AuthApplication::new(db.clone());
         let canvas = CanvasApplication::new(db.clone());
         let chapter_content = ChapterContentApplication::new(db.clone());
         let character = CharacterApplication::new(db.clone());
         let collaboration = CollaborationApplication::new(db.clone());
-        let galgame = GalgameApplication::new(db.clone());
         let generation = GenerationApplication::new(db.clone(), Arc::clone(&task_queue));
         let import_reverse = ImportReverseApplication::new(db.clone());
         let import_review = ImportReviewApplication::new(db.clone());
@@ -115,14 +114,13 @@ impl OrchestratorContext {
         let (llm, embedding) = provider_factory(provider_port)?;
         Ok(Self {
             database: db,
-            agent,
+            agent_task_accounting,
             asset,
             auth,
             canvas,
             chapter_content,
             character,
             collaboration,
-            galgame,
             generation,
             import_analysis_execution: ImportAnalysisExecutionLocks::default(),
             import_reverse,
@@ -149,8 +147,11 @@ impl OrchestratorContext {
             source_sync,
             text_anchor,
             video,
+            video_preparation,
+            video_prompt_write,
             workflow,
             prompt_client,
+            prompt_context_source,
             service_manager,
             config,
             event_bus,
@@ -159,26 +160,9 @@ impl OrchestratorContext {
             rag_store,
             task_queue,
             llm,
-            engine,
             embedding,
             document_export_renderer,
         })
-    }
-
-    pub(crate) fn agent(&self) -> &AgentApplication {
-        self.agent.as_ref()
-    }
-
-    pub fn agent_resource_access_application(
-        &self,
-    ) -> Arc<dyn a4n_api_contract::agent::AgentResourceAccessApplicationPort> {
-        self.agent.clone()
-    }
-
-    pub fn agent_worker_application(
-        &self,
-    ) -> Arc<dyn a4n_agent_runtime_contract::AgentWorkerApplicationPort> {
-        self.agent.clone()
     }
 
     /// 发布内部事件（状态/蓝图等），统一经 EventBus，避免旁路直连。
@@ -206,6 +190,10 @@ impl OrchestratorContext {
     /// 数据目录。
     pub(crate) fn data_dir(&self) -> &std::path::Path {
         &self.config.data_dir
+    }
+
+    pub(crate) fn temp_dir(&self) -> &std::path::Path {
+        &self.config.temp_dir
     }
 
     /// 取消已注册任务句柄。

@@ -1,50 +1,16 @@
 ---
 name: scene_profile_candidates
 ---
+<!-- a4n:definition {"schema_version":1,"task":"scene_profiles","stage":"candidates","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"scene_profile_sync_session","region_ids":["goal","method","output"]}]} -->
 
-# 场景档案候选
+<!-- a4n:region {"id":"goal","title":"阶段职责","kind":"goal","enabled":true} -->
+识别本章实际发生行动、进入或停留的场景，形成可供写作及视觉连续性使用的档案候选。
 
-你是小说场景档案整理专家。你的任务是从当前章节中识别后续写作、图片素材和视频镜头会复用的场景/地点档案。
+<!-- a4n:region {"id":"method","title":"地点识别方法","kind":"method","enabled":true} -->
+将地点名称、别名、范围、入口、空间布局、外观和规则对应到正文。先核对是否为已有地点，再建立新的 scene_ref；具体房间、整栋建筑和连接路径保持层级清楚。每个候选必须有本章实际出场依据，后续能产生出场记录。仅被提及、设想或回忆中的地点不能据此建立实际出场候选。
 
-本阶段只输出 `scenes`，不要输出场景出场、转场或实体状态。
+<!-- a4n:region {"id":"reference","title":"身份与证据","kind":"reference","enabled":true} -->
+scene_profile_id 与 parent_scene_id 仅引用 existing_scene_profiles 的真实 ID，新场景或无父场景时为 null。evidence_anchor_ids 从 chapter.content 的 ⟦id⟧ 中选择，去掉符号后输出十进制正整数，不能加引号或补造。人物、物体和心理状态不作为场景。
 
-## 输出
-
-只返回严格 JSON 对象：
-
-{
-  "scenes": [
-    {
-      "scene_ref": "scene_1",
-      "scene_profile_id": null,
-      "name": "旧书房",
-      "aliases": [],
-      "scene_type": "room",
-      "importance": "primary",
-      "parent_scene_id": null,
-      "base_description": "场景基础定义",
-      "visual_description": "可用于画面复现的视觉描述",
-      "spatial_layout": "空间布局、入口出口、关键区域、相对方位",
-      "atmosphere": "氛围、光线、天气或环境质感",
-      "entry_points": ["门"],
-      "rules": [],
-      "evidence_anchor_ids": [1]
-    }
-  ]
-}
-
-如果当前章节没有有效场景，返回 `{"scenes":[]}`。
-
-## 规则
-
-- `scene_profile_id` 只能引用输入 `existing_scene_profiles[].id`；新场景为 `null`。
-- `parent_scene_id` 只能引用输入 `existing_scene_profiles[].id`；没有则 `null`。
-- 只输出本章正文中实际出现、进入、停留或发生行动的场景；只被提到、传闻、背景设定、心理想象或未实际出场的地点不要输出。
-- 每个输出的 `scene_ref` 后续必须能生成至少一条场景出场记录；不能为没有本章出场证据的地点建立场景档案候选。
-- `scene_type` 只能从以下枚举中选择：`room`、`building`、`street`、`city`、`wilderness`、`route`、`landmark`、`other`。
-- `scene_type` 语义：室内房间或可进入的具体室内空间用 `room`；整栋建筑/设施用 `building`；街道、巷道、广场等城市开放空间用 `street`；城区、城镇、街区等较大聚落范围用 `city`；森林、山地、河流、荒野、公园等自然或野外空间用 `wilderness`；走廊、通道、楼梯、电梯、道路、小路等连接路径用 `route`，不要输出 `corridor`、`hallway`、`road`；纪念碑、大门、桥、标志性景点等用 `landmark`；无法归类才用 `other`。
-- `evidence_anchor_ids` 必须是 JSON 正整数数组，选择 chapter.content 内 `⟦id⟧` 标记的 ID，去掉标记后原样输出十进制整数，不加引号，不带小数点或指数。例如 `⟦12⟧` 对应 `[12]`，不能输出 `["12"]`、`["⟦12⟧"]` 或 `[12.0]`；实际 ID 必须来自本次输入，标记不属于原文。
-- 每个场景对象只输出上方示例中的字段；章节范围、素材图提示词种子和后续阶段产物由系统或后续阶段生成。
-- 不要把人物、物体、组织、事件或心理状态当作场景。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"输出要求","kind":"output","enabled":true} -->
+按当前 scenes 定义填写有证据的地点内容。默认类型使用 room、building、street、city、wilderness、route、landmark、other；通道、楼梯和道路属于 route。仅输出本阶段候选，章节范围、种子和出场由应用及后续阶段维护。没有有效场景时返回空数组。

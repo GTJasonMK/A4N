@@ -79,6 +79,20 @@ def character_sync_profile_name(combined: str) -> str:
     return names[-1]
 
 
+def character_sync_context_value(combined: str, key: str) -> Any:
+    values = [value[key] for value in embedded_json_objects(combined) if key in value]
+    if not values or any(value != values[0] for value in values):
+        raise ValueError(f"character sync prompt must declare one consistent {key}")
+    return values[0]
+
+
+def character_sync_chapter_numbers(combined: str) -> list[int]:
+    numbers = character_sync_context_value(combined, "input_chapter_numbers")
+    if not isinstance(numbers, list) or not numbers or any(type(number) is not int or number <= 0 for number in numbers) or len(set(numbers)) != len(numbers):
+        raise ValueError("character sync input_chapter_numbers must be distinct positive integers")
+    return numbers
+
+
 def object_discovery_response(combined: str) -> dict[str, Any]:
     return {
         "objects": [
@@ -326,18 +340,19 @@ def scene_entity_state_response(combined: str) -> dict[str, Any]:
 
 def character_sync_evidence_events_response(combined: str) -> dict[str, Any]:
     name = character_sync_profile_name(combined)
+    chapter_number = character_sync_chapter_numbers(combined)[0]
     if name == "林岚":
         return {
             "events": [
                 {
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "event_type": "discovery",
                     "summary": "旧怀表的秒针逆行一圈，林岚确认七分钟时间异常真实发生。",
                     "evidence_anchor_id": text_anchor_id(combined, "秒针逆着刻度走了整整一圈"),
                     "related_characters": [],
                 },
                 {
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "event_type": "decision",
                     "summary": "林岚拒绝交出未来来信，并沿封闭通道向地下继续调查。",
                     "evidence_anchor_id": text_anchor_id(combined, "林岚没有把信交给他"),
@@ -349,7 +364,7 @@ def character_sync_evidence_events_response(combined: str) -> dict[str, Any]:
         return {
             "events": [
                 {
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "event_type": "anomaly",
                     "summary": "广告画面回退时，周衡的影子仍停在原地。",
                     "evidence_anchor_id": text_anchor_id(combined, "周衡身后的影子却没有跟着移动"),
@@ -362,12 +377,16 @@ def character_sync_evidence_events_response(combined: str) -> dict[str, Any]:
 
 def character_sync_attribute_changes_response(combined: str) -> dict[str, Any]:
     name = character_sync_profile_name(combined)
+    chapter_number = character_sync_chapter_numbers(combined)[0]
+    baseline = character_sync_context_value(combined, "baseline_state")
+    if not isinstance(baseline, dict) or not isinstance(baseline.get("explicit_attributes"), dict):
+        raise ValueError("character sync baseline_state must contain explicit_attributes")
+    attributes = baseline["explicit_attributes"]
     if name == "林岚":
-        return {
-            "attribute_changes": [
+        changes = [
                 {
                     "assertion": "observed",
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "category": "explicit",
                     "key": "current_location",
                     "operation": "add",
@@ -378,7 +397,7 @@ def character_sync_attribute_changes_response(combined: str) -> dict[str, Any]:
                 },
                 {
                     "assertion": "observed",
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "category": "explicit",
                     "key": "current_goal",
                     "operation": "add",
@@ -387,14 +406,12 @@ def character_sync_attribute_changes_response(combined: str) -> dict[str, Any]:
                     "event_cause": "周衡的影子表现出异常",
                     "evidence_anchor_id": text_anchor_id(combined, "林岚没有把信交给他"),
                 },
-            ]
-        }
-    if name == "周衡":
-        return {
-            "attribute_changes": [
+        ]
+    elif name == "周衡":
+        changes = [
                 {
                     "assertion": "observed",
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "category": "explicit",
                     "key": "current_location",
                     "operation": "add",
@@ -405,7 +422,7 @@ def character_sync_attribute_changes_response(combined: str) -> dict[str, Any]:
                 },
                 {
                     "assertion": "observed",
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "category": "explicit",
                     "key": "time_anomaly",
                     "operation": "add",
@@ -414,16 +431,20 @@ def character_sync_attribute_changes_response(combined: str) -> dict[str, Any]:
                     "event_cause": "第二声钟鸣后广告画面倒退",
                     "evidence_anchor_id": text_anchor_id(combined, "周衡身后的影子却没有跟着移动"),
                 },
-            ]
-        }
-    return {"attribute_changes": []}
+        ]
+    else:
+        changes = []
+    return {"attribute_changes": [
+        {**change, "operation": "modify" if change["key"] in attributes else "add"}
+        for change in changes if attributes.get(change["key"]) != change["new_value"]
+    ]}
 
 
 def character_sync_chapter_states_response(combined: str) -> dict[str, Any]:
     name = character_sync_profile_name(combined)
+    chapter_numbers = character_sync_chapter_numbers(combined)
     if name == "林岚":
         state = {
-            "chapter_number": 1,
             "state_summary": "确认时间异常后沿封闭通道向地下继续调查，并保持对周衡的警惕。",
             "current_location": "旧车站封闭通道",
             "current_goal": "调查时间异常并检验周衡",
@@ -431,7 +452,6 @@ def character_sync_chapter_states_response(combined: str) -> dict[str, Any]:
         }
     elif name == "周衡":
         state = {
-            "chapter_number": 1,
             "state_summary": "停留在旧车站封闭通道，其异常影子使身份与动机受到怀疑。",
             "current_location": "旧车站封闭通道",
             "current_goal": None,
@@ -439,22 +459,22 @@ def character_sync_chapter_states_response(combined: str) -> dict[str, Any]:
         }
     else:
         state = {
-            "chapter_number": 1,
             "state_summary": f"{name} 在本章的状态由当前正文继续承接。",
             "current_location": "旧车站封闭通道",
             "current_goal": None,
             "emotional_state": None,
         }
-    return {"chapter_states": [state]}
+    return {"chapter_states": [{"chapter_number": number, **state} for number in chapter_numbers]}
 
 
 def character_sync_behaviors_response(combined: str) -> dict[str, Any]:
     name = character_sync_profile_name(combined)
+    chapter_number = character_sync_chapter_numbers(combined)[0]
     if name == "林岚":
         return {
             "behaviors": [
                 {
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "behavior_type": "investigation",
                     "behavior_description": "拒绝交出未来来信后沿封闭通道向地下继续调查。",
                     "original_text_anchor_id": text_anchor_id(combined, "沿着封闭通道向地下走去"),
@@ -468,7 +488,7 @@ def character_sync_behaviors_response(combined: str) -> dict[str, Any]:
         return {
             "behaviors": [
                 {
-                    "chapter_number": 1,
+                    "chapter_number": chapter_number,
                     "behavior_type": "anomaly_exposure",
                     "behavior_description": "广告画面回退时影子仍停在原地。",
                     "original_text_anchor_id": text_anchor_id(combined, "周衡身后的影子却没有跟着移动"),
@@ -703,10 +723,11 @@ def optimization_chat_response(combined: str) -> dict[str, Any]:
         if not proposals[-1].get("patch_set_id") or proposals[-1].get("mode") != "pending_confirmation":
             raise ValueError("optimization tool returned no persisted pending proposal")
         return {"thought": "补丁已持久化，等待用户确认。", "action": "final", "arguments": {"reply": "已生成局部补丁提案，等待用户审阅；正文尚未写回。"}}
-    spans = reads[-1]["content"]["source_spans"]
-    if not spans:
+    content = reads[-1]["content"]
+    spans = source_marker_pairs(content["content"])
+    if not spans or [identifier for identifier, _ in spans] != content["source_span_ids"]:
         raise ValueError("optimization read returned no complete source span")
-    original = spans[0]["text"]
+    original = spans[0][1]
     return {"thought": "已有足够的原文证据。", "action": "run_tool", "public_update": "根据已读原文生成局部修改提案。", "arguments": {
         "tool": "edit_article", "arguments": {"summary": "局部表达优化提案", "patches": [{
             "patch_id": "patch-local-1", "operation": "replace", "old_text": original,

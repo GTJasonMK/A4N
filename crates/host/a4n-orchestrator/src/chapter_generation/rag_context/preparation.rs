@@ -22,6 +22,9 @@ impl OrchestratorContext {
         writing_instruction: Option<&str>,
         embedding_identity: EmbeddingModelIdentity,
     ) -> Result<PreparedGenerationRagSearch, String> {
+        self.require_project_rag_index_settled(project_id)
+            .await
+            .map_err(|error| error.to_string())?;
         let pending_foreshadowing = self
             .pending_foreshadowing_before_chapter(project_id, chapter_number, 6)
             .await

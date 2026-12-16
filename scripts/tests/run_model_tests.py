@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from check_model_call_coverage import MANIFEST, inspect, scan
 from model_contract_vectors import judge
-from model_evidence import EvidenceError, digest_file, input_snapshot, seal_artifact, verify_report
+from model_evidence import CREATION_BUILD_FEATURE, EvidenceError, digest_file, input_snapshot, seal_artifact, verify_report
 from model_requirements import contract_cases, required_case_ids
 from runner_support import private_file, safe_report_dir, terminate_process, raise_interrupted
 
@@ -100,7 +101,7 @@ def build(report_dir:Path,ledger:dict)->tuple[dict,str]:
 
 def exported_matrices(report_dir:Path,binaries:dict,report:dict)->dict:
     corpus={}
-    for package in ("a4n-orchestrator","a4n-image-providers","a4n-video-providers","a4n-llm-http","a4n-embedding-providers","a4n-media-processing-core","a4n-agent-runtime","a4n-agent-runtime-contract","a4n-runtime"):
+    for package in ("a4n-orchestrator","a4n-galgame-core","a4n-image-providers","a4n-video-providers","a4n-video-record-worker","a4n-llm-http","a4n-embedding-providers","a4n-media-processing-core","a4n-agent-runtime","a4n-agent-runtime-contract","a4n-runtime"):
         log=report_dir/"logs"/f"matrix-{package}.log"
         text=run(runtime_command([binaries[package],"model_contract_matrix","--nocapture","--test-threads=1",*sum((["--skip",name] for name in EXCLUDED),[])]),log,60)
         count=rust_result(text)
@@ -231,6 +232,7 @@ def main()->int:
     parser.add_argument("--profile",choices=("model-fast","model-full"),default="model-fast")
     parser.add_argument("--report-dir",type=Path)
     parser.add_argument("--verify-report",type=Path)
+    parser.add_argument("--worktree",action="store_true",help="验证当前未提交工作区；报告不能用于发布验收")
     parser.add_argument("--rust-phase",type=Path,help=argparse.SUPPRESS)
     args=parser.parse_args()
     if args.verify_report:
@@ -238,20 +240,24 @@ def main()->int:
     if args.rust_phase:return rust_phase(args.rust_phase)
     os.environ.setdefault("CARGO_BUILD_JOBS","2")
     report_dir=safe_report_dir(args.report_dir or ROOT/"data/model-tests"/datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
-    report={"schema_version":2,"profile":args.profile,"success":False,"started_at":datetime.now(timezone.utc).isoformat(),"cases":[],"suites":{},"failures":[],"inputs":input_snapshot(),"live_provider_tested":False,"excluded_manual_benchmarks":list(MANUAL_BENCHMARKS)}
+    report={"schema_version":2,"profile":args.profile,"worktree_only":args.worktree,"success":False,"started_at":datetime.now(timezone.utc).isoformat(),"cases":[],"suites":{},"failures":[],"inputs":input_snapshot(),"live_provider_tested":False,"excluded_manual_benchmarks":list(MANUAL_BENCHMARKS)}
     try:
-        if args.profile=="model-full" and subprocess.check_output(["git","status","--porcelain"],cwd=ROOT).strip():raise ModelTestError("model-full 必须针对已提交且干净的最终工作区运行")
+        if args.profile=="model-full" and not args.worktree and subprocess.check_output(["git","status","--porcelain"],cwd=ROOT).strip():raise ModelTestError("model-full 必须针对已提交且干净的最终工作区运行")
         ledger=json.loads((ROOT/MANIFEST).read_text())
         report["tested_commit"]=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
         report["tested_tree"]=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],cwd=ROOT,text=True).strip()
         print(json.dumps({"stage":"compile","profile":args.profile}),flush=True)
-        binaries,tool=build(report_dir,ledger)
+        from run_creation_e2e import build_cache_paths
+        _,lock_path=build_cache_paths()
+        with lock_path.open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            binaries,tool=build(report_dir,ledger)
         report["binaries"]={path:digest_file(Path(path)) for path in [*binaries.values(),tool]}
         native=[Path(path) for name in ("ffmpeg","ffprobe") if (path:=shutil.which(name))]
         onnx=ROOT/"tools/onnxruntime/lib/libonnxruntime.so"
         if onnx.is_file():native.append(onnx.resolve())
         report["native_artifacts"]={str(path):digest_file(path) for path in native}
-        report["build_features"]={"rust_tests":"default","creation":"a4n-server/embedded-capabilities" if args.profile=="model-full" else None}
+        report["build_features"]={"rust_tests":"default","creation":CREATION_BUILD_FEATURE if args.profile=="model-full" else None}
         inventory=scan(binary=Path(tool));report["inventory_summary"]=inspect(ast=inventory)
         write_json(report_dir/"inventory.json",inventory);report["inventory"]=seal_artifact(report_dir/"inventory.json",report_dir)
         corpus=exported_matrices(report_dir,binaries,report)
@@ -285,7 +291,7 @@ def main()->int:
         report["finished_at"]=datetime.now(timezone.utc).isoformat()
         write_json(report_dir/"report.json",report)
     if report["success"]:
-        try:verify_report(report_dir/"report.json",require_full=args.profile=="model-full")
+        try:verify_report(report_dir/"report.json",require_full=args.profile=="model-full" and not args.worktree)
         except Exception as error:
             report["success"]=False;report["failures"].append(str(error));write_json(report_dir/"report.json",report)
     print(json.dumps({"success":report["success"],"profile":args.profile,"cases":len(report["cases"]),"report":str(report_dir/"report.json"),"failures":report["failures"]},ensure_ascii=False),flush=True)

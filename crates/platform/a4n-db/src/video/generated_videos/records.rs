@@ -15,7 +15,7 @@ pub(in crate::video::generated_videos) use prompt_context::{
 };
 pub(in crate::video::generated_videos) use prompt_lifecycle::mark_prompt_video_generation_running_for_video_record;
 pub use queries::{
-    generated_video_by_id, generated_videos_by_ids, generated_videos_by_provider_job_id,
-    generated_videos_for_chapter,
+    generated_video_by_id, generated_video_is_pushed_source, generated_videos_by_ids,
+    generated_videos_by_provider_job_id, generated_videos_for_chapter,
 };
 pub use references::missing_video_reference_project_ids;

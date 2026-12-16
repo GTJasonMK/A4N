@@ -26,6 +26,19 @@ impl PersistentTaskQueue {
         context: Option<&TaskFamilyContext>,
         workflow: Option<&TaskWorkflowContext>,
     ) -> Result<String, AppError> {
+        self.submit_scoped(task_type, priority, project_id, context, workflow, None)
+            .await
+    }
+
+    pub(in crate::persistent) async fn submit_scoped(
+        &self,
+        task_type: TaskKind,
+        priority: TaskPriority,
+        project_id: Option<i64>,
+        context: Option<&TaskFamilyContext>,
+        workflow: Option<&TaskWorkflowContext>,
+        task_scope: Option<&str>,
+    ) -> Result<String, AppError> {
         let task_id = Uuid::new_v4().to_string();
         let record = PersistTaskQueueRecordInput {
             task_id: task_id.clone(),
@@ -34,11 +47,14 @@ impl PersistentTaskQueue {
             project_id: context.map_or(project_id, |context| Some(context.project_id)),
             root_project_id: context.map(|context| context.root_project_id),
             source_snapshot_id: context.and_then(|context| context.source_snapshot_id),
-            task_scope: context.map(|context| context.task_scope.clone()),
+            task_scope: context
+                .map(|context| context.task_scope.as_str())
+                .or(task_scope)
+                .map(str::to_owned),
             workflow_run_id: workflow.map(|context| context.workflow_run_id),
         };
         let now = Utc::now().naive_utc();
-        let task = TaskInfo {
+        let mut task = TaskInfo {
             id: task_id.clone(),
             task_type,
             priority,
@@ -46,7 +62,7 @@ impl PersistentTaskQueue {
             project_id: record.project_id,
             root_project_id: record.root_project_id,
             source_snapshot_id: record.source_snapshot_id,
-            task_scope: record.task_scope.clone(),
+            task_scope: None,
             progress: None,
             created_at: now,
             started_at: None,
@@ -56,7 +72,7 @@ impl PersistentTaskQueue {
         // by the existing startup scan; submitting to memory first could let a
         // worker execute a task whose package admission transaction later lost
         // the race with a disable operation.
-        a4n_db::queue::insert_task_queue_record(&self.db, record)
+        task.task_scope = a4n_db::queue::insert_task_queue_record(&self.db, record)
             .await
             .map_err(queue_db_error)?;
         if let Err(error) = self.inner.submit_persisted(task) {

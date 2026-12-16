@@ -78,6 +78,7 @@ pub struct GenerationTaskHandle {
 #[serde(deny_unknown_fields)]
 pub struct GenerationTaskStart {
     pub handle: GenerationTaskHandle,
+    pub created: bool,
     pub should_run: bool,
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildInspirationTranscript,
   normalizeHistoryMessage,
+  inspirationStreamText,
 } from "./inspirationChatUtils";
 import {
   getStreamingResponsePreview,
@@ -18,6 +19,25 @@ const response = (conversationState: Record<string, unknown>) => JSON.stringify(
 });
 
 describe("inspiration completion contract", () => {
+  it("shows incomplete previews and replaces them with corrected or adopted content", () => {
+    const initial = '{"ai_message":"初始';
+    const corrected = '{"ai_message":"纠正';
+    const streams = {
+      "preview.turn": { text: initial, nextOffset: 24, version: 1, lastSequence: 3 },
+      reasoning: { text: "思考过程", nextOffset: 12, version: 1, lastSequence: 4 },
+    };
+    expect(inspirationStreamText(streams)).toBe(initial);
+    expect(inspirationStreamText({
+      ...streams,
+      "preview.turn.correction": { text: corrected, nextOffset: 24, version: 1, lastSequence: 5 },
+    })).toBe(corrected);
+    expect(inspirationStreamText({
+      ...streams,
+      raw_json: { text: response({ genre: "悬疑" }), nextOffset: 200, version: 1, lastSequence: 6 },
+    })).toBe(response({ genre: "悬疑" }));
+    expect(inspirationStreamText({ reasoning: streams.reasoning })).toBe("");
+    expect(getStreamingResponsePreview(inspirationStreamText(streams)).content).toBe("初始");
+  });
   it("projects the validated completion response", () => {
     expect(parseInspirationResponse(response({ genre: "科幻悬疑" })))
       .toMatchObject({ isComplete: true });

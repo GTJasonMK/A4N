@@ -27,22 +27,25 @@ pub use mutations::{
     restart_interrupted_workflow_run_summary, resume_or_upsert_workflow_run,
     resume_or_upsert_workflow_run_summary, resume_workflow_run, resume_workflow_run_summary,
     resume_workflow_run_with_active_task, resume_workflow_run_with_active_task_summary,
-    upsert_workflow_run, upsert_workflow_run_in_transaction, upsert_workflow_run_summary,
-    upsert_workflow_run_summary_in_transaction,
+    resume_workflow_run_with_step_summary, upsert_workflow_run, upsert_workflow_run_in_transaction,
+    upsert_workflow_run_summary, upsert_workflow_run_summary_in_transaction,
+    upsert_workflow_run_summary_with_initiator,
 };
 pub use progress::{
     persist_workflow_progress_snapshot, persist_workflow_progress_snapshot_summary,
     record_workflow_progress_event, record_workflow_progress_phase, workflow_progress_events,
 };
 pub use queries::{
-    latest_workflow_run_by_business_key, latest_workflow_run_by_business_key_for_update,
+    latest_project_chapter_workflow_runs, latest_workflow_run_by_business_key,
+    latest_workflow_run_by_business_key_for_update,
     latest_workflow_run_recovery_records_by_business_keys,
     latest_workflow_run_status_record_by_business_key, latest_workflow_run_summaries_for_chapters,
     latest_workflow_run_summary_by_business_key,
     latest_workflow_run_summary_by_business_key_for_update,
     latest_workflow_run_summary_by_business_key_with_status, latest_workflow_runs_by_business_keys,
     latest_workflow_runs_for_chapters, list_workflow_run_models, list_workflow_runs,
-    workflow_run_access_record_by_active_task_id, workflow_run_detail, workflow_run_model_by_id,
+    project_has_unfinished_chapter_workflow, workflow_run_access_record_by_active_task_id,
+    workflow_run_detail, workflow_run_initiator_package_id, workflow_run_model_by_id,
     workflow_run_models_by_ids, workflow_run_resume_record_by_id,
     workflow_run_resume_records_by_project_kind, workflow_run_status_record_by_id,
     workflow_run_statuses_by_ids, workflow_run_summary_by_id, workflow_run_summary_by_id_record,
@@ -55,7 +58,7 @@ pub use projections::{
 };
 
 pub(super) use progress::trim_workflow_progress_events;
-pub(crate) use queries::locked_workflow_run_by_id;
+pub use queries::locked_workflow_run_by_id;
 pub(super) use validation::ensure_workflow_write_open;
 
 #[cfg(test)]

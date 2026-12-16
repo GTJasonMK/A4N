@@ -4,38 +4,37 @@ impl AppState {
     pub(crate) fn video_provider_config(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoProviderConfigPort {
-        self.video_provider_config.as_ref()
+        self.video.provider_config.as_ref()
     }
 
     pub(crate) fn video_provider_execution(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoProviderExecutionApplicationPort {
-        self.video_provider_execution.as_ref()
+        self.video.provider_execution.as_ref()
     }
 
     pub(crate) fn video_generation_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoGenerationApplicationPort {
-        self.video_generation_application.as_ref()
+        self.video.generation_application.as_ref()
     }
 
     pub(crate) fn canvas_video_request_preview_application(
         &self,
     ) -> &dyn a4n_api_contract::video::CanvasVideoRequestPreviewApplicationPort {
-        self.canvas_video_request_preview_application.as_ref()
+        self.video.canvas_request_preview_application.as_ref()
     }
 
     pub(crate) fn chapter_video_request_preview_application(
         &self,
     ) -> &dyn a4n_api_contract::video::ChapterVideoRequestPreviewApplicationPort {
-        self.chapter_video_request_preview_application.as_ref()
+        self.video.chapter_request_preview_application.as_ref()
     }
 
     pub(crate) fn reference_media_video_request_preview_application(
         &self,
     ) -> &dyn a4n_api_contract::video::ReferenceMediaVideoRequestPreviewApplicationPort {
-        self.reference_media_video_request_preview_application
-            .as_ref()
+        self.video.reference_request_preview_application.as_ref()
     }
 
     pub(crate) fn chapter_content_read_application(

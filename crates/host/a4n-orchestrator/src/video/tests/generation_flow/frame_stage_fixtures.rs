@@ -110,10 +110,13 @@ async fn set_segment_recipe_mode(
     if guidance_mode == a4n_video_contract::VideoSegmentGuidanceModeV1::SystemFrames {
         recipe.reference_image_ids.clear();
     }
-    service
-        .update_chapter_video_segment_recipe(plan.id, recipe)
-        .await
-        .unwrap();
+    a4n_db::video::prompts::consistency::update_chapter_video_segment_recipe(
+        service.database.connection(),
+        plan.id,
+        recipe,
+    )
+    .await
+    .unwrap();
 }
 
 async fn insert_boundary_frame_images(

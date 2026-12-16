@@ -10,9 +10,9 @@ pub use candidates::{
 pub(crate) use context::video_project_record;
 pub use context::{
     VideoProjectIdentity, ensure_video_chapter_belongs_to_project_record,
-    video_asset_project_ids_record, video_chapter_domain_record, video_chapter_record,
+    video_asset_project_ids_record, video_chapter_number_in_project, video_chapter_record,
 };
-pub use tail_frames::video_tail_frame_images;
+pub use tail_frames::delete_video_tail_frame_assets;
 pub(crate) use validation::validated_video_reference_image_records_batch;
 pub use validation::{
     ensure_video_reference_images_available_record, validated_video_reference_image_records,

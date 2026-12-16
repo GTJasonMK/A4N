@@ -1,5 +1,5 @@
 use a4n_api_contract::image_generation::MangaReferenceImageOptions;
-use a4n_api_contract::manga::SaveMangaPipelineArtifactInput;
+use a4n_api_contract::manga::{MangaRecordApplicationPort, SaveMangaPipelineArtifactInput};
 use a4n_domain::manga::{
     MangaBoundReferenceAsset, MangaPageReferenceDiscoveryV1, MangaPageReferenceImageV1,
     MangaPageReferenceNeedV1, MangaPipelineArtifactStage, MangaReferenceAssetKind,
@@ -51,12 +51,9 @@ impl OrchestratorContext {
                 "漫画页面原文已变化，请先更新上游产物".into(),
             ));
         }
-        self.validate_page_artifact_chain_to_storyboard(
-            project_id,
-            page.chapter_id,
-            page.page_number as u32,
-        )
-        .await?;
+        a4n_db::manga::validate_page_artifact_chain_to_storyboard(
+            self.database.executor(), project_id, page.chapter_id, page.page_number as u32,
+        ).await?;
         let artifact = self
             .manga_pipeline_artifact(
                 project_id,
@@ -100,6 +97,7 @@ impl OrchestratorContext {
     pub(in crate::media::image::generation) async fn generate_manga_reference_image_validated(
         &self,
         host: &dyn ImageGenerationHostPort,
+        records: &dyn MangaRecordApplicationPort,
         user_id: i64,
         project_id: i64,
         options: MangaReferenceImageOptions,
@@ -121,7 +119,7 @@ impl OrchestratorContext {
         let mut prepared = self.prepare_direct_image(host, DirectImagePlan {
             project_id, prompt, image_type: "chapter_reference".into(), config_id: None,
             width: options.width, height: options.height, chapter_id: Some(material.page.chapter_id),
-            source_snapshot_id: None, panel_id: None, workflow_run_id: None,
+            source_snapshot_id: None, panel_id: None, workflow: ImageGenerationWorkflowBinding::Owned,
             metadata_json: Some(json!({"source":"manga_reference_generation", "prompt_id":options.prompt_id,
                 "page_number":material.page.page_number, "expected_page_updated_at":options.expected_updated_at,
                 "requirement":requirement})),
@@ -155,7 +153,7 @@ impl OrchestratorContext {
             discovery
                 .validate_for_write()
                 .map_err(AppError::InvalidArgument)?;
-            self.save_manga_pipeline_artifact_validated(
+            records.save_artifact(
                 user_id,
                 SaveMangaPipelineArtifactInput {
                     project_id,

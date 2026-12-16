@@ -80,7 +80,8 @@ class MockOpenAIProviderTest(unittest.TestCase):
 
     def test_adaptation_trailing_json_fixture_requires_correction_and_a_valid_source(self):
         template = Path(__file__).resolve().parents[2] / "prompts/novel/06_manga/chapter_media_adaptation_plan.md"
-        messages = [{"role": "system", "content": template.read_text()}, {"role": "user", "content": json.dumps({
+        contract = {"name": "chapter_media_adaptation_plan", "schema": {"type": "object"}}
+        messages = [{"role": "system", "content": template.read_text() + "\n[A4N_OUTPUT_CONTRACT]\n" + json.dumps(contract) + "\n[/A4N_OUTPUT_CONTRACT]"}, {"role": "user", "content": json.dumps({
             "target": "galgame", "chapter": {"content": "#0 林岚检查怀表。"},
         }, ensure_ascii=False)}]
         body = {"model": "a4n-output-recover-trailing-json", "messages": messages}
@@ -128,6 +129,7 @@ class MockOpenAIProviderTest(unittest.TestCase):
             corrected = {**body,"messages":[*messages,{"role":"user","content":json.dumps(feedback)}]}
             self.assertEqual(json.loads(response_for(corrected))["characters"][0]["evidence_anchor_id"], 1)
             self.assertEqual(json_task_payload(common + '\n' + json.dumps(feedback))["task"]["name"], "character_discovery")
+        self.assertEqual(json_task_payload(common + '\n\n## 阶段规则\n依据来源生成。')["task"]["name"], "character_discovery")
         with self.assertRaises(ValueError):
             json_task_payload(common + '\n{}')
         with self.assertRaisesRegex(ValueError, "unknown recovery fixture"):
@@ -138,10 +140,10 @@ class MockOpenAIProviderTest(unittest.TestCase):
         from mock_openai.fixtures.story import chapter_body_response
 
         annotated = json.dumps({"content": "#0 记忆城每年有七个季节。"}, ensure_ascii=False)
-        result = fact_feedback_response("chapter_fact_extraction\n" + annotated)
+        result = fact_feedback_response(annotated, "chapter_fact_extraction")
         self.assertEqual(result["world_facts"][0]["source_span_ids"], ["#0"])
         structured = json.dumps({"id": "ch2:s1:f1", "text": "#1 记忆城每年有六个季节。"}, ensure_ascii=False)
-        result = fact_feedback_response("chapter_fact_extraction\n" + structured)
+        result = fact_feedback_response(structured, "chapter_fact_extraction")
         self.assertEqual(result["world_facts"][0]["source_span_ids"], ["#1"])
         self.assertGreater(len(chapter_body_response()), 800)
 
@@ -157,15 +159,18 @@ class MockOpenAIProviderTest(unittest.TestCase):
 
     def test_slow_lifecycle_fixture_echoes_tauri_flow_marker(self) -> None:
         prompt = "A4N_TAURI_GENERATION_INPUT:123"
-        marker = "A4N_TAURI_GENERATION_REPLY:123"
+        marker = "A4N-TAURI-GENERATION-REPLY:123"
         _, response = self.request_json(
             "/v1/chat/completions",
             {
                 "model": "a4n-llm-lifecycle-slow",
                 "messages": [
-                    {"role": "system", "content": "小说概念大师·文思"},
+                    {"role": "system", "content": "[A4N_OUTPUT_CONTRACT]" + json.dumps({
+                        "name": "inspiration", "schema": {"type": "object"},
+                    }) + "[/A4N_OUTPUT_CONTRACT]"},
                     {"role": "user", "content": prompt},
                 ],
+                "response_format": {"type": "json_object"},
             },
         )
         inspiration = json.loads(response["choices"][0]["message"]["content"])
@@ -218,11 +223,14 @@ class MockOpenAIProviderTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             response_for({"messages": [{"role": "user", "content": [{"type": "image_url"}]}]})
         observation = {"tool": "get_project_information", "success": True,
-                       "result": {"content": {"source_spans": [{"text": "林岚走进机房。"}]}}}
+                       "result": {"content": {"content": "#0 林岚走进机房。", "source_span_ids": ["#0"]}}}
         request = {"messages": optimization_messages([observation])}
         decision = json.loads(response_for(request))
         self.assertEqual(decision["arguments"]["tool"], "edit_article")
         self.assertEqual(decision["arguments"]["arguments"]["patches"][0]["old_text"], "林岚走进机房。")
+        observation["result"]["content"]["source_span_ids"] = ["#1"]
+        with self.assertRaises(ValueError):
+            response_for({"messages": optimization_messages([observation])})
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -283,6 +291,42 @@ class MockOpenAIProviderTest(unittest.TestCase):
             ]
         self.assertEqual(events[-1], "[DONE]")
         return [json.loads(event) for event in events[:-1]]
+
+    def test_slow_lifecycle_stream_waits_for_explicit_release(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory) / "release"
+            self.server.stream_release_file = release
+            try:
+                request = Request(
+                    self.base_url + "/v1/chat/completions",
+                    data=json.dumps({"model": "a4n-llm-lifecycle-slow", "stream": True,
+                                     "messages": [{"role": "user", "content": "ping"}]}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(request, timeout=2) as response:
+                    self.assertTrue(response.readline().startswith(b"data: "))
+                    self.assertEqual(response.readline(), b"\n")
+                    completed = threading.Event()
+                    next_chunks = []
+
+                    def read_next():
+                        try:
+                            next_chunks.append(response.readline())
+                        finally:
+                            completed.set()
+
+                    reader = threading.Thread(target=read_next, daemon=True)
+                    reader.start()
+                    held = not completed.wait(0.15)
+                    release.write_text("release")
+                    self.assertTrue(completed.wait(2), "released stream must continue")
+                    reader.join(timeout=2)
+                    self.assertTrue(held, "stream continued before the test released it")
+                    self.assertTrue(Path(str(release) + ".started").is_file())
+                    self.assertTrue(next_chunks[0].startswith(b"data: "))
+            finally:
+                release.write_text("release")
+                self.server.stream_release_file = None
 
     def test_native_text_protocol_http_contracts(self) -> None:
         cases = [
@@ -739,6 +783,28 @@ class MockOpenAIProviderTest(unittest.TestCase):
         state = json.loads(summary["tool_state"][0][len(SUMMARY_STATE_MARKER):])["data"]
         self.assertEqual(state, {"resource": resource, "changed": True, "visual_plan": {"plan": plan}})
 
+    def test_summary_compacts_tool_discovery_and_still_rejects_exposed_schemas(self) -> None:
+        from specialized_agent_fixture import fixture_call, summary_fixture, SUMMARY_STATE_MARKER
+
+        call = fixture_call("search", "search_agent_tools", {})
+        tools = [{"name": f"tool_{index}", "domain": "writing", "effect": "read", "summary": "工具说明" * 500} for index in range(10)]
+        source = {
+            "previous_summary": None, "current_request": [{"message_id": 10, "content": "查找工具"}],
+            "covered_through_sequence": 12,
+            "messages": [
+                {"message_id": 11, "message": {"role": "assistant", "content": call["content"], "tool_calls": [call["tool_call"]]}},
+                {"message_id": 12, "message": {"role": "tool", "tool_call_id": "search", "content": json.dumps(agent_observation({"tools": tools, "total": 10}))}},
+            ],
+        }
+        summary = json.loads(summary_fixture(source)["content"])
+        self.assertLess(len(summary["tool_state"][0]), 4000)
+        state = json.loads(summary["tool_state"][0][len(SUMMARY_STATE_MARKER):])["data"]
+        self.assertEqual(state, {"tools": [{key: tool[key] for key in ("name", "domain", "effect")} for tool in tools], "total": 10})
+        tools[0]["args_schema"] = {"type": "object"}
+        source["messages"][-1]["message"]["content"] = json.dumps(agent_observation({"tools": tools, "total": 10}))
+        with self.assertRaisesRegex(ValueError, "search returned full schemas"):
+            summary_fixture(source)
+
     def test_summary_keeps_current_tool_results_and_does_not_reuse_a_previous_turn(self) -> None:
         from specialized_agent_fixture import fixture_call, summary_fixture, summarized_observations
         task = {"role": "user", "content": "A4N_SPECIALIZED {\"mode\":\"image_generate\"}"}
@@ -929,7 +995,6 @@ class MockOpenAIProviderTest(unittest.TestCase):
                                             {"chapter_number": 1, "title": "雨夜来信"}
                                         ],
                                     },
-                                    "task": {"prompt_name": prompt_name},
                                 },
                                 ensure_ascii=False,
                             ),
@@ -1131,8 +1196,9 @@ class MockOpenAIProviderTest(unittest.TestCase):
         body = {"prompt": "断裂树根", "model": "a4n-reference-image-fail", "size": "1024x1024"}
         with self.assertRaises(HTTPError) as caught:
             self.request_json("/v1/images/generations", body)
-        self.assertEqual(caught.exception.code, 400)
-        self.assertEqual(json.load(caught.exception)["error"]["message"], "reference image fixture failure")
+        with caught.exception as response:
+            self.assertEqual(response.code, 400)
+            self.assertEqual(json.load(response)["error"]["message"], "reference image fixture failure")
         status, result = self.request_json("/v1/images/generations", {**body, "model": "a4n-virtual-image"})
         self.assertEqual(status, 200)
         self.assertEqual(result["data"][0]["b64_json"], PNG_1X1_BASE64)
@@ -1259,7 +1325,7 @@ class MockOpenAIProviderTest(unittest.TestCase):
             "input": {
                 "previous_step": {
                     "adaptation_projection": {
-                        "$ref": "system.shared_context.adaptation_projection"
+                        "$ref": "stable_context.galgame_adaptation_projection"
                     }
                 }
             },
@@ -1267,15 +1333,13 @@ class MockOpenAIProviderTest(unittest.TestCase):
         body = {
             "messages": [
                 {
-                    "role": "system",
-                    "content": json.dumps(
-                        {"shared_context": {"adaptation_projection": projection}}
-                    ),
+                    "role": "user",
+                    "content": "[稳定上下文]\n\n## galgame_adaptation_projection / full_raw\n" + json.dumps(projection),
                 },
                 {
                     "role": "user",
                     "content": "执行阶段。\n\n输入：\n"
-                    + json.dumps(payload, ensure_ascii=False),
+                    + json.dumps(payload, ensure_ascii=False) + "\n\n## 选择支目标\n根据真实节拍设计。",
                 },
             ]
         }
@@ -1287,8 +1351,11 @@ class MockOpenAIProviderTest(unittest.TestCase):
         for option in response["choices"][0]["options"]:
             self.assertEqual(option["returns_to"], {"source_chapter_id": 11, "unit_id": "machine-room"})
         projection["scenes"] = projection["scenes"][:1]
-        body["messages"][0]["content"] = json.dumps({"shared_context": {"adaptation_projection": projection}})
+        body["messages"][0]["content"] = "[稳定上下文]\n\n## galgame_adaptation_projection / full_raw\n" + json.dumps(projection)
         self.assertEqual(json.loads(response_for(body)), {"choices": []})
+        body["messages"][0]["content"] = "[稳定上下文]"
+        with self.assertRaisesRegex(UnhandledPromptError, "requires one shared adaptation_projection"):
+            response_for(body)
 
     def test_chapter_material_fixtures_use_current_source_anchors(self) -> None:
         quotes = [
@@ -1332,15 +1399,34 @@ class MockOpenAIProviderTest(unittest.TestCase):
             self.assertEqual(invalid, [str(anchor) for anchor in valid] if isinstance(valid, list) else str(valid))
             self.assertEqual(json.loads(response_for({**body, "model": "a4n-anchor-fail-events"}))[root][0][field], valid)
         for profile_name in ("林岚", "周衡"):
-            prompt = common + f'\n{{"profile_name":"{profile_name}"}}'
-            responses.extend(
-                [
+            for numbers in ([1], [2], [1, 2]):
+                prompt = common + "\n" + json.dumps({"profile_name": profile_name, "input_chapter_numbers": numbers,
+                    "baseline_state": {"explicit_attributes": {}}}, ensure_ascii=False)
+                stages = [
                     character_sync_evidence_events_response(prompt),
                     character_sync_attribute_changes_response(prompt),
                     character_sync_chapter_states_response(prompt),
                     character_sync_behaviors_response(prompt),
                 ]
-            )
+                for stage in stages:
+                    self.assertTrue(all(item["chapter_number"] in numbers for items in stage.values() for item in items))
+                self.assertEqual([item["chapter_number"] for item in stages[2]["chapter_states"]], numbers)
+                responses.extend(stages)
+            baseline = {"current_location": "站厅"}
+            prompt = common + "\n" + json.dumps({"profile_name": profile_name, "input_chapter_numbers": [2],
+                "baseline_state": {"explicit_attributes": baseline}}, ensure_ascii=False)
+            changes = character_sync_attribute_changes_response(prompt)["attribute_changes"]
+            self.assertEqual(next(change["operation"] for change in changes if change["key"] == "current_location"), "modify")
+            baseline.update({change["key"]: change["new_value"] for change in changes})
+            unchanged = common + "\n" + json.dumps({"profile_name": profile_name, "input_chapter_numbers": [2],
+                "baseline_state": {"explicit_attributes": baseline}}, ensure_ascii=False)
+            self.assertEqual(character_sync_attribute_changes_response(unchanged), {"attribute_changes": []})
+        for invalid_range in ({}, {"input_chapter_numbers": []}, {"input_chapter_numbers": [True]},
+                {"input_chapter_numbers": [0]}, {"input_chapter_numbers": [1, 1]}):
+            with self.assertRaises(ValueError):
+                character_sync_chapter_states_response(json.dumps({"profile_name": "林岚", **invalid_range}, ensure_ascii=False))
+        with self.assertRaises(ValueError):
+            character_sync_chapter_states_response('{"profile_name":"林岚","input_chapter_numbers":[1]}\n{"input_chapter_numbers":[2]}')
         scene_body = {"messages": [{"role": "user", "content": common + json.dumps({"task": {"name": "scene_occurrence_extraction"}})}]}
         feedback = {"role": "user", "content": json.dumps({"kind": "model_output_correction"})}
         for model, field in (("missing-entry", "entry_state"), ("missing-exit", "exit_state"), ("recover-exit", "exit_state")):

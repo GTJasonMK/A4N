@@ -323,7 +323,7 @@ export const AgentMonitor: React.FC = () => {
   useEffect(
     () => startAgentSnapshotRefreshPolling(
       selectedThreadId,
-      () => connected,
+      () => connected && !snapshotReadUnavailableRef.current,
       () => streamActivityAtRef.current,
       (threadId) => { void loadSnapshot(threadId, true); },
     ),

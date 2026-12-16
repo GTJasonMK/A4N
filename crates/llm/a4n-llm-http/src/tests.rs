@@ -44,7 +44,7 @@ fn thinking_tool_state_is_replayed_only_for_the_matching_provider() {
     let provider =
         HttpLlmProvider::new_with_timeout("https://example.test/v1", "deepseek-flash", None, 60)
             .with_reasoning_replay(true);
-    let value = request_body_json(provider.build_request(&request, true));
+    let value = request_body_json(provider.build_request(&request));
     assert_eq!(
         value["messages"][0]["reasoning_content"],
         "provider replay state"
@@ -56,20 +56,20 @@ fn thinking_tool_state_is_replayed_only_for_the_matching_provider() {
     );
     let other = HttpLlmProvider::new_with_timeout("https://example.test/v1", "gpt", None, 60);
     assert!(
-        request_body_json(other.build_request(&request, true))["messages"][0]
+        request_body_json(other.build_request(&request))["messages"][0]
             .get("reasoning_content")
             .is_none()
     );
     let snapshot = request.snapshot_value().unwrap();
     let replayed = ChatRequest::from_snapshot_value(snapshot).unwrap();
     assert_eq!(
-        request_body_json(provider.build_request(&replayed, true))["messages"][0]["reasoning_content"],
+        request_body_json(provider.build_request(&replayed))["messages"][0]["reasoning_content"],
         "provider replay state"
     );
     let mut direct_tool = replayed;
     direct_tool.messages[0].tool_calls.as_mut().unwrap()[0].provider_metadata = None;
     assert_eq!(
-        request_body_json(provider.build_request(&direct_tool, true))["messages"][0]["reasoning_content"],
+        request_body_json(provider.build_request(&direct_tool))["messages"][0]["reasoning_content"],
         ""
     );
 }
@@ -83,7 +83,7 @@ fn native_agent_initial_request_keeps_implicit_cache_on_the_wire() {
     request
         .configure_prompt_cache("openai", "proxy-alias", Some(&options), Some(7))
         .unwrap();
-    let body = request_body_json(provider.build_request(&request, true));
+    let body = request_body_json(provider.build_request(&request));
     assert_eq!(body["prompt_cache_options"]["mode"], "implicit");
     assert_eq!(body["messages"][1]["content"], "initial task");
 }
@@ -98,7 +98,7 @@ fn model_name_alone_does_not_add_openai_cache_fields() {
             .configure_prompt_cache(provider_name, "gpt-6-luna", None, Some(7))
             .unwrap();
 
-        let body = request_body_json(provider.build_request(&request, true));
+        let body = request_body_json(provider.build_request(&request));
         assert_eq!(body["messages"][0]["content"], "rules");
         assert_eq!(body["messages"][1]["content"], "task");
         assert!(body.get("prompt_cache_key").is_none());
@@ -115,7 +115,7 @@ fn openai_compatible_request_encodes_vision_images_as_image_url_parts() {
         media_type: "image/png".into(),
         data_base64: "aGVsbG8".into(),
     }];
-    let body = request_body_json(provider.build_request(&request, true));
+    let body = request_body_json(provider.build_request(&request));
     assert_eq!(body["messages"][1]["content"][0]["type"], "text");
     assert_eq!(
         body["messages"][1]["content"][1]["image_url"]["url"],
@@ -157,7 +157,7 @@ fn completion_budget_uses_the_model_protocol_without_duplicate_limits() {
     ] {
         let provider =
             HttpLlmProvider::new_with_timeout("https://example.test/v1", model, None, 30);
-        let body = request_body_json(provider.build_request(&request, true));
+        let body = request_body_json(provider.build_request(&request));
         assert_eq!(body["max_completion_tokens"], 4096);
         assert!(body.get("max_tokens").is_none());
         assert!(body.get("temperature").is_none());
@@ -166,14 +166,14 @@ fn completion_budget_uses_the_model_protocol_without_duplicate_limits() {
     for model in ["gpt-4o", "deepseek-chat", "qwen", "o35-custom"] {
         let provider =
             HttpLlmProvider::new_with_timeout("https://example.test/v1", model, None, 30);
-        let body = request_body_json(provider.build_request(&request, true));
+        let body = request_body_json(provider.build_request(&request));
         assert_eq!(body["max_tokens"], 4096);
         assert!(body.get("max_completion_tokens").is_none());
         assert!(body.get("temperature").is_some());
     }
     let gpt6 =
         HttpLlmProvider::new_with_timeout("https://example.test/v1", "gpt-6.1-sol", None, 30);
-    let body = request_body_json(gpt6.build_request(&request, true));
+    let body = request_body_json(gpt6.build_request(&request));
     assert_eq!(body["max_completion_tokens"], 4096);
     assert!(body.get("max_tokens").is_none());
     assert!(body.get("temperature").is_none());
@@ -572,7 +572,7 @@ fn request_uses_configured_large_model_output_cap() {
     .expect("provider should accept model capabilities");
     let request = ChatRequest::system_user("system", "user", None, None);
 
-    let body = request_body_json(provider.build_request(&request, false));
+    let body = request_body_json(provider.build_request(&request));
 
     assert_eq!(body["max_tokens"], json!(393_216));
 }
@@ -583,12 +583,11 @@ fn stream_request_includes_usage_only_when_requested() {
         HttpLlmProvider::new_with_timeout("https://example.test", "deepseek-chat", None, 120);
     let base_request = ChatRequest::system_user("system", "user", Some(0.2), None);
 
-    let without_usage = request_body_json(provider.build_request(&base_request, true));
+    let without_usage = request_body_json(provider.build_request(&base_request));
     assert_eq!(without_usage["stream"], json!(true));
     assert!(without_usage.get("stream_options").is_none());
 
-    let with_usage =
-        request_body_json(provider.build_request(&base_request.with_stream_usage(), true));
+    let with_usage = request_body_json(provider.build_request(&base_request.with_stream_usage()));
     assert_eq!(with_usage["stream"], json!(true));
     assert_eq!(with_usage["stream_options"]["include_usage"], json!(true));
 }
@@ -609,7 +608,7 @@ fn stream_request_usage_merges_existing_stream_options() {
     .expect("provider options should be accepted");
     let request = ChatRequest::system_user("system", "user", Some(0.2), None).with_stream_usage();
 
-    let body = request_body_json(provider.build_request(&request, true));
+    let body = request_body_json(provider.build_request(&request));
     assert_eq!(body["stream_options"]["include_usage"], json!(true));
     assert_eq!(
         body["stream_options"]["existing_provider_option"],
@@ -638,7 +637,7 @@ fn request_marks_stable_system_prefixes_for_cache_reuse() {
         .add_cache_breakpoint(1, "stable shared context".len())
         .unwrap();
 
-    let body = request_body_json(provider.build_request(&request, true));
+    let body = request_body_json(provider.build_request(&request));
     assert_eq!(body["prompt_cache_key"], json!("a4n:workflow_run:299"));
     assert_eq!(body["messages"][0]["content"][0]["text"], "stable session");
     assert_eq!(
@@ -675,7 +674,7 @@ fn request_marks_the_manifest_stable_prefix_before_dynamic_user_content() {
         .add_cache_breakpoint(1, "[稳定上下文]\nshared chapter".len())
         .unwrap();
 
-    let body = request_body_json(provider.build_request(&request, true));
+    let body = request_body_json(provider.build_request(&request));
     assert_eq!(
         body["messages"][1]["content"][0]["text"],
         "[稳定上下文]\nshared chapter"
@@ -702,7 +701,7 @@ fn request_includes_json_response_format_when_requested() {
     let request =
         ChatRequest::system_user("system", "user", Some(0.2), None).with_json_response_format();
 
-    let body = request_body_json(provider.build_request(&request, false));
+    let body = request_body_json(provider.build_request(&request));
     assert_eq!(body["response_format"]["type"], json!("json_object"));
 }
 

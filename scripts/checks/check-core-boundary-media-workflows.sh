@@ -159,7 +159,7 @@ fi
 
 if rg -n 'a4n_orchestrator|OrchestratorContext|state\.orchestrator\(\)|actions::access' \
     crates/host/a4n-runtime/src/actions/canvas_workflow/records_api.rs; then
-    printf 'Canvas record actions must consume CanvasApplicationPort instead of the concrete orchestrator facade\n' >&2
+    printf 'Canvas record actions must use the record application ports\n' >&2
     exit 1
 fi
 
@@ -168,7 +168,7 @@ if ! rg -n 'pub trait Canvas(Read|Mutation)ApplicationPort' crates/host/a4n-api-
     exit 1
 fi
 
-if rg -n 'CanvasApplicationPort|canvas_application\(\)' \
+if rg -n '\bCanvasApplicationPort\b|\bcanvas_application\(\)' \
     crates/host/a4n-api-contract/src/canvas.rs crates/host/a4n-orchestrator/src crates/host/a4n-runtime/src; then
     printf 'The mixed CanvasApplicationPort must remain removed\n' >&2
     exit 1
@@ -204,75 +204,22 @@ if ! rg -n 'pub trait CanvasPreviewApplicationPort' \
     exit 1
 fi
 
-if rg -n 'a4n_db|a4n_db_models|CanvasGraphRecordDocument|canvas_node::Model|CanvasPreviewApplicationPort' \
-    crates/host/a4n-runtime/src/actions/canvas_workflow/output_nodes.rs; then
-    printf 'Canvas output action must not carry Canvas ORM records or the mixed execution port\n' >&2
+canvas_execution_host=crates/host/a4n-runtime/src/actions/canvas_workflow/execution/host_port.rs
+if rg -n 'a4n_db|CanvasGraphRecordDocument|canvas_node::Model' "$canvas_execution_host" \
+    crates/host/a4n-orchestrator/src/canvas/result_node.rs; then
+    printf 'Canvas result execution must use the installed Worker for graph and artifact data\n' >&2
     exit 1
 fi
 
-if ! rg -n 'canvas_output_application\(\)' \
-    crates/host/a4n-runtime/src/actions/canvas_workflow/output_nodes.rs; then
-    printf 'Canvas output action must route through CanvasOutputNodeApplicationPort\n' >&2
+if ! rg -n 'canvas_result_node_application\(\)' "$canvas_execution_host" || \
+   ! rg -n 'apply_result_node\(' crates/host/a4n-orchestrator/src/canvas/result_node.rs; then
+    printf 'Canvas probes and outputs must route through the result node Worker port\n' >&2
     exit 1
 fi
 
-if ! rg -n 'pub trait CanvasOutputNodeApplicationPort' \
-    crates/canvas/a4n-canvas-contract/src/lib.rs; then
-    printf 'CanvasOutputNodeApplicationPort contract is missing\n' >&2
-    exit 1
-fi
-
-if rg -n 'a4n_db|a4n_db_models|CanvasGraphRecordDocument|canvas_node::Model|CanvasPreviewApplicationPort' \
-    crates/host/a4n-runtime/src/actions/canvas_workflow/probe_node.rs; then
-    printf 'Canvas probe action must not carry Canvas ORM records or the mixed execution port\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'canvas_probe_application\(\)' \
-    crates/host/a4n-runtime/src/actions/canvas_workflow/probe_node.rs; then
-    printf 'Canvas probe action must route through CanvasProbeNodeApplicationPort\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'pub trait CanvasProbeNodeApplicationPort' \
-    crates/canvas/a4n-canvas-contract/src/lib.rs; then
-    printf 'CanvasProbeNodeApplicationPort contract is missing\n' >&2
-    exit 1
-fi
-
-if rg -n 'a4n_db|a4n_db_models|CanvasGraphRecordDocument|canvas_node::Model|CanvasPreviewApplicationPort|OrchestratorContext|state\.orchestrator\(\)' \
-    crates/host/a4n-runtime/src/actions/canvas_workflow/text_nodes/render_text.rs; then
-    printf 'Canvas RenderText action must not carry Canvas ORM records or the mixed execution port\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'canvas_render_text_application\(\)' \
-    crates/host/a4n-runtime/src/actions/canvas_workflow/text_nodes/render_text.rs; then
-    printf 'Canvas RenderText action must route through CanvasRenderTextNodeApplicationPort\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'pub trait CanvasRenderTextNodeApplicationPort' \
-    crates/canvas/a4n-canvas-contract/src/lib.rs; then
-    printf 'CanvasRenderTextNodeApplicationPort contract is missing\n' >&2
-    exit 1
-fi
-
-if rg -n 'a4n_db|a4n_db_models|CanvasGraphRecordDocument|canvas_node::Model|CanvasPreviewApplicationPort|OrchestratorContext|state\.orchestrator\(\)' \
-    crates/host/a4n-runtime/src/actions/canvas_workflow/text_nodes/llm_text.rs; then
-    printf 'Canvas LlmText action must not carry Canvas ORM records or the mixed execution port\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'canvas_llm_text_application\(\)' \
-    crates/host/a4n-runtime/src/actions/canvas_workflow/text_nodes/llm_text.rs; then
-    printf 'Canvas LlmText action must route through CanvasLlmTextNodeApplicationPort\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'pub trait CanvasLlmTextNodeApplicationPort' \
-    crates/canvas/a4n-canvas-host-contract/src/lib.rs; then
-    printf 'CanvasLlmTextNodeApplicationPort contract is missing\n' >&2
+if ! rg -n 'canvas_text_application\(\)' "$canvas_execution_host" || \
+   ! rg -n 'canvas_node_worker\(\)' "$canvas_execution_host"; then
+    printf 'Canvas text action must use the text execution and Worker ports\n' >&2
     exit 1
 fi
 
@@ -334,9 +281,9 @@ if ! rg -n 'pub trait CanvasGraph(Preparation|Execution|Failure)ApplicationPort'
     exit 1
 fi
 
-if ! rg -n 'pub trait Canvas(Image|Video|Audio)ImportApplicationPort' \
+if ! rg -n 'pub trait Canvas(Image|Video)ImportApplicationPort' \
     crates/canvas/a4n-canvas-contract/src/lib.rs; then
-    printf 'Canvas image/video/audio import contracts are missing\n' >&2
+    printf 'Canvas image/video import contracts are missing\n' >&2
     exit 1
 fi
 
@@ -351,9 +298,9 @@ if ! rg -n 'canvas_image_import_application\(\)' \
     crates/host/a4n-runtime/src/actions/canvas_workflow/media_import/image.rs || \
    ! rg -n 'canvas_video_import_application\(\)' \
     crates/host/a4n-runtime/src/actions/canvas_workflow/media_import/video.rs || \
-   ! rg -n 'canvas_audio_import_application\(\)' \
+   ! rg -n 'register_imported_media\(' \
     crates/host/a4n-runtime/src/actions/canvas_workflow/media_import/audio.rs; then
-    printf 'Canvas media import actions must route through media-kind-specific contracts\n' >&2
+    printf 'Canvas media import actions must use the typed Worker registration path\n' >&2
     exit 1
 fi
 
@@ -372,11 +319,11 @@ fi
 
 if ! rg -n 'pub (enum CanvasGraphNodeExecutionKind|struct CanvasGraphNodeExecutionInput|struct PreparedCanvasGraphRun)' \
     crates/canvas/a4n-canvas-contract/src/lib.rs || \
-   ! rg -n 'pub trait CanvasGraphPreparationHostPort' \
+   ! rg -n 'pub enum CanvasGraphPlanInput' \
     crates/canvas/a4n-canvas-contract/src/lib.rs || \
    ! rg -n 'pub trait CanvasGraphExecutionHostPort' \
     crates/canvas/a4n-canvas-contract/src/lib.rs; then
-    printf 'Canvas graph execution and preparation Host contracts are missing from a4n-canvas-contract\n' >&2
+    printf 'Canvas plan inputs and execution contracts are missing from a4n-canvas-contract\n' >&2
     exit 1
 fi
 
@@ -418,7 +365,7 @@ if ! rg -q 'chat_with_config_id' \
     exit 1
 fi
 
-if rg -U -n 'state\s*\.\s*orchestrator\(\)\s*\.\s*queue_run_tracked_with_workflow_context' \
+if rg -U -n 'state\s*\.\s*orchestrator\(\)\s*\.\s*queue_run_tracked' \
     crates/host/a4n-runtime/src/actions/canvas_workflow/media_nodes/editing/host_port.rs; then
     printf 'Canvas media editing HostPort must consume ProviderRuntime instead of the concrete orchestrator\n' >&2
     exit 1
@@ -426,7 +373,7 @@ fi
 
 if ! rg -n 'provider_runtime\(\)' \
     crates/host/a4n-runtime/src/actions/canvas_workflow/media_nodes/editing/host_port.rs || \
-   ! rg -n 'queue_run_tracked_with_workflow_context' \
+   ! rg -n 'queue_run_tracked_with_context' \
     crates/host/a4n-runtime/src/actions/canvas_workflow/media_nodes/editing/host_port.rs; then
     printf 'Canvas media editing HostPort must route workflow-tracked provider calls through ProviderRuntime\n' >&2
     exit 1
@@ -440,7 +387,7 @@ fi
 
 if ! rg -n 'provider_runtime\(\)' \
     crates/host/a4n-runtime/src/actions/image_generation/generation_io/queue.rs || \
-   ! rg -n 'queue_run_tracked_with_(workflow_context|cancel)' \
+   ! rg -n 'queue_run_tracked_with_context' \
     crates/host/a4n-runtime/src/actions/image_generation/generation_io/queue.rs; then
     printf 'Image generation queue helpers must route tracked calls through ProviderRuntime\n' >&2
     exit 1
@@ -675,27 +622,40 @@ if rg -n 'state\.orchestrator\(\)|OrchestratorContext|actions::access' \
     exit 1
 fi
 
-if rg -n 'VideoRecordApplicationPort|video_record_application\(\)' \
+if rg -n 'VideoRecord(Read|Mutation)?ApplicationPort|video_record(_read|_mutation)?_application\(\)' \
     crates/host/a4n-api-contract/src/video.rs \
+    crates/host/a4n-api-contract/src/video/record_ports.rs \
     crates/host/a4n-orchestrator/src/video \
     crates/host/a4n-runtime/src; then
-    printf 'the mixed VideoRecordApplicationPort must remain removed\n' >&2
+    printf 'retired video record ports must remain removed\n' >&2
     exit 1
 fi
 
-if ! rg -n 'video_record_read_application\(\)' \
-    crates/host/a4n-runtime/src/actions/video_records/records.rs \
-    crates/host/a4n-runtime/src/actions/video_records/playback.rs \
-    crates/host/a4n-runtime/src/actions/video_generation/reference_media.rs \
-    crates/host/a4n-runtime/src/actions/video_generation/media/reference_images; then
-    printf 'video record reads must route through VideoRecordReadApplicationPort\n' >&2
+if ! rg -n 'pub trait VideoChapterRecordApplicationPort' crates/host/a4n-api-contract/src/video/record_ports.rs || \
+   ! rg -U -n 'video_chapter_record_application\(\)\s*\.list_by_chapter\(' \
+      crates/host/a4n-runtime/src/actions/video_records/records.rs || \
+   ! rg -U -n 'video_chapter_record_application\(\)\s*\.select_segment\(' \
+      crates/host/a4n-runtime/src/actions/video_records/records.rs; then
+    printf 'chapter records and segment selection must route through VideoChapterRecordApplicationPort\n' >&2
     exit 1
 fi
 
-if ! rg -n 'video_record_mutation_application\(\)' \
-    crates/host/a4n-runtime/src/actions/video_records/records.rs \
+if ! rg -n 'pub trait VideoMediaApplicationPort' crates/host/a4n-api-contract/src/video/record_ports.rs || \
+   ! rg -U -n 'video_media_application\(\)\s*\.update\(' \
+      crates/host/a4n-runtime/src/actions/video_records/records.rs || \
+   ! rg -U -n 'video_media_application\(\)\s*\.playback_source\(' \
+      crates/host/a4n-runtime/src/actions/video_records/playback.rs || \
+   ! rg -U -n 'video_media_application\(\)\s*\.playback_source\(' \
+      crates/host/a4n-runtime/src/actions/video_generation/reference_media.rs || \
+   ! rg -n 'video: &dyn VideoMediaApplicationPort' \
+      crates/host/a4n-runtime/src/actions/video_generation/media/reference_images/records.rs; then
+    printf 'shared video playback, metadata updates and reference images must use VideoMediaApplicationPort\n' >&2
+    exit 1
+fi
+
+if ! rg -U -n 'video_record_lifecycle_application\(\)\s*\.delete_for_user\(' \
     crates/host/a4n-runtime/src/actions/video_records/deletion.rs; then
-    printf 'ordinary video record mutations must route through VideoRecordMutationApplicationPort\n' >&2
+    printf 'video deletion must route through VideoRecordLifecycleApplicationPort\n' >&2
     exit 1
 fi
 
@@ -719,7 +679,6 @@ if ! rg -n 'video_assembly_push_application\(\)' \
    ! rg -n 'video_assembly_planning_application\(\)' \
     crates/host/a4n-runtime/src/actions/video_records/assembly/push.rs || \
    ! rg -n 'video_assembly_postprocess_application\(\)' \
-    crates/host/a4n-runtime/src/actions/video_records/assembly/postprocess/source.rs \
     crates/host/a4n-runtime/src/actions/video_records/assembly/actions/edit.rs; then
     printf 'Assembly actions must route through focused planning and postprocess contracts\n' >&2
     exit 1
@@ -744,7 +703,7 @@ if ! rg -n 'video_canvas_media_application\(\)' \
     exit 1
 fi
 
-if ! rg -n 'pub trait VideoRecordReadApplicationPort|pub trait VideoRecordMutationApplicationPort|pub trait (ChapterVideoImportApplicationPort|ReferenceMediaVideoImportApplicationPort|AssemblyVideoImportApplicationPort|CanvasVideoImportApplicationPort|VideoTrimApplicationPort)|pub trait VideoAssemblyPlanningApplicationPort|pub trait VideoAssemblyPostprocessApplicationPort|pub trait VideoAssemblyPushApplicationPort|pub trait VideoRecordCompletionApplicationPort|pub trait VideoTailFrameApplicationPort|pub trait VideoRecordFailureApplicationPort|pub trait VideoRecordLifecycleApplicationPort|pub trait VideoCanvasMediaApplicationPort' \
+if ! rg -n 'pub trait (ChapterVideoImportApplicationPort|ReferenceMediaVideoImportApplicationPort|AssemblyVideoImportApplicationPort|CanvasVideoImportApplicationPort|VideoTrimApplicationPort)|pub trait VideoAssemblyPlanningApplicationPort|pub trait VideoAssemblyPostprocessApplicationPort|pub trait VideoAssemblyPushApplicationPort|pub trait VideoRecordCompletionApplicationPort|pub trait VideoTailFrameApplicationPort|pub trait VideoRecordFailureApplicationPort|pub trait VideoRecordLifecycleApplicationPort|pub trait VideoCanvasMediaApplicationPort' \
     crates/host/a4n-api-contract/src/video.rs crates/host/a4n-api-contract/src/video/record_ports.rs; then
     printf 'split video record contracts are missing from the API contract\n' >&2
     exit 1

@@ -345,7 +345,7 @@ export const feedback = {
   contextBudgetExceeded: "超出输入上限 {count} tokens",
   template: "模板 {name}",
   promptAssemblySourceLabel: "装配来源",
-  promptAssemblyBlocksLabel: "启用模块",
+  promptAssemblyBlocksLabel: "启用区域",
   promptAssemblyDefault: "系统默认",
   promptAssemblyGlobal: "全局配置",
   promptAssemblyProject: "项目配置",

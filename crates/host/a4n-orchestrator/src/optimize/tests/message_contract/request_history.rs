@@ -42,7 +42,7 @@ fn content_optimization_patch_request_moves_content_and_context_into_manifest() 
     let mut request = super::super::build_content_optimization_patch_request(
         42,
         7,
-        "补丁系统提示词".to_string(),
+        a4n_domain::prompt::PromptDefinition::text("补丁系统提示词".into()),
         user_message,
         "主角突然转向。",
         &json!({"current_chapter_outline": {"summary": "主角转向"},

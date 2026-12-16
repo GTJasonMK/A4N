@@ -1,7 +1,6 @@
 use super::{
-    GenerateChapterVideosBatchInput, VIDEO_GENERATION_PROGRESS_TOTAL,
-    VideoGenerationCheckpointContext, VideoGenerationProgress, VideoPromptApplicationContext,
-    has_active_provider_job,
+    VIDEO_GENERATION_PROGRESS_TOTAL, VideoGenerationCheckpointContext, VideoGenerationProgress,
+    VideoPromptApplicationContext, has_active_provider_job,
 };
 use crate::{
     OrchestratorContext,
@@ -22,14 +21,13 @@ use a4n_api_contract::{
     },
 };
 use a4n_canvas_contract::GenerateCanvasVideoInput;
-use a4n_db::generation::RecordStartedGenerationRunInput;
-use a4n_domain::media::CreateGeneratedVideoRecordDraftInput;
 use a4n_domain::media::GeneratedVideoRecord;
 use a4n_error::AppError;
 use a4n_progress::ProgressPhaseKind;
 use a4n_service_protocol::{
     BatchSummary, GenerationError, GenerationFinishReason, GenerationResultRef,
 };
+use a4n_video_host_contract::preparation::ValidateChapterVideosInput;
 use a4n_video_host_contract::{
     CanvasVideoPreviewHostPort, CanvasVideoRequestPreview, ChapterVideoGenerationHostPort,
     ChapterVideoPreviewHostPort, ChapterVideoRequestPreview, ReferenceMediaVideoGenerationHostPort,
@@ -37,7 +35,6 @@ use a4n_video_host_contract::{
     VideoPromptGenerationHostPort, VideoProviderHostPort,
 };
 use futures::future::BoxFuture;
-use serde_json::{Map, Value, json};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -281,13 +278,15 @@ impl OrchestratorContext {
         config_id: Option<i64>,
         progress: &mut VideoGenerationProgress<'_>,
     ) -> Result<VideoTaskResult, AppError> {
-        let input = GenerateChapterVideosBatchInput {
-            user_id,
+        let input = ValidateChapterVideosInput {
             project_id,
             chapter_id,
             prompt_ids,
         };
-        let prompt_ids = self.validate_chapter_video_batch_prompts(&input).await?;
+        let prompt_ids = self
+            .video_preparation
+            .validate_chapter_videos(user_id, input)
+            .await?;
         let total = u32::try_from(prompt_ids.len())
             .map_err(|_| AppError::InvalidArgument("批量视频数量超出 u32 范围".to_string()))?;
         let progress_total = total
@@ -542,36 +541,6 @@ fn video_app_error(error: AppError, stage_code: &str) -> GenerationError {
     generation_public_error(code, stage_code, error)
 }
 
-struct VideoPromptRendererAdapter<'a> {
-    host_port: &'a dyn VideoPromptGenerationHostPort,
-}
-
-#[async_trait::async_trait]
-impl a4n_prompt::rendering::PromptRenderer for VideoPromptRendererAdapter<'_> {
-    async fn render_prompt(
-        &self,
-        template_name: &str,
-        variables: &std::collections::HashMap<String, serde_json::Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        self.host_port
-            .render_prompt(template_name, variables, project_id)
-            .await
-    }
-
-    async fn render_prompt_for_call(
-        &self,
-        call_key: &str,
-        template_name: &str,
-        variables: &std::collections::HashMap<String, serde_json::Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        self.host_port
-            .render_prompt_for_call(call_key, template_name, variables, project_id)
-            .await
-    }
-}
-
 #[async_trait::async_trait]
 impl a4n_api_contract::video::VideoGenerationApplicationPort for OrchestratorContext {
     async fn start_task(
@@ -602,7 +571,6 @@ impl a4n_api_contract::video::VideoGenerationApplicationPort for OrchestratorCon
         handle: GenerationTaskHandle,
         host_port: &dyn VideoPromptGenerationHostPort,
     ) -> Result<(), String> {
-        let prompt_renderer = VideoPromptRendererAdapter { host_port };
         OrchestratorContext::run_video_prompt_generation_task(
             self,
             user_id,
@@ -610,7 +578,7 @@ impl a4n_api_contract::video::VideoGenerationApplicationPort for OrchestratorCon
             handle,
             VideoPromptApplicationContext {
                 video_config: host_port,
-                prompt_renderer: &prompt_renderer,
+                prompt_renderer: host_port.prompt_renderer(),
             },
         )
         .await
@@ -664,7 +632,8 @@ mod unit_tests {
     use a4n_provider_contract::VideoProviderConfig;
     use a4n_video::VideoJobState;
     use a4n_video_host_contract::{
-        PersistedVideoResult, VideoCancellationHandle, VideoProviderResultTarget,
+        PersistedVideoResult, VideoCancellationHandle, VideoProviderPollingPort,
+        VideoProviderResultTarget,
     };
     use async_trait::async_trait;
     use chrono::Utc;
@@ -673,6 +642,21 @@ mod unit_tests {
         content_type: &'static str,
         sha256: &'static str,
         byte_size: u64,
+    }
+
+    #[async_trait]
+    impl VideoProviderPollingPort for InspectOnlyHostPort {
+        async fn poll_video_job(
+            &self,
+            _project_id: i64,
+            _workflow_run_id: i64,
+            _canvas_job: bool,
+            _config: &VideoProviderConfig,
+            _job_id: &str,
+            _cancel_token: &VideoCancellationHandle,
+        ) -> Result<VideoJobState, AppError> {
+            unreachable!("unit test host 不应进入 poll")
+        }
     }
 
     #[async_trait]
@@ -687,17 +671,6 @@ mod unit_tests {
                 sha256: self.sha256.to_string(),
                 byte_size: self.byte_size,
             })
-        }
-
-        async fn poll_video_job(
-            &self,
-            _project_id: i64,
-            _workflow_run_id: i64,
-            _config: &VideoProviderConfig,
-            _job_id: &str,
-            _cancel_token: &VideoCancellationHandle,
-        ) -> Result<VideoJobState, AppError> {
-            unreachable!("unit test host 不应进入 poll")
         }
 
         async fn persist_video_result(
@@ -926,129 +899,5 @@ mod unit_tests {
         let different = generation_batch_result_ref("generated_video_batch", 10, vec![1, 2])
             .expect("different");
         assert_ne!(left.revision, different.revision);
-    }
-}
-
-// 视频 provider 生成开始时 generation_run 账本纯组装。
-
-/// 组装「视频 provider 生成已开始」的 generation_run 输入。
-pub fn started_video_generation_run_input(
-    video: &CreateGeneratedVideoRecordDraftInput,
-    step_key: &str,
-    title: &str,
-    provider: String,
-    prompt_template_name: Option<&str>,
-    request_json: Value,
-) -> RecordStartedGenerationRunInput {
-    let prompt_template_names_json = prompt_template_name.map(|name| json!([name]));
-    RecordStartedGenerationRunInput {
-        project_id: video.project_id,
-        workflow: "video_generation".to_string(),
-        step_key: step_key.to_string(),
-        title: title.to_string(),
-        model_kind: "video".to_string(),
-        provider: Some(provider),
-        model: Some(video.model.clone()),
-        prompt_template_names_json,
-        prompt_template_hashes_json: None,
-        rendered_messages_json: None,
-        rendered_prompts_json: Some(json!({
-            "prompt": video.prompt,
-            "negative_prompt": video.negative_prompt,
-        })),
-        input_variables_json: None,
-        source_refs_json: video_generation_source_refs(video.metadata_json.as_ref()),
-        media_refs_json: video_generation_media_refs(video.metadata_json.as_ref()),
-        request_json: Some(request_json),
-        targets: Vec::new(),
-    }
-}
-
-fn video_generation_source_refs(metadata_json: Option<&Value>) -> Option<Value> {
-    metadata_json
-        .and_then(|metadata| metadata.get("source"))
-        .cloned()
-        .map(|source| json!({ "source": source }))
-}
-
-fn video_generation_media_refs(metadata_json: Option<&Value>) -> Option<Value> {
-    let metadata = metadata_json?;
-    let mut media = Map::new();
-    copy_json_field(metadata, &mut media, "material_reference_image_ids");
-    copy_json_field(metadata, &mut media, "material_reference_image_count");
-    copy_json_field(metadata, &mut media, "prompt_reference_image_ids");
-    copy_json_field(metadata, &mut media, "prompt_reference_image_count");
-    copy_json_field(metadata, &mut media, "provider_reference_image_ids");
-    copy_json_field(metadata, &mut media, "provider_reference_image_count");
-    copy_json_field(metadata, &mut media, "start_frame_image_id");
-    copy_json_field(metadata, &mut media, "boundary_frame_image_ids");
-    copy_json_field(metadata, &mut media, "boundary_frame_image_count");
-    copy_json_field(metadata, &mut media, "reference_media");
-    if media.is_empty() {
-        None
-    } else {
-        Some(Value::Object(media))
-    }
-}
-
-fn copy_json_field(source: &Value, target: &mut Map<String, Value>, key: &str) {
-    if let Some(value) = source.get(key) {
-        target.insert(key.to_string(), value.clone());
-    }
-}
-
-#[cfg(test)]
-mod run_rules_tests {
-    use super::*;
-    use a4n_domain::media::CreateGeneratedVideoRecordDraftInput;
-    fn draft() -> CreateGeneratedVideoRecordDraftInput {
-        CreateGeneratedVideoRecordDraftInput {
-            project_id: 7,
-            chapter_id: Some(1),
-            video_type: a4n_domain::video_workflow::VIDEO_TYPE_CHAPTER.into(),
-            workflow_mode: Some("boundary_frames".into()),
-            prompt: "p".into(),
-            negative_prompt: None,
-            model: "m".into(),
-            width: 1280,
-            height: 720,
-            duration_secs: 4.0,
-            fps: 24,
-            source_video_id: None,
-            source_image_id: None,
-            provider_job_id: None,
-            metadata_json: Some(json!({
-                "source": {"kind": "prompt"},
-                "prompt_reference_image_ids": [1, 2],
-            })),
-        }
-    }
-
-    #[test]
-    fn started_run_copies_project_model_and_media_refs() {
-        let input = started_video_generation_run_input(
-            &draft(),
-            "generate_chapter_video",
-            "章节视频 provider 生成",
-            "backend".into(),
-            Some("chapter_video_prompt"),
-            json!({"preview": true}),
-        );
-        assert_eq!(input.project_id, 7);
-        assert_eq!(input.workflow, "video_generation");
-        assert_eq!(input.step_key, "generate_chapter_video");
-        assert_eq!(input.model_kind, "video");
-        assert_eq!(input.provider.as_deref(), Some("backend"));
-        assert_eq!(input.model.as_deref(), Some("m"));
-        assert!(input.source_refs_json.is_some());
-        assert!(input.media_refs_json.is_some());
-        assert_eq!(
-            input
-                .prompt_template_names_json
-                .as_ref()
-                .and_then(|v| v.as_array())
-                .map(|a| a.len()),
-            Some(1)
-        );
     }
 }

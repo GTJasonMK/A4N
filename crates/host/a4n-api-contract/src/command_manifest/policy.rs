@@ -43,9 +43,10 @@ pub(crate) const AGENT_GUARDED_WRITE: AgentPolicySpec = AgentPolicySpec {
     tags: NO_CONTEXT,
 };
 pub(crate) const CAPABILITIES_EMBEDDING: &[&str] = &["embedding"];
-pub(crate) const CAPABILITIES_EMBEDDING_RAG: &[&str] = &["embedding", "rag"];
+pub(crate) const CAPABILITIES_LOCAL_EMBEDDING: &[&str] = &["embedding-local"];
 pub(crate) const CAPABILITIES_EXPORT: &[&str] = &["export"];
 pub(crate) const CAPABILITIES_IMAGE: &[&str] = &["image"];
+pub(crate) const CAPABILITIES_MEDIA: &[&str] = &["media"];
 pub(crate) const CAPABILITIES_IMPORT: &[&str] = &["import"];
 pub(crate) const CAPABILITIES_LLM: &[&str] = &["llm"];
 pub(crate) const CAPABILITIES_PROMPT: &[&str] = &["prompt"];

@@ -5,12 +5,12 @@ use async_trait::async_trait;
 
 use crate::AppState;
 
-pub(super) struct RuntimeCanvasTextGenerationLlmPort<'a> {
+pub(in crate::actions::canvas_workflow) struct RuntimeCanvasTextGenerationLlmPort<'a> {
     state: &'a AppState,
 }
 
 impl<'a> RuntimeCanvasTextGenerationLlmPort<'a> {
-    pub(super) fn new(state: &'a AppState) -> Self {
+    pub(in crate::actions::canvas_workflow) fn new(state: &'a AppState) -> Self {
         Self { state }
     }
 }

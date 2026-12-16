@@ -7,11 +7,16 @@ mod app;
 mod application_ports;
 mod database;
 mod profile;
+#[cfg(feature = "embedded-prompt")]
 mod prompt_engine;
 mod rag;
 
 pub use app::{AppState, RuntimeBootstrap};
 pub use application_ports::ApplicationPorts;
+pub use application_ports::{
+    AgentApplicationPorts, CanvasApplicationPorts, ExternalImportApplicationPorts,
+    GalgameApplicationPorts, MangaApplicationPorts, VideoApplicationPorts,
+};
 pub use profile::{RuntimeProfile, RuntimeRole};
 
 #[cfg(test)]

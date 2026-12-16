@@ -1,4 +1,9 @@
 use super::*;
+use a4n_video_contract::prompt_text::InsertedSegmentDraft;
+use a4n_video_host_contract::preparation::{
+    VideoSegmentPlanShotSource, VideoSegmentPlanValidation,
+};
+use a4n_video_host_contract::segment_plan::video_projection_from_shooting_script;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -10,7 +15,7 @@ include!("dialogue.rs");
 fn derives_environment_shot_source_spans_without_beats() {
     let mut script = crate::video::tests::test_director_bound_shooting_script("ch1:s1:f1", 2);
     script.scenes[0].shots[0].performance_beats.clear();
-    let projection = crate::video::prompts::generation::video_projection_from_shooting_script(
+    let mut projection = video_projection_from_shooting_script(
         &script,
         a4n_video_contract::VideoShootingScriptIdentityV1 {
             record_id: 1,
@@ -22,18 +27,44 @@ fn derives_environment_shot_source_spans_without_beats() {
         },
     )
     .expect("environment shot should project");
-
-    let ids = derive_segment_source_span_ids(&projection, "shot-1", &[], 1)
+    let shot = &mut projection.scenes[0].shots[0];
+    shot.participants.clear();
+    let mut output: Value =
+        serde_json::from_str(&crate::video::tests::segment_plan_json_for_shot(1, Some(2))).unwrap();
+    output["segments"][0]["covered_beat_ids"] = json!([]);
+    output["segments"][0]["emotion_action_goals"] = json!([]);
+    output["segments"][0]["performance_plan"]["action_script"] = json!([]);
+    let planned =
+        a4n_video_record_worker::validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
+            shot: (&*shot).into(),
+            source_span_ids: vec!["ch1:s1:f1".into()],
+            source: VideoSegmentPlanShotSource::Generated {
+                output: output.to_string().into(),
+            },
+        })
         .expect("environment shot should use shot source spans");
+    assert_eq!(planned[0].source_span_ids, vec!["ch1:s1:f1"]);
+}
 
-    assert_eq!(ids, vec!["ch1:s1:f1"]);
+fn validate_plan(
+    segments: Vec<VideoSegmentPlan>,
+    projection: &VideoShootingScriptProjection,
+) -> Result<Vec<VideoSegmentPlan>, AppError> {
+    let segments =
+        a4n_video_record_worker::validate_video_segment_plan(VideoSegmentPlanValidation::Edit {
+            segments,
+        })?;
+    a4n_video_record_worker::validate_video_segment_plan(VideoSegmentPlanValidation::AgainstShots {
+        segments,
+        shots: projection.shots().map(Into::into).collect(),
+    })
 }
 
 #[test]
 fn validates_environment_segment_without_fake_character() {
     let mut script = crate::video::tests::test_director_bound_shooting_script("ch1:s1:f1", 6);
     script.scenes[0].shots.truncate(1);
-    let mut projection = crate::video::prompts::generation::video_projection_from_shooting_script(
+    let mut projection = video_projection_from_shooting_script(
         &script,
         a4n_video_contract::VideoShootingScriptIdentityV1 {
             record_id: 1,
@@ -63,15 +94,11 @@ fn validates_environment_segment_without_fake_character() {
             .director_constraints
             .clone(),
     );
-    let segment = validate_segment_plan(segment).unwrap();
-    validate_segment_plan_against_shooting_script_projection(
-        std::slice::from_ref(&segment),
-        &projection,
-    )
-    .unwrap();
+    let segment = validate_plan(vec![segment], &projection).unwrap().remove(0);
 
     let input = serde_json::from_value(valid_shot_value(1)).unwrap();
-    let derived = super::derived_fields::video_prompt_shot_from_input(input, 1, &segment);
+    let derived =
+        a4n_video_record_worker::prompt_output::video_prompt_shot_from_input(input, 1, &segment);
     assert_eq!(derived.start_state["character"], "无人物（纯环境镜头）");
     assert_eq!(
         derived.transition_in["first_beat_action"],
@@ -90,8 +117,7 @@ fn validates_environment_segment_without_fake_character() {
             emotion: "安静".to_string(),
             visible_action: "灯光闪烁".to_string(),
         });
-    let error = validate_segment_plan_against_shooting_script_projection(&[invalid], &projection)
-        .unwrap_err();
+    let error = validate_plan(vec![invalid], &projection).unwrap_err();
     assert!(error.to_string().contains("纯环境镜头"));
 }
 
@@ -122,7 +148,7 @@ fn director_constrained_followup_shot_keeps_repeat_context_non_empty() {
 fn participant_segment_still_requires_character_actions() {
     let mut script = crate::video::tests::test_director_bound_shooting_script("ch1:s1:f1", 6);
     script.scenes[0].shots.truncate(1);
-    let projection = crate::video::prompts::generation::video_projection_from_shooting_script(
+    let projection = video_projection_from_shooting_script(
         &script,
         a4n_video_contract::VideoShootingScriptIdentityV1 {
             record_id: 1,
@@ -147,10 +173,7 @@ fn participant_segment_still_requires_character_actions() {
             .clone(),
     );
 
-    let segment = validate_segment_plan(segment).unwrap();
-
-    let error = validate_segment_plan_against_shooting_script_projection(&[segment], &projection)
-        .unwrap_err();
+    let error = validate_plan(vec![segment], &projection).unwrap_err();
     assert!(error.to_string().contains("emotion_action_goals 不能为空"));
 }
 
@@ -170,8 +193,15 @@ fn stored_director_segment_uses_director_frame_instead_of_request_default() {
     segment.source_span_ids.clear();
     segment.reference_image_ids.clear();
     segment.aspect_ratio = "4:3".into();
-    let stored = validate_stored_video_segment_plan(vec![segment.clone()], &[], "16:9").unwrap();
+    let validate_stored = |segment| {
+        a4n_video_record_worker::validate_video_segment_plan(VideoSegmentPlanValidation::Stored {
+            segments: vec![segment],
+            source_span_ids: Vec::new(),
+            expected_aspect_ratio: "16:9".into(),
+        })
+    };
+    let stored = validate_stored(segment.clone()).unwrap();
     assert_eq!(stored[0], segment);
     segment.aspect_ratio = "16:9".into();
-    assert!(validate_stored_video_segment_plan(vec![segment], &[], "16:9").is_err());
+    assert!(validate_stored(segment).is_err());
 }

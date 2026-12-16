@@ -1,43 +1,138 @@
-//! Typed reads for persisted generated-video records.
+//! Internal contracts for the Video Record Worker.
 
 pub use a4n_api_contract::image::GeneratedImageSummary;
 pub use a4n_api_contract::video::{
-    ChapterVideoPromptSummary, GeneratedVideoSummary, LoadVideoSegmentPlanDraftInput,
-    SelectSegmentVideoInput, UpdateGeneratedVideoInput, UpdateVideoSegmentPlanDraftRecipeInput,
-    VideoPromptReadApplicationPort, VideoRecordReadApplicationPort, VideoSegmentPlanDraftSummary,
+    AssemblyPostprocessEditRecordInput, AssemblyPostprocessPlan, AssemblyRecordsInput,
+    AssemblyVideoRecords, ChapterVideoPromptSummary, CommitInsertedSegmentDraftInput,
+    CreateAssemblyPushRecordInput, DeleteInsertedSegmentInput, GeneratedVideoSummary,
+    GetVideoTimelineInput, LoadVideoSegmentPlanDraftInput, MoveInsertedSegmentInput,
+    OptimizeChapterVideoPromptInput, PrepareAssemblyPostprocessEditInput,
+    PreparedAssemblyPostprocessEditRecord, PreparedAssemblyPushRecord, SelectSegmentVideoInput,
+    UpdateAssemblyPushStatusInput, UpdateChapterVideoSegmentPlanInput,
+    UpdateVideoSegmentPlanDraftRecipeInput, VideoPromptMutation, VideoPromptMutationOutcome,
+    VideoSegmentExecutionRecipeV1, VideoSegmentPlanDraftSummary, VideoTimelineSummary,
+};
+use a4n_domain::video_prompt::ChapterVideoPromptRecord;
+use a4n_video_host_contract::{
+    ImportedVideoProperties,
+    final_prompt::{FinalVideoPromptModelRequest, GenerateFinalVideoPromptInput},
+    frame_generation::{FramePromptModelRequest, FramePromptProgress, GenerateFramePromptInput},
+    preparation::{PreparedVideoPromptMaterials, ReferenceMediaVideoTarget},
+    segment_plan::{GenerateVideoSegmentPlanInput, SegmentPlanHostRequest},
 };
 pub use a4n_worker_contract::{WorkerEnvelope, WorkerResponse};
+use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub const VIDEO_RECORD_WORKER_ID: &str = "video-record-worker";
-pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v5";
+pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v30";
 pub const VIDEO_RECORD_CAPABILITY: &str = "video.record.read";
 pub const VIDEO_RECORD_MUTATION_CAPABILITY: &str = "video.record.mutation";
 pub const VIDEO_PROMPT_CAPABILITY: &str = "video.prompt.read";
-pub const VIDEO_RECORD_PLAYBACK_OPERATION: &str = "video.record.playback";
 pub const VIDEO_RECORD_LIST_OPERATION: &str = "video.record.list_by_chapter";
-pub const VIDEO_RECORD_REFERENCE_IMAGES_OPERATION: &str = "video.record.reference_images";
-pub const VIDEO_RECORD_UPDATE_OPERATION: &str = "video.record.update";
 pub const VIDEO_RECORD_SELECT_SEGMENT_OPERATION: &str = "video.record.select_segment";
 pub const VIDEO_PROMPT_LIST_OPERATION: &str = "video.prompt.list_by_chapter";
+pub const VIDEO_PROMPT_PUBLISH_OPERATION: &str = "video.prompt.publish";
+pub const VIDEO_PROMPT_MUTATE_OPERATION: &str = "video.prompt.mutate";
+pub const VIDEO_PROMPT_OPTIMIZE_OPERATION: &str = "video.prompt.optimize";
+pub const VIDEO_PROMPT_GENERATE_OPERATION: &str = "video.prompt.generate";
+pub const VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION: &str = "video.prompt.prepare_materials";
+pub const VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION: &str = "video.prompt.prepare_context";
+pub const VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION: &str = "video.prompt.validate_segment_plan";
+pub const VIDEO_PROMPT_VALIDATE_OUTPUT_OPERATION: &str = "video.prompt.validate_output";
 pub const VIDEO_PROMPT_VALIDATE_SOURCE_OPERATION: &str = "video.prompt.validate_source";
+pub const VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION: &str = "video.prompt.prepare_chapter";
+pub const VIDEO_REFERENCE_MEDIA_PREPARE_OPERATION: &str = "video.reference_media.prepare";
+pub const VIDEO_REFERENCE_MEDIA_IMPORT_OPERATION: &str = "video.reference_media.import";
+pub const VIDEO_PROMPT_VALIDATE_BATCH_OPERATION: &str = "video.prompt.validate_batch";
 pub const VIDEO_PROMPT_DRAFT_CAPABILITY: &str = "video.prompt.draft";
 pub const VIDEO_PROMPT_DRAFT_LOAD_OPERATION: &str = "video.prompt.draft.load";
 pub const VIDEO_PROMPT_DRAFT_UPDATE_OPERATION: &str = "video.prompt.draft.update";
+pub const VIDEO_PROMPT_RECIPE_UPDATE_OPERATION: &str = "video.prompt.recipe.update";
+pub const VIDEO_SEGMENT_PLAN_UPDATE_OPERATION: &str = "video.segment_plan.update";
+pub const VIDEO_TIMELINE_CAPABILITY: &str = "video.timeline";
+pub const VIDEO_TIMELINE_GET_OPERATION: &str = "video.timeline.get";
+pub const VIDEO_TIMELINE_COMMIT_OPERATION: &str = "video.timeline.commit";
+pub const VIDEO_TIMELINE_MOVE_OPERATION: &str = "video.timeline.move";
+pub const VIDEO_TIMELINE_DELETE_OPERATION: &str = "video.timeline.delete";
+pub const VIDEO_TIMELINE_PREPARE_INSERT_OPERATION: &str = "video.timeline.prepare_insert";
+pub const VIDEO_TIMELINE_VALIDATE_INSERT_OUTPUT_OPERATION: &str =
+    "video.timeline.validate_insert_output";
+pub const VIDEO_ASSEMBLY_RECORDS_OPERATION: &str = "video.assembly.records";
+pub const VIDEO_ASSEMBLY_PREPARE_INSERT_OPERATION: &str = "video.assembly.prepare_insert";
+pub const VIDEO_ASSEMBLY_PREPARE_POSTPROCESS_OPERATION: &str = "video.assembly.prepare_postprocess";
+pub const VIDEO_ASSEMBLY_CREATE_POSTPROCESS_OPERATION: &str = "video.assembly.create_postprocess";
+pub const VIDEO_ASSEMBLY_CREATE_PUSH_OPERATION: &str = "video.assembly.create_push";
+pub const VIDEO_ASSEMBLY_UPDATE_PUSH_STATUS_OPERATION: &str = "video.assembly.update_push_status";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct VideoIdInput {
-    pub video_id: i64,
+pub struct CreateImportedReferenceMediaVideoInput<'a> {
+    pub target: ReferenceMediaVideoTarget<'a>,
+    pub properties: ImportedVideoProperties,
+    pub source_file_name: Cow<'a, str>,
+    pub source_extension: Cow<'a, str>,
+    pub imported_at: Cow<'a, str>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoPromptGenerationRequest<'a> {
+    Frame(GenerateFramePromptInput<'a>),
+    Final(GenerateFinalVideoPromptInput<'a>),
+    SegmentPlan(GenerateVideoSegmentPlanInput<'a>),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoPromptWorkerFrame<'a> {
+    Progress(FramePromptProgress),
+    Model {
+        request: FramePromptModelRequest<'a>,
+        materials: Option<Cow<'a, PreparedVideoPromptMaterials>>,
+    },
+    FinalModel(FinalVideoPromptModelRequest<'a>),
+    SegmentPlan(SegmentPlanHostRequest<'a>),
+    Result(WorkerResponse<Vec<ChapterVideoPromptRecord>>),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct VideoUpdateInput {
+pub struct UpdateChapterVideoSegmentRecipeInput {
+    pub prompt_id: i64,
+    pub recipe: VideoSegmentExecutionRecipeV1,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateVideoSegmentPlanInput {
+    pub prompt_id: i64,
+    pub input: UpdateChapterVideoSegmentPlanInput,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VideoPromptMutationInput {
+    pub prompt_id: i64,
+    pub mutation: VideoPromptMutation,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptimizeVideoPromptInput {
+    pub prompt_id: i64,
+    pub input: OptimizeChapterVideoPromptInput,
+}
+
+mod optimization;
+pub use optimization::{VideoOptimizationHostFrame, VideoOptimizationWorkerFrame};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssemblyPushStatusInput {
     pub video_id: i64,
-    pub input: UpdateGeneratedVideoInput,
+    pub input: UpdateAssemblyPushStatusInput,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -54,14 +149,6 @@ pub struct VideoSegmentSelectionInput {
 pub struct ChapterVideosInput {
     pub project_id: i64,
     pub chapter_id: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct ReferenceImagesInput {
-    pub project_id: i64,
-    pub chapter_id: Option<i64>,
-    pub reference_image_ids_json: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -108,24 +195,5 @@ mod tests {
             },
         };
         request.validate().expect("video record request validates");
-    }
-
-    #[test]
-    fn reference_image_scope_supports_project_and_chapter_contexts() {
-        let project_scope: ReferenceImagesInput = serde_json::from_value(serde_json::json!({
-            "project_id": 9,
-            "chapter_id": null,
-            "reference_image_ids_json": [12]
-        }))
-        .expect("project-scoped reference input deserializes");
-        assert_eq!(project_scope.chapter_id, None);
-
-        let chapter_scope: ReferenceImagesInput = serde_json::from_value(serde_json::json!({
-            "project_id": 9,
-            "chapter_id": 10,
-            "reference_image_ids_json": [12]
-        }))
-        .expect("chapter-scoped reference input deserializes");
-        assert_eq!(chapter_scope.chapter_id, Some(10));
     }
 }

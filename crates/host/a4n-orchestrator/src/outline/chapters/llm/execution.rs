@@ -96,6 +96,12 @@ impl OrchestratorContext {
                 response_content: content,
                 finish_reason,
             };
+            let mut artifacts_json = None;
+            crate::structured_llm::attach_model_output_artifacts(
+                &generated.request,
+                &generated.response_content,
+                &mut artifacts_json,
+            )?;
             self.save_completed_llm_call_checkpoint(CompletedLlmCallCheckpointInput {
                 workflow_run_id,
                 call_key,
@@ -106,7 +112,7 @@ impl OrchestratorContext {
                     response_content: generated.response_content.clone(),
                     usage: response_usage_json,
                     finish_reason: generated.finish_reason.clone(),
-                    artifacts_json: None,
+                    artifacts_json,
                 },
             })
             .await?;

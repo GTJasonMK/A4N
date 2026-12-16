@@ -54,11 +54,13 @@ import {
   useNovelDetailDirtyVersion,
 } from "./novel-detail/novelDetailDirty";
 
-const AssetDependencyGraphDialog = lazy(() =>
-  import("./novel-detail/asset-graph/AssetDependencyGraphDialog").then(
-    (module) => ({ default: module.AssetDependencyGraphDialog }),
-  ),
-);
+const AssetDependencyGraphDialog = __A4N_BUILD_LINEAGE__
+  ? lazy(() =>
+      import("./novel-detail/asset-graph/AssetDependencyGraphDialog").then(
+        (module) => ({ default: module.AssetDependencyGraphDialog }),
+      ),
+    )
+  : null;
 const WorldTab = lazy(() =>
   import("./novel-detail/WorldTab").then((module) => ({ default: module.WorldTab })),
 );
@@ -1093,7 +1095,7 @@ export const NovelDetail: React.FC = () => {
         ) : null}
       </Modal>
 
-      {assetGraphOpen ? (
+      {AssetDependencyGraphDialog && assetGraphOpen ? (
         <Suspense fallback={<LoadingSpinner size="md" text={t("common.loading")} />}>
           <AssetDependencyGraphDialog
             open

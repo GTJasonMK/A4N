@@ -1,4 +1,4 @@
-use a4n_db_models::models::ai::generated_image;
+use a4n_db_models::models::ai::{generated_image, generated_video};
 use a4n_domain::media::{
     CreateGeneratedImageRecordDraftInput, CreateGeneratedVideoRecordDraftInput,
     GeneratedImageRecord, GeneratedImageReferenceRecord, GeneratedVideoErrorStatusBatchInput,
@@ -9,7 +9,10 @@ use a4n_domain::video_prompt::{
     ChapterVideoPromptPatch, ChapterVideoPromptRecord, ChapterVideoPromptSyncDraft,
     ChapterVideoPromptSyncPolicy, UpdateChapterVideoPromptRecordInput,
 };
-use sea_orm::{ConnectionTrait, DbErr, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
+    QuerySelect, TransactionTrait, sea_query::Expr,
+};
 use serde_json::Value;
 
 use super::VideoDbError;
@@ -23,6 +26,17 @@ use super::prompts::record_mapping::{
 use crate::generation::{
     RecordCompletedGenerationRunWithCheckpointInput, RecordStartedGenerationRunInput,
 };
+
+pub async fn generated_images_for_video_prompt_references<C: ConnectionTrait>(
+    db: &C,
+    project_id: i64,
+    chapter_id: i64,
+) -> Result<Vec<GeneratedImageReferenceRecord>, VideoDbError> {
+    let project_ids = super::video_asset_project_ids_record(db, project_id).await?;
+    generated_images_for_projects_chapter_by_id_desc(db, &project_ids, chapter_id)
+        .await
+        .map_err(VideoDbError::from)
+}
 
 fn image_records(images: Vec<generated_image::Model>) -> Vec<GeneratedImageRecord> {
     images
@@ -162,6 +176,28 @@ pub async fn validated_video_reference_image_records<C: ConnectionTrait>(
     .map(image_records)
 }
 
+pub async fn video_reference_images_for_editor(
+    db: &impl crate::DbExecutor,
+    user_id: i64,
+    project_id: i64,
+    chapter_id: Option<i64>,
+    reference_image_ids_json: Option<&Value>,
+) -> Result<Vec<GeneratedImageRecord>, a4n_error::AppError> {
+    use a4n_domain::collaboration::ProjectAccessRole::Editor;
+
+    crate::collaboration::verify_project_permission(db, project_id, user_id, Editor).await?;
+    let images = validated_video_reference_image_records(
+        db,
+        project_id,
+        chapter_id,
+        reference_image_ids_json,
+    )
+    .await?;
+    let project_ids: Vec<_> = images.iter().map(|image| image.project_id).collect();
+    crate::collaboration::verify_project_permissions(db, &project_ids, user_id, Editor).await?;
+    Ok(images)
+}
+
 pub async fn video_reference_candidate_image_records<C: ConnectionTrait>(
     db: &C,
     project_ids: &[i64],
@@ -230,6 +266,72 @@ pub async fn generated_video_by_id<C: ConnectionTrait>(
     super::generated_video_by_id(db, video_id)
         .await
         .map(|video| video.map(generated_video_record_from_model))
+}
+
+pub async fn canvas_video_records_for_resume<C: ConnectionTrait>(
+    db: &C,
+    project_id: i64,
+    graph_id: i64,
+    node_id: i64,
+    workflow_run_id: i64,
+) -> Result<Vec<GeneratedVideoRecord>, DbErr> {
+    use a4n_domain::video_workflow::{
+        VIDEO_STATUS_COMPLETED, VIDEO_TYPE_CANVAS, WORKFLOW_MODE_CANVAS_VIDEO,
+    };
+    use generated_video::Column;
+
+    let videos = generated_video::Entity::find()
+        .filter(Column::ProjectId.eq(project_id))
+        .filter(Column::ChapterId.is_null())
+        .filter(Column::VideoType.eq(VIDEO_TYPE_CANVAS))
+        .filter(Column::WorkflowMode.eq(WORKFLOW_MODE_CANVAS_VIDEO))
+        .filter(Expr::cust_with_values(
+            "(generated_video.metadata_json->'canvas')::jsonb @> $1::jsonb",
+            [serde_json::json!({
+                "graph_id": graph_id,
+                "node_id": node_id,
+                "workflow_run_id": workflow_run_id,
+            })],
+        ))
+        .filter(
+            Condition::any()
+                .add(Column::Status.eq(VIDEO_STATUS_COMPLETED))
+                .add(Column::ProviderJobId.is_not_null())
+                .add(Expr::cust(
+                    "EXISTS (SELECT 1 FROM video_provider_execution WHERE video_id = generated_video.id)",
+                )),
+        )
+        .limit(2)
+        .all(db)
+        .await?;
+    Ok(videos
+        .into_iter()
+        .map(generated_video_record_from_model)
+        .collect())
+}
+
+pub async fn completed_chapter_continuity_source<C: ConnectionTrait>(
+    db: &C,
+    project_id: i64,
+    chapter_id: i64,
+    source_video_id: i64,
+) -> Result<GeneratedVideoRecord, VideoDbError> {
+    let source = generated_video_by_id(db, source_video_id)
+        .await?
+        .ok_or_else(|| {
+            VideoDbError::InvalidArgument(format!(
+                "连续性来源视频 #{source_video_id} 已不存在，请重新选择"
+            ))
+        })?;
+    if source.project_id != project_id
+        || source.chapter_id != Some(chapter_id)
+        || source.status != a4n_domain::video_workflow::VIDEO_STATUS_COMPLETED
+    {
+        return Err(VideoDbError::InvalidArgument(format!(
+            "连续性来源视频 #{source_video_id} 不再是当前章节的已完成视频，请重新选择"
+        )));
+    }
+    Ok(source)
 }
 
 pub async fn generated_videos_for_chapter<C: ConnectionTrait>(
@@ -454,17 +556,15 @@ pub async fn chapter_video_prompts_for_chapter<C: ConnectionTrait>(
         .map(chapter_video_prompt_records)
 }
 
-pub async fn sync_chapter_video_prompts_with_generation_runs<C>(
-    db: &C,
+pub async fn sync_chapter_video_prompts_in_transaction(
+    txn: &DatabaseTransaction,
+    project_id: i64,
     chapter_id: i64,
     drafts: Vec<ChapterVideoPromptSyncDraft>,
     policy: ChapterVideoPromptSyncPolicy,
-) -> Result<Vec<ChapterVideoPromptRecord>, VideoDbError>
-where
-    C: ConnectionTrait + TransactionTrait,
-{
-    super::prompts::consistency::sync_chapter_video_prompts_with_generation_runs(
-        db, chapter_id, drafts, policy,
+) -> Result<Vec<ChapterVideoPromptRecord>, VideoDbError> {
+    super::prompts::consistency::sync_chapter_video_prompts_in_transaction(
+        txn, project_id, chapter_id, drafts, policy,
     )
     .await
     .map(chapter_video_prompt_records)
@@ -564,6 +664,73 @@ pub async fn with_video_plan_source_sync<C: ConnectionTrait>(
         .map(chapter_video_prompt_record_from_model)
 }
 
+pub async fn completed_shared_segment_plan_for_source_hash(
+    db: &impl crate::DbExecutor,
+    project_id: i64,
+    chapter_id: i64,
+    source_hash: &str,
+) -> Result<Option<ChapterVideoPromptRecord>, VideoDbError> {
+    let Some(id) = super::completed_shared_segment_plan_id_for_source_hash(
+        db,
+        project_id,
+        chapter_id,
+        source_hash,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let prompt = chapter_video_prompt_by_id(db, id)
+        .await?
+        .ok_or_else(|| VideoDbError::NotFound(format!("视频提示词 #{id} 不存在")))?;
+    with_video_plan_source_sync(db, prompt).await.map(Some)
+}
+
+pub async fn validate_current_shared_segment_plan(
+    db: &impl crate::DbExecutor,
+    prompt: &ChapterVideoPromptRecord,
+    project_id: i64,
+    chapter_id: i64,
+    source_hash: &str,
+) -> Result<(), VideoDbError> {
+    use a4n_domain::video_prompt as rules;
+    use a4n_video_contract::chapter_generation::video_prompt_source_content_hash;
+
+    if prompt.project_id != project_id
+        || prompt.chapter_id != chapter_id
+        || prompt.prompt_type != rules::PROMPT_TYPE_FRAME_SEGMENT_PLAN
+        || prompt.workflow_mode != rules::WORKFLOW_MODE_SHARED_SEGMENT_PLAN
+        || prompt.status != rules::STATUS_COMPLETED
+        || prompt
+            .metadata_json
+            .as_ref()
+            .and_then(|metadata| metadata.get("video_execution_identity"))
+            .is_none()
+    {
+        return Err(VideoDbError::InvalidArgument(
+            "目标片段规划不是当前章节已完成的共享片段规划".into(),
+        ));
+    }
+    if video_prompt_source_content_hash(prompt.metadata_json.as_ref()) != Some(source_hash) {
+        return Err(VideoDbError::InvalidArgument(
+            "目标片段规划对应的章节正文已变化，请重新生成片段规划".into(),
+        ));
+    }
+    let current = super::completed_shared_segment_plan_id_for_source_hash(
+        db,
+        project_id,
+        chapter_id,
+        source_hash,
+    )
+    .await?;
+    if current != Some(prompt.id) {
+        return Err(VideoDbError::InvalidArgument(
+            "目标片段规划不是当前规划，请刷新后重试".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn update_chapter_video_prompt_with_policy_expected<C>(
     db: &C,
     prompt_id: i64,
@@ -585,23 +752,18 @@ where
     .map(chapter_video_prompt_record_from_model)
 }
 
-pub async fn update_chapter_video_segment_plan_metadata<C>(
-    db: &C,
-    prompt_id: i64,
-    expected_updated_at: chrono::NaiveDateTime,
+pub async fn update_chapter_video_segment_plan_in_transaction(
+    tx: &impl crate::DbTransactionExecutor,
+    expected: &ChapterVideoPromptRecord,
     metadata_json: Value,
-) -> Result<ChapterVideoPromptRecord, VideoDbError>
-where
-    C: ConnectionTrait + TransactionTrait,
-{
-    let prompt = super::prompts::consistency::update_chapter_video_segment_plan_metadata(
-        db,
-        prompt_id,
-        expected_updated_at,
+) -> Result<ChapterVideoPromptRecord, VideoDbError> {
+    let prompt = super::prompts::consistency::update_chapter_video_segment_plan_in_transaction(
+        tx,
+        expected,
         metadata_json,
     )
     .await?;
-    super::with_video_plan_source_sync(db, prompt)
+    super::with_video_plan_source_sync(tx, prompt)
         .await
         .map(chapter_video_prompt_record_from_model)
 }

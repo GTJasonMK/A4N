@@ -65,4 +65,21 @@ describe("Agent snapshot refresh polling", () => {
 
     expect(refresh).not.toHaveBeenCalled();
   });
+
+  it("refreshes an unavailable snapshot despite live heartbeats and stops after recovery", () => {
+    vi.useFakeTimers();
+    let unavailable = true;
+    let lastActivityAt = Date.now();
+    const heartbeat = setInterval(() => { lastActivityAt = Date.now(); }, 1_000);
+    const refresh = vi.fn(() => { unavailable = false; });
+    const stop = startAgentSnapshotRefreshPolling(
+      "thread-1", () => !unavailable, () => lastActivityAt, refresh,
+    );
+
+    vi.advanceTimersByTime(28_000);
+    stop?.();
+    clearInterval(heartbeat);
+
+    expect(refresh).toHaveBeenCalledExactlyOnceWith("thread-1");
+  });
 });

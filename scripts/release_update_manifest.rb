@@ -3,6 +3,7 @@
 require "json"
 require "optparse"
 require "time"
+require_relative "lib/release-tools"
 
 options = {}
 OptionParser.new do |parser|
@@ -21,35 +22,25 @@ abort "missing options: #{missing.join(", ")}" unless missing.empty?
 abort "invalid release version" unless options[:version].match?(/\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\z/)
 abort "tag must match v#{options[:version]}" unless options[:tag] == "v#{options[:version]}"
 
-def find_asset(root, pattern)
-  matches = Dir.glob(File.join(root, "**", pattern)).select { |path| File.file?(path) }
-  abort "expected one #{pattern} updater asset, found #{matches.length}" unless matches.length == 1
-  matches.first
-end
-
 def signed_asset(root, pattern, repository, tag)
-  path = find_asset(root, pattern)
+  path = core_release_asset(root, pattern)
   signature_path = "#{path}.sig"
   abort "missing updater signature: #{signature_path}" unless File.file?(signature_path)
   signature = File.read(signature_path).strip
   abort "empty updater signature: #{signature_path}" if signature.empty?
   name = File.basename(path)
-  [name, {
+  {
     "url" => "https://github.com/#{repository}/releases/download/#{tag}/#{name}",
     "signature" => signature
-  }]
+  }
 end
 
 asset_root = options.fetch(:assets)
 repository = options.fetch(:repository)
 tag = options.fetch(:tag)
-platforms = {}
-platforms["windows-x86_64-msi"] = signed_asset(asset_root, "*.msi.zip", repository, tag).last
-platforms["darwin-aarch64-app"] = signed_asset(asset_root, "*.app.tar.gz", repository, tag).last
-platforms["linux-x86_64-deb"] = signed_asset(asset_root, "*.deb", repository, tag).last
-platforms["linux-x86_64-rpm"] = signed_asset(asset_root, "*.rpm", repository, tag).last
-
-%w[*.msi *.dmg *.deb *.rpm].each { |pattern| find_asset(asset_root, pattern) }
+platforms = UPDATER_ASSET_PATTERNS.transform_values do |pattern|
+  signed_asset(asset_root, pattern, repository, tag)
+end
 migrations = JSON.parse(File.read(options.fetch(:migrations)))
 abort "data migrations must be a unique array of names" unless migrations.is_a?(Array) && migrations.all? { |name| name.is_a?(String) && !name.empty? } && migrations.uniq == migrations
 

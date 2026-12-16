@@ -8,6 +8,7 @@ pub struct GenerationTaskCheckpointRecord {
     pub business_key: String,
     pub attempt: i32,
     pub requested_by_user_id: i64,
+    pub initiator_package_id: Option<String>,
     pub task_kind: String,
     pub delivery_mode: String,
     pub batch_policy: Option<String>,

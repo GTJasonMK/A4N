@@ -10,6 +10,7 @@ use a4n_embedding_provider_contract::EMBEDDING_CONNECTIVITY_TEST_TEXT;
 use a4n_provider_contract::EmbeddingProviderConfig;
 use a4n_queue::priority::{TaskKind as QueueTaskKind, TaskPriority};
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, Serialize)]
 struct EmbeddingConnectivityPreviewRequest {
@@ -28,10 +29,15 @@ pub async fn test_embedding_config(
     let config =
         resolve_embedding_config_for_connectivity_test(state, user_id, config_id, scope).await?;
     let uses_sidecars = state.runtime_profile().uses_sidecars();
+    #[cfg(not(feature = "embedded-embedding"))]
+    if !uses_sidecars {
+        return Err("当前运行环境未提供 Embedding 服务".to_string());
+    }
     let sidecar_prepared = if uses_sidecars {
         Some(
             crate::sidecar_clients::prepare_embedding_connectivity_test(
                 state.capabilities().embedding.clone(),
+                state.capabilities().embedding_local.clone(),
                 &config,
             )
             .map_err(|error| error.to_string())?,
@@ -39,6 +45,7 @@ pub async fn test_embedding_config(
     } else {
         None
     };
+    #[cfg(feature = "embedded-embedding")]
     let embedded_provider = if uses_sidecars {
         None
     } else {
@@ -76,36 +83,42 @@ pub async fn test_embedding_config(
         .await
         .map_err(|error| error.to_string())?;
     let result = if uses_sidecars {
-        let (client, payload) =
+        let (client, payload, package) =
             sidecar_prepared.ok_or_else(|| "Embedding sidecar 预检状态缺失".to_string())?;
         state
             .provider_runtime()
-            .queue_run_tracked(
+            .queue_run_tracked_for_package(
                 QueueTaskKind::EmbeddingCall,
                 TaskPriority::High,
-                None,
+                package,
+                CancellationToken::new(),
                 || async move {
                     crate::sidecar_clients::test_embedding_config_via_sidecar(client, payload).await
                 },
             )
             .await
     } else {
-        let provider = embedded_provider
-            .ok_or_else(|| "Embedding embedded Provider 预检状态缺失".to_string())?;
-        state
-            .provider_runtime()
-            .queue_run_tracked(
-                QueueTaskKind::EmbeddingCall,
-                TaskPriority::High,
-                None,
-                || async move {
-                    provider
-                        .test_connection()
-                        .await
-                        .map_err(a4n_error::AppError::from)
-                },
-            )
-            .await
+        #[cfg(feature = "embedded-embedding")]
+        {
+            let provider = embedded_provider
+                .ok_or_else(|| "Embedding embedded Provider 预检状态缺失".to_string())?;
+            state
+                .provider_runtime()
+                .queue_run_tracked(
+                    QueueTaskKind::EmbeddingCall,
+                    TaskPriority::High,
+                    None,
+                    || async move {
+                        provider
+                            .test_connection()
+                            .await
+                            .map_err(a4n_error::AppError::from)
+                    },
+                )
+                .await
+        }
+        #[cfg(not(feature = "embedded-embedding"))]
+        unreachable!("embedded profiles were rejected before starting the connectivity test");
     };
     let status = if result.is_ok() {
         "completed"

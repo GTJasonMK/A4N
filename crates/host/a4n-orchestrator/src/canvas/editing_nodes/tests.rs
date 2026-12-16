@@ -4,8 +4,10 @@ use std::sync::{
 };
 
 use a4n_canvas_contract::{
-    CanvasAssembleVideosHostInput, CanvasEditingNodeHostPort, CanvasExtractFrameHostInput,
-    CanvasGeneratedImageArtifact, CanvasGeneratedVideoArtifact, CanvasTrimVideoHostInput,
+    CanvasAssembleVideosHostInput, CanvasEditingNodeApplicationInput,
+    CanvasEditingNodeApplicationPort, CanvasEditingNodeHostPort, CanvasExtractFrameHostInput,
+    CanvasGeneratedImageArtifact, CanvasGeneratedVideoArtifact, CanvasNodeRun,
+    CanvasTrimVideoHostInput,
 };
 use a4n_db::{
     DatabaseConnection,
@@ -33,14 +35,10 @@ use a4n_error::AppError;
 use async_trait::async_trait;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::{
-    OrchestratorContext, canvas::CanvasNodeRunHandle, test_support::TestOrchestratorBuilder,
-};
-
-use super::{
-    CanvasEditingNodeExecutionInput, CanvasEditingNodeInput,
-    build_canvas_editing_node_input_for_preview,
+    OrchestratorContext, canvas::test_support::canvas_worker, test_support::TestOrchestratorBuilder,
 };
 
 struct TestEditingHost {
@@ -101,6 +99,7 @@ impl CanvasEditingNodeHostPort for TestEditingHost {
             self.database.as_ref(),
             input.project_id,
             "projects/output/extracted-frame.png",
+            json!({"canvas_frame": {"source_video_id": input.video_id, "frame_kind": input.frame_kind}}),
         )
         .await;
         Ok(CanvasGeneratedImageArtifact {
@@ -123,14 +122,18 @@ impl CanvasEditingNodeHostPort for TestEditingHost {
             .expect("测试 workflow 应可取消");
             return Err(AppError::Cancelled);
         }
-        let video = insert_generated_video(
-            self.database.as_ref(),
-            input.project_id,
-            a4n_domain::video_workflow::VIDEO_TYPE_TRIMMED_CLIP,
-            WORKFLOW_MODE_CANVAS_TRIM,
-            "projects/output/trimmed-video.mp4",
-        )
-        .await;
+        let video = generated_video::ActiveModel {
+            source_video_id: Set(Some(input.video_id)),
+            ..generated_video_fixture(
+                input.project_id,
+                a4n_domain::video_workflow::VIDEO_TYPE_TRIMMED_CLIP,
+                WORKFLOW_MODE_CANVAS_TRIM,
+                "projects/output/trimmed-video.mp4",
+            )
+        }
+        .insert(self.database.as_ref())
+        .await
+        .expect("生成视频应创建成功");
         Ok(CanvasGeneratedVideoArtifact {
             generated_video_id: video.id,
         })
@@ -141,47 +144,24 @@ impl CanvasEditingNodeHostPort for TestEditingHost {
         input: CanvasAssembleVideosHostInput,
     ) -> Result<CanvasGeneratedVideoArtifact, AppError> {
         self.operation_error("assemble_videos")?;
-        let video = insert_generated_video(
-            self.database.as_ref(),
-            input.project_id,
-            a4n_domain::video_workflow::VIDEO_TYPE_CANVAS_ASSEMBLY,
-            WORKFLOW_MODE_CANVAS_ASSEMBLY,
-            "projects/output/assembled-video.mp4",
-        )
-        .await;
+        let video = generated_video::ActiveModel {
+            metadata_json: Set(Some(
+                json!({"canvas_assembly": {"source_video_ids": input.video_ids}}),
+            )),
+            ..generated_video_fixture(
+                input.project_id,
+                a4n_domain::video_workflow::VIDEO_TYPE_CANVAS_ASSEMBLY,
+                WORKFLOW_MODE_CANVAS_ASSEMBLY,
+                "projects/output/assembled-video.mp4",
+            )
+        }
+        .insert(self.database.as_ref())
+        .await
+        .expect("生成视频应创建成功");
         Ok(CanvasGeneratedVideoArtifact {
             generated_video_id: video.id,
         })
     }
-}
-
-#[test]
-fn canvas_editing_input_rules_are_owned_by_orchestrator() {
-    let document = test_document_for_input_rules();
-    let assemble = document
-        .nodes
-        .iter()
-        .find(|node| node.node_kind == "AssembleVideoNode")
-        .expect("assemble node 应存在");
-
-    let input = build_canvas_editing_node_input_for_preview(assemble, &document)
-        .expect("assemble 输入应构造成功");
-
-    assert_eq!(
-        input,
-        CanvasEditingNodeInput::AssembleVideo(super::CanvasAssembleVideoNodeInput {
-            video_ids: vec![92, 91],
-            title: Some("组装预览".to_string()),
-            canvas_text_asset_id: None,
-            source_node_ids: vec![3, 1],
-        })
-    );
-
-    let mut hidden = assemble.clone();
-    hidden.config_json = json!({"video_ids": [91]});
-    let error = build_canvas_editing_node_input_for_preview(&hidden, &document)
-        .expect_err("隐藏 video_ids 必须被拒绝");
-    assert!(error.contains("不支持 config_json.video_ids"));
 }
 
 #[tokio::test]
@@ -355,18 +335,17 @@ async fn shared_graph_run_completes_editing_node_without_finalizing_workflow() {
     let step_key = format!("canvas_node:{}", setup.node.id);
     let graph_run = setup
         .context
-        .begin_canvas_graph_workflow_validated(
+        .begin_canvas_node_step_workflow_validated(
             setup.project_id,
             setup.document.graph.id,
             "full_graph",
-            chrono::Utc::now().timestamp_micros(),
+            &step_key,
             json!({
                 "project_id": setup.project_id,
                 "graph_id": setup.document.graph.id,
                 "graph_version": setup.document.graph.version,
                 "runnable_node_ids": [setup.node.id],
             }),
-            Some(step_key.clone()),
         )
         .await
         .expect("共享 graph workflow 应创建成功");
@@ -374,7 +353,7 @@ async fn shared_graph_run_completes_editing_node_without_finalizing_workflow() {
     let summary = run_node(
         &setup,
         &host,
-        Some(CanvasNodeRunHandle {
+        Some(CanvasNodeRun {
             workflow_run_id: graph_run.id,
             finalize_on_success: false,
             graph_version: setup.document.graph.version,
@@ -406,6 +385,7 @@ async fn shared_graph_run_completes_editing_node_without_finalizing_workflow() {
 struct CanvasSetup {
     database: Arc<DatabaseConnection>,
     context: OrchestratorContext,
+    user_id: i64,
     project_id: i64,
     document: CanvasGraphRecordDocument,
     node: a4n_domain::canvas::CanvasNodeRecord,
@@ -413,12 +393,25 @@ struct CanvasSetup {
 
 async fn setup_canvas(node_kind: &str, config: Value, source_count: usize) -> CanvasSetup {
     let database = Arc::new(a4n_migration::test_support::connect_test_database().await);
+    a4n_db::package::ensure_host_package_states(database.as_ref(), &["canvas".into()])
+        .await
+        .unwrap();
+    let suffix = Uuid::new_v4().simple().to_string();
+    let user = a4n_db::auth::create_user_summary(
+        database.as_ref(),
+        &format!("canvas-edit-test-{suffix}"),
+        &format!("canvas-edit-test-{suffix}@example.test"),
+        "test-password-123",
+        "user",
+    )
+    .await
+    .expect("Canvas 编辑测试用户应创建成功");
     let context = TestOrchestratorBuilder::new(Arc::clone(&database))
         .build()
         .await;
     let project = create_canvas_project_record(
         database.as_ref(),
-        1,
+        user.id,
         CreateCanvasProjectParams {
             title: format!("Canvas {node_kind} application 测试"),
             description: String::new(),
@@ -429,14 +422,15 @@ async fn setup_canvas(node_kind: &str, config: Value, source_count: usize) -> Ca
     let mut source_videos = Vec::new();
     for index in 0..source_count {
         source_videos.push(
-            insert_generated_video(
-                database.as_ref(),
+            generated_video_fixture(
                 project.id,
                 "canvas_source",
                 WORKFLOW_MODE_CANVAS_VIDEO,
                 &format!("projects/output/source-{index}.mp4"),
             )
-            .await,
+            .insert(database.as_ref())
+            .await
+            .expect("源视频应创建成功"),
         );
     }
     let mut nodes = source_videos
@@ -507,6 +501,7 @@ async fn setup_canvas(node_kind: &str, config: Value, source_count: usize) -> Ca
     CanvasSetup {
         database,
         context,
+        user_id: user.id,
         project_id: project.id,
         document,
         node,
@@ -516,21 +511,21 @@ async fn setup_canvas(node_kind: &str, config: Value, source_count: usize) -> Ca
 async fn run_node(
     setup: &CanvasSetup,
     host: &dyn CanvasEditingNodeHostPort,
-    shared_run: Option<CanvasNodeRunHandle>,
+    shared_run: Option<CanvasNodeRun>,
     mode: &str,
 ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError> {
     setup
         .context
-        .run_canvas_editing_node_validated(
-            CanvasEditingNodeExecutionInput {
-                user_id: 1,
+        .run_editing(
+            CanvasEditingNodeApplicationInput {
+                user_id: setup.user_id,
                 project_id: setup.project_id,
                 graph_id: setup.document.graph.id,
-                node: &setup.node,
-                document: &setup.document,
+                node_id: setup.node.id,
                 shared_run,
-                mode,
+                mode: mode.into(),
             },
+            &canvas_worker(&setup.database),
             host,
         )
         .await
@@ -570,6 +565,7 @@ async fn insert_generated_image(
     database: &DatabaseConnection,
     project_id: i64,
     file_path: &str,
+    metadata_json: Value,
 ) -> generated_image::Model {
     generated_image::ActiveModel {
         project_id: Set(project_id),
@@ -584,7 +580,7 @@ async fn insert_generated_image(
         is_favorite: Set(false),
         chapter_id: Set(None),
         panel_id: Set(None),
-        metadata_json: Set(None),
+        metadata_json: Set(Some(metadata_json)),
         created_at: Set(chrono::Utc::now().naive_utc()),
         ..Default::default()
     }
@@ -593,13 +589,12 @@ async fn insert_generated_image(
     .expect("生成图片应创建成功")
 }
 
-async fn insert_generated_video(
-    database: &DatabaseConnection,
+fn generated_video_fixture(
     project_id: i64,
     video_type: &str,
     workflow_mode: &str,
     file_path: &str,
-) -> generated_video::Model {
+) -> generated_video::ActiveModel {
     let now = chrono::Utc::now().naive_utc();
     generated_video::ActiveModel {
         project_id: Set(project_id),
@@ -626,64 +621,5 @@ async fn insert_generated_video(
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()
-    }
-    .insert(database)
-    .await
-    .expect("生成视频应创建成功")
-}
-
-fn test_document_for_input_rules() -> CanvasGraphRecordDocument {
-    let now = chrono::Utc::now().naive_utc();
-    let graph = a4n_domain::canvas::CanvasGraphRecord {
-        id: 10,
-        project_id: 20,
-        name: "测试画布".to_string(),
-        graph_kind: "video_studio".to_string(),
-        version: 1,
-        viewport_json: None,
-        created_at: now,
-        updated_at: now,
-    };
-    let graph_id = graph.id;
-    let source = |id, video_id| a4n_domain::canvas::CanvasNodeRecord {
-        id,
-        graph_id,
-        node_kind: "VideoInputNode".to_string(),
-        ref_type: Some("generated_video".to_string()),
-        ref_id: Some(video_id),
-        config_json: json!({}),
-        position_json: json!({"x": 0, "y": 0}),
-        state: "ready".to_string(),
-        created_at: now,
-        updated_at: now,
-    };
-    let assemble = a4n_domain::canvas::CanvasNodeRecord {
-        id: 2,
-        graph_id,
-        node_kind: "AssembleVideoNode".to_string(),
-        ref_type: None,
-        ref_id: None,
-        config_json: json!({"title": "组装预览"}),
-        position_json: json!({"x": 1, "y": 0}),
-        state: "ready".to_string(),
-        created_at: now,
-        updated_at: now,
-    };
-    let assemble_id = assemble.id;
-    let edge = |id, source_node_id, order_index| a4n_domain::canvas::CanvasEdgeRecord {
-        id,
-        graph_id,
-        source_node_id,
-        target_node_id: assemble_id,
-        source_port: "video".to_string(),
-        target_port: "clip".to_string(),
-        role: "assembly_clip".to_string(),
-        config_json: json!({"order_index": order_index}),
-    };
-    CanvasGraphRecordDocument {
-        graph,
-        nodes: vec![source(1, 91), assemble, source(3, 92)],
-        edges: vec![edge(1, 1, 2), edge(2, 3, 1)],
-        text_assets: Vec::new(),
     }
 }

@@ -3,8 +3,14 @@ import { parseApiTimestampMs } from "../../utils/timestamp";
 import { parseInspirationResponse } from "./responseParser";
 import type { Message } from "./shared";
 import type { MessageTranslator } from "../../i18n";
+import type { GenerationTaskViewState } from "../../utils/generationEventReducer";
+import { pickDisplayStreamText } from "../../hooks/runGenerationProgressTask";
 
 export type Stage = "conversation" | "confirm" | "display";
+
+export const inspirationStreamText = (streams: GenerationTaskViewState["streams"]): string =>
+  pickDisplayStreamText(Object.fromEntries(Object.entries(streams)
+    .filter(([id]) => id === "raw_json" || id.startsWith("preview.")))) ?? "";
 
 export const msgId = (() => {
   let n = 0;

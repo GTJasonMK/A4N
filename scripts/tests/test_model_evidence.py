@@ -83,6 +83,21 @@ class ModelEvidenceTests(unittest.TestCase):
         self.report["required_cases"]=sorted(required)
         self.report["cases"].append({"case_id":"creation/full-cli-browser","status":"passed","assertions":1,"evidence":[seal_artifact(self.artifact,self.root)]})
         with self.assertRaisesRegex(EvidenceError,"完整 CLI"): self.verify(True)
+        with self.assertRaisesRegex(EvidenceError,"完整 CLI"): self.verify(False)
+        creation = self.root / "creation.json"
+        creation.write_text(json.dumps({"success": True, "source": {"matches_current_worktree": True}}))
+        self.report["creation"] = seal_artifact(creation, self.root)
+        self.report["native_artifacts"] = self.report["binaries"].copy()
+        self.report["build_features"] = {"rust_tests": "default", "creation": "a4n-server/embedded-capabilities"}
+        with self.assertRaisesRegex(EvidenceError, "构建 feature"):
+            self.verify(False)
+        self.report["build_features"]["creation"] = "a4n-control/embedded-capabilities"
+        self.assertTrue(self.verify(False)["success"])
+
+    def test_worktree_report_cannot_be_used_for_release(self):
+        self.report.update(profile="model-full", worktree_only=True)
+        with self.assertRaisesRegex(EvidenceError, "不能用于发布"):
+            self.verify(True)
 
     def test_removing_both_required_and_observed_cases_does_not_forge_completeness(self):
         removed=self.report["cases"].pop()

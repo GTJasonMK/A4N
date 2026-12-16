@@ -1,10 +1,10 @@
 use super::super::AgentApplication;
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerDelegationReviewApplicationPort;
-use a4n_error::AppError;
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentWorkerDelegationReviewRequest, AgentWorkerDelegationReviewSnapshotWire,
 };
+use a4n_error::AppError;
 
 impl AgentApplication {
     pub(crate) async fn review_delegation_request(

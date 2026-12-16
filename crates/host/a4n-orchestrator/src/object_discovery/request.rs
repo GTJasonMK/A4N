@@ -31,7 +31,7 @@ pub(super) async fn build_object_discovery_request(
         .map(existing_object_profile_for_prompt)
         .collect::<Vec<_>>();
     let system_prompt = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "object_discovery::request::build_object_discovery_request",
             OBJECT_DISCOVERY_KIND,
             &HashMap::new(),
@@ -79,12 +79,16 @@ pub(super) async fn build_object_discovery_request(
     .map_err(AppError::InvalidArgument)?
     .with_json_schema_response_format(
         OBJECT_DISCOVERY_KIND,
-        a4n_domain::json_contract::array_output_contract_schema(
-            &object_discovery_payload(json!({}))["output_contract"],
-        )
-        .map_err(AppError::InvalidArgument)?,
+        object_discovery_output_schema()?,
         false,
     )
+}
+
+pub(crate) fn object_discovery_output_schema() -> Result<Value, AppError> {
+    a4n_domain::json_contract::array_output_contract_schema(
+        &object_discovery_payload(json!({}))["output_contract"],
+    )
+    .map_err(AppError::InvalidArgument)
 }
 
 pub(super) fn build_object_discovery_manifest_user_prompt() -> Result<String, AppError> {

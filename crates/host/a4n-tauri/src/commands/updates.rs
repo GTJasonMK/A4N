@@ -1,4 +1,5 @@
 use a4n_config::app_config::AppConfig;
+use a4n_migration_contract::{UpdateDataMigrationPreflight, migration_requires_data_backup};
 use a4n_runtime::AppState;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -30,7 +31,7 @@ pub struct AppUpdateInfo {
 #[serde(rename_all = "camelCase")]
 pub struct AppUpdatePreflight {
     pub backup_path: Option<String>,
-    pub migrations: Vec<a4n_api_contract::updates::UpdateDataMigrationPreflight>,
+    pub migrations: Vec<UpdateDataMigrationPreflight>,
 }
 
 #[derive(Debug, Serialize)]
@@ -151,10 +152,10 @@ pub async fn prepare_app_update_install(
     }
 
     let all_data_migrations = data_migrations(&update.raw_json)?;
-    let migration_preflight = state
-        .preflight_update_migrations(&all_data_migrations)
-        .await
-        .map_err(|error| format!("数据库更新预检失败：{error}"))?;
+    let migration_preflight =
+        crate::server_process::preflight_update_migrations(&app, config, &all_data_migrations)
+            .await
+            .map_err(|error| format!("数据库更新预检失败：{error}"))?;
     if !migration_preflight.pending_schema_migrations.is_empty() {
         return Err("当前数据库仍有未完成的应用迁移，请重启 A4N 后再更新".to_string());
     }
@@ -434,7 +435,7 @@ fn data_migrations(raw_json: &serde_json::Value) -> Result<Vec<String>, String> 
         if names.iter().any(|existing| existing == name) {
             return Err(format!("更新清单重复声明数据迁移：{name}"));
         }
-        if !AppState::update_migration_requires_data_backup(name) {
+        if !migration_requires_data_backup(name) {
             return Err(format!("更新清单包含未注册的数据迁移：{name}"));
         }
         names.push(name.to_string());
@@ -459,10 +460,9 @@ async fn shutdown_for_update(app: &AppHandle, state: &AppState) -> Result<(), Sh
         server.stop();
         partial_shutdown = true;
     }
-    if let Some(workers) = app.try_state::<crate::server_process::NativeWorkerProcesses>() {
-        workers.stop_agent();
-        partial_shutdown = true;
-    }
+    partial_shutdown |= app
+        .try_state::<crate::server_process::NativeWorkerProcesses>()
+        .is_some();
     if let Err(error) = state.shutdown_managed_sidecars().await {
         return Err(ShutdownFailure {
             message: format!("停止本地服务失败，更新已取消：{error}"),
@@ -515,7 +515,7 @@ fn read_update_recovery_state(config: &AppConfig) -> Result<Option<UpdateRecover
         || recovery
             .pending_migrations
             .iter()
-            .any(|name| !AppState::update_migration_requires_data_backup(name))
+            .any(|name| !migration_requires_data_backup(name))
     {
         return Err("应用更新恢复状态包含无效的迁移或状态".to_string());
     }

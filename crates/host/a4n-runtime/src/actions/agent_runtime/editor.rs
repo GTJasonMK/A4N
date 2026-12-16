@@ -1,8 +1,12 @@
 use super::*;
+use a4n_agent_runtime_contract::{
+    AgentHostRequest, AgentRunPayload, AgentWorkerBudgetRequest, AgentWorkerBudgetSnapshotWire,
+    AgentWorkerExecutionUpdateRequest, AgentWorkerMessageOperation, AgentWorkerMessageRequest,
+    AgentWorkerRunWire,
+};
 use a4n_api_contract::agent::*;
 use a4n_api_contract::chapter_visual_plan::ChapterVisualPlanView;
-use a4n_worker_contract::{AgentRunPayload, WorkerEnvelope};
-use std::sync::atomic::AtomicI64;
+use a4n_worker_contract::WorkerEnvelope;
 
 pub fn respond_agent_editor(
     state: &AppState,
@@ -14,24 +18,28 @@ pub fn respond_agent_editor(
     Box::pin(async move {
         let admission = state.lock_agent_admission().await;
         crate::actions::package::ensure_package_execution_enabled(state, PackageId::Agent).await?;
-        let (claimed, request) = state
-            .agent_editor_claim_application()
-            .claim_editor_request(user_id, &input)
+        let (run, request): (AgentWorkerRunWire, AgentEditorRequest) = state
+            .agent_host_request(AgentHostRequest::ClaimEditor {
+                user_id,
+                input: input.clone(),
+            })
             .await?;
+        let claimed = AgentWorkerRun::from_wire(run)?;
         drop(admission);
         let result = resolve_claimed_editor(state, &claimed, request, input.response).await;
         if let Err(error) = &result {
             // Once claimed, an abandoned response must not leave a fake pending UI
             // request. The normal lease recovery records uncertain writes.
             if let Err(recovery) = state
-                .agent_worker_recovery_application()
-                .mark_recovery_required(&claimed, error.to_string())
+                .agent_host_request::<()>(AgentHostRequest::RecoverEditor {
+                    run: claimed.to_wire(),
+                    reason: error.to_string(),
+                })
                 .await
             {
                 tracing::warn!(run_id = claimed.run.id, error = %recovery, "Could not persist editor response recovery state");
             }
         }
-        state.trigger_agent_worker();
         result
     })
 }
@@ -42,12 +50,10 @@ async fn resolve_claimed_editor(
     request: AgentEditorRequest,
     response: AgentEditorResponse,
 ) -> Result<AgentEditorReply, AppError> {
-    let execution_application = state.agent_worker_execution_application();
-    let response_application = state.agent_editor_response_application();
-    let context = state
-        .agent_worker_context_application()
-        .load_run_context(claimed)
+    let context: AgentWorkerRunContextWire = state
+        .agent_host_request(AgentHostRequest::LoadContext(claimed.to_wire()))
         .await?;
+    let context = AgentRunContext::from_wire(context);
     if context.editor_source.as_ref() != Some(&request.source) {
         return Err(AppError::Forbidden("编辑器请求来源与 Turn 不一致".into()));
     }
@@ -73,44 +79,20 @@ async fn resolve_claimed_editor(
         stream_index: None,
         provider_metadata: None,
     };
-    if a4n_agent_runtime::engine::editor_request_for_call(&context, execution, &call)? != request {
+    if a4n_agent_runtime_core::editor_request_for_call(&context, execution, &call)? != request {
         return Err(AppError::Forbidden("编辑器响应与原始工具合同不一致".into()));
     }
     let descriptor = tool_descriptor(&call.name)?;
     if should_request_approval(&context, &call.name, &descriptor.effect)?
         && !state
-            .agent_worker_approval_application()
-            .approved_execution(claimed.run.thread_id, execution.id)
+            .agent_host_request::<bool>(AgentHostRequest::EditorApproval {
+                thread_id: claimed.run.thread_id,
+                execution_id: execution.id,
+            })
             .await?
     {
         return Err(AppError::Forbidden("编辑器写入缺少有效审批".into()));
     }
-    if execution.status == "awaiting_user" {
-        execution_application
-            .update_worker_execution(WorkerExecutionUpdate {
-                run_id: claimed.run.id,
-                lease_token: claimed.lease_token.clone(),
-                execution_id: execution.id,
-                status: "dispatching".into(),
-                result_json: None,
-                result_summary: None,
-                result_refs_json: None,
-                error_message: None,
-            })
-            .await?;
-    }
-    execution_application
-        .update_worker_execution(WorkerExecutionUpdate {
-            run_id: claimed.run.id,
-            lease_token: claimed.lease_token.clone(),
-            execution_id: execution.id,
-            status: "running".into(),
-            result_json: None,
-            result_summary: None,
-            result_refs_json: None,
-            error_message: None,
-        })
-        .await?;
     let worker_id = claimed
         .run
         .worker_id
@@ -124,12 +106,31 @@ async fn resolve_claimed_editor(
         worker_id,
         state.agent_runtime_snapshot(claimed.run.id).await,
     )?;
+    let mut update = AgentWorkerExecutionUpdateRequest {
+        run_id: claimed.run.id,
+        lease: worker_request.lease.clone(),
+        execution_id: execution.id,
+        status: "dispatching".into(),
+        result_json: None,
+        result_summary: None,
+        result_refs_json: None,
+        error_message: None,
+    };
+    if execution.status == "awaiting_user" {
+        state
+            .agent_host_request::<()>(AgentHostRequest::UpdateEditorExecution(update.clone()))
+            .await?;
+    }
+    update.status = "running".into();
+    state
+        .agent_host_request::<()>(AgentHostRequest::UpdateEditorExecution(update.clone()))
+        .await?;
     let outcome =
         resolve_response(state, &context, &request, &call, response, &worker_request).await;
     let (status, value, saved_draft, error_message) = match outcome {
         Ok((value, saved)) => (AgentExecutionStatus::Succeeded, value, saved, None),
-        Err(error) if a4n_agent_runtime::engine::is_correctable_tool_error(&error) => {
-            let code = a4n_agent_runtime::engine::tool_error_code(&error);
+        Err(error) if a4n_agent_runtime_core::is_correctable_tool_error(&error) => {
+            let code = a4n_agent_runtime_core::tool_error_code(&error);
             let error = error.to_string();
             (
                 AgentExecutionStatus::Failed,
@@ -140,35 +141,37 @@ async fn resolve_claimed_editor(
         }
         Err(error) => return Err(error),
     };
-    execution_application
-        .update_worker_execution(WorkerExecutionUpdate {
-            run_id: claimed.run.id,
-            lease_token: claimed.lease_token.clone(),
-            execution_id: execution.id,
-            status: enum_string(status),
-            result_json: Some(value.clone()),
-            result_summary: error_message.is_none().then(|| "原编辑器请求已完成".into()),
-            result_refs_json: if error_message.is_none() {
-                Some(serde_json::to_value(tool_result_refs(&call.name, &value)?)?)
-            } else {
-                None
-            },
-            error_message: error_message.clone(),
-        })
+    update.status = enum_string(status);
+    update.result_json = Some(value.clone());
+    if error_message.is_none() {
+        update.result_summary = Some("原编辑器请求已完成".into());
+        update.result_refs_json =
+            Some(serde_json::to_value(tool_result_refs(&call.name, &value)?)?);
+    }
+    update.error_message = error_message.clone();
+    state
+        .agent_host_request::<()>(AgentHostRequest::UpdateEditorExecution(update))
         .await?;
-    let latest_message_id = AtomicI64::new(0);
-    append_tool_observation(
-        state.agent_worker_message_application(),
-        claimed,
-        execution,
-        &call,
-        value,
-        &mut Vec::new(),
-        &latest_message_id,
-    )
-    .await?;
-    response_application
-        .requeue_after_external_response(claimed)
+    state
+        .agent_host_request::<()>(AgentHostRequest::AppendEditorObservation(
+            AgentWorkerMessageRequest {
+                run_id: claimed.run.id,
+                lease: worker_request.lease.clone(),
+                operation: AgentWorkerMessageOperation::AppendTool {
+                    execution_id: execution.id,
+                    tool_name: call.name.clone(),
+                    tool_call_id: Some(call.id),
+                    result: a4n_agent_runtime_core::observation::from_result(
+                        execution.id,
+                        &call.name,
+                        value,
+                    )?,
+                },
+            },
+        ))
+        .await?;
+    state
+        .agent_host_request::<()>(AgentHostRequest::RequeueEditor(claimed.to_wire()))
         .await?;
     Ok(AgentEditorReply {
         execution_id: request.execution_id,
@@ -186,9 +189,11 @@ async fn resolve_response(
     response: AgentEditorResponse,
     worker_request: &WorkerEnvelope<AgentRunPayload>,
 ) -> Result<(Value, Option<ChapterVisualPlanView>), AppError> {
-    let budget = state
-        .agent_worker_budget_application()
-        .worker_budget_snapshot(context.run.id)
+    let budget: AgentWorkerBudgetSnapshotWire = state
+        .agent_host_request(AgentHostRequest::EditorBudget(AgentWorkerBudgetRequest {
+            run_id: context.run.id,
+            lease: worker_request.lease.clone(),
+        }))
         .await?;
     if budget.max_tokens == Some(0) || budget.max_duration_seconds == Some(0) {
         return Err(AppError::InvalidArgument(
@@ -317,9 +322,44 @@ async fn resolve_response(
                     json!(format!("agent:{}", request.execution_id)),
                 );
             }
-            let value = RuntimeAgentToolExecutor::new(state.clone(), worker_request.clone())
-                .execute(context, &call.name, arguments, true, None)
-                .await?;
+            super::optimization::ensure_argument_resource_scope(
+                state,
+                context.owner_user_id,
+                &context.scope,
+                &arguments,
+            )
+            .await?;
+            let value = match call.name.as_str() {
+                "save_chapter_visual_plan_draft" => {
+                    let mut input = parse_arguments::<HostInput<SaveChapterVisualPlanDraftInput>>(
+                        arguments, &call.name,
+                    )?
+                    .input;
+                    input.authoring_mode = ChapterVisualPlanAuthoringMode::Collaborative;
+                    serde_json::to_value(
+                        crate::actions::chapter_visual_plan_records::save_chapter_visual_plan_draft(
+                            state, context.owner_user_id, input,
+                        )
+                        .await
+                        .map_err(AppError::InvalidArgument)?,
+                    )?
+                }
+                "edit_chapter_visual_plan_draft" => {
+                    state
+                        .dispatch_agent_host_command(
+                            context.owner_user_id,
+                            &context.scope,
+                            call.name.clone(),
+                            arguments,
+                            worker_request,
+                            Some(request.execution_id.parse().map_err(|_| {
+                                AppError::InvalidArgument("编辑器执行 ID 无效".into())
+                            })?),
+                        )
+                        .await?
+                }
+                _ => return Err(AppError::InvalidArgument("编辑器写入工具无效".into())),
+            };
             Ok((value, None))
         }
         _ => Err(AppError::InvalidArgument(

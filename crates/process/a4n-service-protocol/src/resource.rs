@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use crate::registry::{
-    EMBEDDING_SERVICE_NAME, EXPORT_SERVICE_NAME, IMAGE_SERVICE_NAME, IMPORT_SERVICE_NAME,
-    LLM_SERVICE_NAME, MEDIA_SERVICE_NAME, PROMPT_SERVICE_NAME, RAG_SERVICE_NAME,
-    VIDEO_SERVICE_NAME,
+    EMBEDDING_LOCAL_SERVICE_NAME, EMBEDDING_SERVICE_NAME, EXPORT_SERVICE_NAME, IMAGE_SERVICE_NAME,
+    IMPORT_SERVICE_NAME, LLM_SERVICE_NAME, MEDIA_SERVICE_NAME, PROMPT_SERVICE_NAME,
+    RAG_SERVICE_NAME, VIDEO_SERVICE_NAME,
 };
 
 /// 统一的 sidecar 资源合同。
@@ -75,7 +75,7 @@ pub fn sidecar_resource_policy(service: &str) -> Option<SidecarResourcePolicy> {
             LLM_VISION_JSON_BODY_LIMIT_BYTES,
             8,
         )),
-        EMBEDDING_SERVICE_NAME => Some(policy(
+        EMBEDDING_SERVICE_NAME | EMBEDDING_LOCAL_SERVICE_NAME => Some(policy(
             16 * 1024 * 1024,
             16 * 1024 * 1024,
             16 * 1024 * 1024,

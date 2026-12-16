@@ -33,6 +33,7 @@ async fn sync_prompts_rejects_regenerating_frame_prompt_with_generated_image() {
 
     let err = service
         .sync_chapter_prompts(
+            1,
             chapter.id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: project.id,

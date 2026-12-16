@@ -1,61 +1,26 @@
 use a4n_domain::video_prompt as chapter_video_prompt;
-use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use a4n_error::AppError;
 use a4n_video_contract::{
     VideoShootingScriptIdentityV1, validate_video_segment_plan_identity,
     video_segment_plan_from_metadata,
 };
+use a4n_video_host_contract::preparation::{
+    ValidateVideoSegmentPlanInput, VideoPreparationPort, VideoSegmentPlanValidation,
+};
 use serde_json::{Value, json};
 
 use crate::video::OrchestratorContext;
-use crate::video::prompts::json::validate_stored_video_segment_plan;
 use crate::video::prompts::store::{
     NewChapterVideoPromptInput, PromptWorkflowMode, new_prompt_draft,
 };
 
 use super::super::{
-    LoadedSharedSegmentPlan, ReusableSegmentPlan, SHARED_SEGMENT_PLAN_CONTRACT_VERSION,
-    SHARED_SEGMENT_PLAN_TITLE, VideoShootingScriptProjection, segment_plan_rows,
-    video_execution_chain_identity, video_projection_from_shooting_script,
+    ReusableSegmentPlan, SHARED_SEGMENT_PLAN_TITLE, VideoShootingScriptProjection,
+    segment_plan_rows, video_execution_chain_identity, video_projection_from_shooting_script,
 };
 use super::contracts::{
     ReusableSegmentPlanFromRowInput, ReusableSegmentPlanQuery, ReusableSharedSegmentPlanQuery,
 };
-
-pub(in crate::video::prompts::generation::frame_prompts) async fn load_shared_segment_plan_for_execution(
-    service: &OrchestratorContext,
-    project_id: i64,
-    chapter_id: i64,
-    segment_plan_prompt_id: i64,
-) -> Result<LoadedSharedSegmentPlan, AppError> {
-    let row = service
-        .require_current_shared_segment_plan(project_id, chapter_id, segment_plan_prompt_id)
-        .await?;
-    let metadata = row
-        .metadata_json
-        .as_ref()
-        .filter(|value| value.is_object())
-        .ok_or_else(|| AppError::InvalidArgument("共享片段规划 metadata_json 无效".to_string()))?;
-    if metadata.get("contract_version").and_then(Value::as_str)
-        != Some(SHARED_SEGMENT_PLAN_CONTRACT_VERSION)
-    {
-        return Err(AppError::InvalidArgument(format!(
-            "共享片段规划合同已过期，当前需要 {SHARED_SEGMENT_PLAN_CONTRACT_VERSION}"
-        )));
-    }
-    let segment_plan =
-        video_segment_plan_from_metadata(metadata).map_err(AppError::InvalidArgument)?;
-    let execution_identity = metadata
-        .get("video_execution_identity")
-        .cloned()
-        .ok_or_else(|| AppError::InvalidArgument("共享片段规划缺少执行身份".to_string()))?;
-    validate_video_segment_plan_identity(&execution_identity, &segment_plan)
-        .map_err(AppError::InvalidArgument)?;
-    Ok(LoadedSharedSegmentPlan {
-        segment_plan,
-        execution_identity,
-    })
-}
 
 pub(in crate::video::prompts::generation::frame_prompts) async fn ensure_no_existing_segment_plan_before_new_planning(
     service: &OrchestratorContext,
@@ -123,26 +88,32 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn reusable_segme
     .into_iter()
     .filter(|row| row.status != chapter_video_prompt::STATUS_RUNNING)
     {
-        match reusable_segment_plan_from_row(ReusableSegmentPlanFromRowInput {
-            row,
-            source_metadata,
-            source_spans,
-            style,
-            duration_secs,
-            aspect_ratio,
-            shooting_script_projection,
-            contract_version,
-            context,
-            draft_workflow_mode: workflow_mode,
-            draft_prompt_type: prompt_type,
-            draft_title: SHARED_SEGMENT_PLAN_TITLE,
-        }) {
+        match reusable_segment_plan_from_row(
+            service.video_preparation.as_ref(),
+            ReusableSegmentPlanFromRowInput {
+                row,
+                source_metadata,
+                source_spans,
+                style,
+                duration_secs,
+                aspect_ratio,
+                shooting_script_projection,
+                contract_version,
+                context,
+                draft_workflow_mode: workflow_mode,
+                draft_prompt_type: prompt_type,
+                draft_title: SHARED_SEGMENT_PLAN_TITLE,
+            },
+        )
+        .await
+        {
             Ok(reusable) => return Ok(Some(reusable)),
-            Err(err) => {
+            Err(err @ (AppError::InvalidArgument(_) | AppError::Serialization(_))) => {
                 if first_mismatch_error.is_none() {
                     first_mismatch_error = Some(err);
                 }
             }
+            Err(err) => return Err(err),
         }
     }
 
@@ -154,7 +125,8 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn reusable_segme
     Ok(None)
 }
 
-pub(in crate::video::prompts::generation::frame_prompts) fn reusable_segment_plan_from_row(
+pub(in crate::video::prompts::generation::frame_prompts) async fn reusable_segment_plan_from_row(
+    preparation: &dyn VideoPreparationPort,
     input: ReusableSegmentPlanFromRowInput<'_>,
 ) -> Result<ReusableSegmentPlan, AppError> {
     let ReusableSegmentPlanFromRowInput {
@@ -251,11 +223,17 @@ pub(in crate::video::prompts::generation::frame_prompts) fn reusable_segment_pla
             row.shot_number
         )));
     }
-    let segment_plan = validate_stored_video_segment_plan(
-        video_segment_plan_from_metadata(&metadata_json).map_err(AppError::InvalidArgument)?,
-        source_spans,
-        aspect_ratio,
-    )?;
+    let segment_plan = preparation
+        .validate_video_segment_plan(ValidateVideoSegmentPlanInput {
+            project_id: row.project_id,
+            validation: VideoSegmentPlanValidation::Stored {
+                segments: video_segment_plan_from_metadata(&metadata_json)
+                    .map_err(AppError::InvalidArgument)?,
+                source_span_ids: source_spans.iter().map(|span| span.id.clone()).collect(),
+                expected_aspect_ratio: aspect_ratio.into(),
+            },
+        })
+        .await?;
     let expected_identity = video_execution_chain_identity(
         shooting_script_projection,
         &segment_plan,
@@ -415,30 +393,6 @@ async fn current_video_shooting_script_projection(
         },
     )?;
     Ok((projection, source_current))
-}
-
-pub(in crate::video::prompts::generation::frame_prompts) fn prompt_resume_context_matches(
-    row: &ChapterVideoPromptRecord,
-    source_metadata: &Value,
-    style: &str,
-    aspect_ratio: &str,
-) -> bool {
-    if row.style.as_deref() != Some(style) || row.aspect_ratio.as_deref() != Some(aspect_ratio) {
-        return false;
-    }
-    prompt_row_source_hash(row)
-        .zip(current_source_hash(source_metadata))
-        .is_some_and(|(saved, current)| saved == current)
-}
-
-fn prompt_row_source_hash(row: &ChapterVideoPromptRecord) -> Option<&str> {
-    row.metadata_json
-        .as_ref()
-        .and_then(|metadata| metadata.get("source"))
-        .and_then(|source| source.get("content_sha256"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
 }
 
 fn current_source_hash(source_metadata: &Value) -> Option<&str> {

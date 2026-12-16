@@ -3,6 +3,9 @@ use crate::{commands, logging};
 pub(crate) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         commands::dispatch::invoke_host_command,
+        commands::dispatch::get_frontend_module_manifest,
+        commands::dispatch::load_frontend_module,
+        commands::dispatch::verify_frontend_module,
         commands::agent::invoke_agent_command,
         commands::auth::register_user,
         commands::auth::login_user,

@@ -1,0 +1,72 @@
+name: Capability Registry
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      core_tag:
+        description: Existing public Core release tag
+        required: true
+        type: string
+      update_tag:
+        description: Signed capability prerelease tag (blank initializes the Core registry)
+        required: false
+        type: string
+      target:
+        description: Target platform for a single capability update
+        type: choice
+        options:
+          - x86_64-unknown-linux-gnu
+          - x86_64-pc-windows-msvc
+          - aarch64-apple-darwin
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish signed capability registry
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      CORE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.core_tag }}
+      UPDATE_TAG: ${{ inputs.update_tag }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ env.CORE_TAG }}
+          path: core-source
+          persist-credentials: false
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.14'
+
+      - name: Install signature verifier
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+
+      - name: Verify releases and advance the registry ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          update=()
+          if [[ -n "$UPDATE_TAG" ]]; then
+            update=(--update-tag "$UPDATE_TAG" --target "$TARGET")
+          fi
+          python3 scripts/publish_capability_registry.py --repository "$GITHUB_REPOSITORY" \
+            --core-tag "$CORE_TAG" --core-source core-source "${update[@]}"

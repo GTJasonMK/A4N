@@ -7,10 +7,10 @@ use a4n_agent_runtime_contract::{
     AgentEditorClaimApplicationPort, AgentEditorResponseApplicationPort,
     AgentEditorWaitApplicationPort,
 };
+use a4n_agent_runtime_contract::{AgentWorkerEditorWaitRequest, AgentWorkerRunLeaseRequest};
 use a4n_api_contract::agent::{AgentEditorRequest, RespondAgentEditorInput};
 use a4n_db::agent;
 use a4n_error::AppError;
-use a4n_worker_contract::{AgentWorkerEditorWaitRequest, AgentWorkerRunLeaseRequest};
 
 impl AgentApplication {
     pub(crate) async fn wait_for_editor(

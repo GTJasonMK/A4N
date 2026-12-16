@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use a4n_domain::rag::{RAG_INDEX_FORMAT_VERSION, RAG_TEXT_INDEX_VERSION};
 use a4n_embedding_provider_contract::EmbeddingModelIdentity;
+use a4n_rag_contract::RagProjectRevision;
 use a4n_rag_core::sync::{classify_rag_record, ensure_project_embedding_identity_matches};
 use a4n_rag_core::{
     memory_store::MemoryVectorStore,
@@ -144,7 +145,10 @@ fn classifies_hash_index_and_embedding_identity_from_one_owner() {
 fn preparing_record_removes_seen_chunk_from_stale_cleanup_scope() {
     let content_hash = content_hash("旧内容").expect("content hash");
     let mut context = RagSyncContext {
-        project_id: 1,
+        revision: RagProjectRevision {
+            project_id: 1,
+            content_revision: 0,
+        },
         embedding_identity: identity("current-test"),
         stored_metadata: HashMap::from([(
             "chunk:seen".to_string(),

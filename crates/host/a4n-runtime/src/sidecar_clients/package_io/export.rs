@@ -22,9 +22,27 @@ pub(crate) fn document_export_renderer(
         #[cfg(not(feature = "embedded-transforms"))]
         return Err("本地文档导出需要 embedded-transforms 构建功能".into());
     }
-    let client = client
-        .ok_or_else(|| "export sidecar capability 未配置，无法启用 sidecar profile".to_string())?;
+    let Some(client) = client else {
+        return Ok(Arc::new(UnavailableDocumentExportRenderer));
+    };
     Ok(Arc::new(SidecarDocumentExportRenderer { client }))
+}
+
+struct UnavailableDocumentExportRenderer;
+
+#[async_trait]
+impl ExportDocumentRenderer for UnavailableDocumentExportRenderer {
+    async fn render_document(
+        &self,
+        _input: ExportRenderDocumentInput,
+        _project_id: Option<i64>,
+        _root_project_id: Option<i64>,
+        _progress: Option<&dyn ExportRenderObserver>,
+    ) -> Result<ExportRenderDocumentOutput, ExportRenderFailure> {
+        Err(ExportRenderFailure::Failed(
+            "export capability package 未安装或未启用".into(),
+        ))
+    }
 }
 
 struct SidecarDocumentExportRenderer {

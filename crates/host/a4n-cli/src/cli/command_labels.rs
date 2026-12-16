@@ -110,10 +110,17 @@ impl PackageCommand {
     fn label(&self) -> &'static str {
         match self {
             Self::Overview => "overview",
+            Self::Available { .. } => "available",
+            Self::Install { .. } => "install",
             Self::Availability { .. } => "availability",
             Self::Operation { .. } => "operation",
+            Self::DownloadProgress { .. } => "download-progress",
+            Self::CancelDownload { .. } => "cancel-download",
             Self::Preferences => "preferences",
             Self::SetPreferences { .. } => "set-preferences",
+            Self::InstallBundle { .. } => "install-bundle",
+            Self::RemoveBundle { .. } => "remove-bundle",
+            Self::RollbackBundle { .. } => "rollback-bundle",
             Self::Enable { .. } => "enable",
             Self::Disable { .. } => "disable",
         }

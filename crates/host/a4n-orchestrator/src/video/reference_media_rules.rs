@@ -3,7 +3,7 @@
 use a4n_domain::VideoAspectRatio;
 use a4n_provider_contract::VideoProviderConfig;
 use a4n_video::{VideoGenerationRequest, VideoMediaInput};
-use a4n_video_contract::{VideoReferenceMediaBindingV1, VideoReferenceMediaRecipeV1};
+use a4n_video_contract::VideoReferenceMediaBindingV1;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
@@ -68,14 +68,7 @@ pub(crate) struct ResolvedReferenceMediaVideoInput {
 }
 
 /// 与 provider visual / 参考媒体 prompt 下限一致（单一来源）。
-pub const MIN_PROVIDER_VISUAL_PROMPT_CHARS: usize = 100;
-
-/// 画幅 → 参考媒体视频宽高。
-pub fn reference_media_dimensions_for_aspect_ratio(
-    aspect_ratio: &str,
-) -> Result<(i32, i32), String> {
-    reference_media_dimensions_for_short_edge(aspect_ratio, 720)
-}
+pub use a4n_video_contract::prompt_text::MIN_PROVIDER_VISUAL_PROMPT_CHARS;
 
 fn reference_media_dimensions_for_short_edge(
     aspect_ratio: &str,
@@ -127,17 +120,6 @@ fn scaled_even_dimension(short_edge: i32, numerator: i32, denominator: i32) -> R
         .map_err(|_| "参考媒体视频分辨率超出 i32 范围".to_string())
 }
 
-/// 校验参考媒体导入时长（1..=60 秒）与画幅。
-pub fn validate_reference_media_import_options(
-    duration_secs: i32,
-    aspect_ratio: &str,
-) -> Result<(), String> {
-    if !(1..=60).contains(&duration_secs) {
-        return Err("参考媒体视频时长必须在 1 到 60 秒之间".to_string());
-    }
-    reference_media_dimensions_for_aspect_ratio(aspect_ratio).map(|_| ())
-}
-
 fn reference_media_prompt(value: &str) -> Result<String, String> {
     let prompt = value.trim();
     if prompt.chars().count() >= MIN_PROVIDER_VISUAL_PROMPT_CHARS {
@@ -172,30 +154,6 @@ fn reference_media_urls(
         ));
     }
     Ok(normalized)
-}
-
-pub(crate) fn reference_media_prompt_from_recipe(recipe: &VideoReferenceMediaRecipeV1) -> String {
-    let mut lines = Vec::new();
-    for (prefix, rows) in [
-        ("image_file", recipe.image_rows.as_slice()),
-        ("video_file", recipe.video_rows.as_slice()),
-        ("audio_file", recipe.audio_rows.as_slice()),
-    ] {
-        lines.extend(
-            rows.iter()
-                .enumerate()
-                .map(|(index, row)| format!("- @{prefix}_{}：{}", index + 1, row.usage.trim())),
-        );
-    }
-    let base = recipe.prompt.trim();
-    if lines.is_empty() {
-        return base.to_string();
-    }
-    if base.is_empty() {
-        format!("参考媒体绑定：\n{}", lines.join("\n"))
-    } else {
-        format!("{base}\n\n参考媒体绑定：\n{}", lines.join("\n"))
-    }
 }
 
 pub(crate) struct ValidatedReferenceMediaUpload {
@@ -418,24 +376,20 @@ mod tests {
     }
 
     #[test]
-    fn dimensions_and_import_options() {
+    fn reference_media_dimensions_follow_the_aspect_ratio() {
         assert_eq!(
-            reference_media_dimensions_for_aspect_ratio("16:9").unwrap(),
+            reference_media_dimensions_for_short_edge("16:9", 720).unwrap(),
             (1280, 720)
         );
         assert_eq!(
-            reference_media_dimensions_for_aspect_ratio("4:3").unwrap(),
+            reference_media_dimensions_for_short_edge("4:3", 720).unwrap(),
             (960, 720)
         );
         assert_eq!(
-            reference_media_dimensions_for_aspect_ratio("1:1").unwrap(),
+            reference_media_dimensions_for_short_edge("1:1", 720).unwrap(),
             (720, 720)
         );
-        assert!(reference_media_dimensions_for_aspect_ratio("2:1").is_err());
-        validate_reference_media_import_options(8, "16:9").unwrap();
-        assert!(validate_reference_media_import_options(8, " 16:9 ").is_err());
-        assert!(validate_reference_media_import_options(0, "16:9").is_err());
-        assert!(validate_reference_media_import_options(8, "2:1").is_err());
+        assert!(reference_media_dimensions_for_short_edge("2:1", 720).is_err());
     }
 
     #[test]

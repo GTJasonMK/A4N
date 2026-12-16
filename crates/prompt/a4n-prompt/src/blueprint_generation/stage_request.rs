@@ -17,7 +17,6 @@ use user_message::build_blueprint_stage_manifest_user_message;
 pub struct BlueprintStageRequestInput<'a> {
     pub prompt_renderer: &'a dyn PromptRenderer,
     pub project_id: i64,
-    pub base_prompt: &'a str,
     pub user_payload_json: &'a str,
     pub stage_key: &'a str,
     pub stage_name: &'a str,
@@ -36,7 +35,7 @@ mod tests {
     use a4n_llm_provider_contract::provider::MessageRole;
     use serde_json::json;
 
-    use crate::tera_engine::TeraPromptEngine;
+    use a4n_prompt_engine::TeraPromptEngine;
 
     use super::*;
 
@@ -51,7 +50,6 @@ mod tests {
         let request = build_blueprint_stage_request(BlueprintStageRequestInput {
             prompt_renderer: &prompt_engine(),
             project_id: 42,
-            base_prompt: "基础蓝图规则",
             user_payload_json: r#"{"novel_title":"星潮档案","genre":"科幻"}"#,
             stage_key: "world",
             stage_name: "阶段 2/4：世界观",
@@ -85,8 +83,19 @@ mod tests {
                 .content
                 .contains("blueprint_project_seed_context")
         );
-        assert!(user_message.content.contains("每个 factions[] 必须包含"));
-        assert!(user_message.content.contains("representative_characters"));
+        assert!(user_message.content.contains("世界"));
+        assert!(request.prompt_definition.is_some());
+        assert!(
+            request
+                .response_format
+                .as_ref()
+                .unwrap()
+                .json_schema
+                .as_ref()
+                .unwrap()
+                .schema["properties"]["world_setting"]
+                .is_object()
+        );
         assert!(!user_message.content.contains("星潮档案"));
         assert!(!user_message.content.contains(r#""story_core""#));
     }
@@ -96,7 +105,6 @@ mod tests {
         let error = build_blueprint_stage_request(BlueprintStageRequestInput {
             prompt_renderer: &prompt_engine(),
             project_id: 42,
-            base_prompt: "基础蓝图规则",
             user_payload_json: r#"{"novel_title":"星潮档案"}"#,
             stage_key: "story_core",
             stage_name: "阶段测试",
@@ -114,7 +122,6 @@ mod tests {
         let error = build_blueprint_stage_request(BlueprintStageRequestInput {
             prompt_renderer: &prompt_engine(),
             project_id: 42,
-            base_prompt: "基础蓝图规则",
             user_payload_json: r#"{"novel_title":"星潮档案"}"#,
             stage_key: "story_core",
             stage_name: "阶段测试",

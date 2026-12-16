@@ -1,4 +1,7 @@
-use crate::source_sync::{CONFLICT_STATUS_PENDING, CONFLICT_STATUS_RESOLVED, SourceSyncDbError};
+use crate::source_sync::{
+    CONFLICT_STATUS_PENDING, CONFLICT_STATUS_RESOLVED, RESOLVED_BY_REGENERATE_SCENE_ACTION,
+    SourceSyncDbError,
+};
 use a4n_db_models::models::source_sync::source_sync_conflict;
 use a4n_domain::source_sync::SourceSyncResolutionStrategy;
 use chrono::Utc;
@@ -48,7 +51,7 @@ where
         .col_expr(
             source_sync_conflict::Column::DecisionJson,
             Expr::value(Some(json!({
-                "system_action": "resolved_by_regenerate_scene",
+                "system_action": RESOLVED_BY_REGENERATE_SCENE_ACTION,
                 "galgame_scene_id": scene_id,
             }))),
         )

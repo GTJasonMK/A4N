@@ -115,6 +115,15 @@ impl TestProjectFamilyTransferHost {
 
 #[async_trait]
 impl ProjectPackageTransferHostPort for TestProjectFamilyTransferHost {
+    async fn validate_family_manifest(
+        &self,
+        _user_id: i64,
+        package: &a4n_api_contract::project_transfer::ProjectFamilyPackage,
+    ) -> Result<(), a4n_error::AppError> {
+        a4n_import_review_core::validate_family_package_manifest(package)
+            .map_err(a4n_error::AppError::InvalidArgument)
+    }
+
     async fn rollback_imported_project(
         &self,
         _user_id: i64,
@@ -170,6 +179,15 @@ impl ProjectPackageTransferHostPort for TestProjectFamilyTransferHost {
 
 #[async_trait]
 impl ProjectPackageTransferHostPort for ZipProjectFamilyTransferHost {
+    async fn validate_family_manifest(
+        &self,
+        _user_id: i64,
+        package: &a4n_api_contract::project_transfer::ProjectFamilyPackage,
+    ) -> Result<(), a4n_error::AppError> {
+        a4n_import_review_core::validate_family_package_manifest(package)
+            .map_err(a4n_error::AppError::InvalidArgument)
+    }
+
     async fn rollback_imported_project(
         &self,
         _user_id: i64,

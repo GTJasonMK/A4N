@@ -2,19 +2,7 @@ use std::collections::HashSet;
 
 use a4n_domain::source_spans::SourceSpan;
 
-use super::super::{AppError, VideoCinematicShot, VideoSegmentPlan};
-
-pub(in crate::video::prompts::generation::frame_prompts) fn source_spans_for_shot(
-    source_spans: &[SourceSpan],
-    shot: &VideoCinematicShot,
-) -> Result<Vec<SourceSpan>, AppError> {
-    let ids = shot
-        .source_span_ids
-        .iter()
-        .map(String::as_str)
-        .collect::<HashSet<_>>();
-    select_source_spans(source_spans, &ids)
-}
+use super::super::{AppError, VideoSegmentPlan};
 
 pub(in crate::video::prompts::generation::frame_prompts) fn source_spans_for_segments<'a>(
     source_spans: &[SourceSpan],
@@ -26,7 +14,7 @@ pub(in crate::video::prompts::generation::frame_prompts) fn source_spans_for_seg
     select_source_spans(source_spans, &ids)
 }
 
-fn select_source_spans(
+pub(in crate::video::prompts::generation::frame_prompts) fn select_source_spans(
     source_spans: &[SourceSpan],
     ids: &HashSet<&str>,
 ) -> Result<Vec<SourceSpan>, AppError> {

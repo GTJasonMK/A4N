@@ -55,7 +55,13 @@ fn sidecar_transport_propagates_request_and_trace_headers_without_body_duplicati
         payload: serde_json::json!({"safe": true}),
     };
     let built = transport
-        .authorize_request(transport.client.post(transport.url("/trace")), &request)
+        .authorize_request(
+            transport
+                .request_client()
+                .unwrap()
+                .post(transport.url("/trace")),
+            &request,
+        )
         .expect("request context IDs should be valid HTTP headers")
         .json(&request)
         .build()
@@ -90,7 +96,12 @@ fn sidecar_transport_authorizes_health_requests() {
     let transport = test_transport("https://sidecar.example.test", LLM_SERVICE_NAME)
         .with_auth_token("manager-token");
     let request = transport
-        .authorize(transport.client.get(transport.url(SIDECAR_HEALTH_PATH)))
+        .authorize(
+            transport
+                .request_client()
+                .unwrap()
+                .get(transport.url(SIDECAR_HEALTH_PATH)),
+        )
         .build()
         .expect("health request should build");
 

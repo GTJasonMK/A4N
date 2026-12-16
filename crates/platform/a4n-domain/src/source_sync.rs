@@ -80,6 +80,8 @@ macro_rules! source_sync_enum {
     };
 }
 
+pub const SOURCE_SYNC_APPLY_WORKFLOW_KIND: &str = "source_sync_apply";
+
 source_sync_enum!(SourceSyncRunMode {
     DryRun => "dry_run",
     Apply => "apply",

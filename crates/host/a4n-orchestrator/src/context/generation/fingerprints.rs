@@ -78,7 +78,7 @@ impl OrchestratorContext {
                 crate::video::validate_video_segment_plan_generation_options,
             )?,
             VideoGenerationOperation::PromptInsertedSegment { options, .. } => {
-                crate::video::validate_video_inserted_segment_generation_options(options)?
+                options.validate()?
             }
             VideoGenerationOperation::PromptFrames {
                 chapter_id,
@@ -207,15 +207,6 @@ pub(super) fn portrait_generation_target_id(
         }
         _ => project_id.to_string(),
     }
-}
-
-pub(super) fn image_generation_input_fingerprint(input: &StartImageGenerationInput) -> Value {
-    serde_json::json!({
-        "version": 1,
-        "task_kind": "image_generation",
-        "project_id": input.project_id,
-        "operation": &input.operation,
-    })
 }
 
 pub(super) fn image_generation_operation_kind(
@@ -655,6 +646,7 @@ mod video_prompt_generation_tests {
             .reserve_root_generation_task(RootGenerationTaskReservationInput {
                 requested_by_user_id: user_id,
                 meta: &meta,
+                initiator_package_id: None,
                 business_key_json: serde_json::json!({"version": 1, "test": "workflow-binding"}),
                 input_fingerprint_json: serde_json::json!({"test": "workflow-binding"}),
                 task_kind: TaskKind::LlmCall,
@@ -735,6 +727,7 @@ mod video_prompt_generation_tests {
             .reserve_root_generation_task(RootGenerationTaskReservationInput {
                 requested_by_user_id: user_id,
                 meta: &resume_meta,
+                initiator_package_id: None,
                 business_key_json: serde_json::json!({"version": 1, "test": "workflow-resume-binding"}),
                 input_fingerprint_json: serde_json::json!({"test": "workflow-resume-binding"}),
                 task_kind: TaskKind::LlmCall,

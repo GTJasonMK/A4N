@@ -1,7 +1,12 @@
+use a4n_error::AppError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod output_contract;
+mod output_format;
+mod prompt_definition;
+
+pub use output_format::prepare_output_format;
 
 use super::contracts::{ChatImage, ChatMessage, LlmTraceContext};
 use super::{PromptCacheBreakpoint, PromptCacheMode};
@@ -31,12 +36,45 @@ pub struct ChatRequest {
     pub context_manifest_json: Option<Value>,
     #[serde(skip)]
     pub prompt_assembly_key: Option<String>,
+    #[serde(skip)]
+    pub context_input_index: Option<usize>,
+    #[serde(skip)]
+    pub prompt_definition: Option<a4n_domain::prompt::PromptDefinition>,
+    #[serde(skip)]
+    pub protected_output_contract: Option<Value>,
     pub tools: Option<Vec<Value>>,
     pub tool_choice: Option<String>,
     pub stop_sequences: Option<Vec<String>>,
 }
 
 impl ChatRequest {
+    pub fn vision_input_message_index(&self) -> Result<Option<usize>, AppError> {
+        if self.vision_images.is_empty() {
+            return Ok(None);
+        }
+        let index = if self.prompt_definition.is_some() {
+            self.context_input_index
+        } else {
+            self.context_input_index.or_else(|| {
+                self.messages
+                    .iter()
+                    .rposition(|message| matches!(message.role, super::MessageRole::User))
+            })
+        };
+        let index = index
+            .ok_or_else(|| AppError::InvalidArgument("视觉输入须绑定明确的当前任务消息".into()))?;
+        if self.messages.get(index).is_none_or(|message| {
+            !matches!(message.role, super::MessageRole::User)
+                || message.tool_call_id.is_some()
+                || message.tool_calls.is_some()
+        }) {
+            return Err(AppError::InvalidArgument(
+                "视觉输入须绑定 user 消息，不能放入系统指令、模型回复或工具回执".into(),
+            ));
+        }
+        Ok(Some(index))
+    }
+
     pub fn new(
         messages: Vec<ChatMessage>,
         temperature: Option<f32>,
@@ -55,6 +93,9 @@ impl ChatRequest {
             trace_context: None,
             context_manifest_json: None,
             prompt_assembly_key: None,
+            context_input_index: None,
+            prompt_definition: None,
+            protected_output_contract: None,
             tools: None,
             tool_choice: None,
             stop_sequences: None,
@@ -67,14 +108,16 @@ impl ChatRequest {
         temperature: Option<f32>,
         max_tokens: Option<usize>,
     ) -> Self {
-        Self::new(
+        let mut request = Self::new(
             vec![
                 ChatMessage::system(system_prompt),
                 ChatMessage::user(user_prompt),
             ],
             temperature,
             max_tokens,
-        )
+        );
+        request.context_input_index = Some(1);
+        request
     }
 
     pub fn with_stream_usage(mut self) -> Self {
@@ -135,6 +178,9 @@ impl ChatRequest {
             .clone()
             .map(Value::String)
             .unwrap_or(Value::Null);
+        value["context_input_index"] = serde_json::to_value(self.context_input_index)?;
+        value["prompt_definition"] = serde_json::to_value(&self.prompt_definition)?;
+        value["protected_output_contract"] = serde_json::to_value(&self.protected_output_contract)?;
         Ok(value)
     }
 
@@ -143,6 +189,19 @@ impl ChatRequest {
         let object = value
             .as_object_mut()
             .ok_or_else(|| a4n_error::AppError::InvalidArgument("模型请求快照必须是对象".into()))?;
+        let context_input_index = object
+            .remove("context_input_index")
+            .map(serde_json::from_value)
+            .transpose()?
+            .flatten();
+        let prompt_definition = object
+            .remove("prompt_definition")
+            .map(serde_json::from_value)
+            .transpose()?
+            .flatten();
+        let protected_output_contract = object
+            .remove("protected_output_contract")
+            .filter(|value| !value.is_null());
         let legacy_user_prefix_len = object
             .remove("cache_user_prefix_len")
             .filter(|value| !value.is_null())
@@ -176,6 +235,9 @@ impl ChatRequest {
         request.trace_context = trace.map(serde_json::from_value).transpose()?.flatten();
         request.context_manifest_json = manifest;
         request.prompt_assembly_key = prompt_assembly_key;
+        request.context_input_index = context_input_index;
+        request.prompt_definition = prompt_definition;
+        request.protected_output_contract = protected_output_contract;
         Ok(request)
     }
 }

@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { installUiFixtures } from "./fixtures.mjs";
+import { promptEntryFixture } from "../prompt-sections/fixtures.mjs";
 
 const button = (label) => $(`button[aria-label="${label}"]`);
 const commands = () => browser.execute(() => window.__uiAudit.commands);
@@ -21,9 +22,9 @@ const openNewLlmConfig = async () => {
   await browser.setWindowSize(1440, 900);
   await browser.url("/settings#llm");
   await waitForSettings();
-  await $('//button[contains(.,"新增 LLM 配置")]').click();
-  await replaceInput(await fieldInput("配置名称"), "配置 A");
-  await replaceInput(await $('input[role="combobox"]'), "");
+  await $('//button[normalize-space()="添加模型"]').click();
+  await replaceInput(await fieldInput("名称"), "配置 A");
+  await replaceInput(await fieldInput("模型 ID"), "");
 };
 const finishModelDiscovery = (index, id) => browser.execute((requestIndex, modelId) => {
   window.__uiAudit.modelRequests[requestIndex].resolve(new Response(
@@ -47,12 +48,12 @@ const promptCategories = [
   { key: "writing", label: "写作", description: "写作相关提示词", order: 1 },
   { key: "media", label: "素材", description: "素材相关提示词", order: 2 },
 ];
-const storyPrompt = (content, isModified = false, version = "1") => ({
+const storyPrompt = (content, isModified = false, version = "1") => promptEntryFixture({
   name: "story_prompt", title: "写作提示词", description: "写作流程", category: "writing",
   content, dependencies: [], is_modified: isModified,
   path: "prompts/writing/story.md", tags: [], used_by: [], version,
 });
-const imagePrompt = () => ({
+const imagePrompt = () => promptEntryFixture({
   name: "image_prompt", title: "画面提示词", description: "画面生成", category: "media",
   content: "保持画面构图稳定。", dependencies: [], is_modified: false,
   path: "prompts/media/image.md", tags: [], used_by: [], version: "1",
@@ -362,42 +363,46 @@ describe("UI presentation and workspace continuity", () => {
 
   it("preserves newer form edits when model discovery completes", async () => {
     await openNewLlmConfig();
-    const detect = await $('button[title="检测模型列表"]');
+    const detect = await $('//button[normalize-space()="读取模型列表"]');
     await detect.click();
     await browser.waitUntil(async () => (await browser.execute(() => window.__uiAudit.modelRequests.length)) === 1);
-    await replaceInput(await fieldInput("配置名称"), "更新后的配置名称");
+    await replaceInput(await fieldInput("名称"), "更新后的配置名称");
+    await replaceInput(await fieldInput("模型 ID"), "manual-model");
     await finishModelDiscovery(0, "discovered-model");
     await detect.waitForEnabled();
-    assert.equal(await fieldInput("配置名称").getValue(), "更新后的配置名称");
-    assert.equal(await $('input[role="combobox"]').getValue(), "discovered-model");
+    assert.equal(await fieldInput("名称").getValue(), "更新后的配置名称");
+    assert.equal(await fieldInput("模型 ID").getValue(), "manual-model");
+    assert.deepEqual(await $$('datalist option').map((option) => option.getAttribute("value")), ["discovered-model"]);
   });
 
-  it("isolates model discovery when the provider changes", async () => {
+  it("isolates model discovery after replacing the model draft", async () => {
     await openNewLlmConfig();
-    const detect = await $('button[title="检测模型列表"]');
+    let detect = await $('//button[normalize-space()="读取模型列表"]');
     await detect.click();
     await browser.waitUntil(async () => (await browser.execute(() => window.__uiAudit.modelRequests.length)) === 1);
-    await $('button[aria-label="厂商预设"]').click();
-    await $('//div[@role="option" and normalize-space()="OpenAI"]').click();
-    await detect.waitForEnabled();
+    await $('[role="dialog"] button[aria-label="关闭"]').click();
+    await $('//button[normalize-space()="放弃草稿"]').click();
+    await $('[role="dialog"]').waitForExist({ reverse: true });
+    await $('//button[normalize-space()="添加模型"]').click();
+    detect = await $('//button[normalize-space()="读取模型列表"]');
     await detect.click();
     await browser.waitUntil(async () => (await browser.execute(() => window.__uiAudit.modelRequests.length)) === 2);
     await finishModelDiscovery(0, "old-provider-model");
     await finishModelDiscovery(1, "new-provider-model");
     await detect.waitForEnabled();
-    assert.match(await $('button[aria-label="厂商预设"]').getText(), /OpenAI/);
-    assert.equal(await $('input[role="combobox"]').getValue(), "new-provider-model");
+    assert.deepEqual(await $$('datalist option').map((option) => option.getAttribute("value")), ["new-provider-model"]);
+    assert.equal(await fieldInput("模型 ID").getValue(), "");
   });
 
   it("explains an empty model catalog without replacing the form", async () => {
     await openNewLlmConfig();
-    const detect = await $('button[title="检测模型列表"]');
+    const detect = await $('//button[normalize-space()="读取模型列表"]');
     await detect.click();
     await browser.waitUntil(async () => (await browser.execute(() => window.__uiAudit.modelRequests.length)) === 1);
     await finishModelDiscovery(0, null);
     await detect.waitForEnabled();
-    await $('//*[contains(text(),"未发现可用模型")]').waitForDisplayed();
-    assert.equal(await $('input[role="combobox"]').getValue(), "");
+    await $('//*[text()="没有可用模型"]').waitForDisplayed();
+    assert.equal(await fieldInput("模型 ID").getValue(), "");
   });
 
   it("opens readonly projects in a readable view without offering writing actions", async () => {
@@ -469,8 +474,8 @@ describe("UI presentation and workspace continuity", () => {
       window.__settingsStage = document.querySelector(".a4n-route-stage");
       window.__settingsDirection = window.__settingsStage.dataset.routeDirection;
     });
-    await $('//nav//button[contains(.,"LLM")]').click();
-    await $('//button[contains(.,"新增 LLM 配置")]').waitForDisplayed();
+    await $('//nav//button[contains(.,"模型服务")]').click();
+    await $('//h2[normalize-space()="模型服务"]').waitForDisplayed();
     assert.equal(new URL(await browser.getUrl()).hash, "#llm");
     assert.equal(await browser.execute(() => window.__settingsStage === document.querySelector(".a4n-route-stage") && window.__settingsDirection === window.__settingsStage.dataset.routeDirection), true);
   });
@@ -533,8 +538,8 @@ describe("UI presentation and workspace continuity", () => {
       await $('[aria-label="外观偏好"]').waitForDisplayed();
       await browser.waitUntil(async () => (await pageSessionEventRequestCount()) === 1);
 
-      await $('//nav//button[contains(.,"LLM")]').click();
-      await $('//button[contains(.,"新增 LLM 配置")]').waitForDisplayed();
+      await $('//nav//button[contains(.,"模型服务")]').click();
+      await $('//h2[normalize-space()="模型服务"]').waitForDisplayed();
       await browser.waitUntil(async () => new URL(await browser.getUrl()).hash === "#llm");
       await $('//nav//button[contains(.,"主题")]').click();
       await $('[aria-label="外观偏好"]').waitForDisplayed();
@@ -542,7 +547,7 @@ describe("UI presentation and workspace continuity", () => {
       assert.equal(await pageSessionEventRequestCount(), 1);
 
       await browser.execute(() => window.__uiAudit.emitPageSessionNavigate("/settings#llm"));
-      await $('//button[contains(.,"新增 LLM 配置")]').waitForDisplayed();
+      await $('//h2[normalize-space()="模型服务"]').waitForDisplayed();
       await browser.waitUntil(async () => new URL(await browser.getUrl()).hash === "#llm");
       assert.equal(await pageSessionEventRequestCount(), 1);
     } finally {
@@ -550,19 +555,22 @@ describe("UI presentation and workspace continuity", () => {
     }
   });
 
-  it("protects unsaved settings drafts when switching categories", async () => {
+  it("protects unsaved model drafts before switching categories", async () => {
     await openNewLlmConfig();
-    await $('//nav//button[contains(.,"主题")]').click();
-    await $('[role="dialog"]').waitForDisplayed();
+    await $('[role="dialog"] button[aria-label="关闭"]').click();
+    await $('//button[normalize-space()="放弃草稿"]').waitForDisplayed();
     assert.equal(new URL(await browser.getUrl()).hash, "#llm");
-    assert.equal(await fieldInput("配置名称").getValue(), "配置 A");
+    assert.equal(await fieldInput("名称").getValue(), "配置 A");
 
     await browser.keys("Escape");
-    await $('[role="dialog"]').waitForExist({ reverse: true });
+    await $('//button[normalize-space()="放弃草稿"]').waitForExist({ reverse: true });
     assert.equal(new URL(await browser.getUrl()).hash, "#llm");
+    assert.equal(await fieldInput("名称").getValue(), "配置 A");
 
-    await $('//nav//button[contains(.,"主题")]').click();
+    await $('[role="dialog"] button[aria-label="关闭"]').click();
     await $('//button[normalize-space()="放弃草稿"]').click();
+    await $('[role="dialog"]').waitForExist({ reverse: true });
+    await $('//nav//button[contains(.,"主题")]').click();
     await $('[aria-label="外观偏好"]').waitForDisplayed();
     assert.equal(new URL(await browser.getUrl()).hash, "#theme");
   });

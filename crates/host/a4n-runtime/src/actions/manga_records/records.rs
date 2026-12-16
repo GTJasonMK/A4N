@@ -12,7 +12,7 @@ pub async fn list_manga_page_prompts(
     input: MangaChapterInput,
 ) -> Result<Vec<MangaPagePromptSummary>, String> {
     state
-        .manga_record_read_application()
+        .manga_record_application()
         .list_page_prompts(user_id, input.project_id, input.chapter_id)
         .await
         .map_err(app_error_message)
@@ -24,7 +24,7 @@ pub async fn list_manga_pipeline_artifacts(
     input: MangaChapterInput,
 ) -> Result<Vec<a4n_domain::manga::MangaPipelineArtifactRecord>, String> {
     state
-        .manga_pipeline_artifact_application()
+        .manga_record_application()
         .list_artifacts(user_id, input.project_id, input.chapter_id)
         .await
         .map_err(app_error_message)
@@ -36,7 +36,7 @@ pub async fn save_manga_pipeline_artifact(
     input: SaveMangaPipelineArtifactInput,
 ) -> Result<a4n_domain::manga::MangaPipelineArtifactRecord, String> {
     state
-        .manga_pipeline_artifact_application()
+        .manga_record_application()
         .save_artifact(user_id, input)
         .await
         .map_err(app_error_message)
@@ -48,7 +48,7 @@ pub async fn preview_delete_manga_pipeline_artifact(
     input: PreviewMangaPipelineArtifactDeletionInput,
 ) -> Result<MangaPipelineArtifactDeletionPreview, String> {
     state
-        .manga_pipeline_artifact_application()
+        .manga_record_application()
         .preview_artifact_deletion(user_id, input)
         .await
         .map_err(app_error_message)
@@ -60,7 +60,7 @@ pub async fn delete_manga_pipeline_artifact(
     input: DeleteMangaPipelineArtifactInput,
 ) -> Result<(), String> {
     state
-        .manga_pipeline_artifact_application()
+        .manga_record_application()
         .delete_artifact(user_id, input)
         .await
         .map_err(app_error_message)
@@ -72,7 +72,7 @@ pub async fn bind_manga_reference_image(
     input: BindMangaReferenceImageInput,
 ) -> Result<MangaPagePromptSummary, String> {
     state
-        .manga_record_mutation_application()
+        .manga_record_application()
         .bind_reference_image(user_id, input)
         .await
         .map_err(app_error_message)
@@ -84,7 +84,7 @@ pub async fn update_manga_prompt(
     input: UpdateMangaPromptInput,
 ) -> Result<MangaPagePromptSummary, String> {
     state
-        .manga_record_mutation_application()
+        .manga_record_application()
         .update_prompt(user_id, input)
         .await
         .map_err(app_error_message)
@@ -96,7 +96,7 @@ pub async fn delete_manga_by_chapter(
     input: MangaChapterInput,
 ) -> Result<(), String> {
     state
-        .manga_record_mutation_application()
+        .manga_record_application()
         .delete_by_chapter(user_id, input.project_id, input.chapter_id)
         .await
         .map_err(app_error_message)
@@ -108,7 +108,7 @@ pub async fn delete_manga_page(
     input: DeleteMangaPageInput,
 ) -> Result<(), String> {
     state
-        .manga_record_mutation_application()
+        .manga_record_application()
         .delete_page(user_id, input)
         .await
         .map_err(app_error_message)
@@ -120,7 +120,7 @@ pub async fn delete_manga_prompt(
     input: DeleteMangaPromptInput,
 ) -> Result<(), String> {
     state
-        .manga_record_mutation_application()
+        .manga_record_application()
         .delete_prompt(user_id, input)
         .await
         .map_err(app_error_message)

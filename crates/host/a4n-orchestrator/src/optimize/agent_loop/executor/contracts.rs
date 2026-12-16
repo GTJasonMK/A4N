@@ -13,7 +13,6 @@ pub(in crate::optimize) struct AgentLoopGenerationContext<'a> {
     pub(in crate::optimize) cancellation: &'a CancellationToken,
     pub(in crate::optimize) checkpoint_writer: &'a GenerationCheckpointWriter,
     pub(in crate::optimize) session: &'a Arc<GenerationTaskSession>,
-    pub(in crate::optimize) agent_max_output_tokens: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -65,7 +64,7 @@ pub(in crate::optimize) struct AgentLoopDecisionRequest<'a, T> {
     pub(in crate::optimize) project_id: i64,
     pub(in crate::optimize) workflow: &'a str,
     pub(in crate::optimize) phase: &'a str,
-    pub(in crate::optimize) system_prompt: &'a str,
+    pub(in crate::optimize) system_prompt: &'a a4n_domain::prompt::PromptDefinition,
     pub(in crate::optimize) base_user_message: &'a str,
     pub(in crate::optimize) observations: &'a [Value],
     pub(in crate::optimize) step: usize,
@@ -99,7 +98,7 @@ pub(in crate::optimize) struct FailedAgentLoopToolInput<'a> {
 pub(in crate::optimize) struct ExplicitAnalysisAgentLoopInput<'a> {
     pub(in crate::optimize) turn_id: i64,
     pub(in crate::optimize) session: OptimizationSessionRecord,
-    pub(in crate::optimize) analysis_prompt: String,
+    pub(in crate::optimize) analysis_prompt: a4n_domain::prompt::PromptDefinition,
     pub(in crate::optimize) base_user_message: String,
     pub(in crate::optimize) analysis_context: Value,
     pub(in crate::optimize) workflow_run_id: i64,

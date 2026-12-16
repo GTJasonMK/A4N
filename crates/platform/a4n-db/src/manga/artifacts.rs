@@ -750,7 +750,7 @@ async fn manga_pipeline_artifact_deletion_plan_in_connection<C: ConnectionTrait>
     })
 }
 
-async fn lock_manga_pipeline_artifact_chapter<C: ConnectionTrait>(
+pub(super) async fn lock_manga_pipeline_artifact_chapter<C: ConnectionTrait>(
     db: &C,
     project_id: i64,
     chapter_id: i64,

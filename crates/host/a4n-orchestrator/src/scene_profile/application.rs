@@ -5,6 +5,7 @@ mod parsing;
 mod preview;
 mod progress;
 mod stages;
+pub(crate) use stages::prompt_output_schema;
 mod types;
 mod workflow;
 

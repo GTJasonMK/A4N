@@ -102,6 +102,11 @@ pub async fn bind_owned_workflow(
         .one(&tx)
         .await?
         .ok_or_else(|| AgentDbError::NotFound("Agent 启动 Execution 不存在".into()))?;
+    if workflow.initiator_package_id.as_deref() != Some("agent") {
+        return Err(AgentDbError::Conflict(
+            "Workflow 未声明 Agent 调用来源".into(),
+        ));
+    }
     let args = execution
         .arguments_json
         .as_ref()
@@ -137,7 +142,8 @@ pub async fn bind_owned_workflow(
         .clone()
         .unwrap_or_else(|| json!({}));
     if let Some(bound) = preconditions.get("workflow_run_id") {
-        if bound == &json!(workflow_id) {
+        if bound == &json!(workflow_id) && workflow.initiator_package_id.as_deref() == Some("agent")
+        {
             tx.commit().await?;
             return Ok(());
         }

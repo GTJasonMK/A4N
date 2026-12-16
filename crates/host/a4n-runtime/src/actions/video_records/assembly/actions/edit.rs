@@ -4,7 +4,6 @@ use super::super::postprocess::{
 };
 use super::persistence::persist_assembly_record_output;
 use crate::AppState;
-use crate::actions::access;
 use crate::actions::app_error_message;
 use crate::actions::video_generation::GeneratedVideoSummary;
 use crate::actions::video_generation::media::best_effort_video_thumbnail_path;
@@ -12,7 +11,9 @@ use crate::actions::video_records::{
     VideoRecordCompletionAttempt, complete_video_record, probe_video_properties,
     video_record_output_path,
 };
-use a4n_api_contract::video::AssemblyPostprocessEditRecordInput;
+use a4n_api_contract::video::{
+    AssemblyPostprocessEditRecordInput, PrepareAssemblyPostprocessEditInput,
+};
 use a4n_media_contract::MediaRoot;
 use a4n_storage::canonicalize_data_file_path;
 
@@ -22,56 +23,62 @@ pub async fn apply_assembly_postprocess_edit(
     push_video_id: i64,
     input: ApplyAssemblyPostprocessEditInput,
 ) -> Result<GeneratedVideoSummary, String> {
+    let has_uploaded_source = input.source_file_name.is_some()
+        || input.source_mime_type.is_some()
+        || input.source_data_base64.is_some();
     let plan = state
         .video_assembly_postprocess_application()
-        .prepare_assembly_postprocess_edit(push_video_id, input.operation)
+        .prepare_assembly_postprocess_edit(
+            user_id,
+            PrepareAssemblyPostprocessEditInput {
+                push_video_id,
+                operation: input.operation,
+                source_video_id: input.source_video_id,
+                has_uploaded_source,
+            },
+        )
         .await
         .map_err(app_error_message)?;
-    access::verify_project_editor_string(state, user_id, plan.push.project_id).await?;
-    let chapter_id = plan
-        .push
-        .chapter_id
-        .ok_or_else(|| format!("推送批次 #{} 缺少章节绑定", plan.push.id))?;
-    let project_id = plan.push.project_id;
-    let base_path = plan
-        .base
+    let chapter_id = plan.chapter_id;
+    let project_id = plan.project_id;
+    let base = plan.base;
+    let base_path = base
         .file_path
         .as_deref()
         .map(str::trim)
         .filter(|path| !path.is_empty())
-        .ok_or_else(|| format!("后处理基底视频 #{} 没有本地文件", plan.base.id))?;
+        .ok_or_else(|| format!("后处理基底视频 #{} 没有本地文件", base.id))?;
     let base_path = canonicalize_data_file_path(
         state.data_dir(),
         base_path,
-        &format!("后处理基底视频 #{}", plan.base.id),
+        &format!("后处理基底视频 #{}", base.id),
     )?;
-    let source = postprocess_edit_source(state, &plan, &input).await?;
-    let source_root = source.as_ref().map(|source| {
-        if source.source_video_id.is_some() {
-            MediaRoot::Data
-        } else {
-            MediaRoot::Temp
+    let source = postprocess_edit_source(state, plan.source, &input)?;
+    let (source_root, source_duration_secs) = match source.as_ref() {
+        Some(source) => {
+            let root = if source.source_video_id.is_some() {
+                MediaRoot::Data
+            } else {
+                MediaRoot::Temp
+            };
+            let duration_secs = probe_video_properties(state, &source.path, root, "后处理来源视频")
+                .await?
+                .duration_secs;
+            (Some(root), Some(duration_secs))
         }
-    });
-    let source_duration_secs = match source.as_ref() {
-        Some(source) => Some(
-            probe_video_properties(
-                state,
-                &source.path,
-                source_root.ok_or_else(|| "后处理来源视频缺少根目录".to_string())?,
-                "后处理来源视频",
-            )
-            .await?
-            .duration_secs,
-        ),
-        None => None,
+        None => (None, None),
     };
     let source_video_id = source.as_ref().and_then(|source| source.source_video_id);
     let prepared = state
         .video_assembly_postprocess_application()
         .create_assembly_postprocess_edit_record(
-            plan,
+            user_id,
             AssemblyPostprocessEditRecordInput {
+                project_id,
+                push_video_id,
+                expected_base_video_id: base.id,
+                expected_base_updated_at: base.updated_at,
+                operation: input.operation,
                 at_secs: input.at_secs,
                 start_secs: input.start_secs,
                 end_secs: input.end_secs,
@@ -83,8 +90,7 @@ pub async fn apply_assembly_postprocess_edit(
         .await
         .map_err(app_error_message)?;
     let record = prepared.video;
-    let base = prepared.base;
-    let operation = prepared.operation;
+    let operation = input.operation;
     let start_secs = prepared.start_secs;
     let end_secs = prepared.end_secs;
     let source_path = source.as_ref().map(|source| source.path.clone());

@@ -33,27 +33,6 @@ impl VideoTailFrameApplicationPort for crate::OrchestratorContext {
     }
 
     async fn delete_video_tail_frame_assets(&self, video_id: i64) -> Result<(), AppError> {
-        let images = self
-            .video_tail_frame_images()
-            .await?
-            .into_iter()
-            .filter(|(_, image_type, metadata_json)| {
-                tail_frame_metadata_belongs_to_video(image_type, metadata_json.as_ref(), video_id)
-            })
-            .collect::<Vec<_>>();
-        let mut failures = Vec::new();
-        for (image_id, _, _) in images {
-            if let Err(error) = self
-                .delete_generated_image_record_with_cleanup(image_id)
-                .await
-            {
-                failures.push(format!("尾帧图片 #{image_id} 删除失败：{error}"));
-            }
-        }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(AppError::Internal(anyhow::anyhow!(failures.join("；"))))
-        }
+        self.delete_video_tail_frame_records(video_id).await
     }
 }

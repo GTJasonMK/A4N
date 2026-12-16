@@ -1,5 +1,6 @@
 use a4n_db_models::models::generation::{workflow_checkpoint, workflow_run};
 use a4n_domain::manga::{MangaPipelineArtifactStage, manga_deleted_checkpoint_keys};
+use a4n_error::AppError;
 use chrono::Utc;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -7,6 +8,128 @@ use sea_orm::{
 };
 
 use super::{MangaPromptRecordError, manga_record_database};
+
+pub async fn resumable_manga_workflow(
+    db: &impl crate::DbExecutor,
+    project_id: i64,
+    chapter_id: i64,
+    input_fingerprint: &serde_json::Value,
+) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError> {
+    let business_key = a4n_domain::manga::manga_pipeline_business_key(project_id, chapter_id);
+    use crate::workflow::{
+        self, ListWorkflowRunsInput, WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_COMPLETED,
+        WORKFLOW_STATUS_FAILED, WORKFLOW_STATUS_INTERRUPTED,
+    };
+    let runs = workflow::list_workflow_runs(
+        db,
+        ListWorkflowRunsInput {
+            project_id: Some(project_id),
+            chapter_id: Some(chapter_id),
+            chapter_ids: None,
+            workflow_kind: Some("manga_pipeline".to_string()),
+            status: None,
+            resumable_only: Some(true),
+            limit: Some(100),
+        },
+    )
+    .await?;
+    let candidates = runs
+        .into_iter()
+        .filter(|run| {
+            matches!(
+                run.status.as_str(),
+                WORKFLOW_STATUS_FAILED | WORKFLOW_STATUS_CANCELLED | WORKFLOW_STATUS_INTERRUPTED
+            ) && run.business_key == business_key
+                && run.input_fingerprint_json.as_ref() == Some(input_fingerprint)
+        })
+        .collect::<Vec<_>>();
+    let checkpoint_rows = workflow::workflow_checkpoint_statuses_for_runs(
+        db,
+        &candidates.iter().map(|run| run.id).collect::<Vec<_>>(),
+    )
+    .await?;
+    let mut completed_checkpoint_counts = std::collections::HashMap::<i64, usize>::new();
+    for (workflow_run_id, status) in checkpoint_rows {
+        if status == WORKFLOW_STATUS_COMPLETED {
+            *completed_checkpoint_counts
+                .entry(workflow_run_id)
+                .or_default() += 1;
+        }
+    }
+    let mut selected = None;
+    for run in candidates {
+        let completed_checkpoint_count = completed_checkpoint_counts
+            .get(&run.id)
+            .copied()
+            .unwrap_or_default();
+        if completed_checkpoint_count == 0 {
+            continue;
+        }
+        if selected
+            .as_ref()
+            .is_none_or(|(_, best_count)| completed_checkpoint_count > *best_count)
+        {
+            selected = Some((run, completed_checkpoint_count));
+        }
+    }
+    selected
+        .map(|(run, _)| run)
+        .ok_or_else(|| AppError::InvalidState {
+            current: "missing_resumable_manga_workflow".to_string(),
+            operation: "续跑漫画流水线".to_string(),
+        })
+}
+
+pub async fn lock_generated_manga_artifact_write(
+    db: &impl crate::DbTransactionExecutor,
+    project_id: i64,
+    chapter_id: i64,
+    workflow_run_id: i64,
+    task_id: &str,
+) -> Result<Option<serde_json::Value>, AppError> {
+    use crate::workflow::{self, WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_RUNNING};
+
+    crate::generation::require_project_owner_lifecycle_active_for_update(db, project_id)
+        .await
+        .map_err(|error| AppError::InvalidState {
+            current: error.to_string(),
+            operation: "保存漫画页面产物".into(),
+        })?;
+    let key = a4n_domain::manga::manga_pipeline_business_key(project_id, chapter_id);
+    let run = workflow::latest_workflow_run_by_business_key_for_update(db, &key)
+        .await?
+        .filter(|run| {
+            run.id == workflow_run_id
+                && run.workflow_kind == "manga_pipeline"
+                && run.project_id == Some(project_id)
+                && run.chapter_id == Some(chapter_id)
+                && run.active_task_id.as_deref() == Some(task_id)
+        })
+        .ok_or_else(|| AppError::InvalidState {
+            current: "manga_pipeline_task_mismatch".into(),
+            operation: "保存漫画页面产物".into(),
+        })?;
+    if run.status == WORKFLOW_STATUS_CANCELLED {
+        return Err(AppError::Cancelled);
+    }
+    if run.status != WORKFLOW_STATUS_RUNNING {
+        return Err(AppError::InvalidState {
+            current: run.status,
+            operation: "保存漫画页面产物".into(),
+        });
+    }
+    super::artifacts::lock_manga_pipeline_artifact_chapter(db, project_id, chapter_id).await?;
+    Ok(run.input_fingerprint_json)
+}
+
+pub async fn lock_manual_manga_artifact_write(
+    db: &impl crate::DbTransactionExecutor,
+    project_id: i64,
+    chapter_id: i64,
+) -> Result<(), MangaPromptRecordError> {
+    lock_manga_manual_write_scope(db, project_id, chapter_id).await?;
+    super::artifacts::lock_manga_pipeline_artifact_chapter(db, project_id, chapter_id).await
+}
 
 pub(crate) async fn lock_manga_manual_write_scope<C: ConnectionTrait>(
     db: &C,

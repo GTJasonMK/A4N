@@ -12,17 +12,16 @@ pub async fn preview_galgame_pipeline_request(
     let prompt_renderer = state;
     let prepared = state
         .galgame_pipeline_preview_application()
-        .preview(user_id, input, prompt_renderer)
+        .preview(
+            user_id,
+            input,
+            prompt_renderer,
+            state.galgame_pipeline_records(),
+        )
         .await
         .map_err(crate::actions::app_error_message)?;
     let mut steps = Vec::with_capacity(prepared.len());
     for item in prepared {
-        let request = item
-            .request
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|error| format!("Galgame 预览请求格式无效: {error}"))?
-            .ok_or_else(|| "Galgame 预览请求缺少 LLM 请求体".to_string())?;
         steps.push(
             chat_request_step_for_state(
                 state,
@@ -30,10 +29,9 @@ pub async fn preview_galgame_pipeline_request(
                     key: item.key,
                     title: item.title,
                     prompt_name: Some(item.prompt_name),
-                    prompt_assembly: None,
                     state: "ready".to_string(),
                     note: None,
-                    request,
+                    request: item.request,
                 },
             )
             .await?,

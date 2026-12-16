@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use a4n_api_contract::command_manifest::HOST_IDENTITY;
-use a4n_process_catalog::service_catalog;
-use a4n_service_protocol::{MANAGED_SIDECARS_ENV, RELEASE_MANIFEST_ENV, SIDECAR_BIN_DIR_ENV};
+use a4n_process_catalog::{RELEASE_MANIFEST_ENV, service_catalog};
+use a4n_service_protocol::{MANAGED_SIDECARS_ENV, SIDECAR_BIN_DIR_ENV};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -141,13 +141,12 @@ pub(crate) async fn doctor(
                 push_check(&mut checks, "qdrant", "error", error.to_string());
             }
         }
-    } else {
-        warnings += 1;
+    } else if local_rag_installed(&local_data_dir(source_root()?.as_deref(), &paths)?)? {
         push_check(
             &mut checks,
             "qdrant",
-            "warning",
-            "A4N_QDRANT_URL 未设置；需要 RAG 时 local start 会尝试启动已安装 Qdrant",
+            "ok",
+            "本机 Qdrant 随向量检索启停，状态见功能包",
         );
     }
 
@@ -266,13 +265,14 @@ pub(crate) async fn start(
         None
     };
 
+    let needs_qdrant = options.full;
     let mut qdrant_pid = None;
     let mut qdrant_marker = None;
     let mut qdrant_url = a4n_config::optional_non_empty_env_string("A4N_QDRANT_URL")?;
-    if options.qdrant && qdrant_url.is_none() {
+    if needs_qdrant && options.qdrant && qdrant_url.is_none() {
         qdrant_url = Some(DEFAULT_QDRANT_URL.into());
     }
-    if options.qdrant {
+    if needs_qdrant && options.qdrant {
         let endpoint = endpoint_from_url(
             qdrant_url
                 .as_deref()
@@ -314,16 +314,6 @@ pub(crate) async fn start(
                 .context("Qdrant 启动失败后清理 owned 进程失败")?;
                 bail!("Qdrant 启动超时；日志: {}", paths.qdrant_log.display());
             }
-        }
-    } else if options.managed_sidecars || options.full {
-        let url = qdrant_url.as_deref().ok_or_else(|| {
-            anyhow::anyhow!(
-                "managed/full profile 使用 --no-qdrant 时必须设置可连接的 A4N_QDRANT_URL"
-            )
-        })?;
-        let endpoint = endpoint_from_url(url)?;
-        if !tcp_reachable(endpoint, Duration::from_secs(2)).await {
-            bail!("A4N_QDRANT_URL {endpoint} 不可连接");
         }
     }
 
@@ -547,6 +537,68 @@ mod tests {
         );
         assert!(validate_start_source_workspace(false, None).is_ok());
         assert!(validate_start_source_workspace(true, Some(Path::new("workspace"))).is_ok());
+    }
+
+    #[test]
+    fn core_local_start_checks_only_required_service_programs() {
+        let directory = TempDir::new().unwrap();
+        let core = a4n_process_catalog::resolve_capability_package_set(&[]).unwrap();
+        for service in a4n_process_catalog::service_catalog().unwrap() {
+            if core.services.contains(&service.name) {
+                fs::write(
+                    directory
+                        .path()
+                        .join(super::executable_name(&service.launcher)),
+                    b"program",
+                )
+                .unwrap();
+            }
+        }
+        super::validate_sidecar_directory(directory.path()).unwrap();
+        assert!(!directory.path().join(onnxruntime_library_name()).exists());
+        let required = a4n_process_catalog::service_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|service| core.services.contains(&service.name))
+            .unwrap();
+        fs::remove_file(
+            directory
+                .path()
+                .join(super::executable_name(&required.launcher)),
+        )
+        .unwrap();
+        assert!(
+            super::validate_sidecar_directory(directory.path())
+                .unwrap_err()
+                .to_string()
+                .contains(&required.name)
+        );
+    }
+
+    #[test]
+    fn qdrant_requirement_follows_the_installed_capability_closure() {
+        let directory = TempDir::new().unwrap();
+        let packages = directory.path().join("packages");
+        fs::create_dir(&packages).unwrap();
+        for (requested, expected) in [(vec!["vector-rag".into()], true), (vec![], false)] {
+            let selection =
+                a4n_process_catalog::resolve_capability_package_set(&requested).unwrap();
+            let entries = selection.packages.into_iter().map(|id| serde_json::json!({
+                "id": id, "version": "0.1.0", "root": "builtin", "manifest_sha256": "a".repeat(64)
+            })).collect::<Vec<_>>();
+            fs::write(
+                packages.join("installed-packages.json"),
+                serde_json::json!({
+                    "schema_version": 1, "packages": entries
+                })
+                .to_string(),
+            )
+            .unwrap();
+            assert_eq!(
+                super::local_rag_installed(directory.path()).unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]
@@ -828,7 +880,7 @@ mod tests {
                     assert!(!env.contains("A4N_QDRANT_COLLECTION="));
                 }
             }
-            if options.managed_sidecars || options.full {
+            if options.full {
                 assert!(env.contains("ORT_LIB_PATH="));
                 assert!(env.contains(&format!("{}=", runtime_loader_path_var())));
             }

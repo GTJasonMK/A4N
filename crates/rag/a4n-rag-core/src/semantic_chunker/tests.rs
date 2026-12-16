@@ -32,7 +32,7 @@ impl EmbeddingProvider for TopicEmbeddingProvider {
     }
 }
 
-struct WrongDimensionEmbeddingProvider;
+struct WrongDimensionEmbeddingProvider(usize);
 
 #[async_trait]
 impl EmbeddingProvider for WrongDimensionEmbeddingProvider {
@@ -41,7 +41,7 @@ impl EmbeddingProvider for WrongDimensionEmbeddingProvider {
     }
 
     fn dimension(&self) -> usize {
-        3
+        self.0
     }
 
     fn model_name(&self) -> &str {
@@ -163,9 +163,20 @@ async fn semantic_dp_rejects_embedding_dimension_mismatch() {
     let config = semantic_config();
     let text = "星门亮起。星门震动。厨房起火。厨房冒烟。";
 
-    let err = chunk_text(text, &WrongDimensionEmbeddingProvider, &config)
-        .await
-        .expect_err("wrong embedding dimension should reject");
-
-    assert!(err.to_string().contains("嵌入返回维度不匹配"));
+    for dimension in [0, 3] {
+        let err = chunk_text(text, &WrongDimensionEmbeddingProvider(dimension), &config)
+            .await
+            .expect_err("invalid embedding dimension should reject");
+        if dimension == 0 {
+            assert!(matches!(&err, AppError::Configuration(_)), "{err}");
+        } else {
+            assert!(
+                matches!(&err, AppError::Embedding(message)
+                    if message.contains("维度不匹配")
+                        && message.contains("返回 2")
+                        && message.contains("期望 3")),
+                "{err}"
+            );
+        }
+    }
 }

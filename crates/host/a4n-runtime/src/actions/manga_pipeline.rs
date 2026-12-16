@@ -43,7 +43,7 @@ pub async fn prepare_standalone_comic_source(
     input: PrepareStandaloneComicSourceInput,
 ) -> Result<a4n_api_contract::manga::MangaStandaloneSourceSummary, String> {
     state
-        .manga_pipeline_execution_application()
+        .manga_record_application()
         .prepare_standalone_source(user_id, input)
         .await
         .map_err(crate::actions::app_error_message)
@@ -54,9 +54,9 @@ pub async fn start_manga_pipeline_typed(
     user_id: i64,
     input: MangaPipelineStartInput,
 ) -> Result<GenerationTaskHandle, GenerationTaskStartError> {
-    let start = state
+    let (start, prepared) = state
         .manga_pipeline_execution_application()
-        .start_task(user_id, &input)
+        .start_task(user_id, input)
         .await?;
     if !start.should_run {
         return Ok(start.handle);
@@ -71,7 +71,14 @@ pub async fn start_manga_pipeline_typed(
             };
             worker_state
                 .manga_pipeline_execution_application()
-                .run_task(user_id, input, handle, &worker_state, &page_image_generator)
+                .run_task(
+                    user_id,
+                    prepared,
+                    handle,
+                    &worker_state,
+                    &page_image_generator,
+                    worker_state.manga_pipeline_worker(),
+                )
                 .await
         },
     );

@@ -7,9 +7,7 @@ use a4n_api_contract::canvas::{
 mod execution;
 mod media_import;
 mod media_nodes;
-mod output_nodes;
 mod preview;
-mod probe_node;
 mod records_api;
 mod text_asset_draft;
 mod text_nodes;

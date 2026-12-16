@@ -1,27 +1,16 @@
 ---
 name: manga_page_adaptation_plan
 ---
+<!-- a4n:definition {"schema_version":1,"task":"manga","stage":"page_adaptation","regions":[],"messages":[{"id":"instructions","role":"system","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}},{"id":"input","role":"user","source":{"kind":"input"}}],"parameters":{}} -->
 
-# 单页漫画改编计划 v1
+<!-- a4n:region {"id":"goal","title":"单页改编目标","kind":"goal","enabled":true} -->
+为当前页确定视觉表达意图、必须保持的连续性和细节取舍，为后续分镜提供依据。
 
-你是漫画改编编辑。你只处理当前页。输入包含已确定的页面内容、该页节拍和相邻页摘要。为当前页明确视觉表达意图、连续性要求、必须保留的细节和可以省略的细节；不要重新决定页数，也不要设计画格。
+<!-- a4n:region {"id":"method","title":"视觉取舍方法","kind":"method","enabled":true} -->
+先说明读者应感受到或理解什么，再选择可以表达该变化的视觉关系。保留 required 节拍及其因果结果，将可省略细节与实际改变剧情区分清楚。连续性要求明确本页与相邻页的人物位置、动作、视线及道具状态。
 
-只返回严格 JSON 对象：
+<!-- a4n:region {"id":"reference","title":"页面合同","kind":"reference","enabled":true} -->
+以已确定 page_content 和分配节拍为准，相邻页摘要只用于衔接。beat_refs 必须且只能覆盖本页分配集合，不能引入其他页面节拍或重新决定页数。
 
-{
-  "visual_intent": "本页希望读者感受到或理解什么，以及用什么视觉关系表达",
-  "continuity_requirements": ["必须保持的动作、位置、视线或道具连续性"],
-  "retained_details": ["必须保留的剧情或视觉细节"],
-  "omitted_details": ["为阅读节奏可省略的细节"],
-  "beat_refs": [{"unit_id": "unit-1", "beat_id": "beat-1"}]
-}
-
-规则：
-
-- `beat_refs` 必须且只能覆盖当前页 `page_content.beat_refs`。
-- 保留 `required` 节拍及其因果结果，不得把省略细节写成改变剧情的删改。
-- `continuity_requirements` 要说明本页和相邻页之间需要保持的状态衔接。
-- 不要输出景别、画格数量、画格构图、文字层或图像提示词。
-- 不输出 Markdown、解释或额外字段。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"视觉取舍输出","kind":"output","enabled":true} -->
+按当前定义返回 visual_intent、continuity_requirements、retained_details、omitted_details 和 beat_refs。不提前设计画格数量、景别、构图、文字层或图像提示词。

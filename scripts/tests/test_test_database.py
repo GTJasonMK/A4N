@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import base64
 import subprocess
 import tempfile
 import unittest
@@ -76,10 +77,11 @@ class TestDatabaseRunnerTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stderr="")
 
             with (
+                patch.dict("run_with_test_database.os.environ", {"A4N_PORTABLE_HOME": "/isolated-home"}, clear=True),
                 patch("run_with_test_database.shutil.which", return_value="/usr/bin/docker"),
                 patch("run_with_test_database.free_port", return_value=54321),
                 patch("run_with_test_database.subprocess.run", side_effect=docker_run),
-                patch("run_with_test_database.subprocess.Popen", return_value=child),
+                patch("run_with_test_database.subprocess.Popen", return_value=child) as spawn,
                 patch("run_with_test_database.terminate_process") as terminate,
                 patch(
                     "sys.argv",
@@ -92,6 +94,13 @@ class TestDatabaseRunnerTest(unittest.TestCase):
             report = json.loads((report_dir / "database.json").read_text(encoding="utf-8"))
             self.assertEqual(report["status"], "timeout")
             self.assertEqual(report["exit_code"], 124)
+            credential_key = spawn.call_args.kwargs["env"]["A4N_PROVIDER_CREDENTIAL_KEY"]
+            self.assertEqual(len(base64.b64decode(credential_key, validate=True)), 32)
+            self.assertNotIn(credential_key, json.dumps(report))
+            self.assertEqual(
+                spawn.call_args.kwargs["env"]["A4N_PROMPT_SERVICE_PROMPTS_DIR"],
+                str(Path(__file__).resolve().parents[2] / "prompts"),
+            )
             terminate.assert_called_once_with(child)
             self.assertIn(
                 remove_container_command(report["container"]),
@@ -112,10 +121,11 @@ class TestDatabaseRunnerTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stderr="")
 
             with (
+                patch.dict("run_with_test_database.os.environ", {"A4N_PROMPT_SERVICE_PROMPTS_DIR": "/isolated/prompts"}),
                 patch("run_with_test_database.shutil.which", return_value="/usr/bin/docker"),
                 patch("run_with_test_database.free_port", return_value=54321),
                 patch("run_with_test_database.subprocess.run", side_effect=docker_run),
-                patch("run_with_test_database.subprocess.Popen", return_value=child),
+                patch("run_with_test_database.subprocess.Popen", return_value=child) as spawn,
                 patch(
                     "sys.argv",
                     ["run_with_test_database.py", "--report-dir", str(report_dir), "--", "true"],
@@ -126,6 +136,7 @@ class TestDatabaseRunnerTest(unittest.TestCase):
 
             report = json.loads((report_dir / "database.json").read_text(encoding="utf-8"))
             self.assertEqual(report["status"], "failed")
+            self.assertEqual(spawn.call_args.kwargs["env"]["A4N_PROMPT_SERVICE_PROMPTS_DIR"], "/isolated/prompts")
             self.assertIn("无法确认 PostgreSQL 容器已删除", report["cleanup_error"])
             self.assertFalse(any(command[:2] == ["docker", "rm"] for command in commands))
 

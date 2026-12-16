@@ -64,16 +64,6 @@ impl OrchestratorContext {
             .await
     }
 
-    pub(crate) async fn generated_videos_for_chapter(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<Vec<GeneratedVideoRecord>, AppError> {
-        self.video
-            .generated_videos_for_chapter(project_id, chapter_id)
-            .await
-    }
-
     pub(crate) async fn generated_video_by_id(
         &self,
         video_id: i64,
@@ -129,16 +119,6 @@ impl OrchestratorContext {
             });
         }
         Ok(config)
-    }
-
-    pub(crate) async fn update_generated_video_record(
-        &self,
-        video_id: i64,
-        input: UpdateGeneratedVideoRecordInput,
-    ) -> Result<GeneratedVideoRecord, AppError> {
-        self.video
-            .update_generated_video_record(video_id, input)
-            .await
     }
 
     pub(crate) async fn delete_generated_image_record_with_cleanup(

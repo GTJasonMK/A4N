@@ -11,7 +11,7 @@ pub use a4n_video_sidecar_contract::VideoMediaSource;
 pub type VideoGenerationRequest = a4n_video_sidecar_contract::VideoGenerationInput;
 pub type VideoMediaInput = a4n_video_sidecar_contract::VideoMediaInput<VideoMediaSource>;
 
-mod assembly;
+pub mod assembly;
 mod config;
 mod import;
 mod lifecycle;
@@ -43,6 +43,15 @@ pub use tail_frame::{
     video_shot_number,
 };
 pub use workflow::is_canvas_video_record_fields;
+
+pub fn video_provider_workflow_business_key(video_id: i64) -> Result<String, String> {
+    if video_id <= 0 {
+        return Err("generated_video_id 必须大于 0".to_string());
+    }
+    Ok(format!("video_provider_job:{video_id}"))
+}
+
+pub const VIDEO_PROMPT_OPTIMIZATION_WORKFLOW_KIND: &str = "video_prompt_optimization";
 
 #[cfg(test)]
 mod tests {

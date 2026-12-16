@@ -5,8 +5,7 @@ use a4n_domain::fact_feedback::{
 use a4n_domain::source_spans::source_spans_for_chapters;
 use a4n_error::AppError;
 use a4n_llm_context::{
-    COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft,
-    context_aware_system_user_request,
+    COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, context_aware_prompt_request,
 };
 use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
 use a4n_prompt::rendering::PromptRenderer;
@@ -145,14 +144,14 @@ impl OrchestratorContext {
             })?;
         }
         let system = prompt_renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 "fact_feedback::prepare_consolidation",
                 FACT_CONSOLIDATION_PROMPT,
                 &HashMap::new(),
                 Some(project_id),
             )
             .await?;
-        let request = context_aware_system_user_request(
+        let request = context_aware_prompt_request(
             system,
             ledger.into_manifest(
                 "按正文证据归纳资料变化，只返回 {\"changes\": [...]}。不需要变化时返回空数组。",

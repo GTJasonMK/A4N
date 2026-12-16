@@ -70,7 +70,7 @@ impl ChapterVideoGenerationHostPort for RuntimeVideoProviderHostPort<'_> {
         input: VideoProviderRequestInput,
         progress: &mut dyn VideoGenerationProgressPort,
     ) -> Result<VideoGenerationResult, AppError> {
-        self.submit_video(input, progress).await
+        self.submit_video(input, None, Some(progress)).await
     }
 
     fn runtime_config_snapshot(&self) -> Option<Value> {

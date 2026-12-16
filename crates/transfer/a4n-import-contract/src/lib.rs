@@ -9,12 +9,13 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 
 pub const IMPORT_SERVICE_NAME: &str = "import";
-pub const IMPORT_TRANSFORM_CAPABILITY_VERSION: &str = "import-transform-v3";
+pub const IMPORT_TRANSFORM_CAPABILITY_VERSION: &str = "import-transform-v4";
 pub const IMPORT_SERVICE_ADDR_ENV: &str = "A4N_IMPORT_SERVICE_ADDR";
 pub const IMPORT_SERVICE_DEFAULT_ADDR: &str = "127.0.0.1:47647";
 pub const MAX_PROJECT_TEXT_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
+pub const MAX_THEME_PACKAGE_BYTES: usize = 24 * 1024 * 1024;
+pub const MAX_THEME_RESOURCE_BYTES: usize = 20 * 1024 * 1024;
 
-/// Additive operation: v3 archive requests and responses remain unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ImportParseDocumentInput {
@@ -85,17 +86,25 @@ pub struct ImportReadMediaPackageZipInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct ImportReadMediaPackageZipEntryOutput {
+pub struct ImportReadThemePackageZipInput {
+    pub zip_bytes_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ImportReadPackageZipEntryOutput {
     pub path: String,
     pub bytes_base64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct ImportReadMediaPackageZipOutput {
-    pub manifest: serde_json::Value,
-    pub entries: Vec<ImportReadMediaPackageZipEntryOutput>,
+pub struct ImportReadPackageZipOutput<M = serde_json::Value> {
+    pub manifest: M,
+    pub entries: Vec<ImportReadPackageZipEntryOutput>,
 }
+
+pub type ImportReadThemePackageZipOutput = ImportReadPackageZipOutput<String>;
 
 impl ImportReadMediaPackageZipInput {
     pub fn from_zip_bytes(
@@ -113,16 +122,29 @@ impl ImportReadMediaPackageZipInput {
     }
 }
 
-impl ImportReadMediaPackageZipOutput {
+impl<M> ImportReadPackageZipOutput<M> {
+    pub fn from_entries(manifest: M, entries: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
+        Self {
+            manifest,
+            entries: entries
+                .into_iter()
+                .map(|(path, bytes)| ImportReadPackageZipEntryOutput {
+                    path,
+                    bytes_base64: BASE64.encode(bytes),
+                })
+                .collect(),
+        }
+    }
+
     pub fn into_manifest_and_entries_bytes(
         self,
-    ) -> Result<(serde_json::Value, HashMap<String, Vec<u8>>), ImportContractError> {
+    ) -> Result<(M, HashMap<String, Vec<u8>>), ImportContractError> {
         let mut entries = HashMap::new();
         for entry in self.entries {
             let bytes = decode_base64(entry.path.clone(), &entry.bytes_base64)?;
             if entries.insert(entry.path.clone(), bytes).is_some() {
                 return Err(ImportContractError::DuplicateZipEntry {
-                    label: "导入媒体项目包".to_string(),
+                    label: "导入包".to_string(),
                     path: entry.path,
                 });
             }
@@ -147,7 +169,7 @@ mod tests {
         .expect_err("unknown import fields must fail");
         assert!(error.to_string().contains("unknown field `legacy_mode`"));
         assert!(
-            serde_json::from_value::<ImportReadMediaPackageZipOutput>(serde_json::json!({
+            serde_json::from_value::<ImportReadPackageZipOutput>(serde_json::json!({
                 "manifest": {}
             }))
             .is_err()

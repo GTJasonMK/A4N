@@ -13,7 +13,7 @@ pub async fn list_local_embedding_models(
 ) -> Result<Vec<LocalEmbeddingModelSummary>, AppError> {
     if state.runtime_profile().uses_sidecars() {
         return crate::sidecar_clients::list_embedding_models(
-            state.capabilities().embedding.clone(),
+            state.capabilities().embedding_local.clone(),
         )
         .await;
     }

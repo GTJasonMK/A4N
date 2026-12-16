@@ -120,7 +120,7 @@ export const galgame = {
   resetData: "Reset generation data",
   resetFinishing: "Reset cleanup in progress",
   resetTitle: "Reset GALGame generation data",
-  resetMessage: "This deletes the current GALGame scripts, scenes, lines, choices, visual generation settings, generated media, task records, optimization sessions, and conversations.\n\nThe project, source content, source sync links, and model configuration are kept. Scripts and visual assets must be generated again after reset.\n\nThis cannot be undone. Continue?",
+  resetMessage: "This deletes the current GALGame scripts, scenes, lines, choices, visual generation settings, generated media, task records, workflow checkpoints, optimization sessions, and conversations.\n\nThe project, source content, source sync links, creative document history, and model configuration are kept. Old creative documents stop participating in automatic bindings and remain available for reading or explicit version references. Scripts and visual assets must be generated again after reset.\n\nThis cannot be undone. Continue?",
   resetCompleted: "GALGame project reset cleanup completed; you can continue creating",
   resetQueryFailed: "Failed to query project reset progress",
   refreshStatusFailed: "Failed to refresh project status",

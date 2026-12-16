@@ -1,5 +1,7 @@
+#[cfg(feature = "embedded-embedding")]
 use std::path::PathBuf;
 
+#[cfg(feature = "embedded-embedding")]
 use a4n_config::app_config;
 use a4n_domain::embedding::embedding_provider_capabilities;
 use a4n_embedding_provider_contract::EmbeddingModelIdentity;
@@ -24,6 +26,7 @@ pub(crate) fn model_identity_from_config(
     })
 }
 
+#[cfg(feature = "embedded-embedding")]
 pub(crate) fn resolve_fastembed_cache_dir(
     value: Option<&str>,
     default_cache_dir: PathBuf,
@@ -61,6 +64,7 @@ pub(crate) fn required_text(
         .ok_or_else(|| AppError::ConfigError(format!("嵌入配置 {name} 缺少{label}")))
 }
 
+#[cfg(feature = "embedded-embedding")]
 pub(super) struct ResolvedEmbeddingConfig {
     pub(super) identity: a4n_domain::provider_access::ProviderExecutionIdentity,
     pub(super) name: String,

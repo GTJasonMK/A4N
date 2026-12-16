@@ -1,4 +1,3 @@
-use a4n_domain::prompt_language::PromptOutputLanguage;
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use serde_json::Value;
 
@@ -49,39 +48,4 @@ pub(in crate::video::prompts::generation::frame_prompts) struct ReusableSegmentP
     pub draft_workflow_mode: PromptWorkflowMode,
     pub draft_prompt_type: &'a str,
     pub draft_title: &'a str,
-}
-
-pub(in crate::video::prompts::generation::frame_prompts) struct ReusableFrameRowsQuery<'a> {
-    pub service: &'a OrchestratorContext,
-    pub project_id: i64,
-    pub chapter_id: i64,
-    pub workflow_mode: PromptWorkflowMode,
-    pub prompt_type: &'a str,
-    pub source_metadata: &'a Value,
-    pub style: &'a str,
-    pub duration_secs: i32,
-    pub aspect_ratio: &'a str,
-    pub reference_ids: &'a Value,
-    pub generation_asset_fingerprint: &'a Value,
-    pub source_prompt_type: &'a str,
-    pub video_execution_identity: &'a Value,
-    pub prompt_output_language: PromptOutputLanguage,
-}
-
-pub(in crate::video) struct FrameImageLookupContext<'a> {
-    pub workflow_mode: PromptWorkflowMode,
-    pub prompt_type: &'a str,
-    pub source_metadata: &'a Value,
-    pub style: &'a str,
-    pub aspect_ratio: &'a str,
-    pub source_prompt_type: &'a str,
-    pub video_execution_identity: &'a Value,
-    pub prompt_output_language: PromptOutputLanguage,
-}
-
-pub(in crate::video) struct FrameImageLookupRowsQuery<'a> {
-    pub service: &'a OrchestratorContext,
-    pub project_id: i64,
-    pub chapter_id: i64,
-    pub context: FrameImageLookupContext<'a>,
 }

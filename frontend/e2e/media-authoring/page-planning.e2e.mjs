@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { login, clickButton, buttonMatching, waitForNoDialog } from "../full-project/user-flow.mjs";
+import { login, clickButton, buttonMatching, waitForNoDialog, expandProgressDetails } from "../full-project/user-flow.mjs";
 import { callBrowserApiCommand } from "../full-project/webApi.mjs";
+import { configureBrowserFixtureModel } from "../full-project/model-fixtures.mjs";
 
 const fixture = JSON.parse(readFileSync(process.env.A4N_MEDIA_AUTHORING_CLI_REPORT, "utf8"));
 const artifacts = process.env.A4N_BROWSER_E2E_ARTIFACT_DIR;
@@ -11,14 +12,7 @@ let complete = false;
 const dialog = () => $('.a4n-modal-layer:not([data-modal-state="exiting"]) [role="dialog"]');
 
 async function setModel(model) {
-  await browser.execute((name) => {
-    const key = "a4n:local-runtime-settings:v1";
-    const settings = JSON.parse(localStorage.getItem(key));
-    const selected = settings.llm.find((item) => item.is_default);
-    if (!selected) throw new Error("Missing isolated model config");
-    Object.assign(selected, { model: name, max_output_tokens: 20_000, max_context_tokens: 128_000, max_concurrent: 2 });
-    localStorage.setItem(key, JSON.stringify(settings));
-  }, model);
+  await configureBrowserFixtureModel("llm", model, { name: "分页隔离验收" });
 }
 
 async function chooseStage(label) {
@@ -105,15 +99,7 @@ async function capture(name, width) {
 describe("Per-page manga planning against the real Host", () => {
   before(async () => {
     await login();
-    await browser.url("/settings");
-    await clickButton("LLM 服务");
-    await clickButton("新增 LLM 配置");
-    for (const [label, value] of [
-      ["配置名称", "分页隔离验收"], ["模型", "a4n-virtual-text"],
-      ["接口地址", process.env.A4N_BROWSER_E2E_PROVIDER_URL], ["访问密钥", "a4n-e2e-provider-key"],
-    ]) await $(`//label[contains(.,"${label}")]//input`).setValue(value);
-    await clickButton(/创建|保存/);
-    await buttonMatching("分页隔离验收");
+    await setModel("a4n-virtual-text");
   });
 
   after(() => writeFileSync(`${artifacts}/page-planning-report.json`, JSON.stringify({ success: complete, checks }, null, 2)));
@@ -133,7 +119,10 @@ describe("Per-page manga planning against the real Host", () => {
       await closeDialog();
       await browser.waitUntil(() => preview.isFocused(), { timeout: 3000, interval: 50 });
       await $('//button[normalize-space(.)="生成至页数与页面规划"]').click();
-      await waitText(/第 [12] 页剧情内容：生成中/);
+      await dialog().waitForDisplayed();
+      await expandProgressDetails(await dialog());
+      await waitText(/正在|连接模型|等待模型/);
+      assert.notEqual(await dialog().$('[role="progressbar"]').getAttribute("aria-valuenow"), "100");
       assert.equal(await deleteStageButton().isEnabled(), false);
       await capture("running", width);
       if (width === 390) {
@@ -156,6 +145,7 @@ describe("Per-page manga planning against the real Host", () => {
         checks.push("Refresh recovers completed pagination and opens the existing editor");
       } else {
         await waitText(/任务已完成/);
+        await expandProgressDetails(await dialog());
         const text = await dialog().getText();
         assert.match(text, /页面内容已完成 2\/2 页/);
         assert.match(text, /Token/);
@@ -174,6 +164,7 @@ describe("Per-page manga planning against the real Host", () => {
     await $('//button[normalize-space(.)="生成至页数与页面规划"]').click();
     await waitText(/输出纠正仍未完成/);
     await waitText(/任务失败/);
+    await expandProgressDetails(await dialog());
     assert.match(await dialog().getText(), /第 2 页剧情内容/);
     await capture("failed", 1440);
     await closeDialog();
@@ -186,6 +177,7 @@ describe("Per-page manga planning against the real Host", () => {
     await closeDialog();
     await $('//button[normalize-space(.)="继续生成至页数与页面规划"]').click();
     await waitText(/任务已完成/);
+    await expandProgressDetails(await dialog());
     assert.match(await dialog().getText(), /已复用检查点/);
     await closeDialog();
     checks.push("Failure identifies page 2; resume previews and reuses the outline and successful page");
@@ -248,14 +240,7 @@ describe("Per-page manga planning against the real Host", () => {
     await capture("delete-stage-refreshed", 390);
     checks.push("Deleting preprocessing clears its dependent outputs while retaining page identities; the workspace stays readable after refresh");
 
-    await browser.execute((config) => {
-      const key = "a4n:local-runtime-settings:v1";
-      const settings = JSON.parse(localStorage.getItem(key));
-      settings.image = [config];
-      settings.default_source.image = "local";
-      settings.next_id = Math.max(settings.next_id, config.id + 1);
-      localStorage.setItem(key, JSON.stringify(settings));
-    }, fixture.runtime_config_snapshot.image);
+    await configureBrowserFixtureModel("image", "gpt-image-2.6-sunburst");
     const deletion = await freshProject("a4n-virtual-text", 1440);
     await generateManga(deletion);
     await openProject(deletion.projectId);

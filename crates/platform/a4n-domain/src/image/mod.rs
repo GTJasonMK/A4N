@@ -17,7 +17,7 @@ pub use generation::{
     IMAGE_TYPE_VIDEO_KEY_FRAME, IMAGE_TYPE_VIDEO_START_FRAME, IMAGE_TYPE_VIDEO_STORYBOARD_FRAME,
     IMAGE_TYPE_VIDEO_TAIL_FRAME, VideoFrameImageGenerationContext, image_generation_prompt_id,
     image_generation_shot_number, image_generation_source, image_generation_source_hash,
-    is_system_managed_image_type, is_video_frame_prompt_image_type,
+    image_generation_step_key, is_system_managed_image_type, is_video_frame_prompt_image_type,
     video_frame_image_generation_context,
 };
 pub use references::{
@@ -41,6 +41,23 @@ pub const STABLE_DIFFUSION_IMAGE_BACKEND: &str =
     crate::provider_access::ModelAdapter::StableDiffusion.backend_id();
 pub const COMFYUI_IMAGE_BACKEND: &str = crate::provider_access::ModelAdapter::Comfyui.backend_id();
 pub const CLIPROXY_MAX_REFERENCE_IMAGES: usize = 3;
+
+#[inline]
+pub fn tail_frame_metadata_belongs_to_video(
+    image_type: &str,
+    metadata_json: Option<&serde_json::Value>,
+    video_id: i64,
+) -> bool {
+    image_type == IMAGE_TYPE_VIDEO_TAIL_FRAME
+        && image_generation_source(metadata_json)
+            == Some(IMAGE_GENERATION_SOURCE_VIDEO_TAIL_FRAME_CAPTURE)
+        && metadata_json
+            .and_then(|metadata| metadata.get("generation_context"))
+            .and_then(|context| context.get("video_id"))
+            .and_then(serde_json::Value::as_i64)
+            == Some(video_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

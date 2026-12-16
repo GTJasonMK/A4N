@@ -104,8 +104,10 @@ fn project_projection_keeps_existing_fields_and_trims_optional_text() {
 
     let value = optimization_project_context(&project);
 
-    assert_eq!(value["id"], 3);
-    assert_eq!(value["raw_blueprint"], "蓝图");
-    assert!(value["export_config"].is_null());
-    assert_eq!(value.as_object().unwrap().len(), 11);
+    assert_eq!(
+        value,
+        json!({"id":3,"title":"旧城","description":"悬疑故事",
+        "project_type":"novel_long","status":"draft","current_chapter":4,
+        "raw_blueprint":"蓝图","export_config":null})
+    );
 }

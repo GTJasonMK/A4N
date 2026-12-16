@@ -15,7 +15,10 @@ use a4n_service_protocol::{
     BatchCommitPolicy, BatchSummary, GenerationError, GenerationFinishReason, GenerationResultRef,
     MAX_TEXT_DELTA_BYTES, ProgressEvent, StreamTextHash,
 };
-use a4n_video_contract::{resolve_video_segment_number, video_segment_recipe_from_metadata};
+use a4n_video_contract::{
+    chapter_generation::required_video_execution_identity, resolve_video_segment_number,
+    video_segment_recipe_from_metadata,
+};
 use futures::future::BoxFuture;
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
@@ -35,7 +38,6 @@ use super::super::{
     super::{
         GenerateChapterVideoPromptInput, VIDEO_PROMPT_CHECKPOINT_STAGE_CODE,
         VideoPromptApplicationContext, VideoPromptProgressUpdate,
-        provider::request_rules::required_video_execution_identity,
     },
     records::{expected_contract_version, video_execution_segment_identity_matches},
 };

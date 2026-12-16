@@ -1,52 +1,18 @@
 ---
 name: character_analysis
 ---
+<!-- a4n:definition {"schema_version":1,"task":"character_analysis","stage":"interpretation","regions":[],"messages":[{"id":"instructions","role":"system","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}},{"id":"input","role":"user","source":{"kind":"input"}}],"parameters":{}} -->
 
-你是一位专业的角色分析专家。请对以下角色进行深度分析。
+<!-- a4n:region {"id":"goal","title":"角色与目标","kind":"goal","enabled":true} -->
+分析 {{ character_name }} 的行为、动机、声音与变化，角色定位为 {{ character_role | default(value="主要角色") }}。让结论能够解释其在具体情境下的选择。
 
-## 角色信息
-- 姓名：{{ character_name }}
-- 角色定位：{{ character_role | default(value="主要角色") }}
+<!-- a4n:region {"id":"method","title":"人物分析方法","kind":"method","enabled":true} -->
+从实际行为和对白归纳稳定倾向，再检查相反证据、情境压力和人物矛盾。连接欲望、恐惧与决策代价；说明当前成长阶段由哪些事件支持。将可观察特征、解释性判断和后续创作建议分开，证据不足时保留不确定性。对白风格分析措辞、句式、对象差异和潜台词，不仅罗列性格形容词。
 
-{% if character_description %}
-## 角色描述
-{{ character_description }}
-{% endif %}
+<!-- a4n:region {"id":"reference","title":"本次角色资料","kind":"reference","enabled":true} -->
+{% if character_description %}角色描述：{{ character_description }}{% endif %}
+{% if character_appearances %}出场与行为：{{ character_appearances }}{% endif %}
+{% if story_context %}故事背景：{{ story_context }}{% endif %}
 
-{% if character_appearances %}
-## 出场记录
-{{ character_appearances }}
-{% endif %}
-
-{% if story_context %}
-## 故事背景
-{{ story_context }}
-{% endif %}
-
-## 分析维度
-请从以下维度进行深度分析：
-
-1. **性格特征**：
-   - 显性性格（表面行为模式）
-   - 隐性性格（深层动机和恐惧）
-   - 性格矛盾点（内在冲突）
-
-2. **行为模式**：
-   - 面对不同情境的典型反应
-   - 决策倾向
-   - 人际关系模式
-
-3. **角色弧线**：
-   - 当前所处阶段
-   - 成长方向预判
-   - 关键转折点
-
-4. **对话风格**：
-   - 语言习惯和口头禅
-   - 在不同对象面前的说话方式
-   - 语言中透露的心理状态
-
-5. **潜在属性**：
-   - 未被明写的性格侧面
-   - 可开发的支线潜力
-   - 与其他角色的潜在化学反应
+<!-- a4n:region {"id":"output","title":"输出要求","kind":"output","enabled":true} -->
+按当前任务要求组织性格、行为模式、成长弧、对白风格及可开发方向。每个主要判断给出材料中的行为依据，不虚构经历、对白或已经发生的未来转变。

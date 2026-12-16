@@ -14,6 +14,7 @@ impl OrchestratorContext {
         embedding_identity: &EmbeddingModelIdentity,
         data_types: Option<Vec<String>>,
     ) -> Result<SearchFilter, AppError> {
+        self.require_project_rag_index_settled(project_id).await?;
         let stored_metadata = self
             .project_rag_metadata(project_id)
             .await

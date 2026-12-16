@@ -299,6 +299,28 @@ pub struct VideoSegmentPlanV2 {
     pub reference_image_ids: Vec<i64>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VideoSegmentPlanResponse {
+    pub segments: Vec<VideoSegmentPlanInput>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VideoSegmentPlanInput {
+    pub source_shot_id: String,
+    pub covered_beat_ids: Vec<String>,
+    pub title: String,
+    pub scene_summary: String,
+    pub blocking_summary: String,
+    pub spatial_anchors: Vec<VideoSpatialAnchorV1>,
+    pub emotion_action_goals: Vec<VideoEmotionActionGoalV1>,
+    pub video_intent: VideoIntentV1,
+    pub emotional_arc: VideoEmotionalArcV1,
+    pub performance_plan: VideoPerformancePlanV2,
+    pub material_coverage: VideoMaterialCoverageV1,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VideoSpatialAnchorV1 {

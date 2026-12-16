@@ -1,6 +1,6 @@
 use super::registry::COMMAND_SPECS;
 use super::{
-    API_COMMANDS, RUNTIME_EQUIVALENTS, RuntimeConfigPolicy, command_descriptor,
+    API_COMMANDS, RUNTIME_EQUIVALENTS, RuntimeConfigPolicy, command_admission, command_descriptor,
     command_runtime_config_policy, is_destructive,
 };
 use crate::generation_tasks::GENERATION_START_ROUTES;

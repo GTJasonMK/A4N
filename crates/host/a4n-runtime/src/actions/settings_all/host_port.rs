@@ -1,12 +1,15 @@
+use std::collections::HashMap;
+
 use a4n_api_contract::config::{PromptRow, SettingsAllHostPort};
+use a4n_api_contract::package::PackageId;
 use a4n_error::AppError;
 use async_trait::async_trait;
-use tera::Tera;
 
 use crate::{
     AppState,
     actions::prompt_records::{
-        prompt_get_runtime_entry, prompt_list_runtime_entries, prompt_update_many_runtime,
+        prompt_context, prompt_get_runtime_entry, prompt_list_runtime_entries,
+        prompt_update_many_runtime,
     },
 };
 
@@ -17,6 +20,15 @@ pub(super) struct RuntimeSettingsAllHostPort<'a> {
 #[async_trait]
 impl SettingsAllHostPort for RuntimeSettingsAllHostPort<'_> {
     async fn modified_prompts(&self) -> Result<Vec<PromptRow>, AppError> {
+        if self.state.runtime_profile().uses_sidecars()
+            && !self
+                .state
+                .package_read_application()
+                .execution_enabled(PackageId::AiWorkflow)
+                .await?
+        {
+            return Ok(Vec::new());
+        }
         Ok(prompt_list_runtime_entries(self.state)
             .await
             .map_err(|error| {
@@ -35,23 +47,19 @@ impl SettingsAllHostPort for RuntimeSettingsAllHostPort<'_> {
         &self,
         rows: &[PromptRow],
     ) -> Result<Vec<(String, String)>, AppError> {
+        let mut sources = HashMap::with_capacity(rows.len());
         let mut snapshots = Vec::with_capacity(rows.len());
         for row in rows {
+            sources.insert(row.name.clone(), row.content.clone());
             let entry = prompt_get_runtime_entry(self.state, &row.name)
                 .await
-                .map_err(|_| {
-                    AppError::InvalidArgument(format!(
-                        "提示词 {} 导入失败：注册表中不存在",
-                        row.name
-                    ))
-                })?;
-            let mut tera = Tera::default();
-            tera.add_raw_template(&row.name, &row.content)
-                .map_err(|error| {
-                    AppError::InvalidArgument(format!("提示词 {} 模板编译失败：{error}", row.name))
-                })?;
+                .map_err(AppError::InvalidArgument)?;
             snapshots.push((row.name.clone(), entry.content));
         }
+        self.state
+            .prompt_mutation_application()
+            .validate_runtime_sources(&prompt_context(), sources)
+            .await?;
         Ok(snapshots)
     }
 

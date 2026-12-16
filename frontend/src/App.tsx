@@ -6,7 +6,6 @@ import {
   useLocation,
   useNavigate,
   useNavigationType,
-  useParams,
 } from "react-router-dom";
 import { Activity, Moon, Network, Settings, Sun } from "lucide-react";
 import { extractErrorMessage } from "./api";
@@ -46,6 +45,9 @@ import {
   isStandaloneWindow,
   openStandaloneWindow,
 } from "./utils/standaloneWindow";
+import { useCapabilityModules, useCapabilityModulesStore } from "./capabilities/frontendModules";
+
+const buildHasPackage = (packageId: string): boolean => __A4N_PACKAGES__.includes(packageId);
 
 const NovelList = lazy(() =>
   import("./pages/NovelList").then((m) => ({ default: m.NovelList })),
@@ -61,35 +63,8 @@ const NovelDetail = lazy(() =>
 const WritingDesk = lazy(() =>
   import("./pages/WritingDesk").then((m) => ({ default: m.WritingDesk })),
 );
-const VideoProjectWorkspace = lazy(() =>
-  import("./pages/VideoProjectWorkspace").then((m) => ({
-    default: m.VideoProjectWorkspace,
-  })),
-);
-const VideoStudioCanvas = lazy(() =>
-  import("./pages/VideoStudioCanvas").then((m) => ({
-    default: m.VideoStudioCanvas,
-  })),
-);
-function VideoStudioCanvasRoute() {
-  const { id } = useParams();
-  return <VideoStudioCanvas key={id} />;
-}
-const ComicProjectWorkspace = lazy(() =>
-  import("./pages/ComicProjectWorkspace").then((m) => ({
-    default: m.ComicProjectWorkspace,
-  })),
-);
-const GalgameProjectWorkspace = lazy(() =>
-  import("./pages/GalgameProjectWorkspace").then((m) => ({
-    default: m.GalgameProjectWorkspace,
-  })),
-);
 const SettingsPage = lazy(() =>
   import("./pages/settings").then((m) => ({ default: m.SettingsPage })),
-);
-const AgentMonitor = lazy(() =>
-  import("./pages/AgentMonitor").then((m) => ({ default: m.AgentMonitor })),
 );
 const CreatorNotificationsPage = lazy(() =>
   import("./pages/CreatorNotificationsPage").then((m) => ({ default: m.CreatorNotificationsPage })),
@@ -97,11 +72,13 @@ const CreatorNotificationsPage = lazy(() =>
 const TestCenterPage = lazy(() =>
   import("./pages/admin/TestCenterPage").then((m) => ({ default: m.TestCenterPage })),
 );
-const AssetDependencyGraphDialog = lazy(() =>
-  import("./pages/novel-detail/asset-graph/AssetDependencyGraphDialog").then(
-    (m) => ({ default: m.AssetDependencyGraphDialog }),
-  ),
-);
+const AssetDependencyGraphDialog = __A4N_BUILD_LINEAGE__
+  ? lazy(() =>
+      import("./pages/novel-detail/asset-graph/AssetDependencyGraphDialog").then(
+        (m) => ({ default: m.AssetDependencyGraphDialog }),
+      ),
+    )
+  : null;
 
 function RouteFallback() {
   const { t } = useI18n();
@@ -159,6 +136,9 @@ function RouteStage({ direction, children }: { direction: string; children: Reac
 
 function RouteContent() {
   const location = useLocation();
+  const { modules, loading: modulesLoading, error: moduleError } = useCapabilityModules();
+  const { addToast } = useToast();
+  const notifiedModuleError = useRef<string | null>(null);
   const navigationType = useNavigationType();
   const previousPathRef = useRef(location.pathname);
   const previousDepth = routeDepth(previousPathRef.current);
@@ -174,6 +154,16 @@ function RouteContent() {
     previousPathRef.current = location.pathname;
   }, [location.pathname]);
 
+  useEffect(() => {
+    if (!moduleError) {
+      notifiedModuleError.current = null;
+      return;
+    }
+    if (notifiedModuleError.current === moduleError) return;
+    notifiedModuleError.current = moduleError;
+    addToast(moduleError, "error");
+  }, [addToast, moduleError]);
+
   return (
     <RouteStage
       key={location.pathname}
@@ -188,27 +178,15 @@ function RouteContent() {
           />
           <Route path="/novel/:id" element={<NovelDetail />} />
           <Route path="/write/:id" element={<WritingDesk />} />
-          <Route
-            path="/video-project/:id"
-            element={<VideoProjectWorkspace />}
-          />
-          <Route
-            path="/canvas-project/:id"
-            element={<VideoStudioCanvasRoute />}
-          />
-          <Route
-            path="/comic-project/:id"
-            element={<ComicProjectWorkspace />}
-          />
-          <Route
-            path="/galgame-project/:id"
-            element={<GalgameProjectWorkspace />}
-          />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/notifications" element={<CreatorNotificationsPage />} />
           <Route path="/admin/test-center" element={<TestCenterPage />} />
-          <Route path="/agents" element={<AgentMonitor />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {modules.flatMap(({ moduleId, manifestSha256, routes, Component }) => routes.map((path) => (
+            <Route key={path} path={path} element={
+              <ErrorBoundary key={`${moduleId}:${manifestSha256}`}><Component /></ErrorBoundary>
+            } />
+          )))}
+          <Route path="*" element={modulesLoading ? <RouteFallback /> : <Navigate to="/" replace />} />
         </Routes>
       </Suspense>
     </RouteStage>
@@ -240,11 +218,12 @@ function Layout({ children }: { children: React.ReactNode }) {
   const standaloneWindow = isStandaloneWindow();
   const projectId = currentProjectIdFromPath(location.pathname);
   const dependencyGraphAvailable =
-    !standaloneWindow && projectId != null && isPackageVisible("lineage-view") &&
+    buildHasPackage("lineage-view") && !standaloneWindow && projectId != null && isPackageVisible("lineage-view") &&
     !/^\/canvas-project\/\d+(?:\/|$)/.test(location.pathname);
   const settingsShortcutAvailable =
     !standaloneWindow && location.pathname !== "/" && location.pathname !== "/settings";
   const agentMonitorAvailable =
+    useCapabilityModulesStore((state) => state.modules.some((module) => module.moduleId === "agent")) &&
     !standaloneWindow && user != null && location.pathname !== "/agents" && isPackageVisible("agent");
   const [dependencyGraphOpen, setDependencyGraphOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<"light" | "dark">(() =>
@@ -391,7 +370,7 @@ function Layout({ children }: { children: React.ReactNode }) {
           </>
         }
       />
-      {dependencyGraphAvailable && dependencyGraphOpen && projectId != null ? (
+      {AssetDependencyGraphDialog && dependencyGraphAvailable && dependencyGraphOpen && projectId != null ? (
         <Suspense fallback={<LoadingSpinner size="md" text={t("common.loading")} />}>
           <AssetDependencyGraphDialog
             open

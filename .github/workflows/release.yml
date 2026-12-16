@@ -10,6 +10,10 @@ on:
         description: Existing version tag to package
         required: true
         type: string
+      size_regression_reason:
+        description: Explain any delivery size regression
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -18,192 +22,201 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: short
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  A4N_RELEASE_REPOSITORY: ${{ github.repository }}
 
 jobs:
-  linux-x86_64:
-    name: Linux x86_64 installers
+  capability-frontend:
     runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - run: node scripts/dev/build-capability-frontend-modules.mjs --package-set full --output capability-modules
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: capability-frontend
+          path: capability-modules
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop:
+    name: Desktop installers (${{ matrix.platform }})
+    needs: capability-frontend
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            installers: deb,rpm
+          - platform: windows-x86_64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            installers: msi
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            installers: dmg
+    defaults:
+      run:
+        shell: bash
+    env:
+      DESKTOP_PLATFORM: ${{ matrix.platform }}
+      DESKTOP_TARGET: ${{ matrix.target }}
+      DESKTOP_INSTALLERS: ${{ matrix.installers }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
-      - name: Install Linux bundle dependencies
+      - uses: dtolnay/rust-toolchain@f133eefe930d61f0d9371efd474daf0125ed3dd1 # 1.95.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.14'
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+        with:
+          name: capability-frontend
+          path: target/capability-modules
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential curl file libfuse2t64 libgtk-3-dev libayatana-appindicator3-dev \
-            librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev patchelf pkg-config rpm
+            build-essential curl file libarchive-tools libfuse2t64 libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev minisign patchelf pkg-config rpm xz-utils
 
-      - uses: dtolnay/rust-toolchain@f133eefe930d61f0d9371efd474daf0125ed3dd1 # 1.95.0
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version 2.12.0 --locked
-
-      - name: Configure updater public key
+      - name: Install Windows packaging tools
+        if: runner.os == 'Windows'
         run: |
-          public_key="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV.fetch(0))).dig("plugins", "updater", "pubkey")' crates/host/a4n-tauri/tauri.conf.json)"
-          test -n "$public_key"
-          echo "TAURI_UPDATER_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
+          rustup component add llvm-tools
+          archive=target/minisign-0.12-win64.zip
+          curl --fail --show-error --silent --location --retry 3 \
+            --output "$archive" https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip
+          echo "37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479  $archive" | sha256sum -c -
+          python -m zipfile -e "$archive" target/minisign
+          cygpath -w "$PWD/target/minisign/minisign-win64/x86_64" >> "$GITHUB_PATH"
 
-      - name: Build signed deb and rpm packages
+      - name: Install macOS packaging tools
+        if: runner.os == 'macOS'
+        run: brew install minisign
+
+      - name: Build release components
+        run: |
+          npm ci --prefix frontend
+          cargo install tauri-cli --version 2.12.0 --locked
+          ./scripts/dev/setup-onnxruntime.sh
+          ./scripts/dev/prepare-tauri-external-bin.sh --release --package-set full --native-desktop --target "$DESKTOP_TARGET"
+
+      - name: Build, sign and check Core and full offline installers
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          ./scripts/dev/setup-onnxruntime.sh
-          ./scripts/dev/build-tauri-bundle.sh \
-            --target x86_64-unknown-linux-gnu \
-            --release \
-            --bundles deb,rpm
+          TAURI_UPDATER_PUBLIC_KEY="$(ruby -rjson -e 'print JSON.parse(File.read(ARGV.fetch(0))).dig("plugins", "updater", "pubkey")' crates/host/a4n-tauri/tauri.conf.json)"
+          test -n "$TAURI_UPDATER_PUBLIC_KEY"
+          export TAURI_UPDATER_PUBLIC_KEY
+          output="artifacts/$DESKTOP_PLATFORM"
+          bundle="target/$DESKTOP_TARGET/release/bundle"
+          online_assets="$output/capability-assets"
+          expires_at="$(( $(date +%s) + 365 * 86400 ))"
+          mkdir -p "$output"
 
-      - name: Stage signed release assets
-        run: |
-          mkdir -p artifacts/linux-x86_64
-          find target/x86_64-unknown-linux-gnu/release/bundle -type f \
-            \( -name '*.deb' -o -name '*.deb.sig' -o -name '*.rpm' -o -name '*.rpm.sig' \) \
-            -exec cp '{}' artifacts/linux-x86_64/ \;
-          target/x86_64-unknown-linux-gnu/release/a4n-migration release-data-migrations \
-            > artifacts/linux-x86_64/data-migrations.json
-          test -n "$(find artifacts/linux-x86_64 -type f -name '*.deb' -print -quit)"
-          test -n "$(find artifacts/linux-x86_64 -type f -name '*.rpm' -print -quit)"
+          collect_installers() {
+            local variant="$1" destination="$2" suffix="$3" offline_assets="${4:-}" format installer
+            local formats
+            IFS=, read -r -a formats <<<"$DESKTOP_INSTALLERS"
+            mkdir -p "$destination"
+            for format in "${formats[@]}"; do
+              local files=("$bundle/$format"/*."$format")
+              if [[ "${#files[@]}" -ne 1 || ! -f "${files[0]}" ]]; then
+                printf 'Expected one %s installer for %s in %s\n' "$format" "$variant" "$bundle" >&2
+                return 1
+              fi
+              installer="$destination/$(basename "${files[0]}" ".$format")$suffix.$format"
+              local compression=()
+              if [[ "$variant" == full-offline ]]; then
+                compression=(--full-offline)
+              fi
+              case "$format" in
+                deb) bash scripts/dev/recompress-deb.sh "${compression[@]}" "${files[0]}" "$installer" ;;
+                rpm)
+                  python scripts/dev/recompress-rpm.py "${compression[@]}" "${files[0]}" "$installer"
+                  rpm --checksig "$installer"
+                  rpm2cpio "$installer" > /dev/null
+                  ;;
+                *) cp "${files[0]}" "$installer" ;;
+              esac
+              case "$format" in
+                deb|rpm|dmg) cargo tauri signer sign --app-version "${RELEASE_TAG#v}" "$installer" >/dev/null ;;
+                msi) cp "${files[0]}.sig" "$installer.sig" ;;
+              esac
+              test -s "$installer.sig"
+              local check
+              case "$format" in
+                deb|rpm) check=(bash scripts/checks/check-linux-tauri-installer.sh) ;;
+                msi) check=(pwsh -NoProfile -File scripts/checks/check-windows-tauri-installer.ps1 -Msi) ;;
+                dmg) check=(bash scripts/checks/check-macos-tauri-installer.sh) ;;
+              esac
+              A4N_INSTALLER_OFFLINE_ASSETS="$offline_assets" \
+              A4N_INSTALLER_SIZE_REPORT="$output/$DESKTOP_PLATFORM-$variant-$format-files.json" \
+                "${check[@]}" "$installer"
+            done
+          }
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: linux-x86_64
-          path: artifacts/linux-x86_64
-          if-no-files-found: error
-          retention-days: 14
+          core_bundles="$DESKTOP_INSTALLERS"
+          if [[ "$DESKTOP_INSTALLERS" == dmg ]]; then
+            core_bundles=app,dmg
+          fi
+          build=(./scripts/dev/build-tauri-bundle.sh --target "$DESKTOP_TARGET" --package-set core --release)
+          "${build[@]}" --no-build-sidecars --bundles "$core_bundles"
+          collect_installers core "$output" ""
+          if [[ "$DESKTOP_INSTALLERS" == dmg ]]; then
+            cp "$bundle"/macos/*.app.tar.gz "$bundle"/macos/*.app.tar.gz.sig "$output/"
+          elif [[ "$DESKTOP_PLATFORM" == linux-x86_64 ]]; then
+            target/tauri-sidecars/a4n-migration-"$DESKTOP_TARGET" release-data-migrations > "$output/data-migrations.json"
+          fi
 
-  windows-x86_64:
-    name: Windows x86_64 installer
-    runs-on: windows-2025
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-
-      - uses: dtolnay/rust-toolchain@f133eefe930d61f0d9371efd474daf0125ed3dd1 # 1.95.0
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version 2.12.0 --locked
-
-      - name: Configure updater public key
-        shell: bash
-        run: |
-          public_key="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV.fetch(0))).dig("plugins", "updater", "pubkey")' crates/host/a4n-tauri/tauri.conf.json)"
-          test -n "$public_key"
-          echo "TAURI_UPDATER_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
-
-      - name: Build signed MSI installer
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        shell: bash
-        run: |
-          ./scripts/dev/setup-onnxruntime.sh
-          ./scripts/dev/build-tauri-bundle.sh \
-            --target x86_64-pc-windows-msvc \
-            --release \
-            --bundles msi
-
-      - name: Stage signed release assets
-        shell: bash
-        run: |
-          mkdir -p artifacts/windows-x86_64
-          find target/x86_64-pc-windows-msvc/release/bundle -type f \
-            \( -name '*.msi' -o -name '*.msi.zip' -o -name '*.msi.zip.sig' \) \
-            -exec cp '{}' artifacts/windows-x86_64/ \;
-          test -n "$(find artifacts/windows-x86_64 -type f -name '*.msi' -print -quit)"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: windows-x86_64
-          path: artifacts/windows-x86_64
-          if-no-files-found: error
-          retention-days: 14
-
-  macos-arm64:
-    name: macOS Apple Silicon installer
-    runs-on: macos-15
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-
-      - uses: dtolnay/rust-toolchain@f133eefe930d61f0d9371efd474daf0125ed3dd1 # 1.95.0
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version 2.12.0 --locked
-
-      - name: Configure updater public key
-        run: |
-          public_key="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV.fetch(0))).dig("plugins", "updater", "pubkey")' crates/host/a4n-tauri/tauri.conf.json)"
-          test -n "$public_key"
-          echo "TAURI_UPDATER_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
-
-      - name: Build signed DMG installer
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          ./scripts/dev/setup-onnxruntime.sh
-          ./scripts/dev/build-tauri-bundle.sh \
-            --target aarch64-apple-darwin \
-            --release \
-            --bundles app,dmg
-
-      - name: Stage signed release assets
-        run: |
-          mkdir -p artifacts/macos-arm64
-          find target/aarch64-apple-darwin/release/bundle -type f \
-            \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' \) \
-            -exec cp '{}' artifacts/macos-arm64/ \;
-          test -n "$(find artifacts/macos-arm64 -type f -name '*.dmg' -print -quit)"
+          publisher=(python scripts/release_capabilities.py --target "$DESKTOP_TARGET")
+          "${publisher[@]}" stage --binaries-dir target/tauri-sidecars --output target/capability-payloads
+          seal=("${publisher[@]}" seal --payloads target/capability-payloads --modules target/capability-modules --expires-at "$expires_at")
+          "${seal[@]}" --output "$online_assets" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
+          offline_assets="$online_assets"
+          offline_config=()
+          if [[ "$DESKTOP_PLATFORM" == linux-x86_64 ]]; then
+            offline_assets=target/offline-capabilities
+            "${seal[@]}" --output "$offline_assets" --base-url https://offline.invalid --store-for-installer
+          elif [[ "$DESKTOP_INSTALLERS" == dmg ]]; then
+            offline_config=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          "${build[@]}" --bundle-only --offline-capabilities "$offline_assets" --bundles "$DESKTOP_INSTALLERS" "${offline_config[@]}"
+          collect_installers full-offline "$output/offline" -offline "$offline_assets"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: macos-arm64
-          path: artifacts/macos-arm64
+          name: desktop-${{ matrix.platform }}
+          path: artifacts/${{ matrix.platform }}
           if-no-files-found: error
           retention-days: 14
 
   draft-release:
     name: Create and verify draft release
-    needs: [linux-x86_64, windows-x86_64, macos-arm64]
+    needs: desktop
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -214,6 +227,7 @@ jobs:
 
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
         with:
+          pattern: desktop-*
           path: artifacts
 
       - name: Install signature verifier
@@ -221,29 +235,79 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y minisign
 
+      - uses: dtolnay/rust-toolchain@f133eefe930d61f0d9371efd474daf0125ed3dd1 # 1.95.0
+
       - name: Verify tag and package version
         id: version
         shell: bash
         run: |
-          version="$(cargo metadata --no-deps --format-version 1 | ruby -rjson -e 'puts JSON.parse(STDIN.read).fetch("packages").find { |package| package.fetch("name") == "a4n-tauri" }.fetch("version")')"
+          version="$(cargo metadata --locked --no-deps --format-version 1 | ruby -rjson -e '
+            packages = JSON.parse(STDIN.read).fetch("packages").to_h { |package| [package.fetch("name"), package.fetch("version")] }
+            versions = packages.values_at("a4n-tauri", "a4n-server", "a4n-control", "a4n-runtime", "a4n-process-catalog")
+            abort "core release versions differ" unless versions.uniq.length == 1 && versions.first
+            puts versions.first
+          ')"
           test "$RELEASE_TAG" = "v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Assemble release assets and signed update manifest
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.14'
+
+      - name: Collect verified desktop and capability assets
+        run: |
+          mkdir release-assets
+          find artifacts/desktop-* -type f ! -name 'data-migrations.json' -exec cp '{}' release-assets/ \;
+
+      - name: Check desktop delivery sizes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIZE_REGRESSION_REASON: ${{ inputs.size_regression_reason }}
+        run: |
+          previous_release="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            ruby -rjson -rrubygems -e '
+              current = Gem::Version.new(ARGV.fetch(0).delete_prefix("v"))
+              releases = JSON.parse(STDIN.read).flatten.filter_map do |release|
+                next if release.fetch("draft") || release.fetch("prerelease")
+                tag = release.fetch("tag_name")
+                next unless tag.match?(/\Av\d+\.\d+\.\d+\z/)
+                version = Gem::Version.new(tag.delete_prefix("v"))
+                next unless version < current
+                next unless release.fetch("assets").any? { |asset| asset.fetch("name").start_with?("delivery-sizes-") }
+                [version, tag]
+              end
+              puts releases.max_by(&:first)&.last
+            ' "$RELEASE_TAG")"
+          if [[ -n "$previous_release" ]]; then
+            mkdir -p size-baseline
+            gh release download "$previous_release" --dir size-baseline --pattern 'delivery-sizes-*.json'
+          fi
+          measure() {
+            local baseline=()
+            if [[ -n "$previous_release" ]]; then
+              baseline=(--baseline "size-baseline/delivery-sizes-$1.json")
+            fi
+            python3 scripts/release_capabilities.py --target "$1" measure-delivery \
+              --installers "artifacts/desktop-$2" --offline-installers "artifacts/desktop-$2/offline" \
+              --assets release-assets --regression-reason="$SIZE_REGRESSION_REASON" "${baseline[@]}"
+          }
+          measure x86_64-unknown-linux-gnu linux-x86_64
+          measure x86_64-pc-windows-msvc windows-x86_64
+          measure aarch64-apple-darwin macos-arm64
+
+      - name: Assemble and verify update manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p release-assets
-          find artifacts -type f ! -name 'data-migrations.json' -exec cp '{}' release-assets/ \;
-          migration_file=artifacts/linux-x86_64/data-migrations.json
+          migration_file=artifacts/desktop-linux-x86_64/data-migrations.json
           test -f "$migration_file"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            is_draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')"
-            test "$is_draft" = "true" || { echo "refusing to modify a published release" >&2; exit 1; }
+          if gh release view "$RELEASE_TAG" --json isDraft,body,name > release-lookup.json; then
+            test "$(ruby -rjson -e 'puts JSON.parse(STDIN.read).fetch("isDraft")' < release-lookup.json)" = true ||
+              { echo "refusing to modify a published release" >&2; exit 1; }
           else
-            gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$RELEASE_TAG" > release-lookup.json
           fi
-          gh release view "$RELEASE_TAG" --json body --jq '.body' > release-notes.md
+          ruby -rjson -e 'print JSON.parse(STDIN.read).fetch("body")' < release-lookup.json > release-notes.md
           ruby scripts/release_update_manifest.rb \
             --version "${{ steps.version.outputs.version }}" \
             --tag "$RELEASE_TAG" \
@@ -264,7 +328,13 @@ jobs:
       - name: Upload assets to draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$RELEASE_TAG" release-assets/* --clobber
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            title="$(ruby -rjson -e 'puts JSON.parse(STDIN.read).fetch("name")' < release-lookup.json)"
+            gh release create "$RELEASE_TAG" --draft --verify-tag --title "$title" --notes-file release-notes.md
+          fi
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" = true
+          gh release upload "$RELEASE_TAG" release-assets/* --clobber
 
       - name: Download and verify published draft assets
         env:
@@ -272,7 +342,8 @@ jobs:
         run: |
           mkdir -p downloaded-assets
           gh release download "$RELEASE_TAG" --dir downloaded-assets
-          (cd downloaded-assets && sha256sum -c SHA256SUMS)
+          cmp release-assets/SHA256SUMS downloaded-assets/SHA256SUMS
+          (cd downloaded-assets && sha256sum -c ../release-assets/SHA256SUMS)
           ruby scripts/checks/check-updater-release.rb \
             --assets downloaded-assets \
             --manifest downloaded-assets/latest.json \

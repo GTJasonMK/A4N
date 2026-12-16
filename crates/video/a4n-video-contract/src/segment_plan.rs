@@ -7,6 +7,21 @@ use crate::{
     video_segment_content_fingerprint,
 };
 
+/// Derive the public prompt text from the persisted segment data.
+#[inline]
+pub fn video_segment_plan_visual_prompt(metadata: Option<&Value>) -> Result<String, String> {
+    #[derive(serde::Serialize)]
+    struct Prompt<'a> {
+        segments: &'a [Value],
+    }
+
+    let segments = metadata
+        .and_then(|metadata| metadata.get("segments"))
+        .and_then(Value::as_array)
+        .ok_or("片段规划 metadata_json 缺少有效的 segments 数组")?;
+    serde_json::to_string(&Prompt { segments }).map_err(|error| error.to_string())
+}
+
 /// 持久化规划只有 metadata.segments 一个事实来源。
 pub fn video_segment_plan_from_metadata(
     metadata: &Value,

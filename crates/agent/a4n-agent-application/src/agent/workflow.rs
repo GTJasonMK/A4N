@@ -12,7 +12,9 @@ impl AgentWorkflowBindingApplicationPort for AgentApplication {
         origin: &AgentWorkflowOrigin,
         workflow_id: i64,
     ) -> Result<(), AppError> {
-        AgentApplication::bind_owned_workflow(self, origin, workflow_id).await
+        a4n_db::agent::bind_owned_workflow(self.executor(), origin, workflow_id)
+            .await
+            .map_err(agent_db_error_to_app)
     }
 }
 
@@ -77,10 +79,21 @@ impl AgentApplication {
 
 #[async_trait::async_trait]
 impl AgentWorkflowCancelApplicationPort for AgentApplication {
-    async fn workflow_cancel_candidates(
+    async fn workflow_cancel_candidate(
         &self,
-        after_id: i64,
-    ) -> Result<Vec<AgentWorkflowCancelSnapshot>, AppError> {
-        AgentApplication::workflow_cancel_candidates(self, after_id).await
+        workflow_run_id: i64,
+    ) -> Result<Option<AgentWorkflowCancelSnapshot>, AppError> {
+        if workflow_run_id <= 0 {
+            return Err(AppError::InvalidArgument(
+                "workflow_run_id 必须大于 0".into(),
+            ));
+        }
+        let Some(owner) = self.workflow_owner(workflow_run_id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(AgentWorkflowCancelSnapshot {
+            workflow_run_id,
+            owner_stopped: self.generation_owner_stopped(&owner).await?,
+        }))
     }
 }

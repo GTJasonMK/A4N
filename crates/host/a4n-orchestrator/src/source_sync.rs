@@ -12,11 +12,13 @@ pub(in crate::source_sync) use projection::source_sync_plan_summary;
 pub(in crate::source_sync) use service::ApplySourceSyncApplicationInput;
 pub(crate) use workflow_rules::source_sync_apply_workflow_run_input;
 
-use crate::prompt_records::PromptRendererAdapter;
+use std::sync::Arc;
+
 use a4n_api_contract::source_sync::{
     ApplySourceSyncInput, SourceSyncPlanSummary, SourceSyncProjectInput,
 };
 use a4n_error::AppError;
+use a4n_galgame_host_contract::pipeline::GalgameSourceSyncPreparationPort;
 use a4n_queue::TaskFamilyContext;
 use a4n_queue::priority::{TaskKind as QueueTaskKind, TaskPriority};
 
@@ -48,18 +50,30 @@ impl a4n_api_contract::source_sync::SourceSyncReadApplicationPort for crate::Orc
     }
 }
 
+pub struct SourceSyncMutations {
+    service: Arc<crate::OrchestratorContext>,
+    galgame: Arc<dyn GalgameSourceSyncPreparationPort>,
+}
+
+impl SourceSyncMutations {
+    pub fn new(
+        service: Arc<crate::OrchestratorContext>,
+        galgame: Arc<dyn GalgameSourceSyncPreparationPort>,
+    ) -> Self {
+        Self { service, galgame }
+    }
+}
+
 #[async_trait::async_trait]
-impl a4n_api_contract::source_sync::SourceSyncMutationApplicationPort
-    for crate::OrchestratorContext
-{
+impl a4n_api_contract::source_sync::SourceSyncMutationApplicationPort for SourceSyncMutations {
     async fn apply(
         &self,
         user_id: i64,
         input: ApplySourceSyncInput,
         prompt_renderer: &dyn a4n_api_contract::prompt::PromptRenderPort,
     ) -> Result<SourceSyncPlanSummary, AppError> {
-        let prompt_renderer = PromptRendererAdapter(prompt_renderer);
         let run = self
+            .service
             .source_sync_run_for_user_validated(user_id, input.sync_run_id)
             .await?;
         let context = TaskFamilyContext::new(
@@ -68,18 +82,28 @@ impl a4n_api_contract::source_sync::SourceSyncMutationApplicationPort
             Some(run.from_snapshot_id),
             "source_sync",
         )?;
+        let task_kind =
+            if rules::source_sync_decisions_require_galgame_preparation(&input.decisions) {
+                QueueTaskKind::GalgameGeneration
+            } else {
+                QueueTaskKind::SourceSync
+            };
         let plan = self
+            .service
             .queue_run_tracked_with_family_context(
-                QueueTaskKind::SourceSync,
+                task_kind,
                 TaskPriority::Medium,
                 context,
                 || async move {
-                    self.run_source_sync_apply_validated(ApplySourceSyncApplicationInput {
-                        run,
-                        decisions: input.decisions,
-                        galgame_prompt_renderer: Some(&prompt_renderer),
-                    })
-                    .await
+                    self.service
+                        .run_source_sync_apply_validated(ApplySourceSyncApplicationInput {
+                            user_id,
+                            run,
+                            decisions: input.decisions,
+                            prompt_renderer,
+                            galgame: self.galgame.as_ref(),
+                        })
+                        .await
                 },
             )
             .await?;
@@ -87,7 +111,8 @@ impl a4n_api_contract::source_sync::SourceSyncMutationApplicationPort
     }
 
     async fn detach(&self, user_id: i64, input: SourceSyncProjectInput) -> Result<(), AppError> {
-        self.detach_derived_project_for_user_validated(user_id, input.derived_project_id)
+        self.service
+            .detach_derived_project_for_user_validated(user_id, input.derived_project_id)
             .await
     }
 }
@@ -105,24 +130,5 @@ mod tests;
 pub(crate) fn source_sync_db_error(
     error: a4n_db::source_sync::SourceSyncDbError,
 ) -> a4n_error::AppError {
-    match error {
-        a4n_db::source_sync::SourceSyncDbError::InvalidArgument(message) => {
-            a4n_error::AppError::InvalidArgument(message)
-        }
-        a4n_db::source_sync::SourceSyncDbError::InvalidState { current, operation } => {
-            a4n_error::AppError::InvalidState { current, operation }
-        }
-        a4n_db::source_sync::SourceSyncDbError::NotFound(message) => {
-            a4n_error::AppError::NotFound(message)
-        }
-        a4n_db::source_sync::SourceSyncDbError::Forbidden(message) => {
-            a4n_error::AppError::Forbidden(message)
-        }
-        a4n_db::source_sync::SourceSyncDbError::Internal(message) => {
-            a4n_error::AppError::Internal(anyhow::anyhow!(message))
-        }
-        a4n_db::source_sync::SourceSyncDbError::Database(error) => {
-            a4n_error::AppError::database(error)
-        }
-    }
+    error.into()
 }

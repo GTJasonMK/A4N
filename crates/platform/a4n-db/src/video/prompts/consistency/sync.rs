@@ -7,6 +7,8 @@ mod persistence;
 mod preservation;
 mod validation;
 
+pub(crate) use orchestration::sync_chapter_video_prompts_in_transaction;
+#[cfg(test)]
 pub use orchestration::sync_chapter_video_prompts_with_generation_runs;
 
 pub(super) fn validate_prompt_sync_draft(

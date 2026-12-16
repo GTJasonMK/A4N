@@ -7,6 +7,8 @@
 #   ./scripts/dev/prepare-tauri-external-bin.sh --target x86_64-unknown-linux-gnu
 #   ./scripts/dev/prepare-tauri-external-bin.sh --debug
 #   ./scripts/dev/prepare-tauri-external-bin.sh --no-build
+#   ./scripts/dev/prepare-tauri-external-bin.sh --package-set core
+#   ./scripts/dev/prepare-tauri-external-bin.sh --with-local-server
 #   ./scripts/dev/prepare-tauri-external-bin.sh --dry-run
 #
 # Tauri appends "-<target-triple>{.exe}" to every bundle.externalBin entry.
@@ -20,16 +22,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/common.sh
 source "$SCRIPT_DIR/../lib/common.sh"
 
-tool_rows="$(release_tool_rows)"
-TOOL_SPECS=()
-while IFS=$'\t' read -r package binary; do
-    TOOL_SPECS+=("$package:$binary")
-done <<<"$tool_rows"
-
 BUILD_MODE="release"
 TARGET_TRIPLE=""
 SKIP_BUILD=false
 DRY_RUN=false
+PACKAGE_SET=""
+TOOL_LAYOUT=(--native-desktop)
+REQUIRES_ONNX=false
 
 print_command() {
     local arg
@@ -61,6 +60,21 @@ while [[ $# -gt 0 ]]; do
             SKIP_BUILD=true
             shift
             ;;
+        --package-set)
+            if [[ $# -lt 2 || -z "${2:-}" ]]; then
+                die "--package-set 需要提供能力包集合"
+            fi
+            PACKAGE_SET="$2"
+            shift 2
+            ;;
+        --native-desktop)
+            TOOL_LAYOUT=(--native-desktop)
+            shift
+            ;;
+        --with-local-server)
+            TOOL_LAYOUT=()
+            shift
+            ;;
         --dry-run)
             DRY_RUN=true
             shift
@@ -74,6 +88,19 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ -z "$PACKAGE_SET" ]]; then
+    PACKAGE_SET="core"
+fi
+
+tool_rows="$(release_tool_rows "$PACKAGE_SET" "${TOOL_LAYOUT[@]}")"
+TOOL_SPECS=()
+while IFS=$'\t' read -r package binary; do
+    TOOL_SPECS+=("$package:$binary")
+done <<<"$tool_rows"
+if package_set_requires_onnx "$PACKAGE_SET"; then
+    REQUIRES_ONNX=true
+fi
 
 host_target_triple() {
     rustc -vV | sed -n 's/^host: //p'
@@ -98,6 +125,10 @@ if [[ -z "$TARGET_TRIPLE" ]]; then
     TARGET_TRIPLE="$(host_target_triple)"
 fi
 [[ -n "$TARGET_TRIPLE" ]] || die "无法确定 Rust target triple"
+SHARED_MIGRATOR=false
+if [[ "$BUILD_MODE" == release && "$TARGET_TRIPLE" == *-linux-gnu ]]; then
+    SHARED_MIGRATOR=true
+fi
 
 TARGET_ROOT="$CARGO_TARGET_DIR"
 PROFILE_DIR="$(cargo_profile_dir "$TARGET_ROOT")"
@@ -132,63 +163,83 @@ log_info "target: $TARGET_TRIPLE"
 log_info "profile: $BUILD_MODE"
 log_info "output: $EXTERNAL_BIN_DIR"
 
-if ! $DRY_RUN; then
+if ! $DRY_RUN && $REQUIRES_ONNX; then
     require_onnxruntime
 fi
 
 build_external_binaries() {
-    local spec package component_package is_component base_rustflags="${RUSTFLAGS:-}"
-    local -a cargo_base=(cargo build)
+    local spec package groups group
+    local -a cargo_base=(cargo build --locked)
     [[ "$BUILD_MODE" == "release" ]] && cargo_base+=(--release)
     [[ -n "$TARGET_TRIPLE" ]] && cargo_base+=(--target "$TARGET_TRIPLE")
-    local -a component_packages=() all_args=("${cargo_base[@]}") host_args=("${cargo_base[@]}") component_args=("${cargo_base[@]}")
-    while IFS= read -r component_package; do
-        [[ -n "$component_package" ]] && component_packages+=("$component_package")
-    done < <(runtime_component_packages)
+    local -a packages=() all_args=() host_args=() worker_args=() core_service_args=() service_args=() import_args=()
     for spec in "${TOOL_SPECS[@]}"; do
         package="${spec%%:*}"
+        packages+=("$package")
         all_args+=(-p "$package")
-        is_component=false
-        for component_package in "${component_packages[@]}"; do
-            [[ "$package" == "$component_package" ]] && is_component=true
-        done
-        if $is_component; then
-            component_args+=(-p "$package")
-        else
-            host_args+=(-p "$package")
-        fi
     done
-    if [[ "$BUILD_MODE" == "release" ]]; then
-        component_args+=(--config 'profile.release.lto="off"')
-    fi
 
     if $SKIP_BUILD; then
         $DRY_RUN && log_info "build externalBin: skipped (--no-build)"
         return 0
     fi
+
+    if [[ "$BUILD_MODE" == "release" ]]; then
+        groups="$(release_build_group_rows "$SHARED_MIGRATOR" "${packages[@]}")"
+        while IFS=$'\t' read -r group package; do
+            case "$group" in
+                host) host_args+=(-p "$package") ;;
+                worker) worker_args+=(-p "$package") ;;
+                core-service) core_service_args+=(-p "$package") ;;
+                service) service_args+=(-p "$package") ;;
+                import) import_args+=(-p "$package") ;;
+            esac
+        done <<<"$groups"
+        if $SHARED_MIGRATOR; then
+            worker_args+=(--features a4n-migration/desktop-shared-runtime)
+        fi
+    fi
+    local -a dynamic_build=("${cargo_base[@]}" --config 'profile.release.lto="off"')
     if $DRY_RUN; then
         log_info "build externalBin:"
         if [[ "$BUILD_MODE" == "release" ]]; then
-            print_command "${host_args[@]}"
-            log_info "Host retains fat LTO; component packages use -C prefer-dynamic with release LTO off"
-            print_command "${component_args[@]}"
+            if (( ${#host_args[@]} )); then
+                print_command "${cargo_base[@]}" "${host_args[@]}"
+            fi
+            log_info "Host retains fat LTO; Core Services, optional Services and database Workers build separately"
+            if (( ${#import_args[@]} )); then
+                print_command "${dynamic_build[@]}" "${import_args[@]}"
+            fi
+            if (( ${#core_service_args[@]} )); then
+                print_command "${dynamic_build[@]}" "${core_service_args[@]}"
+            fi
+            if (( ${#service_args[@]} )); then
+                print_command "${dynamic_build[@]}" "${service_args[@]}"
+            fi
+            print_command "${dynamic_build[@]}" "${worker_args[@]}"
         else
-            print_command "${all_args[@]}"
+            print_command "${cargo_base[@]}" "${all_args[@]}"
         fi
     else
         (
             cd "$PROJECT_ROOT"
             if [[ "$BUILD_MODE" != "release" ]]; then
-                "${all_args[@]}"
+                "${cargo_base[@]}" "${all_args[@]}"
             else
-                if [[ -n "$base_rustflags" ]]; then
-                    export RUSTFLAGS="$base_rustflags"
-                else
-                    unset RUSTFLAGS
+                if (( ${#host_args[@]} )); then
+                    "${cargo_base[@]}" "${host_args[@]}"
                 fi
-                "${host_args[@]}"
-                export RUSTFLAGS="$(runtime_component_rustflags "$base_rustflags" "$TARGET_TRIPLE" tauri)"
-                "${component_args[@]}"
+                export CARGO_ENCODED_RUSTFLAGS="$(runtime_component_encoded_rustflags "$TARGET_TRIPLE" tauri)"
+                if (( ${#import_args[@]} )); then
+                    "${dynamic_build[@]}" "${import_args[@]}"
+                fi
+                if (( ${#core_service_args[@]} )); then
+                    "${dynamic_build[@]}" "${core_service_args[@]}"
+                fi
+                if (( ${#service_args[@]} )); then
+                    "${dynamic_build[@]}" "${service_args[@]}"
+                fi
+                "${dynamic_build[@]}" "${worker_args[@]}"
             fi
         )
     fi
@@ -207,6 +258,11 @@ prepare_external_binary() {
         log_ok "$(basename "$target_binary")"
     else
         [[ -f "$source_binary" ]] || die "缺少 externalBin 二进制: $source_binary"
+        if $SHARED_MIGRATOR && [[ "$package" == a4n-migration ]]; then
+            require_command readelf
+            readelf -d "$source_binary" | rg -q 'NEEDED.*\[liba4n_db\.so\]' \
+                || die "Linux 桌面迁移器未链接同批 Core 数据库库，请重建发布组件"
+        fi
         cp "$source_binary" "$target_binary"
         if [[ "$TARGET_TRIPLE" != *-windows-* ]]; then
             chmod +x "$target_binary"
@@ -220,25 +276,48 @@ for spec in "${TOOL_SPECS[@]}"; do
     prepare_external_binary "${spec%%:*}" "${spec#*:}"
 done
 
-runtime_source="$(onnxruntime_root)/lib/$RUNTIME_NAME"
-runtime_target="$EXTERNAL_BIN_DIR/$RUNTIME_NAME"
-if $DRY_RUN; then
-    log_info "copy ONNX Runtime:"
-    print_command cp "$runtime_source" "$runtime_target"
+external_binary_names="$(release_external_binary_names "$PACKAGE_SET" "$TARGET_TRIPLE")"
+while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    command=("$SCRIPT_DIR/setup-${name%.exe}.sh" --target "$TARGET_TRIPLE" --output "$EXTERNAL_BIN_DIR/$name")
+    if [[ "$BUILD_MODE" == release ]]; then
+        command+=(--release)
+    fi
+    if $DRY_RUN; then
+        print_command "${command[@]}"
+    else
+        "${command[@]}"
+        mkdir -p "$EXTERNAL_BIN_DIR/licenses"
+        cp "$PROJECT_ROOT/tools/${name%.exe}/LICENSE" "$EXTERNAL_BIN_DIR/licenses/${name%.exe}.txt"
+    fi
+done <<<"$external_binary_names"
+
+if $REQUIRES_ONNX; then
+    runtime_source="$(onnxruntime_root)/lib/$RUNTIME_NAME"
+    runtime_target="$EXTERNAL_BIN_DIR/$RUNTIME_NAME"
+    if $DRY_RUN; then
+        log_info "copy ONNX Runtime:"
+        print_command cp "$runtime_source" "$runtime_target"
+    else
+        [[ -f "$runtime_source" ]] || die "缺少 ONNX Runtime 动态库: $runtime_source"
+        rm -f \
+            "$EXTERNAL_BIN_DIR/libonnxruntime.dylib" \
+            "$EXTERNAL_BIN_DIR/libonnxruntime.so.1" \
+            "$EXTERNAL_BIN_DIR/onnxruntime.dll"
+        cp "$runtime_source" "$runtime_target"
+        log_ok "$RUNTIME_NAME"
+    fi
 else
-    [[ -f "$runtime_source" ]] || die "缺少 ONNX Runtime 动态库: $runtime_source"
-    rm -f \
-        "$EXTERNAL_BIN_DIR/libonnxruntime.dylib" \
-        "$EXTERNAL_BIN_DIR/libonnxruntime.so.1" \
-        "$EXTERNAL_BIN_DIR/onnxruntime.dll"
-    cp "$runtime_source" "$runtime_target"
-    log_ok "$RUNTIME_NAME"
+    if ! $DRY_RUN; then
+        rm -f "$EXTERNAL_BIN_DIR/libonnxruntime.dylib" "$EXTERNAL_BIN_DIR/libonnxruntime.so.1" "$EXTERNAL_BIN_DIR/onnxruntime.dll"
+    fi
+    log_info "skip ONNX Runtime: selected packages have no local embedding service"
 fi
 
 copy_shared_rust_runtime() {
     $DRY_RUN && { log_info "copy shared Rust runtime: $EXTERNAL_BIN_DIR"; return 0; }
     [[ "$BUILD_MODE" == "release" ]] || return 0
-    local source pattern rust_std_dir db_library_name
+    local source pattern rust_std_dir db_library_name copied_std=false
     rust_std_dir="$(rustc --target "$TARGET_TRIPLE" --print target-libdir)"
     local -a patterns=()
     case "$TARGET_TRIPLE" in
@@ -248,19 +327,22 @@ copy_shared_rust_runtime() {
     esac
     source="$PROFILE_DIR/deps/$db_library_name"
     [[ -f "$source" ]] || die "缺少共享数据库动态库: $source"
-    cp -L "$source" "$EXTERNAL_BIN_DIR/$db_library_name"
+    copy_release_runtime_library "$source" "$EXTERNAL_BIN_DIR/$db_library_name" "$TARGET_TRIPLE"
     for pattern in "${patterns[@]}"; do
-        for source in "$PROFILE_DIR/$pattern"; do
+        for source in "$PROFILE_DIR"/$pattern; do
             [[ -f "$source" ]] || continue
-            cp -L "$source" "$EXTERNAL_BIN_DIR/$(basename "$source")"
+            copy_release_runtime_library "$source" "$EXTERNAL_BIN_DIR/$(basename "$source")" "$TARGET_TRIPLE"
+            copied_std=true
         done
     done
     for pattern in "${patterns[@]}"; do
-        for source in "$rust_std_dir/$pattern"; do
+        for source in "$rust_std_dir"/$pattern; do
             [[ -f "$source" ]] || continue
-            cp -L "$source" "$EXTERNAL_BIN_DIR/$(basename "$source")"
+            copy_release_runtime_library "$source" "$EXTERNAL_BIN_DIR/$(basename "$source")" "$TARGET_TRIPLE"
+            copied_std=true
         done
     done
+    $copied_std || die "缺少 Rust 共享标准库: $rust_std_dir"
 }
 
 copy_shared_rust_runtime

@@ -176,6 +176,65 @@ fn provider(
 }
 
 #[tokio::test]
+async fn inspiration_json_mode_preserves_conditional_validation_over_responses() {
+    let schema = a4n_domain::inspiration::inspiration_output_schema();
+    for completed in [false, true] {
+        let output = json!({
+            "ai_message": "继续构思", "next_question": null, "progress_summary": null,
+            "ui_control": {"type": "info_display"}, "conversation_state": {},
+            "is_complete": completed,
+        });
+        let content = output.to_string();
+        let server = LocalProvider::start(move |_| {
+            ProviderResponse::bytes(
+                "text/event-stream",
+                events_with_content(LlmProtocolKind::OpenAiResponses, "valid", &content),
+            )
+        })
+        .await;
+        let request = ChatRequest::system_user("灵感对话", "继续构思", None, Some(20_000))
+            .with_json_response_format()
+            .with_prompt_output_contract("inspiration", schema.clone())
+            .unwrap();
+        let validator = request.output_validator().unwrap().unwrap();
+        let response = collect_chat_stream(
+            provider("openai-responses", &server.base_url, 2).as_ref(),
+            request,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            validator
+                .validate(&serde_json::from_str::<Value>(&response.message.content).unwrap())
+                .is_ok(),
+            !completed,
+            "完成时缺少 genre 必须仍被完整业务合同拒绝"
+        );
+        let captured = server.requests();
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0].uri, "/responses");
+        let body: Value = serde_json::from_slice(&captured[0].body).unwrap();
+        assert_eq!(body["text"]["format"], json!({"type": "json_object"}));
+        assert_eq!(body["max_output_tokens"], 20_000);
+        let encoded = body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| message["content"].as_str())
+            .find_map(|text| text.split_once("[A4N_OUTPUT_CONTRACT]"))
+            .unwrap()
+            .1
+            .split_once("[/A4N_OUTPUT_CONTRACT]")
+            .unwrap()
+            .0;
+        assert_eq!(
+            serde_json::from_str::<Value>(encoded).unwrap()["schema"],
+            schema
+        );
+    }
+}
+
+#[tokio::test]
 async fn model_contract_matrix_llm_all_presets_use_actual_protocol_and_contract() {
     for preset in LLM_PROVIDER_CAPABILITIES {
         let protocol = preset.protocol;
@@ -183,11 +242,20 @@ async fn model_contract_matrix_llm_all_presets_use_actual_protocol_and_contract(
             ProviderResponse::bytes("text/event-stream", events(protocol, "valid"))
         })
         .await;
-        let response =
-            collect_chat_stream(provider(preset.id, &server.base_url, 2).as_ref(), request())
-                .await
-                .unwrap_or_else(|error| panic!("{}: {error}", preset.id));
-        request()
+        let provider = provider(preset.id, &server.base_url, 2);
+        let request = request();
+        let preview = a4n_llm_provider_contract::request_body_preview(
+            &a4n_test_support::provider_http::provider_identity(preset.id, &server.base_url),
+            provider.model_name(),
+            None,
+            provider.capabilities(),
+            &request,
+        )
+        .unwrap();
+        let response = collect_chat_stream(provider.as_ref(), request.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", preset.id));
+        request
             .output_validator()
             .unwrap()
             .unwrap()
@@ -196,6 +264,7 @@ async fn model_contract_matrix_llm_all_presets_use_actual_protocol_and_contract(
         let captured = server.requests();
         assert_eq!(captured.len(), 1);
         let body: Value = serde_json::from_slice(&captured[0].body).unwrap();
+        assert_eq!(body, preview, "request preview differs on {}", preset.id);
         let text = body.to_string();
         assert!(
             text.contains("editable creative direction")

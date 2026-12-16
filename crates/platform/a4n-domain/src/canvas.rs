@@ -1,12 +1,34 @@
 mod references;
 mod transfer;
+mod workflow_snapshot;
 
 pub use references::*;
 pub use transfer::*;
+pub use workflow_snapshot::*;
 
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
+
+pub const WORKFLOW_KIND_VIDEO_CANVAS_GRAPH: &str = "video_canvas_graph";
+
+pub fn canvas_node_step_key(node_id: i64) -> Result<String, String> {
+    if node_id <= 0 {
+        return Err("画布 node_id 必须大于 0".to_string());
+    }
+    Ok(format!("canvas_node:{node_id}"))
+}
+
+pub fn canvas_config_i64(config: &Value, key: &str) -> Result<Option<i64>, String> {
+    let Some(value) = config.get(key).filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    value
+        .as_i64()
+        .filter(|value| *value > 0)
+        .map(Some)
+        .ok_or_else(|| format!("{key} 必须是正整数"))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CanvasTextAssetRecordInput {

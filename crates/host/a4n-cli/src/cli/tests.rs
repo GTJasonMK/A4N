@@ -29,6 +29,19 @@ mod tests {
     }
 
     #[test]
+    fn registry_package_commands_require_explicit_versions_and_resume_identity() {
+        for (args, label) in [
+            (vec!["a4n", "package", "available", "--refresh"], "package available"),
+            (vec!["a4n", "package", "install", "manga", "--version", "1.0.0", "--yes"], "package install"),
+            (vec!["a4n", "package", "install", "manga", "--version", "1.0.0", "--operation-id", "operation-1", "--resume", "--yes"], "package install"),
+        ] {
+            assert_eq!(Cli::try_parse_from(args).unwrap().command.label(), label);
+        }
+        assert!(Cli::try_parse_from(["a4n", "package", "install", "manga", "--yes"]).is_err());
+        assert!(Cli::try_parse_from(["a4n", "package", "install", "manga", "--version", "1.0.0", "--resume", "--yes"]).is_err());
+    }
+
+    #[test]
     fn infers_agent_phases_only_for_work_commands() {
         assert!(
             Command::Call {

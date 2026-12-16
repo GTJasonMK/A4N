@@ -99,7 +99,7 @@ impl OrchestratorContext {
                 .into(),
         );
         let system_prompt = prompt_renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 "OptimizeService.propose_patches",
                 "content_optimization_patch",
                 &prompt_vars,

@@ -1,5 +1,6 @@
 mod characters;
 mod foreshadowing;
+mod project_index;
 mod scenes;
 mod story;
 
@@ -16,6 +17,7 @@ pub use foreshadowing::{
     foreshadowing_items_for_rag_ingest, pending_foreshadowing_before_chapter,
     pending_foreshadowing_for_project, pending_foreshadowing_search_rows,
 };
+pub use project_index::project_index_revision;
 pub use scenes::{
     RagSceneOccurrenceRow, RagSceneProfileRow, RagSceneTransitionRow,
     scene_occurrences_for_rag_ingest, scene_profiles_for_rag_ingest,

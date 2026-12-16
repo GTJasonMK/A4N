@@ -72,7 +72,6 @@ class DeployPlanTest(unittest.TestCase):
         (self.root / "crates/process/a4n-process-catalog/release-tools.json").write_text(
             json.dumps(
                 [
-                    {"package": "a4n-agent-worker", "binary": "a4n-agent-worker"},
                     {"package": "a4n-control", "binary": "a4n-control"},
                 ]
             ),

@@ -291,6 +291,33 @@ pub struct CanvasMediaAssetSummary {
     pub updated_at: String,
 }
 
+impl From<a4n_domain::media::MediaAssetRecord> for CanvasMediaAssetSummary {
+    fn from(asset: a4n_domain::media::MediaAssetRecord) -> Self {
+        Self {
+            id: asset.id,
+            project_id: asset.project_id,
+            root_project_id: asset.root_project_id,
+            source_snapshot_id: asset.source_snapshot_id,
+            source_chapter_id: asset.source_chapter_id,
+            source_snapshot_chapter_id: asset.source_snapshot_chapter_id,
+            media_kind: asset.media_kind,
+            origin: asset.origin,
+            file_path: asset.file_path,
+            thumbnail_path: asset.thumbnail_path,
+            width: asset.width,
+            height: asset.height,
+            duration_secs: asset.duration_secs,
+            fps: asset.fps,
+            file_size: asset.file_size,
+            checksum: asset.checksum,
+            status: asset.status,
+            error_message: asset.error_message,
+            created_at: asset.created_at.to_string(),
+            updated_at: asset.updated_at.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewCanvasNodeRequestInput {
@@ -427,7 +454,10 @@ pub trait CanvasReadApplicationPort: Send + Sync {
         user_id: i64,
         input: ReadCanvasGraphInput,
     ) -> Result<CanvasGraphReadResult, a4n_error::AppError>;
+}
 
+#[async_trait::async_trait]
+pub trait ProjectTextAssetApplicationPort: Send + Sync {
     async fn list_text_assets(
         &self,
         user_id: i64,
@@ -439,6 +469,12 @@ pub trait CanvasReadApplicationPort: Send + Sync {
         user_id: i64,
         input: ListCanvasTextAssetVersionsInput,
     ) -> Result<Vec<CanvasTextAssetVersionSummary>, a4n_error::AppError>;
+
+    async fn save_text_asset(
+        &self,
+        user_id: i64,
+        input: SaveCanvasTextAssetInput,
+    ) -> Result<CanvasTextAssetSummary, a4n_error::AppError>;
 }
 
 /// Host-facing Canvas mutation boundary.
@@ -455,12 +491,6 @@ pub trait CanvasMutationApplicationPort: Send + Sync {
         user_id: i64,
         input: EditCanvasGraphInput,
     ) -> Result<CanvasGraphEditResult, a4n_error::AppError>;
-
-    async fn save_text_asset(
-        &self,
-        user_id: i64,
-        input: SaveCanvasTextAssetInput,
-    ) -> Result<CanvasTextAssetSummary, a4n_error::AppError>;
 }
 
 fn canvas_port(

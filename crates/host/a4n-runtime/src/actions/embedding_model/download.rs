@@ -18,14 +18,14 @@ pub async fn download_embedding_model(
 ) -> Result<LocalEmbeddingModelSummary, AppError> {
     let model = required_text(&input.model, "fastembed 模型名")?;
     if state.runtime_profile().uses_sidecars() {
-        let client = state.capabilities().embedding.clone();
+        let client = state.capabilities().embedding_local.clone();
         let queue_cancel_token = cancel_token.clone();
         return state
             .provider_runtime()
-            .queue_run_tracked_with_cancel(
+            .queue_run_tracked_for_package(
                 QueueTaskKind::EmbeddingDownload,
                 TaskPriority::Low,
-                None,
+                a4n_api_contract::package::PackageId::EmbeddingLocal,
                 queue_cancel_token,
                 || async move {
                     crate::sidecar_clients::download_embedding_model_events(

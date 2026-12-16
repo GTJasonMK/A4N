@@ -123,3 +123,12 @@ pub(in crate::routes::commands) async fn get_model_usage_report(
         model_usage_actions::get_model_usage_report(state.runtime(), user_id, input).await?;
     to_value(result)
 }
+
+pub(in crate::routes::commands) async fn get_model_usage_request(
+    state: &ServerState,
+    user_id: i64,
+    args: &Value,
+) -> Result<Value, ApiError> {
+    let input = strict_command_input(args, "get_model_usage_request")?;
+    to_value(model_usage_actions::get_model_usage_request(state.runtime(), user_id, input).await?)
+}

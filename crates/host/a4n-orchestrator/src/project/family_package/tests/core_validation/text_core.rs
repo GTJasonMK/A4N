@@ -5,7 +5,7 @@ fn legacy_v5_package_without_feedback_remains_importable() {
     let mut package = package_with_part_outlines(Vec::new());
     package.version = "project_family_v5".into();
     package.text_core.fact_feedback = None;
-    let package = ProjectFamilyPackage::from_manifest(
+    let package = family_package_from_manifest(
         serde_json::to_value(package).unwrap(),
         &mut Default::default(),
         &mut Default::default(),
@@ -50,8 +50,7 @@ fn legacy_upgrade_keeps_unconfirmed_director_drafts() {
             updated_at: now,
         });
     let original = package.chapter_visual_plans.clone();
-    package
-        .upgrade_shooting_contract(&mut Default::default())
+    crate::project::bundle::upgrade_family_shooting_contract(&mut package, &mut Default::default())
         .unwrap();
     assert_eq!(package.chapter_visual_plans, original);
     assert_eq!(package.version, "project_family_v7");

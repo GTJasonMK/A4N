@@ -102,9 +102,14 @@ def agent_chat_fixture(body: dict[str, Any]) -> dict[str, Any] | None:
     messages = [dict(message) for message in messages]
     for message in messages:
         content = message.get("content")
-        if message.get("role") == "user" and isinstance(content, str) and content.startswith("[可变上下文]"):
+        if (
+            message.get("role") == "user"
+            and isinstance(content, str)
+            and content.startswith("[可变上下文]")
+            and "\n[当前任务]\n" in content
+        ):
             message["content"] = content.split("\n[当前任务]\n", 1)[1]
-    if any(message.get("role") == "system" and str(message.get("content", "")).startswith("你负责压缩 A4N Agent 的历史") for message in messages):
+    if body.get("response_format", {}).get("json_schema", {}).get("name") == "agent_context_summary":
         source = json.loads(next(message["content"] for message in reversed(messages) if message.get("role") == "user"))
         from specialized_agent_fixture import summary_fixture
         return summary_fixture(source)

@@ -5,15 +5,14 @@ use serde_json::json;
 
 use a4n_domain::source_text_hash as source_content_sha256;
 use a4n_llm_context::{
-    COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft,
-    context_aware_system_user_request,
+    COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, context_aware_prompt_request,
 };
 use a4n_llm_trace::context_aware_chat_request_trace_json;
 
 pub(in crate::optimize) fn build_content_optimization_patch_request(
     project_id: i64,
     session_id: i64,
-    system_prompt: String,
+    system_prompt: a4n_domain::prompt::PromptDefinition,
     user_message: String,
     chapter_content: &str,
     project_context: &serde_json::Value,
@@ -24,7 +23,7 @@ pub(in crate::optimize) fn build_content_optimization_patch_request(
         user_message,
     )?;
     Ok(
-        context_aware_system_user_request(system_prompt, manifest, Some(0.2), None)?
+        context_aware_prompt_request(system_prompt, manifest, Some(0.2), None)?
             .with_json_schema_response_format(
                 "content_optimization_patch",
                 super::response::output_schema(),

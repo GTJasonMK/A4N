@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use a4n_api_contract::rag::{ClientRagIngestUploadInput, RagIngestResult};
+use a4n_rag_contract::RagProjectRevision;
 use a4n_rag_core::{RagEmbeddedInput, RagRecord, RagRecordSyncOutcome, sync::classify_rag_record};
 use a4n_rag_core::{metadata::content_hash, validation::validate_embedding_batch};
 
@@ -21,31 +22,45 @@ pub async fn rag_upload_ingest_embeddings(
     project_id: i64,
     input: ClientRagIngestUploadInput,
 ) -> Result<RagIngestResult, String> {
+    crate::actions::access::verify_project_editor(state, user_id, project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     let trace_id = crate::sidecar_clients::validate_rag_client_ingest_operation_trace_id(
         project_id,
         &input.operation_trace_id,
     )?;
-    crate::sidecar_clients::scope_rag_operation_trace(
+    let index_sync = state
+        .rag_ingest()
+        .begin_project_index_sync(project_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let result = crate::sidecar_clients::scope_rag_operation_trace(
         trace_id,
-        rag_upload_ingest_embeddings_inner(state, user_id, project_id, input),
+        rag_upload_ingest_embeddings_inner(state, user_id, index_sync.revision(), input),
     )
-    .await
+    .await;
+    index_sync
+        .finish(result.as_ref().err().cloned())
+        .await
+        .map_err(|error| error.to_string())?;
+    result
 }
 
 async fn rag_upload_ingest_embeddings_inner(
     state: &AppState,
     user_id: i64,
-    project_id: i64,
+    revision: RagProjectRevision,
     input: ClientRagIngestUploadInput,
 ) -> Result<RagIngestResult, String> {
     let ClientIngestContext {
         embedding_identity,
         expected,
         stored_metadata,
+        rebuild,
     } = load_client_ingest_context(
         state,
         user_id,
-        project_id,
+        revision.project_id,
         input.rebuild,
         Some(&input.embedding_identity),
     )
@@ -136,8 +151,8 @@ async fn rag_upload_ingest_embeddings_inner(
     let deleted = state
         .rag_ingest()
         .commit_embedded_rag_records(
-            project_id,
-            input.rebuild,
+            revision,
+            rebuild,
             embedded_inputs,
             embedding_identity,
             stale_ids,
@@ -145,6 +160,5 @@ async fn rag_upload_ingest_embeddings_inner(
         .await
         .map_err(|error| error.to_string())?;
     stats.add_deleted(deleted)?;
-
     Ok(stats.into_result())
 }

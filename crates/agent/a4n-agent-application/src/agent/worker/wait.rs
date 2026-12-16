@@ -4,9 +4,9 @@ use super::super::{AgentApplication, AgentWorkerRun};
 use super::*;
 use crate::agent::agent_db_error_to_app;
 use a4n_agent_runtime_contract::AgentWorkerWaitApplicationPort;
+use a4n_agent_runtime_contract::{AgentWorkerRunLeaseRequest, AgentWorkerRunWaitRequest};
 use a4n_db::agent;
 use a4n_error::AppError;
-use a4n_worker_contract::{AgentWorkerRunLeaseRequest, AgentWorkerRunWaitRequest};
 
 impl AgentApplication {
     pub(crate) async fn wait_run(

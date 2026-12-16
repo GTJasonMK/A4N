@@ -7,7 +7,7 @@ pub async fn get_galgame_script(
     input: GalgameProjectInput,
 ) -> Result<Option<GalgameScriptDetail>, String> {
     state
-        .galgame_read_application()
+        .galgame_script_application()
         .script(user_id, input.project_id)
         .await
         .map_err(|err| err.to_string())
@@ -19,7 +19,7 @@ pub async fn get_galgame_asset_plan(
     input: GalgameProjectInput,
 ) -> Result<Option<GalgameAssetPlan>, String> {
     state
-        .galgame_read_application()
+        .galgame_asset_plan_application()
         .asset_plan(user_id, input.project_id)
         .await
         .map_err(|err| err.to_string())

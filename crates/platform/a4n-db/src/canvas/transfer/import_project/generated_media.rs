@@ -1,7 +1,4 @@
-use super::super::{
-    remap::remap_video_studio_optional_id,
-    types::{VideoStudioProjectImportError, VideoStudioProjectImportMediaFileWriter},
-};
+use super::super::{remap::remap_video_studio_optional_id, types::VideoStudioProjectImportError};
 use super::VideoStudioProjectImportMediaRowsContext;
 use a4n_db_models::models::ai::{generated_image, generated_video};
 use a4n_db_models::models::media::media_asset::{FILE_PATH_FIELD, THUMBNAIL_PATH_FIELD};
@@ -11,13 +8,12 @@ use sea_orm::sea_query::{CaseStatement, Expr};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
 use std::collections::HashMap;
 
-pub(in crate::canvas::transfer) async fn import_video_studio_generated_images<C, Writer>(
-    context: &mut VideoStudioProjectImportMediaRowsContext<'_, C, Writer>,
+pub(in crate::canvas::transfer) async fn import_video_studio_generated_images<C>(
+    context: &mut VideoStudioProjectImportMediaRowsContext<'_, C>,
     images: &[GeneratedImageRecord],
 ) -> Result<(), VideoStudioProjectImportError>
 where
     C: ConnectionTrait,
-    Writer: VideoStudioProjectImportMediaFileWriter,
 {
     let mut rows = Vec::with_capacity(images.len());
     let mut file_paths = Vec::with_capacity(images.len());
@@ -79,13 +75,12 @@ where
     Ok(())
 }
 
-pub(in crate::canvas::transfer) async fn import_video_studio_generated_videos<C, Writer>(
-    context: &mut VideoStudioProjectImportMediaRowsContext<'_, C, Writer>,
+pub(in crate::canvas::transfer) async fn import_video_studio_generated_videos<C>(
+    context: &mut VideoStudioProjectImportMediaRowsContext<'_, C>,
     videos: &[GeneratedVideoRecord],
 ) -> Result<HashMap<i64, GeneratedVideoRecord>, VideoStudioProjectImportError>
 where
     C: ConnectionTrait,
-    Writer: VideoStudioProjectImportMediaFileWriter,
 {
     let mut rows = Vec::with_capacity(videos.len());
     let mut file_paths = Vec::with_capacity(videos.len());

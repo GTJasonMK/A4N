@@ -10,6 +10,21 @@ use crate::command_manifest::command_descriptor;
 use serde_json::json;
 
 #[test]
+fn optimization_generation_starts_remain_outside_agent_tools() {
+    for command in [
+        "start_optimize_chat_generation",
+        "start_optimize_analysis_generation",
+        "start_optimize_patch_generation",
+    ] {
+        assert!(command_descriptor(command).is_some());
+        assert!(
+            super::agent_execution_tool_descriptor(command).is_none(),
+            "{command}"
+        );
+    }
+}
+
+#[test]
 fn control_agent_run_accepts_optional_budget_updates() {
     let existing_request = serde_json::from_value::<ControlAgentRunInput>(json!({
         "thread_id": "thread-1",

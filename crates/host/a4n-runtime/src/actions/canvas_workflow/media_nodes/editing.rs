@@ -28,6 +28,7 @@ pub(in crate::actions::canvas_workflow) async fn run_canvas_editing_node(
                 node_id,
                 mode: mode.to_string(),
             },
+            state.canvas_node_worker(),
             &host_port,
         )
         .await

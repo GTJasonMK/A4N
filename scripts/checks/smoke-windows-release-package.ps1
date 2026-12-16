@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-foreach ($name in "A4N_DATABASE_URL", "A4N_QDRANT_URL", "A4N_JWT_SECRET") {
+foreach ($name in "A4N_DATABASE_URL", "A4N_JWT_SECRET") {
     if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, "Process"))) {
         throw "$name is required for release smoke"
     }
@@ -93,6 +93,16 @@ try {
         throw "release archive must contain exactly one package root"
     }
     $PackageRoot = $packageRoots[0].FullName
+    $ManifestPath = Join-Path $PackageRoot "release-manifest.json"
+    & ruby $ManifestTool verify --package-root $PackageRoot --manifest $ManifestPath
+    if ($LASTEXITCODE -ne 0) { throw "release manifest verification failed" }
+    $Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $Services = @($Services | Where-Object { $Manifest.services -contains $_.name })
+    $Workers = @($Workers | Where-Object { $Manifest.workers -contains $_.name })
+    $ReleaseTools = @($ReleaseTools | Where-Object { $Manifest.tools.name -contains "$($_.binary).exe" })
+    if ($Services.name -contains "rag" -and [string]::IsNullOrWhiteSpace($env:A4N_QDRANT_URL)) {
+        throw "A4N_QDRANT_URL is required for RAG smoke"
+    }
     $StartScript = Join-Path $PackageRoot "start.ps1"
     if (-not (Test-Path -LiteralPath $StartScript -PathType Leaf)) {
         throw "release package is missing start.ps1"

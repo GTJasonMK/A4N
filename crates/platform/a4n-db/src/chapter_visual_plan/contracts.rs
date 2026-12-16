@@ -58,3 +58,30 @@ pub enum ChapterVisualPlanDbError {
     #[error(transparent)]
     Database(#[from] DbErr),
 }
+
+impl From<ChapterVisualPlanDbError> for a4n_error::AppError {
+    #[inline]
+    fn from(error: ChapterVisualPlanDbError) -> Self {
+        use a4n_error::AppError;
+        match error {
+            ChapterVisualPlanDbError::InvalidArgument(message) => {
+                AppError::InvalidArgument(message)
+            }
+            ChapterVisualPlanDbError::InvalidState(message) => AppError::InvalidState {
+                current: message,
+                operation: "读写章节视觉编排".into(),
+            },
+            ChapterVisualPlanDbError::NotFound(message) => AppError::NotFound(message),
+            ChapterVisualPlanDbError::RevisionConflict {
+                record_id,
+                expected_revision,
+            } => AppError::InvalidState {
+                current: format!(
+                    "visual_plan_revision_conflict:id={record_id},expected={expected_revision}"
+                ),
+                operation: "更新章节视觉编排".into(),
+            },
+            ChapterVisualPlanDbError::Database(error) => AppError::database(error),
+        }
+    }
+}

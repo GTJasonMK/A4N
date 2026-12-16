@@ -21,8 +21,8 @@ fn next_test_workflow_run_id(llm_switch: &SwitchableLlmProvider, chapter_id: i64
 
 fn generation_source() -> ChapterVideoSourceContext<'static> {
     ChapterVideoSourceContext {
-        content: "小宦官推门入殿，忽然察觉暗处有人，回头压住恐惧。",
-        summary: Some("小宦官夜入宫殿并察觉危险。"),
+        content: VIDEO_TEST_CHAPTER_CONTENT,
+        summary: None,
         analysis: None,
     }
 }
@@ -50,6 +50,7 @@ where
         options.workflow_run_id = Some(next_test_workflow_run_id(llm_switch, chapter_id));
     }
     ChapterVideoPromptStageInput {
+        user_id: 1,
         project_id,
         chapter_id,
         workflow_mode,

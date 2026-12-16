@@ -8,6 +8,7 @@ mod page;
 mod preview;
 mod profiles;
 mod reference;
+pub(crate) use generation_task::start_image_generation_with_origin;
 
 use crate::AppState;
 use crate::actions::request_preview::{ModelRequestPreview, model_request_preview};
@@ -33,6 +34,5 @@ pub(crate) use direct::preview_canvas_image_request;
 pub use generation_task::start_image_generation_typed;
 
 pub(crate) use self::config::{resolve_image_config, resolve_image_provider_config};
-pub(crate) use preview::assemble_image_generation_request;
 pub(crate) use preview::{ImageGenerationPreviewInput, image_generation_preview_step};
 pub(crate) use reference::read_reference_image;

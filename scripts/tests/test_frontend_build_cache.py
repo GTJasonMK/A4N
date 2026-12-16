@@ -24,6 +24,7 @@ class FrontendBuildCacheTest(unittest.TestCase):
         self.builder = self.root / "scripts/dev/build-frontend.mjs"
         self.builder.parent.mkdir(parents=True)
         shutil.copy2(BUILDER, self.builder)
+        (self.builder.parent / "frontend-shared-runtime.mjs").write_text("export const recipe = 1;\n")
         self.frontend = self.root / "frontend"
         for name in ["src", "public", "resources", "node_modules"]:
             (self.frontend / name).mkdir(parents=True)
@@ -182,6 +183,10 @@ if os.environ.get('A4N_TEST_CHANGE_SOURCE') == '1':
             stream.write("\n// changed build recipe\n")
         self.build()
         self.assertEqual(self.build_count(), 2)
+        helper = self.builder.parent / "frontend-shared-runtime.mjs"
+        helper.write_text("export const recipe = 2;\n")
+        self.build()
+        self.assertEqual(self.build_count(), 3)
 
 
 if __name__ == "__main__":

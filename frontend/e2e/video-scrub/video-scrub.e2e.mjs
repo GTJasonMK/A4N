@@ -58,7 +58,7 @@ describe("video timeline scrubbing", () => {
   });
 
   it("reloads an unchanged assembly preview when updating from cache", async function () {
-    if (process.env.A4N_WDIO_APP_BINARY) this.skip();
+    if (process.env.A4N_VIDEO_SCRUB_APP_BINARY) this.skip();
     await browser.url("/e2e/video-scrub/?scenario=assembly");
     await browser.waitUntil(() => browser.execute(() => document.querySelector("video")?.readyState >= 2));
     await browser.execute(() => {
@@ -155,7 +155,7 @@ describe("video timeline scrubbing", () => {
           } catch (error) {
             throw new Error(`native progress stuck at cycle ${cycle}, ratio ${ratio}: ${JSON.stringify(state)}`, { cause: error });
           }
-          const frame = await browser.execute(() => {
+          const readFrame = () => browser.execute(() => {
             const video = document.querySelector("video");
             const canvas = document.createElement("canvas");
             canvas.width = 32;
@@ -168,8 +168,13 @@ describe("video timeline scrubbing", () => {
               pixels: Array.from(context.getImageData(0, 0, 32, 18).data),
               overlay: Boolean(document.querySelector('img[data-scrub-preview-visible="true"]')),
               error: video.error?.message ?? null,
+              readyState: video.readyState,
+              paused: video.paused,
+              width: video.videoWidth,
+              height: video.videoHeight,
             };
           });
+          let frame = await readFrame();
           const expected = spawnSync("ffmpeg", [
             "-hide_banner", "-loglevel", "error", "-ss", String(Math.floor(frame.time * 24) / 24),
             "-i", fileURLToPath(new URL("./playback-fixture.mp4", import.meta.url)),
@@ -177,8 +182,19 @@ describe("video timeline scrubbing", () => {
           ], { timeout: 5000 });
           assert.equal(expected.status, 0, expected.stderr?.toString());
           assert.equal(expected.stdout.length, frame.pixels.length);
-          const pixelError = frame.pixels.reduce((sum, value, index) =>
-            sum + Math.abs(value - expected.stdout[index]), 0) / frame.pixels.length;
+          let pixelError;
+          try {
+            await browser.waitUntil(async () => {
+              frame = await readFrame();
+              pixelError = frame.pixels.reduce((sum, value, index) =>
+                sum + Math.abs(value - expected.stdout[index]), 0) / frame.pixels.length;
+              return pixelError < 8;
+            }, { timeout: 5000 });
+          } catch (cause) {
+            await browser.saveScreenshot(screenshotPath("native-frame-mismatch.png"));
+            await $("video").saveScreenshot(screenshotPath("native-frame-mismatch-video.png"));
+            throw new Error(`native decoder frame mismatch: ${JSON.stringify({ cycle, ratio, pixelError, ...frame, pixels: frame.pixels.slice(0, 16) })}`, { cause });
+          }
           samples.push({ cycle, ratio, time: frame.time, pixelError });
           assert.equal(frame.error, null);
           assert.equal(frame.overlay, false);

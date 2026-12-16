@@ -188,11 +188,12 @@ impl a4n_api_contract::chapter_visual_plan::ChapterVisualPlanMutationApplication
         &self,
         user_id: i64,
         input: &a4n_api_contract::chapter_visual_plan::StartVisualPlanPromptGenerationInput,
+        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
     ) -> Result<
         a4n_api_contract::generation_tasks::GenerationTaskStart,
         a4n_api_contract::generation_tasks::GenerationTaskStartError,
     > {
-        self.start_visual_plan_prompt_generation_task(user_id, input)
+        self.start_visual_plan_prompt_generation_task(user_id, input, initiator_package_id)
             .await
             .map_err(crate::GenerationTaskAccessError::into_start_error)
     }
@@ -316,24 +317,7 @@ pub(crate) fn project_visual_plan_for_shooting_script(
 }
 
 pub(crate) fn visual_plan_db_error(error: ChapterVisualPlanDbError) -> AppError {
-    match error {
-        ChapterVisualPlanDbError::InvalidArgument(message) => AppError::InvalidArgument(message),
-        ChapterVisualPlanDbError::InvalidState(message) => AppError::InvalidState {
-            current: message,
-            operation: "读写章节视觉编排".into(),
-        },
-        ChapterVisualPlanDbError::NotFound(message) => AppError::NotFound(message),
-        ChapterVisualPlanDbError::RevisionConflict {
-            record_id,
-            expected_revision,
-        } => AppError::InvalidState {
-            current: format!(
-                "visual_plan_revision_conflict:id={record_id},expected={expected_revision}"
-            ),
-            operation: "更新章节视觉编排".into(),
-        },
-        ChapterVisualPlanDbError::Database(error) => AppError::database(error),
-    }
+    error.into()
 }
 
 #[cfg(test)]

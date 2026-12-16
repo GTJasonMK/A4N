@@ -7,19 +7,17 @@ use a4n_db::DbHandle;
 use a4n_db::generation::{
     RecordCompletedGenerationRunWithCheckpointInput, RecordStartedGenerationRunInput,
 };
-use a4n_db::video::ChapterVideoPromptTimelineRecord;
 use a4n_domain::media::{
     CreateGeneratedImageRecordDraftInput, CreateGeneratedVideoRecordDraftInput,
-    CreateImagePublicationIntentInput, GeneratedImageRecord, GeneratedImageReferenceRecord,
-    GeneratedVideoErrorStatusBatchInput, GeneratedVideoRecord, ImagePublicationFileFacts,
-    ImagePublicationRecord, UpdateGeneratedImageRecordInput, UpdateGeneratedVideoRecordInput,
+    CreateImagePublicationIntentInput, GeneratedImageRecord, GeneratedVideoErrorStatusBatchInput,
+    GeneratedVideoRecord, ImagePublicationFileFacts, ImagePublicationRecord,
+    UpdateGeneratedImageRecordInput,
 };
 use a4n_domain::source_text_hash as source_content_sha256;
-use a4n_domain::video_prompt::{ChapterVideoPromptPatch, VideoPromptDownstreamDependencies};
-use a4n_domain::video_timeline::{NativeVideoTimelineKey, VideoTimelineGap, VideoTimelineRecord};
+#[cfg(test)]
+use a4n_domain::video_prompt::ChapterVideoPromptPatch;
 use a4n_error::AppError;
 use a4n_video::validate_video_max_concurrent;
-use a4n_video_contract::VideoSegmentExecutionRecipeV1;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -28,9 +26,9 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 use super::OrchestratorContext;
 use crate::video::video_db_error;
 use crate::workflow::{
-    UpsertWorkflowCheckpointInput, WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_FAILED,
-    WORKFLOW_STATUS_INTERRUPTED, WORKFLOW_STATUS_RUNNING, WORKFLOW_STATUS_SUPERSEDED,
-    WorkflowProgressEventInput, WorkflowRunRecoveryRecord,
+    WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_FAILED, WORKFLOW_STATUS_INTERRUPTED,
+    WORKFLOW_STATUS_RUNNING, WORKFLOW_STATUS_SUPERSEDED, WorkflowProgressEventInput,
+    WorkflowRunRecoveryRecord,
 };
 
 fn terminal_workflow_status_label(status: &str) -> &'static str {

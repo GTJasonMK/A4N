@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use super::{MediaFileEntry, ProjectFamilyPackage, VideoStudioProjectPackage};
 
 mod shooting_upgrade;
+pub(in crate::project) use shooting_upgrade::upgrade_family_shooting_contract;
 
 pub(crate) const PROJECT_BUNDLE_PACKAGE_VERSION: &str = "a4n_project_bundle_v2";
 pub(crate) const MANIFEST_PATH: &str = "a4n-project-bundle.json";
@@ -90,7 +91,7 @@ impl ProjectBundlePackage {
         if let Some(family) = family {
             let legacy = family["version"].as_str()
                 != Some(super::family_package::PROJECT_FAMILY_PACKAGE_VERSION);
-            let family = ProjectFamilyPackage::from_manifest(
+            let family = super::family_package::family_package_from_manifest(
                 family,
                 &mut package.history,
                 media_bytes,

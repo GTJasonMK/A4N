@@ -1,4 +1,67 @@
 #[test]
+fn shared_worker_commands_keep_their_distinct_package_owners() {
+    use crate::package::PackageId;
+    let lineage = command_admission("list_source_snapshot_chapters").unwrap();
+    assert_eq!(lineage.package_id, PackageId::LineageView);
+    assert_eq!(lineage.worker, Some("source-snapshot-worker"));
+    for command in [
+        "list_source_snapshot_chapter_index",
+        "get_source_snapshot_chapter",
+    ] {
+        let admission = command_admission(command).unwrap();
+        assert_eq!(admission.package_id, PackageId::Platform);
+        assert_eq!(admission.worker, lineage.worker);
+    }
+    let playback = command_admission("load_video_playback_data").unwrap();
+    assert_eq!(playback.package_id, PackageId::Platform);
+    assert_eq!(playback.worker, Some("artifact-media-worker"));
+    assert!(playback.required_capabilities.is_empty());
+    for command in ["load_video_scrub_playback_data", "trim_video"] {
+        let admission = command_admission(command).unwrap();
+        assert_eq!(admission.package_id, PackageId::Platform);
+        assert_eq!(admission.required_capabilities, ["media"]);
+    }
+    assert_eq!(
+        command_admission("update_video").unwrap().worker,
+        playback.worker
+    );
+    assert_eq!(command_admission("delete_video").unwrap().worker, None);
+    for command in [
+        "apply_assembly_postprocess_edit",
+        "preview_reference_media_video_request",
+        "push_assembled_chapter_video",
+        "update_assembly_push_status",
+        "upload_reference_media_video",
+    ] {
+        let admission = command_admission(command).unwrap();
+        assert_eq!(admission.package_id, PackageId::Video);
+        assert_eq!(admission.worker, Some("video-record-worker"));
+    }
+}
+
+#[test]
+fn canvas_run_commands_require_the_graph_planning_worker() {
+    for command in ["run_canvas_graph", "run_canvas_node"] {
+        let admission = command_admission(command).unwrap();
+        assert_eq!(admission.package_id, crate::package::PackageId::Canvas);
+        assert_eq!(admission.worker, Some("canvas-record-worker"));
+    }
+}
+
+#[test]
+fn media_file_import_uses_media_probing_in_each_owner_package() {
+    use crate::package::PackageId;
+    for (command, owner) in [
+        ("import_canvas_media", PackageId::Canvas),
+        ("import_galgame_audio", PackageId::Galgame),
+    ] {
+        let admission = command_admission(command).unwrap();
+        assert_eq!(admission.package_id, owner);
+        assert_eq!(admission.required_capabilities, ["media"]);
+    }
+}
+
+#[test]
 fn command_manifest_is_sorted_unique_and_self_consistent() {
     assert!(API_COMMANDS.windows(2).all(|pair| pair[0] < pair[1]));
     assert_eq!(
@@ -21,8 +84,31 @@ fn command_manifest_is_sorted_unique_and_self_consistent() {
 
     for (name, spec) in API_COMMANDS.iter().zip(COMMAND_SPECS) {
         assert_eq!(*name, spec.name);
+        assert_eq!(
+            command_runtime_config_policy(name),
+            spec.runtime_config_policy,
+            "{name}"
+        );
         let descriptor = command_descriptor(name).expect("declared command");
         assert_eq!(descriptor.name, *name);
+        let admission = command_admission(name).expect("declared admission");
+        assert_eq!(admission.package_id, descriptor.package_id, "{name}");
+        assert_eq!(
+            admission.package_category, descriptor.package_category,
+            "{name}"
+        );
+        assert_eq!(admission.auth, descriptor.auth, "{name}");
+        assert_eq!(admission.effect, descriptor.effect, "{name}");
+        assert_eq!(
+            admission.required_capabilities, descriptor.required_capabilities,
+            "{name}"
+        );
+        if let Some(worker) = admission.worker {
+            assert!(
+                a4n_process_catalog::stateful_worker_catalog_entry_ref(worker).is_some(),
+                "{name} links to unknown Worker {worker}"
+            );
+        }
         let context_fields = descriptor.args_schema["x-a4n-context-fields"]
             .as_array()
             .expect("context fields");
@@ -33,6 +119,11 @@ fn command_manifest_is_sorted_unique_and_self_consistent() {
             "{name} must derive user identity from authentication"
         );
     }
+    assert_eq!(
+        command_runtime_config_policy("unknown-command"),
+        RuntimeConfigPolicy::None
+    );
+    assert!(command_admission("unknown-command").is_none());
 }
 #[test]
 fn security_and_lifecycle_metadata_remain_explicit() {
@@ -50,7 +141,12 @@ fn security_and_lifecycle_metadata_remain_explicit() {
     assert_eq!(generation.execution, "task");
     assert_eq!(generation.idempotency, "client_request_id");
     assert_eq!(generation.runtime_config_policy, RuntimeConfigPolicy::Full);
-    assert!(!generation.secret_pointers.iter().any(|pointer| pointer.contains("/llm/")));
+    assert!(
+        !generation
+            .secret_pointers
+            .iter()
+            .any(|pointer| pointer.contains("/llm/"))
+    );
     let web_search = command_descriptor("web_search").unwrap();
     assert_eq!(web_search.runtime_config_policy, RuntimeConfigPolicy::Full);
     assert!(
@@ -503,6 +599,11 @@ fn character_history_commands_expose_one_strict_contract() {
 #[test]
 fn chapter_content_commands_expose_the_immediate_strict_contract() {
     let import = command_descriptor("import_chapter").unwrap();
+    assert_eq!(
+        import.package_id,
+        crate::package::PackageId::NovelManagement
+    );
+    assert!(import.required_capabilities.is_empty());
     assert_eq!(import.execution, "immediate");
     assert_eq!(import.idempotency, "none");
     assert!(import.file_inputs.is_empty());
@@ -542,9 +643,15 @@ fn chapter_content_commands_expose_the_immediate_strict_contract() {
     assert_eq!(story_events.args_schema["additionalProperties"], false);
     let get = command_descriptor("get_chapter").unwrap();
     assert_eq!(get.effect, "read");
-    assert_eq!(get.args_schema["properties"]["input"]["additionalProperties"], false);
+    assert_eq!(
+        get.args_schema["properties"]["input"]["additionalProperties"],
+        false
+    );
     for id in ["project_id", "chapter_id"] {
-        assert_eq!(get.args_schema["properties"]["input"]["properties"][id]["minimum"], 1);
+        assert_eq!(
+            get.args_schema["properties"]["input"]["properties"][id]["minimum"],
+            1
+        );
     }
 
     let snapshot_index = command_descriptor("list_source_snapshot_chapter_index").unwrap();
@@ -645,7 +752,9 @@ fn import_analysis_and_review_commands_expose_one_typed_contract() {
 
     let batch_accept = command_descriptor("batch_accept_reviews").unwrap();
     assert_eq!(batch_accept.result_schema["type"], "object");
-    let result_properties = batch_accept.result_schema["properties"].as_object().unwrap();
+    let result_properties = batch_accept.result_schema["properties"]
+        .as_object()
+        .unwrap();
     assert!(result_properties.contains_key("accepted_reviews"));
     assert!(result_properties.contains_key("failure"));
 

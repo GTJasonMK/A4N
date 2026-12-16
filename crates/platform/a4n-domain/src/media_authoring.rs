@@ -3,7 +3,9 @@
 
 pub mod contracts;
 pub mod legacy;
+mod source;
 pub mod validation;
 
 pub use contracts::*;
+pub use source::*;
 pub use validation::*;

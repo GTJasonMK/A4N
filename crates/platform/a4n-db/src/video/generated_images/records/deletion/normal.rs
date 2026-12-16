@@ -33,26 +33,9 @@ pub async fn delete_generated_image_record_with_cleanup<C>(
 where
     C: ConnectionTrait + TransactionTrait,
 {
-    let txn = db.begin().await.map_err(VideoDbError::Database)?;
-    let image = generated_image_for_delete(&txn, image_id).await?;
-    let paths = [image.file_path.trim()]
-        .into_iter()
-        .filter(|path| !path.is_empty())
-        .map(ToString::to_string)
-        .collect();
-    let payload =
-        crate::cleanup_outbox::validated_file_artifact_cleanup_payload(image.project_id, paths)?;
-    if !payload.paths.is_empty() {
-        crate::cleanup_outbox::insert_file_artifact_cleanup_intent(
-            &txn,
-            format!("generated-image-delete:{}", image.id),
-            payload,
-        )
-        .await?;
-    }
-    delete_locked_generated_image_record_in(&txn, &image).await?;
-    txn.commit().await.map_err(VideoDbError::Database)?;
-    Ok(())
+    delete_generated_image_record_with_cleanup_effects(db, image_id)
+        .await
+        .map(|_| ())
 }
 
 pub async fn delete_generated_image_record_with_cleanup_effects<C>(

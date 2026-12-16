@@ -4,7 +4,6 @@ use a4n_agent_runtime_contract::{
     AgentGenerationCancelApplicationPort, AgentGenerationCancelSnapshot,
 };
 use a4n_db::agent::{AgentOwnedTask, AgentTaskExecutionInput};
-use a4n_domain::agent::AgentWorkflowOrigin;
 use a4n_error::AppError;
 
 impl AgentApplication {
@@ -35,7 +34,7 @@ impl AgentApplication {
         Ok(())
     }
 
-    pub async fn record_workflow_node_execution(
+    pub(super) async fn record_workflow_node_execution(
         &self,
         workflow_id: i64,
         step: &str,
@@ -45,9 +44,10 @@ impl AgentApplication {
         error: Option<&str>,
     ) -> Result<(), AppError> {
         let task = AgentOwnedTask::Workflow(workflow_id);
-        let Some(owner) = self.workflow_owner(workflow_id).await? else {
-            return Ok(());
-        };
+        let owner = self
+            .workflow_owner(workflow_id)
+            .await?
+            .ok_or_else(|| AppError::InvalidArgument("Canvas 的 Agent 启动归属已丢失".into()))?;
         let execution = if status == "running" {
             self.prepare_task_execution(AgentTaskExecutionInput {
                 task: task.clone(),
@@ -86,40 +86,6 @@ impl AgentApplication {
                 status: status.into(),
                 public_text: format!("画布节点 {step}: {status}"),
                 payload_json: Some(json!({"workflow_run_id": workflow_id, "step": step})),
-            },
-        )
-        .await
-        .map_err(agent_db_error_to_app)?;
-        Ok(())
-    }
-
-    pub async fn publish_generation_progress(
-        &self,
-        task_id: &str,
-        attempt: u32,
-        step: usize,
-        public_text: &str,
-    ) -> Result<(), AppError> {
-        let Some(owner) = self.generation_owner(task_id, attempt).await? else {
-            return Ok(());
-        };
-        agent::append_event(
-            self.executor(),
-            AgentEventInput {
-                thread_id: owner.thread_id,
-                turn_id: Some(owner.turn_id),
-                run_id: Some(owner.id),
-                execution_id: None,
-                delegation_id: None,
-                message_id: None,
-                actor_kind: "agent".into(),
-                actor_id: Some(owner.id.to_string()),
-                kind: "professional_progress".into(),
-                status: "running".into(),
-                public_text: public_text.into(),
-                payload_json: Some(
-                    json!({"generation_task_id": task_id, "attempt": attempt, "step": step}),
-                ),
             },
         )
         .await
@@ -189,16 +155,6 @@ impl AgentApplication {
             .map_err(agent_db_error_to_app)
     }
 
-    pub async fn bind_owned_workflow(
-        &self,
-        origin: &AgentWorkflowOrigin,
-        workflow_id: i64,
-    ) -> Result<(), AppError> {
-        agent::bind_owned_workflow(self.executor(), origin, workflow_id)
-            .await
-            .map_err(agent_db_error_to_app)
-    }
-
     pub async fn workflow_owner(
         &self,
         workflow_id: i64,
@@ -216,6 +172,36 @@ impl AgentApplication {
 }
 
 impl AgentApplication {
+    pub async fn generation_cancel_candidate(
+        &self,
+        task_id: &str,
+        attempt: u32,
+    ) -> Result<Option<AgentGenerationCancelSnapshot>, AppError> {
+        if attempt == 0 || uuid::Uuid::parse_str(task_id).is_err() {
+            return Err(AppError::InvalidArgument(
+                "Generation task_id 或 attempt 无效".into(),
+            ));
+        }
+        let Some(owner) = self.generation_owner(task_id, attempt).await? else {
+            return Ok(None);
+        };
+        let task = a4n_db::generation::load_generation_task_checkpoint(self.executor(), task_id)
+            .await
+            .map_err(|error| AppError::Internal(error.into()))?;
+        if u32::try_from(task.attempt).ok() != Some(attempt) {
+            return Err(AppError::InvalidArgument(
+                "Generation attempt 已变化".into(),
+            ));
+        }
+        Ok(Some(AgentGenerationCancelSnapshot {
+            task_id: task.task_id,
+            attempt,
+            requested_by_user_id: task.requested_by_user_id,
+            status: task.status,
+            owner_stopped: self.generation_owner_stopped(&owner).await?,
+        }))
+    }
+
     pub async fn generation_cancel_candidates(
         &self,
         after_task_id: &str,
@@ -279,12 +265,16 @@ impl AgentApplication {
     }
 }
 
+#[cfg(test)]
+mod tests;
+
 #[async_trait::async_trait]
 impl AgentGenerationCancelApplicationPort for AgentApplication {
-    async fn generation_cancel_candidates(
+    async fn generation_cancel_candidate(
         &self,
-        after_task_id: &str,
-    ) -> Result<Vec<AgentGenerationCancelSnapshot>, AppError> {
-        AgentApplication::generation_cancel_candidates(self, after_task_id).await
+        task_id: &str,
+        attempt: u32,
+    ) -> Result<Option<AgentGenerationCancelSnapshot>, AppError> {
+        AgentApplication::generation_cancel_candidate(self, task_id, attempt).await
     }
 }

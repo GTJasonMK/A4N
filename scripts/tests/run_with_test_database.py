@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import secrets
@@ -150,6 +151,8 @@ def main() -> int:
         env = os.environ.copy()
         env["A4N_TEST_DATABASE_URL"] = database_url
         env["A4N_DATABASE_URL"] = database_url
+        env["A4N_PROVIDER_CREDENTIAL_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+        env.setdefault("A4N_PROMPT_SERVICE_PROMPTS_DIR", str(ROOT / "prompts"))
         with private_file(command_log_path) as log:
             child = subprocess.Popen(
                 args.command,

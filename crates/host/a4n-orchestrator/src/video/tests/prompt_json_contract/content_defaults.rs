@@ -111,7 +111,7 @@ fn rejects_model_owned_reference_image_ids_in_frame_prompt_output() {
     let defaults = [VideoFramePromptDefaults {
         frame_number: 1,
         duration_secs: 6,
-        aspect_ratio: "16:9",
+        aspect_ratio: "16:9".into(),
         segment_numbers: vec![1],
         reference_image_ids: vec![59],
     }];
@@ -156,7 +156,7 @@ fn rejects_invalid_backend_frame_references() {
         let defaults = [VideoFramePromptDefaults {
             frame_number: 1,
             duration_secs: 6,
-            aspect_ratio: "16:9",
+            aspect_ratio: "16:9".into(),
             segment_numbers: vec![1],
             reference_image_ids,
         }];

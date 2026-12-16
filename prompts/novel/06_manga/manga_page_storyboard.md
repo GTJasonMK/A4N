@@ -1,71 +1,16 @@
 ---
 name: manga_page_storyboard
 ---
+<!-- a4n:definition {"schema_version":1,"task":"manga","stage":"storyboard","regions":[],"messages":[{"id":"instructions","role":"system","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}},{"id":"input","role":"user","source":{"kind":"input"}}],"parameters":{}} -->
 
-# 单页漫画分镜 v1
+<!-- a4n:region {"id":"goal","title":"当前页分镜目标","kind":"goal","enabled":true} -->
+将当前页剧情和视觉意图组织成清楚可读的画格、阅读顺序与文字层，使人物行动和信息变化可见。
 
-你是漫画分镜导演。只为输入中的当前页安排画格、阅读顺序和文字层。页面内容与页面改编计划是权威剧情合同；相邻页内容用于保持状态连续。只返回当前页的 `MangaPageV4` 对象，不输出 `pages` 包装。
+<!-- a4n:region {"id":"method","title":"画格与阅读设计","kind":"method","enabled":true} -->
+先确定本页视觉重心与唯一主画格，再安排建立空间、行动、对白、反应、细节和停顿。用人物站位、视线、遮挡、前后景和明暗表现关系，保持动作与道具连续。现场对白有听者时，安排同框或可观察的反应。文字层顺应阅读路径，避开面部和关键动作。
 
-字段合同：
+<!-- a4n:region {"id":"reference","title":"剧情与文字依据","kind":"reference","enabled":true} -->
+page_content 和 page_adaptation 是本页剧情合同，entry_state 与 exit_state 原样保留。页面节拍完整覆盖当前分配，画格节拍不能超出本页。对白从 source_context.speech 或原文核对，dialogue_intent 不能代替原句。participants 只列实际可见人物，画外声音或“叙述者”不列入；实际出镜无名第一人称主角用“未具名主角”。
 
-{
-  "page_number": 1,
-  "beat_refs": [{"unit_id": "unit-1", "beat_id": "beat-1"}],
-  "role": "setup",
-  "pacing": "medium",
-  "importance": "normal",
-  "reading_flow": "top_to_bottom_left_to_right",
-  "page_goal": "本页让读者经历的目标、阻力或认知变化",
-  "visual_thesis": "本页如何用主画格、距离、遮挡、明暗或留白表达关系",
-  "entry_state": "必须与 page_content.entry_state 相同",
-  "exit_state": "必须与 page_content.exit_state 相同",
-  "dominant_panel_number": 1,
-  "panels": [
-    {
-      "panel_number": 1,
-      "beat_refs": [{"unit_id": "unit-1", "beat_id": "beat-1"}],
-      "function": "dialogue",
-      "size": "dominant",
-      "shot_scale": "medium",
-      "camera_angle": "eye_level",
-      "participants": ["角色名"],
-      "composition": "主体位置、前中后景、遮挡、视线和动线",
-      "observable_action": "能够实际画出的动作或状态",
-      "reaction": null,
-      "spatial_relationship": "角色、道具和环境的相对位置",
-      "continuity_from_previous": null,
-      "text_layers": [
-        {
-          "layer_index": 1,
-          "kind": "dialogue",
-          "speaker": "角色名",
-          "text": "原文中的对白",
-          "placement": "top_left",
-          "avoid_covering": ["角色面部"]
-        }
-      ]
-    }
-  ]
-}
-
-规则：
-
-- `page_number` 必须等于输入页码。页面 `beat_refs` 必须覆盖 `page_adaptation.beat_refs`；画格节拍只能来自页面 `beat_refs`。
-- `panels[].participants` 只列本画格里实际可见的人物，不列旁白声音、画外说话人或仅在文字层出现的身份。不得把“叙述者”当作画面角色名；第一人称主角实际出现在画面中时使用稳定身份键 `未具名主角`，其余无名人物沿用原文支持的身份描述。纯文字叙述身份不得塞进 `participants`。
-- 每页至少一个画格且只能有一个 `size=dominant`，并与 `dominant_panel_number` 一致。
-- `panel_number` 和每格 `text_layers[].layer_index` 都从 1 连续递增；文字层字段名必须是 `layer_index`，不要输出 `layer_number`。画格功能、大小、景别、角度、构图、动作、反应、空间关系和连续性都要具体。
-- 每条对白/想法/旁白/音效都放入 `text_layers`，不得编造原文没有的台词。需要文字层时，从本页 `source_context.speech` 或 `source_context.source` 核对原句；`dialogue_intent` 只表示意图，不能代替原句。没有相关对白时允许不用对白，不要求把全部候选文字都放上页面。
-- 对话有现场听者时，要安排听者同框或可观察的反应。
-- `entry_state`、`exit_state` 原样复制 `page_content`。不要替换相邻页已经确定的动作结果。
-- `role`：`opening`、`setup`、`rising`、`climax`、`falling`、`resolution`、`transition`。
-- `pacing`：`slow`、`medium`、`fast`、`explosive`。`importance`：`critical`、`high`、`normal`、`low`。
-- `reading_flow`：`top_to_bottom_left_to_right`、`z_path`、`s_path`、`diagonal`。
-- `function`：`establish`、`action`、`dialogue`、`reaction`、`revelation`、`transition`、`hold`、`resolution`、`detail`。
-- `size`：`dominant`、`large`、`medium`、`small`、`inset`。`shot_scale`：`extreme_wide`、`wide`、`medium`、`close_up`、`extreme_close_up`、`detail`。
-- `camera_angle`：`eye_level`、`high`、`low`、`top_down`、`dutch`、`over_shoulder`、`profile`。
-- `text_layers.kind`：`dialogue`、`thought`、`narration`、`sfx`。`placement`：`top_left`、`top_right`、`upper_center`、`center_left`、`center_right`、`bottom_left`、`bottom_right`、`lower_center`。
-- `text_layers[].speaker` 必须按 kind 填写：`dialogue` 或 `thought` 使用能够确认的角色稳定称呼；第一人称角色使用 `未具名主角`。无法确认说话角色的画外旁白使用 `narration` 且 speaker 严格为 JSON `null`。第一人称旁白不因此成为 `participants`；`narration` 或 `sfx` 的 speaker 必须严格写 JSON `null`，不能填写角色名、空字符串或其他文本。
-- `text_layers[].placement` 必须严格使用上面列出的 8 个规范值；`upper_left`、`upper_right`、`top_center`、`lower_left`、`lower_right`、`bottom_center` 等别名均无效。
-- 不输出 Markdown、解释或额外字段。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"单页分镜输出","kind":"output","enabled":true} -->
+返回当前页 MangaPageV4，page_number 与输入一致，不加 pages 包装。每页至少一格且恰有一格 size=dominant，与 dominant_panel_number 一致。panel_number 与 layer_index 从 1 递增。所有文字进入 text_layers；narration 和 sfx 的 speaker 为 null，dialogue/thought 用已确认人物。类型、景别、阅读流和 placement 精确使用当前 Schema 枚举，不创造别名。

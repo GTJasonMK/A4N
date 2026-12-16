@@ -7,8 +7,10 @@
 use std::time::Duration;
 
 use a4n_error::AppError;
+use bytes::Bytes;
 use reqwest::{Method, StatusCode, header::CONTENT_TYPE};
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::value::{RawValue, to_raw_value};
 
 pub use a4n_worker_contract::{
     WORKER_CAPABILITIES_PATH, WORKER_HEALTH_PATH, WorkerCancelRequest, WorkerCapabilities,
@@ -22,8 +24,8 @@ pub use a4n_worker_contract::WORKER_AUTH_HEADER;
 mod paths;
 use paths::{command_path, operation_path};
 mod responses;
-pub use responses::worker_response_payload;
-use responses::{validate_command_response, validate_operation_response};
+use responses::validate_operation_response;
+pub use responses::{validate_command_response, worker_response_payload};
 
 pub const WORKER_COMMANDS_PATH: &str = "/v1/commands";
 pub const WORKER_OPERATIONS_PATH: &str = "/v1/operations";
@@ -57,6 +59,80 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub type WorkerJsonResponse = WorkerResponse<serde_json::Value>;
+
+pub struct EncodedWorkerCommand<'a> {
+    client: &'a HttpWorkerClient,
+    path: String,
+    body: Vec<u8>,
+    request_id: String,
+    trace_id: String,
+}
+
+impl EncodedWorkerCommand<'_> {
+    pub async fn open_stream(self) -> Result<reqwest::Upgraded, WorkerClientError> {
+        let client = self.client;
+        let request = client
+            .authorize(client.client.post(client.url(&self.path)))
+            .version(reqwest::Version::HTTP_11)
+            .header(reqwest::header::CONNECTION, "upgrade")
+            .header(
+                reqwest::header::UPGRADE,
+                a4n_worker_contract::WORKER_STREAM_PROTOCOL,
+            )
+            .header(CONTENT_TYPE, "application/json")
+            .body(self.body);
+        tokio::time::timeout(client.request_timeout, async {
+            let response = request.send().await.map_err(map_transport_error)?;
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED {
+                return Err(WorkerClientError::Unauthorized);
+            }
+            if status != StatusCode::SWITCHING_PROTOCOLS
+                || response
+                    .headers()
+                    .get(reqwest::header::UPGRADE)
+                    .and_then(|value| value.to_str().ok())
+                    != Some(a4n_worker_contract::WORKER_STREAM_PROTOCOL)
+            {
+                return Err(WorkerClientError::HttpStatus {
+                    status: status.as_u16(),
+                });
+            }
+            response.upgrade().await.map_err(map_transport_error)
+        })
+        .await
+        .map_err(|_| WorkerClientError::Timeout)?
+    }
+
+    pub async fn send(self) -> Result<EncodedWorkerResponse, WorkerClientError> {
+        let bytes = self
+            .client
+            .request_bytes(Method::POST, &self.path, Some(self.body))
+            .await?;
+        let response: WorkerResponse<&RawValue> =
+            serde_json::from_slice(&bytes).map_err(WorkerClientError::ResponseJson)?;
+        validate_command_response(&self.request_id, &self.trace_id, &response)?;
+        let payload = response
+            .payload
+            .map(|raw| bytes.slice_ref(raw.get().as_bytes()));
+        Ok(EncodedWorkerResponse(response.with_payload(payload)))
+    }
+}
+
+pub struct EncodedWorkerResponse(WorkerResponse<Bytes>);
+
+impl EncodedWorkerResponse {
+    pub fn decode<T: DeserializeOwned>(self) -> Result<WorkerResponse<T>, WorkerClientError> {
+        let payload = self
+            .0
+            .payload
+            .as_deref()
+            .map(serde_json::from_slice)
+            .transpose()
+            .map_err(WorkerClientError::ResponseJson)?;
+        Ok(self.0.with_payload(payload))
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct WorkerClientConfig {
@@ -237,6 +313,10 @@ impl HttpWorkerClient {
         self
     }
 
+    pub fn request_timeout(&self) -> Duration {
+        self.request_timeout
+    }
+
     pub async fn health(&self) -> Result<WorkerHealth, WorkerClientError> {
         self.validate_expected_worker_id()?;
         let health = self
@@ -268,15 +348,51 @@ impl HttpWorkerClient {
         I: Serialize,
         O: DeserializeOwned,
     {
-        request
+        let (envelope, payload) = request.replace_payload(());
+        let command = self.encode_command(command, envelope, payload)?;
+        command.send().await?.decode()
+    }
+
+    pub fn encode_command<I: Serialize>(
+        &self,
+        operation: &str,
+        envelope: WorkerEnvelope<()>,
+        payload: I,
+    ) -> Result<EncodedWorkerCommand<'_>, WorkerClientError> {
+        let path = self.command_path(operation, &envelope)?;
+        let raw = to_raw_value(&payload).map_err(WorkerClientError::RequestJson)?;
+        drop(payload);
+        self.encode_command_envelope(path, envelope, raw)
+    }
+
+    fn command_path(
+        &self,
+        operation: &str,
+        envelope: &WorkerEnvelope<()>,
+    ) -> Result<String, WorkerClientError> {
+        envelope
             .validate()
             .map_err(WorkerClientError::InvalidRequest)?;
-        let path = command_path(command)?;
-        let response = self
-            .request_json(Method::POST, &path, Some(&request))
-            .await?;
-        validate_command_response(&request, &response)?;
-        Ok(response)
+        let path = command_path(operation)?;
+        self.validate_base_url()?;
+        Ok(path)
+    }
+
+    fn encode_command_envelope(
+        &self,
+        path: String,
+        envelope: WorkerEnvelope<()>,
+        payload: Box<RawValue>,
+    ) -> Result<EncodedWorkerCommand<'_>, WorkerClientError> {
+        let (envelope, ()) = envelope.replace_payload(payload);
+        let body = serde_json::to_vec(&envelope).map_err(WorkerClientError::RequestJson)?;
+        Ok(EncodedWorkerCommand {
+            client: self,
+            path,
+            body,
+            request_id: envelope.request_id,
+            trace_id: envelope.trace_id,
+        })
     }
 
     pub async fn cancel(
@@ -319,16 +435,25 @@ impl HttpWorkerClient {
         B: Serialize,
         O: DeserializeOwned,
     {
-        if self.base_url.is_empty() {
-            return Err(WorkerClientError::Configuration(
-                "base_url must not be blank",
-            ));
-        }
+        self.validate_base_url()?;
+        let body = body
+            .map(serde_json::to_vec)
+            .transpose()
+            .map_err(WorkerClientError::RequestJson)?;
+        let response = self.request_bytes(method, path, body).await?;
+        serde_json::from_slice(&response).map_err(WorkerClientError::ResponseJson)
+    }
+
+    // Only the codecs need to specialize for each Worker contract.
+    async fn request_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<Bytes, WorkerClientError> {
         let request = self.authorize(self.client.request(method, self.url(path)));
         let request = match body {
-            Some(body) => request
-                .header(CONTENT_TYPE, "application/json")
-                .body(serde_json::to_vec(body).map_err(WorkerClientError::RequestJson)?),
+            Some(body) => request.header(CONTENT_TYPE, "application/json").body(body),
             None => request,
         };
         let (status, body) = tokio::time::timeout(self.request_timeout, async {
@@ -349,7 +474,7 @@ impl HttpWorkerClient {
             });
         }
 
-        serde_json::from_slice(&body).map_err(WorkerClientError::ResponseJson)
+        Ok(body)
     }
 
     fn authorize(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -361,6 +486,15 @@ impl HttpWorkerClient {
 
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
+    }
+
+    fn validate_base_url(&self) -> Result<(), WorkerClientError> {
+        if self.base_url.is_empty() {
+            return Err(WorkerClientError::Configuration(
+                "base_url must not be blank",
+            ));
+        }
+        Ok(())
     }
 
     fn validate_expected_worker_id(&self) -> Result<(), WorkerClientError> {

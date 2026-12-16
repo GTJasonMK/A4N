@@ -40,27 +40,41 @@ pub trait AgentEditorWaitApplicationPort: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait AgentExternalTaskWaitApplicationPort: Send + Sync {
-    async fn external_task_waits(
-        &self,
-        after_run_id: i64,
-    ) -> Result<Vec<AgentExternalTaskWaitSnapshot>, AppError>;
-
     async fn external_task_wait(
         &self,
         run_id: i64,
         execution_id: i64,
     ) -> Result<Option<AgentExternalTaskWaitSnapshot>, AppError>;
-
-    async fn wake_external_task_wait(&self, run_id: i64, execution_id: i64)
-    -> Result<(), AppError>;
 }
 
 #[async_trait::async_trait]
 pub trait AgentGenerationCancelApplicationPort: Send + Sync {
+    async fn generation_cancel_candidate(
+        &self,
+        task_id: &str,
+        attempt: u32,
+    ) -> Result<Option<AgentGenerationCancelSnapshot>, AppError>;
+}
+
+#[async_trait::async_trait]
+pub trait AgentTaskReconciliationApplicationPort: Send + Sync {
     async fn generation_cancel_candidates(
         &self,
         after_task_id: &str,
     ) -> Result<Vec<AgentGenerationCancelSnapshot>, AppError>;
+
+    async fn workflow_cancel_candidates(
+        &self,
+        after_workflow_run_id: i64,
+    ) -> Result<Vec<AgentWorkflowCancelSnapshot>, AppError>;
+
+    async fn external_task_waits(
+        &self,
+        after_run_id: i64,
+    ) -> Result<Vec<AgentExternalTaskWaitSnapshot>, AppError>;
+
+    async fn wake_external_task_wait(&self, run_id: i64, execution_id: i64)
+    -> Result<(), AppError>;
 }
 
 #[async_trait::async_trait]
@@ -486,14 +500,15 @@ pub trait AgentWorkflowBindingApplicationPort: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait AgentWorkflowCancelApplicationPort: Send + Sync {
-    async fn workflow_cancel_candidates(
+    async fn workflow_cancel_candidate(
         &self,
-        after_id: i64,
-    ) -> Result<Vec<AgentWorkflowCancelSnapshot>, AppError>;
+        workflow_run_id: i64,
+    ) -> Result<Option<AgentWorkflowCancelSnapshot>, AppError>;
 }
 
 pub trait AgentWorkerApplicationPort:
     AgentApprovalExpiryApplicationPort
+    + AgentTaskReconciliationApplicationPort
     + AgentEditorClaimApplicationPort
     + AgentEditorResponseApplicationPort
     + AgentEditorWaitApplicationPort
@@ -535,6 +550,7 @@ pub trait AgentWorkerApplicationPort:
 
 impl<T> AgentWorkerApplicationPort for T where
     T: AgentApprovalExpiryApplicationPort
+        + AgentTaskReconciliationApplicationPort
         + AgentEditorClaimApplicationPort
         + AgentEditorResponseApplicationPort
         + AgentEditorWaitApplicationPort

@@ -15,7 +15,7 @@ archive="${1:-}"
     exit 2
 }
 
-for name in A4N_QDRANT_URL A4N_JWT_SECRET; do
+for name in A4N_JWT_SECRET; do
     [[ -n "${!name:-}" ]] || {
         printf '%s is required for release smoke\n' "$name" >&2
         exit 2
@@ -27,38 +27,15 @@ export A4N_DATABASE_URL="${A4N_DATABASE_URL:-${A4N_TEST_DATABASE_URL:-}}"
     exit 2
 }
 
-for command_name in curl pgrep rg sort tar wc; do
+for command_name in curl pgrep rg ruby sort tar wc; do
     require_command "$command_name"
 done
 
-catalog_rows="$(sidecar_catalog_rows)"
-worker_rows="$(ruby "$PROJECT_ROOT/scripts/release_manifest.rb" worker-rows)"
-tool_binaries="$(release_tool_binaries)"
-cli_binary="$(release_tool_binary_for_package a4n-cli)"
 modules=()
 module_binaries=()
 addr_envs=()
 url_envs=()
 health_paths=()
-while IFS=$'\t' read -r module _package addr_env url_env health_path; do
-    [[ -n "$module" ]] || continue
-    modules+=("$module")
-    module_binaries+=("$_package")
-    addr_envs+=("$addr_env")
-    url_envs+=("$url_env")
-    health_paths+=("$health_path")
-done <<<"$catalog_rows"
-[[ "${#modules[@]}" -gt 0 ]] || {
-    printf 'sidecar service catalog is empty\n' >&2
-    exit 2
-}
-
-base_port="${A4N_RELEASE_SMOKE_BASE_PORT:-48641}"
-max_base_port=$((65535 - ${#modules[@]}))
-[[ "$base_port" =~ ^[0-9]+$ && "$base_port" -ge 1024 && "$base_port" -le "$max_base_port" ]] || {
-    printf 'invalid A4N_RELEASE_SMOKE_BASE_PORT: %s\n' "$base_port" >&2
-    exit 2
-}
 
 tmp_root="$(make_target_temp_dir linux-release-smoke)"
 install_root="$tmp_root/安装 前缀"
@@ -112,9 +89,54 @@ mapfile -t package_roots < <(find "$install_root" -mindepth 1 -maxdepth 1 -type 
     exit 1
 }
 package_root="${package_roots[0]}"
+ruby "$PROJECT_ROOT/scripts/release_manifest.rb" verify \
+    --package-root "$package_root" --manifest "$package_root/release-manifest.json"
 [[ -x "$package_root/start.sh" ]] || {
     printf 'release package is missing executable start.sh\n' >&2
     exit 1
+}
+catalog_rows="$(ruby -rjson -e '
+  manifest = JSON.parse(File.read(ARGV.fetch(0)))
+  selected = manifest.fetch("services")
+  services = JSON.parse(File.read(ARGV.fetch(1)))
+  health = "/healthz"
+  services.each { |entry| puts [entry.fetch("name"), entry.fetch("binary"), entry.fetch("addr_env"), entry.fetch("url_env"), health].join("\t") if selected.include?(entry.fetch("name")) }
+' "$package_root/release-manifest.json" "$PROJECT_ROOT/crates/process/a4n-process-catalog/service-catalog.json")"
+worker_rows="$(ruby -rjson -e '
+  manifest = JSON.parse(File.read(ARGV.fetch(0)))
+  selected = manifest.fetch("workers")
+  workers = JSON.parse(File.read(ARGV.fetch(1)))
+  workers.each { |entry| puts [entry.fetch("name"), entry.fetch("binary")].join("\t") if selected.include?(entry.fetch("name")) }
+' "$package_root/release-manifest.json" "$PROJECT_ROOT/crates/process/a4n-process-catalog/worker-catalog.json")"
+tool_binaries="$(ruby -rjson -e 'JSON.parse(File.read(ARGV.fetch(0))).fetch("tools").each { |entry| puts entry.fetch("name") }' "$package_root/release-manifest.json")"
+cli_binary="$(ruby -rjson -e '
+  manifest = JSON.parse(File.read(ARGV.fetch(0)))
+  tools = JSON.parse(File.read(ARGV.fetch(1)))
+  names = manifest.fetch("tools").map { |entry| entry.fetch("name") }
+  tool = tools.find { |entry| entry.fetch("package") == "a4n-cli" && names.include?(entry.fetch("binary")) }
+  abort "release package omits a4n-cli" unless tool
+  puts tool.fetch("binary")
+' "$package_root/release-manifest.json" "$PROJECT_ROOT/crates/process/a4n-process-catalog/release-tools.json")"
+while IFS=$'\t' read -r module _package addr_env url_env health_path; do
+    [[ -n "$module" ]] || continue
+    modules+=("$module")
+    module_binaries+=("$_package")
+    addr_envs+=("$addr_env")
+    url_envs+=("$url_env")
+    health_paths+=("$health_path")
+done <<<"$catalog_rows"
+if [[ " ${modules[*]} " == *" rag "* && -z "${A4N_QDRANT_URL:-}" ]]; then
+    die "A4N_QDRANT_URL is required for RAG smoke"
+fi
+[[ "${#modules[@]}" -gt 0 ]] || {
+    printf 'release manifest declares no sidecar services\n' >&2
+    exit 2
+}
+base_port="${A4N_RELEASE_SMOKE_BASE_PORT:-48641}"
+max_base_port=$((65535 - ${#modules[@]}))
+[[ "$base_port" =~ ^[0-9]+$ && "$base_port" -ge 1024 && "$base_port" -le "$max_base_port" ]] || {
+    printf 'invalid A4N_RELEASE_SMOKE_BASE_PORT: %s\n' "$base_port" >&2
+    exit 2
 }
 while IFS= read -r library; do
     [[ -f "$package_root/bin/services/$library" ]] || {

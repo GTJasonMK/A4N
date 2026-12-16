@@ -11,30 +11,40 @@ pub async fn rag_ingest_all(
     rebuild: bool,
     mut progress: Option<&mut RagIngestProgress<'_>>,
 ) -> Result<RagIngestResult, String> {
-    let trace_id =
-        crate::sidecar_clients::rag_ingest_operation_trace_id(scope.project_id, task_id)?;
-    crate::sidecar_clients::scope_rag_operation_trace(trace_id, async move {
-        access::verify_project_editor(state, user_id, scope.project_id)
-            .await
-            .map_err(|error| error.to_string())?;
-        if rebuild {
-            state
-                .rag_ingest()
-                .clear_project_rag(scope.project_id)
+    let RagIngestTaskScope {
+        project_id,
+        expected,
+        index_sync,
+        ..
+    } = scope;
+    let revision = index_sync.revision();
+    let rebuild = rebuild || index_sync.requires_rebuild();
+    let result = async {
+        let trace_id = crate::sidecar_clients::rag_ingest_operation_trace_id(project_id, task_id)?;
+        crate::sidecar_clients::scope_rag_operation_trace(trace_id, async move {
+            access::verify_project_editor(state, user_id, project_id)
                 .await
                 .map_err(|error| error.to_string())?;
-        }
-        if let Some(progress) = progress.as_deref_mut() {
-            progress.stage("正在检查已同步 RAG 数据")?;
-        }
-        sync_project_records(
-            state,
-            scope.project_id,
-            scope.expected.into_records(),
-            progress,
-        )
+            if rebuild {
+                state
+                    .rag_ingest()
+                    .clear_project_rag_for_rebuild(revision)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            if let Some(progress) = progress.as_deref_mut() {
+                progress.stage("正在检查已同步 RAG 数据")?;
+            }
+            let stats =
+                sync_project_records(state, revision, expected.into_records(), progress).await?;
+            Ok(stats.into_result())
+        })
         .await
-        .map(|stats| stats.into_result())
-    })
-    .await
+    }
+    .await;
+    index_sync
+        .finish(result.as_ref().err().cloned())
+        .await
+        .map_err(|error| error.to_string())?;
+    result
 }

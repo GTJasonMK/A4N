@@ -5,6 +5,7 @@ mod contracts;
 mod interface;
 mod options;
 mod request;
+mod request_body;
 mod stream_collect;
 mod stream_control;
 mod wire;
@@ -25,6 +26,7 @@ pub use contracts::{
 };
 pub use interface::LlmProvider;
 pub use options::{normalize_extra_body, normalize_extra_body_json};
-pub use request::{ChatRequest, ResponseFormat};
+pub use request::{ChatRequest, ResponseFormat, prepare_output_format};
+pub use request_body::{encode_stream_request_body, request_body_preview, validate_llm_execution};
 pub use stream_collect::{ChatStreamAccumulator, collect_chat_chunks, collect_chat_stream};
 pub use stream_control::{ChatChunkStream, LLM_CALL_TOTAL_TIMEOUT, open_chat_stream};

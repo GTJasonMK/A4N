@@ -2,8 +2,7 @@ use a4n_api_contract::workflow::WorkflowCancellationResult;
 use a4n_worker_contract::WorkerEnvelope;
 use a4n_workflow_lifecycle_worker_contract::{
     OperationAck, ResumeWorkflowInput, WORKFLOW_LIFECYCLE_CANCEL_OPERATION,
-    WORKFLOW_LIFECYCLE_MARK_RUNNING_OPERATION, WORKFLOW_LIFECYCLE_RESUME_OPERATION,
-    WorkflowCancellationInput, WorkflowRunIdInput,
+    WORKFLOW_LIFECYCLE_RESUME_OPERATION, WorkflowCancellationInput,
 };
 
 use super::{
@@ -13,21 +12,6 @@ use super::{
 };
 
 impl WorkerState {
-    pub(super) async fn mark_running(
-        &self,
-        request: WorkerEnvelope<WorkflowRunIdInput>,
-    ) -> Result<OperationAck, WorkerFailure> {
-        validate_request(&request, WORKFLOW_LIFECYCLE_MARK_RUNNING_OPERATION)?;
-        require_service_principal(&request.principal)?;
-        a4n_db::workflow::resume_workflow_run(
-            self.database.executor(),
-            request.payload.workflow_run_id,
-        )
-        .await
-        .map_err(workflow_error)?;
-        Ok(OperationAck { accepted: true })
-    }
-
     pub(super) async fn cancel(
         &self,
         request: WorkerEnvelope<WorkflowCancellationInput>,

@@ -86,7 +86,7 @@ pub async fn import_project_text_asset_upload(
         ));
     }
     state
-        .canvas_mutation_application()
+        .project_text_asset_application()
         .save_text_asset(
             user_id,
             SaveCanvasTextAssetInput {

@@ -18,7 +18,7 @@ pub(super) async fn build_beat_mapping_request(
     variables: &HashMap<String, Value>,
 ) -> Result<ChatRequest, AppError> {
     let prompt_content = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "OutlineService.apply_beat_mapping",
             "outline",
             variables,

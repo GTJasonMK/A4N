@@ -1,15 +1,5 @@
 use a4n_agent_runtime_contract::AgentLlmCapabilities;
-use a4n_api_contract::agent::{
-    AgentExecutionResultPage, AgentSkillContent, AgentSkillSearchResult, AgentToolDescriptor,
-    AgentToolSearchResult,
-};
-use a4n_api_contract::chapter_visual_plan::{
-    ChapterVisualPlanV3, VisualPlanProjection, VisualPlanReadView,
-};
-use a4n_api_contract::runtime_config::RuntimeConfigSnapshot;
-use a4n_error::AppError;
-use a4n_llm_provider_contract::{ChatChunk, ChatRequest};
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentRunPayload, AgentWorkerApprovalCheckRequest, AgentWorkerApprovalCheckSnapshotWire,
     AgentWorkerApprovalExpiryRequest, AgentWorkerApprovalRequest, AgentWorkerBudgetRequest,
     AgentWorkerBudgetSnapshotWire, AgentWorkerChapterScopeRequest, AgentWorkerClaimRequest,
@@ -34,8 +24,19 @@ use a4n_worker_contract::{
     AgentWorkerRunLeaseRequest, AgentWorkerRunWaitRequest, AgentWorkerSkillLoadRequest,
     AgentWorkerSkillSearchRequest, AgentWorkerToolDescribeRequest, AgentWorkerToolSearchRequest,
     AgentWorkerUsageRequest, AgentWorkerWorkflowCancelScanRequest,
-    AgentWorkerWorkflowCancelSnapshotWire, WorkerEnvelope,
+    AgentWorkerWorkflowCancelSnapshotWire,
 };
+use a4n_api_contract::agent::{
+    AgentExecutionResultPage, AgentSkillContent, AgentSkillSearchResult, AgentToolDescriptor,
+    AgentToolSearchResult,
+};
+use a4n_api_contract::chapter_visual_plan::{
+    ChapterVisualPlanV3, VisualPlanProjection, VisualPlanReadView,
+};
+use a4n_api_contract::runtime_config::RuntimeConfigSnapshot;
+use a4n_error::AppError;
+use a4n_llm_provider_contract::{ChatChunk, ChatRequest};
+use a4n_worker_contract::WorkerEnvelope;
 use async_trait::async_trait;
 use futures::Stream;
 use serde_json::Value;
@@ -250,7 +251,7 @@ pub trait AgentRuntimeHost: Send + Sync {
         user_id: i64,
         command: String,
         arguments: Value,
-        request: WorkerEnvelope<a4n_worker_contract::AgentHostCommandPayload>,
+        request: WorkerEnvelope<a4n_agent_runtime_contract::AgentHostCommandPayload>,
     ) -> Result<Value, AppError>;
 
     async fn package_execution_enabled(&self) -> Result<bool, AppError>;

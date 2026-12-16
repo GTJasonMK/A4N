@@ -11,6 +11,7 @@ pub(super) struct ClientIngestContext {
     pub(super) embedding_identity: EmbeddingModelIdentity,
     pub(super) expected: ExpectedRagRecords,
     pub(super) stored_metadata: Option<HashMap<String, Value>>,
+    pub(super) rebuild: bool,
 }
 
 pub(super) async fn load_client_ingest_context(
@@ -23,6 +24,12 @@ pub(super) async fn load_client_ingest_context(
     access::verify_project_editor(state, user_id, project_id)
         .await
         .map_err(|error| error.to_string())?;
+    let rebuild = rebuild
+        || state
+            .rag_ingest()
+            .project_index_requires_rebuild(project_id)
+            .await
+            .map_err(|error| error.to_string())?;
     let embedding_identity = crate::actions::rag_search::current_embedding_identity(state)
         .await
         .map_err(|error| error.to_string())?;
@@ -48,5 +55,6 @@ pub(super) async fn load_client_ingest_context(
         embedding_identity,
         expected,
         stored_metadata,
+        rebuild,
     })
 }

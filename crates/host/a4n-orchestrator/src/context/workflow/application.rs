@@ -3,6 +3,32 @@
 use super::*;
 
 impl WorkflowApplication {
+    pub(in crate::context) async fn upsert_with_initiator(
+        &self,
+        input: UpsertWorkflowRunInput,
+        initiator: Option<a4n_api_contract::package::PackageId>,
+    ) -> Result<WorkflowRunSummary, AppError> {
+        a4n_db::workflow::upsert_workflow_run_summary_with_initiator(
+            self.database.executor(),
+            input,
+            initiator.map(|package| package.as_str()),
+        )
+        .await
+        .map_err(workflow_write_app_error)
+    }
+
+    pub(in crate::context) async fn initiator_package_id(
+        &self,
+        workflow_run_id: i64,
+    ) -> Result<Option<String>, AppError> {
+        a4n_db::workflow::workflow_run_initiator_package_id(
+            self.database.executor(),
+            workflow_run_id,
+        )
+        .await
+        .map_err(workflow_read_app_error)
+    }
+
     pub(in crate::context) async fn continue_completed_workflow_run(
         &self,
         source_run_id: i64,
@@ -139,30 +165,6 @@ impl WorkflowApplication {
             .map_err(workflow_read_app_error)
     }
 
-    pub(in crate::context) async fn workflow_checkpoint_statuses_for_runs(
-        &self,
-        workflow_run_ids: &[i64],
-    ) -> Result<Vec<(i64, String)>, AppError> {
-        a4n_db::workflow::workflow_checkpoint_statuses_for_runs(
-            self.database.executor(),
-            workflow_run_ids,
-        )
-        .await
-        .map_err(workflow_read_app_error)
-    }
-
-    pub(in crate::context) async fn workflow_checkpoint_step_statuses(
-        &self,
-        workflow_run_id: i64,
-    ) -> Result<Vec<(String, String)>, AppError> {
-        a4n_db::workflow::workflow_checkpoint_step_statuses(
-            self.database.executor(),
-            workflow_run_id,
-        )
-        .await
-        .map_err(workflow_read_app_error)
-    }
-
     pub(in crate::context) async fn completed_workflow_checkpoint_by_fingerprint(
         &self,
         workflow_run_id: i64,
@@ -203,25 +205,14 @@ impl WorkflowApplication {
         input_fingerprint_json: &serde_json::Value,
         output: Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let error = match output {
-            Ok(output) => return Ok(output),
-            Err(error) => error,
-        };
-        if let Err(rejection_error) = a4n_db::workflow::reject_completed_llm_call_checkpoint(
+        a4n_db::workflow::validate_llm_call_output(
             self.database.executor(),
             workflow_run_id,
             call_key,
             input_fingerprint_json,
-            &error.to_string(),
+            output,
         )
         .await
-        {
-            return Err(AppError::InvalidState {
-                current: format!("{error}；撤销无效调用断点失败：{rejection_error}"),
-                operation: format!("校验 LLM 调用 {call_key}"),
-            });
-        }
-        Err(error)
     }
 
     pub(in crate::context) async fn cancel_workflow_run_persistence(
@@ -379,19 +370,5 @@ impl WorkflowApplication {
         a4n_db::workflow::save_completed_llm_call_checkpoint(&self.database, input)
             .await
             .map_err(workflow_write_app_error)
-    }
-
-    pub(in crate::context) async fn delete_workflow_checkpoints_by_keys(
-        &self,
-        workflow_run_id: i64,
-        step_keys: &[&str],
-    ) -> Result<u64, AppError> {
-        a4n_db::workflow::delete_workflow_checkpoints_by_keys(
-            self.database.executor(),
-            workflow_run_id,
-            step_keys,
-        )
-        .await
-        .map_err(workflow_write_app_error)
     }
 }

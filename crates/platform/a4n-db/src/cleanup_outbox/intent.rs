@@ -1,16 +1,17 @@
 use super::contracts::{
-    CLEANUP_STATUS_PENDING, FILE_ARTIFACT_CLEANUP_KIND, FileArtifactCleanupPayload,
-    GENERATION_ARTIFACT_UNBIND_KIND, GENERATION_PROVIDER_JOB_CLEANUP_KIND,
-    GENERATION_STAGING_ARTIFACT_DELETE_KIND, GenerationArtifactUnbindPayload,
-    GenerationCleanupScope, GenerationProviderJobCleanupPayload,
+    CLEANUP_LEASE_SECONDS, CLEANUP_STATUS_PENDING, FILE_ARTIFACT_CLEANUP_KIND,
+    FileArtifactCleanupPayload, GENERATION_ARTIFACT_UNBIND_KIND,
+    GENERATION_PROVIDER_JOB_CLEANUP_KIND, GENERATION_STAGING_ARTIFACT_DELETE_KIND,
+    GenerationArtifactUnbindPayload, GenerationCleanupScope, GenerationProviderJobCleanupPayload,
     GenerationStagingArtifactDeletePayload, PROJECT_DELETE_CLEANUP_KIND,
     ProjectDeletionCleanupPayload,
 };
 use a4n_db_models::models::task::cleanup_outbox;
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
-    ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Set,
+    ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
+    QueryFilter, QuerySelect, Select, Set,
 };
 
 struct PreparedCleanupIntent {
@@ -26,7 +27,11 @@ struct PreparedCleanupIntent {
 }
 
 impl PreparedCleanupIntent {
-    fn active_model(&self, now: chrono::NaiveDateTime) -> cleanup_outbox::ActiveModel {
+    fn active_model(
+        &self,
+        now: chrono::NaiveDateTime,
+        initial_delay: Duration,
+    ) -> cleanup_outbox::ActiveModel {
         cleanup_outbox::ActiveModel {
             id: NotSet,
             dedupe_key: Set(self.dedupe_key.clone()),
@@ -41,7 +46,7 @@ impl PreparedCleanupIntent {
             status: Set(CLEANUP_STATUS_PENDING.to_string()),
             attempt_count: Set(0),
             observation_count: Set(0),
-            next_attempt_at: Set(now),
+            next_attempt_at: Set(now + initial_delay),
             lease_token: Set(None),
             lease_expires_at: Set(None),
             last_error: Set(None),
@@ -76,6 +81,7 @@ where
         serde_json::to_value(payload).map_err(|error| {
             DbErr::Custom(format!("序列化项目删除 cleanup payload 失败: {error}"))
         })?,
+        Duration::zero(),
     )
     .await
 }
@@ -88,6 +94,76 @@ pub async fn insert_file_artifact_cleanup_intent<C>(
 where
     C: ConnectionTrait,
 {
+    insert_file_artifact_cleanup(db, dedupe_key, payload, Duration::zero()).await
+}
+
+/// Register file names before opening the transaction that will publish them.
+pub async fn reserve_file_artifact_cleanup(
+    db: &DatabaseConnection,
+    dedupe_key: String,
+    payload: FileArtifactCleanupPayload,
+) -> Result<i64, DbErr> {
+    let record = insert_file_artifact_cleanup(
+        db,
+        dedupe_key,
+        payload,
+        Duration::seconds(CLEANUP_LEASE_SECONDS),
+    )
+    .await?;
+    Ok(record.id)
+}
+
+/// Keep the cleanup claim behind the publication transaction, even past its first due time.
+pub async fn lock_file_artifact_cleanup_reservation(
+    tx: &impl crate::DbTransactionExecutor,
+    id: i64,
+) -> Result<(), DbErr> {
+    let reserved = file_artifact_cleanup_reservations()
+        .filter(cleanup_outbox::Column::Id.eq(id))
+        .select_only()
+        .column(cleanup_outbox::Column::Id)
+        .into_tuple::<i64>()
+        .one(tx)
+        .await?;
+    if reserved.is_none() {
+        return Err(DbErr::Custom(format!("文件发布清理登记不可用: id={id}")));
+    }
+    Ok(())
+}
+
+pub async fn lock_file_artifact_cleanup_reservation_for_paths(
+    tx: &impl crate::DbTransactionExecutor,
+    dedupe_key: &str,
+    payload: FileArtifactCleanupPayload,
+) -> Result<(), DbErr> {
+    let reservation = file_artifact_cleanup_reservations()
+        .filter(cleanup_outbox::Column::DedupeKey.eq(dedupe_key))
+        .one(tx)
+        .await?
+        .ok_or_else(|| DbErr::Custom("文件发布清理登记不可用".to_string()))?;
+    if super::contracts::parse_file_artifact_cleanup_payload(&reservation)? != payload {
+        return Err(DbErr::Custom(
+            "文件发布清理登记与当前项目或路径不一致".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[inline]
+fn file_artifact_cleanup_reservations() -> Select<cleanup_outbox::Entity> {
+    cleanup_outbox::Entity::find()
+        .filter(cleanup_outbox::Column::CleanupKind.eq(FILE_ARTIFACT_CLEANUP_KIND))
+        .filter(cleanup_outbox::Column::Status.eq(CLEANUP_STATUS_PENDING))
+        .filter(cleanup_outbox::Column::AttemptCount.eq(0))
+        .lock_exclusive()
+}
+
+async fn insert_file_artifact_cleanup(
+    db: &impl ConnectionTrait,
+    dedupe_key: String,
+    payload: FileArtifactCleanupPayload,
+    initial_delay: Duration,
+) -> Result<cleanup_outbox::Model, DbErr> {
     let payload = super::contracts::validated_file_artifact_cleanup_payload(
         payload.project_id,
         payload.paths,
@@ -103,6 +179,7 @@ where
         serde_json::to_value(payload).map_err(|error| {
             DbErr::Custom(format!("序列化文件 artifact cleanup payload 失败: {error}"))
         })?,
+        initial_delay,
     )
     .await
 }
@@ -200,6 +277,7 @@ where
         Some(scope.task_id.clone()),
         Some(attempt),
         payload_json,
+        Duration::zero(),
     )
     .await
 }
@@ -213,6 +291,7 @@ async fn insert_cleanup_intent<C>(
     task_id: Option<String>,
     attempt: Option<i32>,
     payload_json: serde_json::Value,
+    initial_delay: Duration,
 ) -> Result<cleanup_outbox::Model, DbErr>
 where
     C: ConnectionTrait,
@@ -226,7 +305,7 @@ where
         attempt,
         payload_json,
     )?;
-    cleanup_outbox::Entity::insert(spec.active_model(Utc::now().naive_utc()))
+    cleanup_outbox::Entity::insert(spec.active_model(Utc::now().naive_utc(), initial_delay))
         .on_conflict(
             OnConflict::column(cleanup_outbox::Column::DedupeKey)
                 .do_nothing()

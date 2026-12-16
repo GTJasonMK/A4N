@@ -15,7 +15,7 @@ pub(super) async fn prepare_agent_loop_decision_call<T>(
         request.project_id,
         Some(session_id),
         request.workflow,
-        request.system_prompt.to_string(),
+        request.system_prompt.clone(),
         request.base_user_message,
         request.observations,
         request.step,
@@ -50,14 +50,6 @@ pub(super) async fn prepare_agent_loop_decision_call<T>(
     if let Some(trace_context) = chat_request.trace_context.as_mut() {
         trace_context.input_fingerprint_sha256 = Some(input_fingerprint_sha256);
     }
-    let execution = crate::optimize::runtime_tools::accounting::prepare_model_execution(
-        context,
-        request.generation,
-        &call_key,
-        &mut chat_request,
-    )
-    .await?;
-    let input_fingerprint_json = optimize_llm_call_input_fingerprint_json(&chat_request)?;
     context
         .save_agent_event(
             session_id,
@@ -78,6 +70,5 @@ pub(super) async fn prepare_agent_loop_decision_call<T>(
         chat_request,
         call_key,
         input_fingerprint_json,
-        execution,
     })
 }

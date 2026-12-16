@@ -72,6 +72,12 @@ pub(super) async fn execute_import_reverse_call(
         .map(serde_json::to_value)
         .transpose()
         .map_err(AppError::Serialization)?;
+    let mut artifacts_json = Some(json!({"candidate": candidate}));
+    crate::structured_llm::attach_model_output_artifacts(
+        &request,
+        &response.message.content,
+        &mut artifacts_json,
+    )?;
     context
         .save_completed_llm_call_checkpoint(CompletedLlmCallCheckpointInput {
             workflow_run_id,
@@ -83,9 +89,7 @@ pub(super) async fn execute_import_reverse_call(
                 response_content: response.message.content,
                 usage: usage_json,
                 finish_reason: response.finish_reason,
-                artifacts_json: Some(json!({
-                    "candidate": candidate,
-                })),
+                artifacts_json,
             },
         })
         .await?;

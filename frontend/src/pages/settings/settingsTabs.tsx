@@ -33,13 +33,14 @@ interface TabDef {
   labelKey: MessageKey;
   icon: React.ReactNode;
   groupKey: "settings.local" | "settings.cloud" | "settings.diagnostics";
+  module?: true;
 }
 
 export const TABS: TabDef[] = [
   { id: "llm", labelKey: "modelAccess.title", icon: <Bot size={14} />, groupKey: "settings.cloud" },
   { id: "web-search", labelKey: "settings.webSearch", icon: <Globe2 size={14} />, groupKey: "settings.local" },
-  { id: "agent", labelKey: "settings.agent", icon: <Sparkles size={14} />, groupKey: "settings.local" },
-  { id: "prompt", labelKey: "settings.prompt", icon: <FileText size={14} />, groupKey: "settings.local" },
+  { id: "agent", labelKey: "settings.agent", icon: <Sparkles size={14} />, groupKey: "settings.local", module: true },
+  { id: "prompt", labelKey: "settings.prompt", icon: <FileText size={14} />, groupKey: "settings.local", module: true },
   { id: "theme", labelKey: "settings.theme", icon: <Palette size={14} />, groupKey: "settings.local" },
   { id: "advanced", labelKey: "settings.advanced", icon: <Wrench size={14} />, groupKey: "settings.local" },
   { id: "admin", labelKey: "settings.admin", icon: <Shield size={14} />, groupKey: "settings.cloud" },

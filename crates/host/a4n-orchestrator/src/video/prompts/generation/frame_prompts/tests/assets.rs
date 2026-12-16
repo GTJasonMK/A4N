@@ -1,36 +1,7 @@
 use super::*;
-
-#[test]
-fn appends_previous_boundary_frame_as_regular_available_asset() {
-    let available_assets = json!([
-        {"image_id": 3, "display_order": 1, "display_label": "参考图 1"},
-        {"image_id": 9, "display_order": 2, "display_label": "参考图 2"}
-    ]);
-    let previous_frame = frame(1, vec![3, 9]);
-
-    let expanded = available_assets_with_previous_boundary_frame(
-        &available_assets,
-        Some(13),
-        Some(&previous_frame),
-    );
-
-    let items = expanded
-        .as_array()
-        .expect("expanded assets should be array");
-    assert_eq!(items.len(), 3);
-    assert_eq!(items[2].get("image_id"), Some(&json!(13)));
-    assert_eq!(items[2].get("display_label"), Some(&json!("参考图 3")));
-    assert_eq!(
-        previous_boundary_frame_asset_context(&expanded, Some(13))
-            .and_then(|value| value.get("slot_label").cloned()),
-        Some(json!("参考图 1"))
-    );
-    assert!(
-        previous_boundary_frame_asset_context(&expanded, Some(13))
-            .and_then(|value| value.get("image_id").cloned())
-            .is_none()
-    );
-}
+use a4n_video_host_contract::prompt_context::{
+    frame_prompt_available_assets_context, reference_slots_for_frame,
+};
 
 #[test]
 fn frame_prompt_available_assets_hide_prompt_visible_asset_labels() {

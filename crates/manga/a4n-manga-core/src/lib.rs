@@ -1,5 +1,7 @@
 //! Pure Manga page layout validation and API projection.
 
+pub mod pipeline;
+
 use a4n_api_contract::manga::MangaPagePromptSummary;
 use a4n_domain::manga::{
     MANGA_PAGE_PIPELINE_STATE_V1, MangaPageGenerationLayoutV3, MangaPageGenerationLayoutV4,
@@ -10,20 +12,85 @@ use a4n_domain::manga::{
 use a4n_domain::source_spans::{ChapterSourceContext, source_metadata};
 use serde_json::{Value, json};
 
-pub fn manga_reference_assets_json<P: MangaPortraitReference>(refs: &[P]) -> Value {
-    json!({
-        "character_portraits": refs.iter().map(|portrait| json!({
-            "profile_id": portrait.profile_id(),
-            "portrait_id": portrait.portrait_id(),
-            "character_name": portrait.character_name(),
-            "image_path": portrait.image_path(),
-            "prompt": portrait.prompt(),
-            "portrait_type": portrait.portrait_type(),
-            "expression": portrait.expression(),
-            "pose": portrait.pose(),
-            "is_primary": true,
-        })).collect::<Vec<_>>(),
-    })
+pub fn validate_manga_source_write(
+    status: &str,
+    chapter_number: i32,
+    operation: &str,
+) -> Result<(), String> {
+    match status {
+        "deleted" => Err(format!("第 {chapter_number} 章已删除，无法{operation}")),
+        "generating" => Err(format!(
+            "第 {chapter_number} 章正在生成中，请等待完成后再{operation}"
+        )),
+        _ => Ok(()),
+    }
+}
+
+pub use a4n_domain::manga::manga_reference_assets_json;
+
+pub fn is_manga_reference_image(
+    image: &a4n_domain::media::GeneratedImageRecord,
+    current_page_image_id: Option<i64>,
+) -> bool {
+    image.id > 0 && !image.file_path.trim().is_empty() && current_page_image_id != Some(image.id)
+}
+
+pub fn validate_saved_manga_page_reference_discovery(
+    discovery: &a4n_domain::manga::MangaPageReferenceDiscoveryV1,
+    images: &[a4n_domain::media::GeneratedImageRecord],
+    current_page_image_id: Option<i64>,
+) -> Result<(), String> {
+    use a4n_domain::manga::MangaReferenceAssetKind;
+
+    discovery.validate_for_write()?;
+    for (index, reference) in discovery.references.iter().enumerate() {
+        let asset = &reference.asset;
+        let image = images
+            .iter()
+            .find(|image| {
+                asset.asset_kind == MangaReferenceAssetKind::GeneratedImage
+                    && image.id == asset.asset_id
+                    && is_manga_reference_image(image, current_page_image_id)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "references[{index}] 引用了当前页面不可用的素材 {:?}#{}",
+                    asset.asset_kind, asset.asset_id
+                )
+            })?;
+        if asset.image_path != image.file_path {
+            return Err(format!(
+                "references[{index}].asset.image_path 与素材记录不一致"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn manga_pipeline_run_fingerprint<P: MangaPortraitReference>(
+    content: &str,
+    character_portraits: &[P],
+    available_reference_images: &[a4n_domain::media::GeneratedImageRecord],
+    run_stage: Option<a4n_domain::manga::MangaPipelineArtifactStage>,
+) -> serde_json::Value {
+    let available_reference_images = serde_json::json!(
+        available_reference_images
+            .iter()
+            .map(|image| (
+                image.id,
+                &image.image_type,
+                &image.file_path,
+                &image.prompt,
+                &image.metadata_json,
+            ))
+            .collect::<Vec<_>>()
+    );
+    manga_pipeline_fingerprint_with_reference_images(
+        content,
+        character_portraits,
+        available_reference_images,
+        run_stage,
+    )
 }
 
 pub fn manga_pipeline_fingerprint<P: MangaPortraitReference>(

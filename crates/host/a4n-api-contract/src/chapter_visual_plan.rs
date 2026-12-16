@@ -478,6 +478,13 @@ pub struct StartVisualPlanPromptGenerationInput {
     pub user_description: String,
 }
 
+impl StartVisualPlanPromptGenerationInput {
+    pub fn input_fingerprint_json(&self) -> serde_json::Value {
+        serde_json::json!({"project_id": self.project_id, "source_chapter_id": self.source_chapter_id, "record_id": self.record_id,
+                          "expected_revision": self.expected_revision, "segment_id": self.segment_id, "user_description": self.user_description})
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VisualPlanPromptCandidate {
@@ -554,6 +561,7 @@ pub trait ChapterVisualPlanMutationApplicationPort: Send + Sync {
         &self,
         user_id: i64,
         input: &StartVisualPlanPromptGenerationInput,
+        initiator_package_id: Option<crate::package::PackageId>,
     ) -> Result<
         crate::generation_tasks::GenerationTaskStart,
         crate::generation_tasks::GenerationTaskStartError,

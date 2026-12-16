@@ -9,6 +9,7 @@ import { directorSnapshot, homeAgentFixtures, videoDirectorSnapshot } from "./ho
 
 const seed = JSON.parse(await readFile(new URL("./novel-fixtures.json", import.meta.url)));
 const runtimeSeed = JSON.parse(await readFile(new URL("./novel-runtime.json", import.meta.url)));
+const blueprintRefinementTaskId = "58e53292-68cb-4d62-a681-3de3f4211043";
 const mediaSeed = JSON.parse(await readFile(new URL("./media-fixtures.json", import.meta.url)));
 seed.commands.get_project.content_revision ??= 0;
 for (const project of seed.projectRecords) project.content_revision ??= 0;
@@ -174,8 +175,8 @@ async function blueprintConfirmation() {
   const scope = await inspiration();
   await clickText("生成首版蓝图", scope);
   const progress = await dialog("生成首版蓝图");
-  await (await textButton("查看蓝图", progress)).waitForDisplayed({ timeout });
-  await clickText("查看蓝图", progress);
+  await waitText(progress, "任务已完成");
+  await clickText("关闭", progress);
   await browser.waitUntil(async () => !await progress.isDisplayed(), { timeout });
   await waitText(scope, "确认进入项目");
   return scope;
@@ -2997,12 +2998,10 @@ describe("Novel page audit - ordinary populated pages", function () {
       }, { runningProgress: running, cancelledProgress: cancelled, completedProgress: completed });
     });
     await clickText("停止分析", page);
-    const cancelledDialog = await dialog("导入项目分析");
-    await waitText(cancelledDialog, "任务已停止");
+    await waitText(page, "已停止");
     await browser.waitUntil(async () => (await $(".a4n-toast").getText()).includes("导入项目分析已取消"), { timeout });
     const cancelRequest = await browser.execute(() => window.__uiAudit.requests.findLast((item) => item.command === "cancel_import_analysis"));
     assert.equal(cancelRequest.body.projectId, 1);
-    await clickText("关闭", cancelledDialog);
     await clickText("继续分析", page);
     await browser.waitUntil(async () => browser.execute(() => window.__uiAudit.requests.filter((item) => item.command === "run_import_project_analysis").length === 1), { timeout });
     const completedDialog = await dialog("导入项目分析");
@@ -3014,6 +3013,7 @@ describe("Novel page audit - ordinary populated pages", function () {
       unexpected: window.__uiAudit.unexpected,
     })), { cancelCount: 1, runCount: 1, unexpected: [] });
     await clickText("关闭", completedDialog);
+    await waitText(page, "已完成");
     assert.deepEqual(await snapshot(current.id, 1440, "cancelled-then-rerun", page, { cancelResult: cancelled.status, rerunResult: completed.status }), []);
     current.visited.push(1440);
   });
@@ -5704,17 +5704,23 @@ describe("Novel page audit - Runtime blueprints and bound optimizer", function (
         item.command === "start_blueprint_refinement",
       ).body);
       assert.equal(request.focus, focus);
-      await respondToPending("start_blueprint_refinement", runtimeSeed.generation.blueprint.handle);
+      const refinement = JSON.parse(JSON.stringify(runtimeSeed.generation.blueprint)
+        .replaceAll(runtimeSeed.generation.blueprint.handle.task_id, blueprintRefinementTaskId));
+      refinement.start_command = "start_blueprint_refinement";
+      await browser.execute((task) => {
+        window.__uiAudit.fixtures.generationTasks[task.handle.task_id] = task;
+      }, refinement);
+      await respondToPending("start_blueprint_refinement", refinement.handle);
 
       const progress = await dialog("调整蓝图");
-      await waitText(progress, "蓝图已优化");
-      await clickText("查看蓝图", progress);
+      await waitText(progress, "任务已完成");
+      await clickText("关闭", progress);
       await browser.waitUntil(async () => !await progress.isDisplayed(), { timeout });
       await press(await ariaButton("返回上一页"));
       await browser.waitUntil(async () => new URL(await browser.getUrl()).pathname === "/", { timeout });
       return await $("h1");
     }, text: ["项目工作台"],
-    check: async () => ({ acceptedFocus: runtimeSeed.generation.blueprint.handle.task_id, discardedDraftPrompt: false }),
+    check: async () => ({ acceptedFocus: blueprintRefinementTaskId, discardedDraftPrompt: false }),
     last: async () => $("h1") },
     { id: "UX-1756", task: "明确放弃蓝图调整草稿后直接返回项目列表", open: async () => {
       const scope = await blueprintConfirmation();

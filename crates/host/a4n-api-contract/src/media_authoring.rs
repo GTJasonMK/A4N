@@ -167,6 +167,20 @@ pub struct VideoScriptReferenceCandidate {
 pub type MediaAuthoringStreamReporter<'a> = dyn Fn(&str) + Send + Sync + 'a;
 
 #[async_trait::async_trait]
+pub trait GalgameBranchPlanMutationPort: Send + Sync {
+    async fn save_branch_plan(
+        &self,
+        user_id: i64,
+        input: SaveAuthoringDocumentInput,
+    ) -> Result<AuthoringDocumentRecord, a4n_error::AppError>;
+    async fn adopt_branch_plan(
+        &self,
+        user_id: i64,
+        input: AdoptAuthoringDocumentInput,
+    ) -> Result<AuthoringDocumentRecord, a4n_error::AppError>;
+}
+
+#[async_trait::async_trait]
 pub trait MediaAuthoringApplicationPort: Send + Sync {
     async fn workspace(
         &self,
@@ -177,11 +191,13 @@ pub trait MediaAuthoringApplicationPort: Send + Sync {
         &self,
         user_id: i64,
         input: SaveAuthoringDocumentInput,
+        galgame: &dyn GalgameBranchPlanMutationPort,
     ) -> Result<AuthoringDocumentRecord, a4n_error::AppError>;
     async fn adopt(
         &self,
         user_id: i64,
         input: AdoptAuthoringDocumentInput,
+        galgame: &dyn GalgameBranchPlanMutationPort,
     ) -> Result<AuthoringDocumentRecord, a4n_error::AppError>;
     async fn preview_delete(
         &self,

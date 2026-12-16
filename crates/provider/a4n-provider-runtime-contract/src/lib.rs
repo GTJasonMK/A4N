@@ -22,6 +22,13 @@ pub enum ProviderTaskPriority {
     Low,
 }
 
+#[derive(Debug, Default)]
+pub struct ProviderTaskContext {
+    pub project_id: Option<i64>,
+    pub workflow_run_id: Option<i64>,
+    pub task_scope: Option<&'static str>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelUsageRecordHandle {
     pub id: i64,
@@ -94,8 +101,7 @@ pub trait ProviderRuntimePort: Send + Sync {
         &self,
         task_type: TaskKind,
         priority: ProviderTaskPriority,
-        project_id: Option<i64>,
-        workflow_run_id: Option<i64>,
+        context: ProviderTaskContext,
         cancel_token: CancellationToken,
         llm_limit: Option<LlmConcurrencyLimit>,
     ) -> Result<Box<dyn TaskLease>, AppError>;

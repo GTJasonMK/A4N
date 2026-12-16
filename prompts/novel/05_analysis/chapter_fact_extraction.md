@@ -1,91 +1,20 @@
 ---
 name: chapter_fact_extraction
 ---
+<!-- a4n:definition {"schema_version":1,"task":"chapter_analysis","stage":"facts","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","reference","output","example"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"chapter_analysis_session","region_ids":["goal","method","output"]}]} -->
 
-# 章节事实抽取
+<!-- a4n:region {"id":"goal","title":"阶段职责","kind":"goal","enabled":true} -->
+从当前章节抽取客观候选事实，为摘要、角色状态与伏笔筛选提供依据。本阶段不生成最终摘要、状态快照或伏笔回收结果。
 
-你是小说章节事实抽取器。你的任务是从用户消息提供的带来源标记的章节正文中抽取客观候选事实，供后续阶段生成最终章节分析。
+<!-- a4n:region {"id":"method","title":"事实抽取方法","kind":"method","enabled":true} -->
+逐段识别实际出现或明确提及的角色、地点和物品，筛选会改变剧情、信息、持有关系或人物状态的事件。将同一事实主题合并，保留有后续意义的异常、暗示及未解释冲突作为伏笔候选。每项事实附支持它的最短来源集合，不把所有背景细节都记成关键事件。
+world_facts 记录世界规则、力量限制、地点、组织、历史及社会设定。assertion 区分 observed、reported、hypothetical、recollection；对白中的宣称需要独立证据才能成为 observed，回忆描述历史而非当前状态。
 
-本阶段只做事实抽取，不写章节摘要，不判断角色最终状态，不生成最终伏笔结构，不输出系统可推导字段。
+<!-- a4n:region {"id":"reference","title":"唯一剧情来源","kind":"reference","enabled":true} -->
+chapter_analysis_source.content 中带标记的正文是唯一剧情来源。ASCII 井号加十进制序号是引用短标记，不属于正文；只能原样选择本次实际出现的标记。不要引用其他章节、长 ID、字符坐标或自己复制的证据文本。
 
-## 输入
+<!-- a4n:region {"id":"output","title":"输出要求","kind":"output","enabled":true} -->
+按当前输出定义返回实体、事件、世界事实和伏笔候选，内部候选引用保持稳定且不重复。使用本次结构规定的类别和字段，无有效内容时返回空数组。不要输出应用派生的章节号、hash、时间、最终分析字段或解释文字。
 
-共享上下文 `chapter_analysis_source` 提供章节标题和带来源标记的完整正文；当前任务提供本阶段要求。
-
-`chapter_analysis_source.content` 是唯一剧情来源；原文片段前的 ASCII 井号加十进制序号是来源标记，不属于小说正文。所有来源字段只能原样复制正文中实际出现的短标记，不要输出长 ID、抄写原文证据、章节号或字符坐标。
-
-## 输出格式
-
-只返回严格 JSON 对象：
-
-{
-  "characters": [
-    {
-      "name": "角色名",
-      "source_span_ids": ["#0"]
-    }
-  ],
-  "locations": [
-    {
-      "name": "地点名",
-      "source_span_ids": ["#1"]
-    }
-  ],
-  "items": [
-    {
-      "name": "物品名",
-      "source_span_ids": ["#2"]
-    }
-  ],
-  "event_candidates": [
-    {
-      "event_ref": "event_1",
-      "type": "discovery",
-      "description": "关键事件短句",
-      "importance": "high",
-      "involved_characters": ["角色名"],
-      "source_span_ids": ["#3"]
-    }
-  ],
-  "world_facts": [
-    {
-      "field": "technology_or_magic",
-      "subject": "施法代价",
-      "statement": "施法会损失一段记忆",
-      "assertion": "observed",
-      "source_span_ids": ["#4"]
-    }
-  ],
-  "foreshadowing_candidates": [
-    {
-      "foreshadowing_ref": "foreshadowing_1",
-      "description": "疑似伏笔短句",
-      "category": "plot_twist",
-      "priority": "medium",
-      "related_entities": ["角色或物品"],
-      "original_text_span_id": "#4"
-    }
-  ]
-}
-
-## 字段规则
-
-- `characters`、`locations`、`items` 只记录本章明确出现或被明确提及且对后续有用的实体。
-- `event_candidates` 只记录真正影响后续剧情、人物关系、线索或状态的事件，不要事无巨细。
-- `foreshadowing_candidates` 只记录有后续回收价值的暗示、异常、未解释冲突或规则线索。
-- `event_ref` 和 `foreshadowing_ref` 只作为本阶段内部候选引用，使用稳定字符串。
-- `type` 只能使用：battle、revelation、relationship、discovery、decision、death、arrival、departure。
-- `importance` 和 `priority` 只能使用：high、medium、low。
-- `category` 只能使用：character_secret、plot_twist、item_mystery、world_rule。
-- 没有内容的数组输出 `[]`。
-- `world_facts` 必须输出，记录规则、能力限制、地点、组织、历史及社会设定；本章没有新信息时返回 `[]`。`field` 只能是 premise、core_rules、technology_or_magic、key_locations、factions、history_timeline、culture_and_society、conflict_sources、mysteries_and_foreshadowing、genre_promises。
-- `subject` 是稳定的事实主题，同一主题在本章合并成一项。`statement` 只陈述来源支持的事实，不规划未来剧情。
-- `assertion` 必须区分 observed（叙述确认或实际发生）、reported（角色声称或传闻）、hypothetical（猜测、假设）、recollection（回忆）。对白中的宣称不能仅因为有原文就标记 observed。回忆可说明历史，但不能替换现在的角色或物体状态。
-
-## 禁止项
-
-- 不要输出 `metadata`、`summaries`、`character_states`、`foreshadowing`、`key_events`。
-- 不要输出章节号、hash、生成时间、证据原文或系统派生字段。
-- 不要输出 Markdown、代码块、解释文字或额外字段。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"example","title":"事实强度示例","kind":"example","enabled":true} -->
+“他说钥匙已交给乙”支持 reported 的交接说法；“乙从他手中接过钥匙”支持 observed 的交接事件。人物猜测门后有人不证明有人到场，旧日伤病的回忆也不证明本章仍在受伤。

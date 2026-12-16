@@ -14,6 +14,7 @@
 | [创作工作流的 CLI 验收](virtual-provider-cli-e2e.md) | 选择隔离 Mock 的 CLI 与浏览器端到端验收入口。 |
 | [管理员功能测试中心](test-center.md) | 运行测试中心、增加场景或维护功能测试分组。 |
 | [数据库连接预算](database-connections.md) | 修改进程连接池、排查连接耗尽，或运行默认 PostgreSQL 容量下的并发回归。 |
+| [能力包索引与安装](capability-packages.zh.md) | 生成和签署独立能力归档、发布签名索引、验证安装恢复路径及了解当前限制。 |
 | [自定义结构化输出](custom-structured-output.md) | 配置输出 Schema、字段映射、样例验证、结果保存及后续上下文引用。 |
 
 测试矩阵及创作场景的详细维护入口为 [test_matrix.json](../../scripts/tests/test_matrix.json) 和 [CREATION_E2E.md](../../scripts/tests/CREATION_E2E.md)。源码审查和历史测量另见[历史归档](../archive/README.md)。

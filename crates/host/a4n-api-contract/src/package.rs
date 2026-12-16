@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const PACKAGE_CONTRACT_VERSION: u32 = 1;
+pub const PACKAGE_CONTRACT_VERSION: u32 = 6;
 pub const HOST_SCOPE: &str = "a4n-server";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Hash)]
@@ -11,7 +11,11 @@ pub enum PackageId {
     NovelManagement,
     Export,
     AiWorkflow,
+    ImageGeneration,
+    QdrantLocal,
     VectorRag,
+    EmbeddingApi,
+    EmbeddingLocal,
     LineageView,
     Agent,
     Manga,
@@ -22,8 +26,10 @@ pub enum PackageId {
 }
 
 impl PackageId {
-    pub const fn is_required(self) -> bool {
-        matches!(self, Self::Platform | Self::NovelManagement | Self::Export)
+    pub fn is_required(self) -> bool {
+        a4n_capability_catalog::capability_package_entry_ref(self.as_str())
+            .expect("user package must have a capability manifest")
+            .required
     }
 
     pub const fn as_str(self) -> &'static str {
@@ -32,7 +38,11 @@ impl PackageId {
             Self::NovelManagement => "novel-management",
             Self::Export => "export",
             Self::AiWorkflow => "ai-workflow",
+            Self::ImageGeneration => "image-generation",
+            Self::QdrantLocal => "qdrant-local",
             Self::VectorRag => "vector-rag",
+            Self::EmbeddingApi => "embedding-api",
+            Self::EmbeddingLocal => "embedding-local",
             Self::LineageView => "lineage-view",
             Self::Agent => "agent",
             Self::Manga => "manga",
@@ -49,7 +59,11 @@ impl PackageId {
             "novel-management" => Some(Self::NovelManagement),
             "export" => Some(Self::Export),
             "ai-workflow" => Some(Self::AiWorkflow),
+            "image-generation" => Some(Self::ImageGeneration),
+            "qdrant-local" => Some(Self::QdrantLocal),
             "vector-rag" => Some(Self::VectorRag),
+            "embedding-api" => Some(Self::EmbeddingApi),
+            "embedding-local" => Some(Self::EmbeddingLocal),
             "lineage-view" => Some(Self::LineageView),
             "agent" => Some(Self::Agent),
             "manga" => Some(Self::Manga),
@@ -125,6 +139,10 @@ pub enum PackageHealth {
 pub enum PackageLifecycleAction {
     Enable,
     Disable,
+    Install,
+    Remove,
+    Update,
+    Rollback,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
@@ -189,6 +207,7 @@ pub struct PackageLifecycleRecoveryItem {
     pub operation_id: String,
     pub package_id: String,
     pub action: String,
+    pub requested_by_user_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
@@ -196,6 +215,7 @@ pub struct PackageOverview {
     pub package_id: PackageId,
     pub required: bool,
     pub installation: PackageInstallationState,
+    pub installed_version: Option<String>,
     pub host_state: PackageHostState,
     pub health: PackageHealth,
     pub status_version: u64,
@@ -233,6 +253,118 @@ pub struct StartPackageLifecycleInput {
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct InstallPackageBundleInput {
+    #[serde(default)]
+    pub operation_id: Option<String>,
+    #[serde(default)]
+    pub bundle_path: Option<String>,
+    #[serde(default)]
+    pub bundle_url: Option<String>,
+    #[serde(default)]
+    pub bundle_sha256: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ListAvailablePackagesInput {
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct AvailablePackageSummary {
+    pub package_id: PackageId,
+    pub version: String,
+    pub dependencies: Vec<PackageId>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct PackageRegistrySummary {
+    pub core_version: String,
+    pub target: String,
+    pub expires_at: u64,
+    pub packages: Vec<AvailablePackageSummary>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct InstallRegistryPackageInput {
+    pub package_id: PackageId,
+    pub version: String,
+    pub operation_id: String,
+    #[serde(default)]
+    pub resume: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct PackageBundleInstallSummary {
+    pub operation_id: String,
+    pub packages: Vec<PackageId>,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RemovePackageBundleInput {
+    pub package_id: PackageId,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct PackageBundleRemoveSummary {
+    pub operation_id: String,
+    pub package_id: PackageId,
+    pub remaining_packages: Vec<PackageId>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RollbackPackageBundleInput {
+    pub package_id: PackageId,
+    pub operation_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct PackageBundleRollbackSummary {
+    pub operation_id: String,
+    pub package_id: PackageId,
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageDownloadState {
+    Pending,
+    Downloading,
+    Ready,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct PackageDownloadProgressSummary {
+    pub operation_id: String,
+    pub state: PackageDownloadState,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GetPackageDownloadProgressInput {
+    pub operation_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CancelPackageDownloadInput {
+    pub operation_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct GetPackageOperationInput {
     pub operation_id: String,
 }
@@ -247,6 +379,12 @@ pub struct PackagePreferencesSummary {
 #[serde(deny_unknown_fields)]
 pub struct UpdatePackagePreferencesInput {
     pub hidden_package_ids: Vec<PackageId>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct PackageProcesses {
+    pub services: Vec<String>,
+    pub workers: Vec<String>,
 }
 
 /// Host-facing package state read boundary.
@@ -271,14 +409,14 @@ pub trait PackageReadApplicationPort: Send + Sync {
 
     async fn execution_enabled(&self, package_id: PackageId) -> Result<bool, a4n_error::AppError>;
 
-    fn owned_services(&self, package_id: PackageId) -> Vec<String>;
+    async fn health(&self, package_id: PackageId) -> PackageHealth;
 
-    async fn services_safe_to_stop(
+    fn owned_processes(&self, package_id: PackageId) -> PackageProcesses;
+
+    async fn processes_safe_to_stop(
         &self,
         package_id: PackageId,
-    ) -> Result<Vec<String>, a4n_error::AppError>;
-
-    async fn enabled_services(&self) -> Result<Vec<String>, a4n_error::AppError>;
+    ) -> Result<PackageProcesses, a4n_error::AppError>;
 
     async fn has_workload(&self, package_id: PackageId) -> Result<bool, a4n_error::AppError>;
 
@@ -296,12 +434,44 @@ pub trait PackageReadApplicationPort: Send + Sync {
         &self,
         user_id: i64,
     ) -> Result<PackagePreferencesSummary, a4n_error::AppError>;
+
+    async fn download_progress(
+        &self,
+        user_id: i64,
+        input: GetPackageDownloadProgressInput,
+    ) -> Result<PackageDownloadProgressSummary, a4n_error::AppError>;
 }
 
 /// Host-facing package lifecycle and preference mutation boundary.
 #[async_trait::async_trait]
 pub trait PackageMutationApplicationPort: Send + Sync {
     async fn initialize_states(&self) -> Result<(), a4n_error::AppError>;
+
+    async fn prepare_startup(&self) -> Result<(), a4n_error::AppError>;
+
+    async fn record_startup_failure(
+        &self,
+        package_id: PackageId,
+        error: String,
+    ) -> Result<(), a4n_error::AppError>;
+
+    async fn install_bundle(
+        &self,
+        user_id: i64,
+        input: InstallPackageBundleInput,
+    ) -> Result<PackageBundleInstallSummary, a4n_error::AppError>;
+
+    async fn remove_bundle(
+        &self,
+        user_id: i64,
+        input: RemovePackageBundleInput,
+    ) -> Result<PackageBundleRemoveSummary, a4n_error::AppError>;
+
+    async fn rollback_bundle(
+        &self,
+        user_id: i64,
+        input: RollbackPackageBundleInput,
+    ) -> Result<PackageBundleRollbackSummary, a4n_error::AppError>;
 
     async fn ensure_execution_enabled(
         &self,
@@ -319,6 +489,9 @@ pub trait PackageMutationApplicationPort: Send + Sync {
         operation_id: &str,
     ) -> Result<PackageLifecycleSummary, a4n_error::AppError>;
 
+    async fn fail_enable(&self, operation_id: &str, error: &str)
+    -> Result<(), a4n_error::AppError>;
+
     async fn finalize_disable(&self, operation_id: &str) -> Result<(), a4n_error::AppError>;
 
     async fn update_preferences(
@@ -326,43 +499,32 @@ pub trait PackageMutationApplicationPort: Send + Sync {
         user_id: i64,
         input: UpdatePackagePreferencesInput,
     ) -> Result<PackagePreferencesSummary, a4n_error::AppError>;
+
+    async fn cancel_download(
+        &self,
+        user_id: i64,
+        input: CancelPackageDownloadInput,
+    ) -> Result<PackageDownloadProgressSummary, a4n_error::AppError>;
 }
 
 pub fn package_catalog() -> PackageCatalog {
     PackageCatalog {
         contract_version: PACKAGE_CONTRACT_VERSION,
         host_scope: HOST_SCOPE.to_string(),
-        packages: vec![
-            package(PackageId::Platform, &[]),
-            package(PackageId::NovelManagement, &[PackageId::Platform]),
-            package(PackageId::Export, &[PackageId::NovelManagement]),
-            package(PackageId::AiWorkflow, &[PackageId::NovelManagement]),
-            package(PackageId::VectorRag, &[PackageId::NovelManagement]),
-            package(PackageId::LineageView, &[PackageId::NovelManagement]),
-            package(PackageId::Agent, &[PackageId::AiWorkflow]),
-            package(
-                PackageId::Manga,
-                &[PackageId::NovelManagement, PackageId::AiWorkflow],
-            ),
-            package(
-                PackageId::Video,
-                &[PackageId::NovelManagement, PackageId::AiWorkflow],
-            ),
-            package(
-                PackageId::Galgame,
-                &[PackageId::NovelManagement, PackageId::AiWorkflow],
-            ),
-            package(PackageId::Canvas, &[PackageId::Platform]),
-            package(PackageId::ExternalImport, &[PackageId::NovelManagement]),
-        ],
-    }
-}
-
-fn package(id: PackageId, dependencies: &[PackageId]) -> PackageDefinition {
-    PackageDefinition {
-        id,
-        required: id.is_required(),
-        dependencies: dependencies.to_vec(),
+        packages: a4n_capability_catalog::capability_package_catalog()
+            .expect("embedded capability catalog must be valid")
+            .into_iter()
+            .filter(|package| package.kind == a4n_capability_catalog::CapabilityPackageKind::User)
+            .map(|package| PackageDefinition {
+                id: PackageId::parse(&package.id).expect("known user package id"),
+                required: package.required,
+                dependencies: package
+                    .dependencies
+                    .iter()
+                    .filter_map(|id| PackageId::parse(id))
+                    .collect(),
+            })
+            .collect(),
     }
 }
 
@@ -371,9 +533,9 @@ mod tests {
     use super::{PackageId, package_catalog};
 
     #[test]
-    fn catalog_keeps_three_required_and_nine_optional_packages() {
+    fn catalog_requires_only_platform_and_keeps_business_packages_optional() {
         let catalog = package_catalog();
-        assert_eq!(catalog.packages.len(), 12);
+        assert_eq!(catalog.packages.len(), 16);
         assert_eq!(
             catalog
                 .packages

@@ -35,12 +35,6 @@ pub enum ServiceManagerError {
         expected: String,
         actual: String,
     },
-    #[error("service {service} build mismatch: expected {expected}, actual {actual}")]
-    ServiceBuildMismatch {
-        service: String,
-        expected: String,
-        actual: String,
-    },
     #[error("service {service} startup timed out after {timeout_ms}ms")]
     Timeout { service: String, timeout_ms: u64 },
     #[error("service {service} exited before becoming healthy: status {status:?}")]
@@ -101,8 +95,7 @@ impl ServiceManagerError {
             Self::CapabilityDisabled(_) => ServiceErrorCode::CapabilityDisabled,
             Self::ProtocolMismatch { .. }
             | Self::ServiceIdentityMismatch { .. }
-            | Self::CapabilityMismatch { .. }
-            | Self::ServiceBuildMismatch { .. } => ServiceErrorCode::VersionMismatch,
+            | Self::CapabilityMismatch { .. } => ServiceErrorCode::VersionMismatch,
             Self::InvalidConfig(_)
             | Self::ReleaseManifestInvalid(_)
             | Self::BinaryIntegrityFailed { .. } => ServiceErrorCode::ConfigurationError,

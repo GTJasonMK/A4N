@@ -328,11 +328,6 @@ pub trait GenerationLifecycleApplicationPort: Send + Sync {
         user_id: i64,
     ) -> Result<(), GenerationLifecycleError>;
 
-    async fn complete_generation_project_reset_gate(
-        &self,
-        project_id: i64,
-    ) -> Result<(), GenerationLifecycleError>;
-
     async fn complete_generation_user_disable_gate(
         &self,
         user_id: i64,

@@ -3,8 +3,8 @@ use super::*;
 impl AppState {
     /// 在 Host 退出前停止其拥有的 managed sidecar；可重复调用。
     pub async fn shutdown_managed_sidecars(&self) -> Result<(), String> {
+        self.package_workers.shutdown().await?;
         let _lifecycle = self.managed_sidecar_lifecycle.lock().await;
-        self.shutdown_agent_worker().await;
         let processes = std::mem::take(&mut *self.managed_sidecars.lock().await);
         let results =
             futures::future::join_all(processes.into_iter().map(|mut process| async move {
@@ -75,6 +75,14 @@ impl AppState {
             self.managed_sidecars.lock().await.extend(failed_processes);
         }
         if failures.is_empty() {
+            if self.runtime_profile.uses_sidecars() {
+                for service in service_names {
+                    self.service_manager
+                        .configure(a4n_service_manager::ManagedServiceConfig::disabled(service))
+                        .await
+                        .map_err(|error| error.to_string())?;
+                }
+            }
             Ok(())
         } else {
             Err(format!(
@@ -89,6 +97,24 @@ impl AppState {
         service_names: &[String],
     ) -> Result<(), String> {
         let _lifecycle = self.managed_sidecar_lifecycle.lock().await;
+        self.package_workers.ensure_host_running()?;
+        let local_qdrant_enabled = self.runtime_profile.uses_sidecars()
+            && service_names
+                .iter()
+                .any(|name| name == a4n_rag_sidecar_contract::RAG_SERVICE_NAME)
+            && self
+                .package_read_application()
+                .execution_enabled(a4n_api_contract::package::PackageId::QdrantLocal)
+                .await
+                .map_err(|error| error.to_string())?;
+        crate::sidecar_clients::refresh_installed_services(
+            self.runtime_profile,
+            &self.config,
+            &self.service_manager,
+            service_names,
+            local_qdrant_enabled,
+        )
+        .await?;
         let mut started = Vec::new();
         for service_name in service_names {
             let config = self
@@ -165,6 +191,13 @@ impl AppState {
         Ok(())
     }
 
+    pub(crate) fn rag_uses_managed_qdrant(&self) -> Result<bool, a4n_error::AppError> {
+        self.service_manager
+            .config(a4n_rag_sidecar_contract::RAG_SERVICE_NAME)
+            .map(|config| config.required_external_binary.is_some())
+            .map_err(|error| a4n_error::AppError::ConfigError(error.to_string()))
+    }
+
     /// 数据目录（来自 AppConfig）。
     pub fn data_dir(&self) -> &Path {
         &self.config.data_dir
@@ -233,23 +266,9 @@ impl AppState {
             .execute_media(a4n_media_contract::MediaExecuteInput::ProbeVideoProperties { input })
             .await?;
         match output {
-            a4n_media_contract::MediaExecuteOutput::VideoProbeProperties {
-                width,
-                height,
-                duration_secs,
-                fps,
-                codec_name,
-                profile,
-                has_b_frames,
-            } => Ok(a4n_media_contract::VideoProbeProperties {
-                width,
-                height,
-                duration_secs,
-                fps,
-                codec_name,
-                profile,
-                has_b_frames,
-            }),
+            a4n_media_contract::MediaExecuteOutput::VideoProbeProperties(properties) => {
+                Ok(properties)
+            }
             output => Err(format!("media worker 返回了不匹配的输出：{output:?}")),
         }
     }

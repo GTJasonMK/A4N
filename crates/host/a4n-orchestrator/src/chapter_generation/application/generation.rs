@@ -137,7 +137,7 @@ impl OrchestratorContext {
         }
         let system_prompt = match context
             .prompt_renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 "ChapterService.generate_stream",
                 "writing",
                 &prepared.variables,
@@ -548,7 +548,7 @@ impl OrchestratorContext {
             .await?;
         let system_prompt = context
             .prompt_renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 "ChapterService.generate_stream",
                 "writing",
                 &prepared.variables,

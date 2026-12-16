@@ -311,6 +311,7 @@ class NovelDatasetTest(unittest.TestCase):
     def test_isolated_stack_allows_cold_index_recovery_before_starting_server(self):
         isolated = IsolatedEnvironment(self.scratch() / "stack")
         with patch("novel_eval.environment.subprocess.run", return_value=Mock(returncode=0)), \
+             patch("novel_eval.environment.evaluation_build_paths", return_value=(SCRATCH / "build", SCRATCH / ".build.lock")), \
              patch("novel_eval.environment.shutil.copy2"), patch("novel_eval.environment.shutil.copytree"), \
              patch("novel_eval.environment.configure_onnxruntime"), patch("novel_eval.environment.stop_owned_workers"), \
              patch.object(isolated, "start", return_value=Mock()) as start, \

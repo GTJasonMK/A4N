@@ -274,17 +274,29 @@ fn percentile(samples: &[f64], fraction: f64) -> f64 {
 }
 
 async fn summary_history_index_scans(db: &a4n_db::DatabaseConnection) -> i64 {
-    db.query_one(Statement::from_string(
-        DbBackend::Postgres,
-        "SELECT idx_scan FROM pg_stat_user_indexes
-         WHERE schemaname = current_schema()
-           AND indexrelname = 'idx_material_fact_change_summary_history'",
-    ))
-    .await
-    .expect("fact-feedback summary index statistics must load")
-    .expect("fact-feedback summary history index must exist")
-    .try_get("", "idx_scan")
-    .expect("fact-feedback summary index scan count must decode")
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        // PostgreSQL publishes cumulative index statistics asynchronously.
+        db.execute_unprepared("SELECT pg_stat_clear_snapshot()")
+            .await
+            .expect("index statistics snapshot must refresh");
+        let scans = db
+            .query_one(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT idx_scan FROM pg_stat_user_indexes
+                 WHERE schemaname = current_schema()
+                   AND indexrelname = 'idx_material_fact_change_summary_history'",
+            ))
+            .await
+            .expect("fact-feedback summary index statistics must load")
+            .expect("fact-feedback summary history index must exist")
+            .try_get("", "idx_scan")
+            .expect("fact-feedback summary index scan count must decode");
+        if scans > 0 || Instant::now() >= deadline {
+            return scans;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }
 
 async fn measure_summary(
@@ -403,7 +415,8 @@ async fn fact_feedback_summary_baseline(
 #[tokio::test]
 #[ignore = "manual PostgreSQL end-to-end performance benchmark; requires isolated A4N_TEST_DATABASE_URL"]
 async fn benchmark_fact_feedback_summary_full_application_read() {
-    let db = std::sync::Arc::new(a4n_migration::test_support::connect_test_database().await);
+    let (db, database_url) = a4n_migration::test_support::connect_test_database_with_url().await;
+    let db = std::sync::Arc::new(db);
     let user_id = create_test_user(db.as_ref()).await;
     let context = TestOrchestratorBuilder::new(db.clone()).build().await;
     let cases = [
@@ -509,7 +522,15 @@ async fn benchmark_fact_feedback_summary_full_application_read() {
             "candidate_samples": candidate_samples,
         }));
     }
-    let index_scans = summary_history_index_scans(db.as_ref()).await;
+    // Close measured sessions before observing their asynchronously published counters.
+    drop(context);
+    db.close_by_ref()
+        .await
+        .expect("measured database sessions must close and publish their statistics");
+    let statistics_db = sea_orm::Database::connect(database_url)
+        .await
+        .expect("index statistics observer must connect to the same test schema");
+    let index_scans = summary_history_index_scans(&statistics_db).await;
     assert!(
         index_scans > 0,
         "fact-feedback summary query must use its per-project history index"

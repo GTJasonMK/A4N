@@ -332,6 +332,79 @@ async fn command_roundtrip_sends_token_and_worker_envelope() {
 }
 
 #[tokio::test]
+async fn command_preserves_typed_json_and_the_complete_envelope_bytes() {
+    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+    struct Payload {
+        revision: u128,
+        label: String,
+    }
+
+    let payload = Payload {
+        revision: u128::MAX,
+        label: "章节\n来源".into(),
+    };
+    let response = completed_response("request-1", "trace-1", serde_json::Value::Null)
+        .with_payload(Some(payload.clone()));
+    let response_body = json_body(&response);
+    let (url, server) = mock_server(response_body, 200, Duration::ZERO).await;
+    let client = HttpWorkerClient::new(url, "worker-test");
+    let (request, _) = envelope("request-1", "trace-1").replace_payload(payload);
+    let request_body = serde_json::to_vec(&request).unwrap();
+    let received: WorkerResponse<Payload> = client.command("demo.run", request).await.unwrap();
+
+    assert_eq!(received, response);
+    assert_eq!(server.await.unwrap().body, request_body);
+}
+
+#[tokio::test]
+async fn command_distinguishes_null_missing_and_invalid_payloads() {
+    let null = completed_response("request-1", "trace-1", serde_json::Value::Null);
+    let (url, server) = mock_server(json_body(&null), 200, Duration::ZERO).await;
+    let response: WorkerResponse<()> = HttpWorkerClient::new(url, "worker-test")
+        .command("demo.run", envelope("request-1", "trace-1"))
+        .await
+        .unwrap();
+    assert_eq!(response.payload, Some(()));
+    server.await.unwrap();
+
+    let missing = null.clone().with_payload(None::<()>);
+    let (url, server) = mock_server(json_body(&missing), 200, Duration::ZERO).await;
+    let response: WorkerResponse<()> = HttpWorkerClient::new(url, "worker-test")
+        .command("demo.run", envelope("request-1", "trace-1"))
+        .await
+        .unwrap();
+    assert_eq!(response.payload, None);
+    server.await.unwrap();
+
+    let (url, server) = mock_server(json_body(&null), 200, Duration::ZERO).await;
+    let error = HttpWorkerClient::new(url, "worker-test")
+        .command::<_, u64>("demo.run", envelope("request-1", "trace-1"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, WorkerClientError::ResponseJson(_)));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn command_rejects_response_identity_mismatches() {
+    for (request_id, trace_id, field) in [
+        ("another-request", "trace-1", "request_id"),
+        ("request-1", "another-trace", "trace_id"),
+    ] {
+        let response = completed_response(request_id, trace_id, serde_json::Value::Null);
+        let (url, server) = mock_server(json_body(&response), 200, Duration::ZERO).await;
+        let error = HttpWorkerClient::new(url, "worker-test")
+            .command::<_, ()>("demo.run", envelope("request-1", "trace-1"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, WorkerClientError::ResponseIdentityMismatch { field: actual } if actual == field)
+        );
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn cancel_and_recovery_use_transport_only_json_responses() {
     let response = completed_response("cancel-request", "cancel-trace", serde_json::Value::Null);
     let (cancel_url, cancel_server) = mock_server(json_body(&response), 200, Duration::ZERO).await;

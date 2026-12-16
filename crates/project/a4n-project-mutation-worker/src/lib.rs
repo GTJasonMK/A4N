@@ -46,6 +46,7 @@ struct WorkerState {
 }
 
 mod mutations;
+mod text_assets;
 
 impl ProjectMutationWorker {
     pub fn new(
@@ -80,6 +81,18 @@ impl ProjectMutationWorker {
                 post(create_standalone_comic),
             )
             .route("/v1/commands/project.mutation.update", post(update))
+            .route(
+                "/v1/commands/project.text_asset.list",
+                post(text_assets::list),
+            )
+            .route(
+                "/v1/commands/project.text_asset.versions",
+                post(text_assets::versions),
+            )
+            .route(
+                "/v1/commands/project.text_asset.save",
+                post(text_assets::save),
+            )
             .with_state(self.state.clone())
     }
 

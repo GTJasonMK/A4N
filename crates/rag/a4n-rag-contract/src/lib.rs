@@ -37,6 +37,12 @@ pub enum RagRecordSet {
     Scene,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RagProjectRevision {
+    pub project_id: i64,
+    pub content_revision: i64,
+}
+
 #[async_trait]
 pub trait RagSearchPort: Send + Sync {
     async fn embedding_model_identity(&self) -> Result<EmbeddingModelIdentity, AppError>;
@@ -70,7 +76,24 @@ pub trait RagSearchPort: Send + Sync {
 
 /// Narrow application boundary for RAG ingestion and synchronization.
 #[async_trait]
+pub trait ProjectRagIndexSync: Send + Sync {
+    fn revision(&self) -> RagProjectRevision;
+    fn requires_rebuild(&self) -> bool;
+
+    /// Preserve failures and confirm chapter indexes only after all vector writes succeed.
+    async fn finish(self: Box<Self>, error: Option<String>) -> Result<(), AppError>;
+}
+
+#[async_trait]
 pub trait RagIngestPort: Send + Sync {
+    async fn project_revision(&self, project_id: i64) -> Result<RagProjectRevision, AppError>;
+    async fn project_index_requires_rebuild(&self, project_id: i64) -> Result<bool, AppError>;
+
+    async fn begin_project_index_sync(
+        &self,
+        project_id: i64,
+    ) -> Result<Box<dyn ProjectRagIndexSync>, AppError>;
+
     async fn delete_character_timeline_rag_records(
         &self,
         project_id: i64,
@@ -112,7 +135,7 @@ pub trait RagIngestPort: Send + Sync {
 
     async fn prepare_rag_sync(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         data_types: Option<Vec<RagDataType>>,
     ) -> Result<RagIngestPreparation, AppError>;
 
@@ -123,24 +146,29 @@ pub trait RagIngestPort: Send + Sync {
 
     async fn commit_embedded_rag_records(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         rebuild: bool,
         inputs: Vec<RagEmbeddedInput>,
         embedding_identity: EmbeddingModelIdentity,
         stale_ids: Vec<String>,
     ) -> Result<u32, AppError>;
 
-    async fn clear_project_rag(&self, project_id: i64) -> Result<(), AppError>;
+    async fn clear_deleted_project_rag(&self, project_id: i64) -> Result<(), AppError>;
+
+    async fn clear_project_rag_for_rebuild(
+        &self,
+        revision: RagProjectRevision,
+    ) -> Result<(), AppError>;
 
     async fn store_prepared_rag_records(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         records: Vec<PreparedRagRecordSync>,
     ) -> Result<(), AppError>;
 
     async fn cleanup_stale_rag_records(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         stale_ids: Vec<String>,
     ) -> Result<u32, AppError>;
 

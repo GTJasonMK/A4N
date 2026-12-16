@@ -1,6 +1,6 @@
 use super::config::{
-    ManagedServiceConfig, RemoteSecurityConfig, RestartPolicy, ServiceMode, is_loopback_http_url,
-    normalize_remote_service_url,
+    ManagedServiceConfig, RemoteSecurityConfig, RequiredExternalBinary, RestartPolicy, ServiceMode,
+    is_loopback_http_url, normalize_remote_service_url,
 };
 use super::errors::ServiceManagerError;
 use super::health::validate_service_health;
@@ -245,6 +245,7 @@ fn remote_service_requires_url() {
         binary: None,
         url: None,
         env: HashMap::new(),
+        required_external_binary: None,
         startup_timeout_ms: 1000,
         restart_policy: RestartPolicy::default(),
         remote_security: RemoteSecurityConfig::default(),
@@ -253,6 +254,28 @@ fn remote_service_requires_url() {
     let err = ServiceManager::new(vec![config]).expect_err("remote url is required");
 
     assert!(err.to_string().contains("requires url"));
+}
+
+#[tokio::test]
+async fn sidecar_rejects_missing_external_binary_before_spawn() {
+    let data = MtlstestDir::new();
+    let mut config = ManagedServiceConfig::sidecar(
+        RAG_SERVICE_NAME,
+        data.0.join("sidecar-not-executed"),
+        "http://127.0.0.1:47644",
+    );
+    config
+        .env
+        .insert("A4N_DATA_DIR".into(), data.0.to_str().unwrap().into());
+    config.required_external_binary = Some(RequiredExternalBinary {
+        name: "qdrant",
+        path_env: "A4N_RAG_QDRANT_BINARY",
+    });
+    let manager = ServiceManager::new(vec![config]).unwrap();
+    let error = manager.start_sidecar(RAG_SERVICE_NAME).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceManagerError::BinaryIntegrityFailed { reason, .. } if reason.contains("qdrant"))
+    );
 }
 
 #[test]
@@ -587,14 +610,17 @@ fn manager_exposes_sidecar_and_stateful_worker_metadata() {
     assert_eq!(worker.kind, ProcessKind::StatefulWorker);
     assert_eq!(
         worker.capability_version.as_deref(),
-        Some("agent-worker-v2")
+        Some("agent-worker-v11")
     );
     assert_eq!(worker.contract_version.as_deref(), Some("worker-schema-v6"));
     assert_eq!(worker.binary, "a4n-agent-worker");
     assert_eq!(worker.addr_env, "A4N_AGENT_WORKER_ADDR");
     assert_eq!(worker.url_env.as_deref(), Some("A4N_AGENT_WORKER_URL"));
     assert_eq!(worker.default_addr, "127.0.0.1:47650");
-    assert_eq!(worker.migration.current.as_deref(), Some("agent_runtime"));
+    assert_eq!(
+        worker.migration.current.as_deref(),
+        Some("generation_initiator_package")
+    );
 }
 
 #[test]
@@ -688,32 +714,39 @@ fn health_validation_rejects_unhealthy_status() {
 }
 
 #[test]
-fn local_sidecar_health_rejects_a_mixed_bundle_build() {
+fn local_sidecar_accepts_independent_build_with_exact_contract() {
     let config = ManagedServiceConfig::sidecar(
         PROMPT_SERVICE_NAME,
         PathBuf::from("target/debug/a4n-prompt-service"),
         "http://127.0.0.1:47641",
     );
-    let health = ServiceHealth {
+    let mut health = ServiceHealth {
         service: PROMPT_SERVICE_NAME.to_string(),
         status: HealthStatus::Healthy,
         version: ServiceVersion {
-            service_version: "older-sidecar-build".to_string(),
+            service_version: "2.0.0".to_string(),
             protocol_version: PROTOCOL_VERSION,
             capability_version: PROMPT_RENDER_CAPABILITY_VERSION.to_string(),
         },
     };
 
-    let error = validate_service_health(&config, &health)
-        .expect_err("local bundle must reject mixed service builds");
+    validate_service_health(&config, &health).unwrap();
+    health.version.protocol_version += 1;
+    let error = validate_service_health(&config, &health).unwrap_err();
     assert!(matches!(
         error,
-        ServiceManagerError::ServiceBuildMismatch { .. }
+        ServiceManagerError::ProtocolMismatch { .. }
     ));
     assert_eq!(
         error.protocol_error_code(),
         ServiceErrorCode::VersionMismatch
     );
+    health.version.protocol_version = PROTOCOL_VERSION;
+    health.version.capability_version = "incompatible-contract".into();
+    assert!(matches!(
+        validate_service_health(&config, &health),
+        Err(ServiceManagerError::CapabilityMismatch { .. })
+    ));
 }
 
 #[test]

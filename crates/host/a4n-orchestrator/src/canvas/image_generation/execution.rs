@@ -1,57 +1,60 @@
-use a4n_db::{
-    canvas::{CanvasImageMediaAssetEnsureInput, CanvasNodeArtifactUpdateInput},
-    generation::{
-        GENERATION_SPEC_TARGET_ENTITY_KIND_CANVAS_NODE, GENERATION_SPEC_TARGET_KIND_CANVAS_IMAGE,
+use a4n_canvas_contract::{
+    CanvasImageNodeApplicationInput, CanvasNodeTarget, CanvasNodeWorkerPort,
+    media_node::{
+        CANVAS_IMAGE_GENERATION_COMMAND, CanvasMediaArtifactAction, CanvasNodePreparation,
+        PrepareCanvasNodeInput, PreparedCanvasNodeInput,
     },
 };
+use a4n_canvas_host_contract::CanvasImageNodeApplicationPort;
 use a4n_domain::image::IMAGE_TYPE_CANVAS;
-use a4n_domain::{CanvasNodeRefKind, canvas::FreeformCanvasGenerationSpecUpsertInput};
 use a4n_error::AppError;
 use a4n_image_contract::ImageGenerationRequest;
 use serde_json::json;
 
 use crate::{
     OrchestratorContext,
+    canvas::CanvasNodeRunHandle,
     media::{
         ImageGenerationExecutionInput, ImageGenerationHostPort, ImageGenerationPostCommitAction,
         ImageGenerationProgress, ImageGenerationWorkflowBinding,
     },
-    project::ProjectSourceMode,
-    workflow::{WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_RUNNING},
 };
 
-use super::{contracts::CanvasImageNodeExecutionInput, input::build_canvas_image_node_input};
-
-impl OrchestratorContext {
-    pub async fn run_canvas_image_node_validated(
+#[async_trait::async_trait]
+impl CanvasImageNodeApplicationPort for OrchestratorContext {
+    async fn run_image(
         &self,
-        input: CanvasImageNodeExecutionInput<'_>,
+        input: CanvasImageNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn ImageGenerationHostPort,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError> {
-        let document = self
-            .canvas_document_with_workflow_text_asset_snapshot(
-                input.document,
-                input.shared_run.map(|run| run.workflow_run_id),
-                input.node.id,
+        let prepared = worker
+            .prepare_node(
+                input.user_id,
+                PrepareCanvasNodeInput {
+                    target: CanvasNodeTarget {
+                        project_id: input.project_id,
+                        graph_id: input.graph_id,
+                        node_id: input.node_id,
+                    },
+                    workflow_run_id: input.shared_run.map(|run| run.workflow_run_id),
+                    expected_graph_version: input.shared_run.map(|run| run.graph_version),
+                    preparation: CanvasNodePreparation::GenerateImage,
+                },
             )
             .await?;
-        let checkpoints = match input.shared_run {
-            Some(run) => Some(
-                self.workflow_checkpoint_summaries(run.workflow_run_id)
-                    .await?,
-            ),
-            None => None,
+        let PreparedCanvasNodeInput::Image(image_input) = prepared.input else {
+            return Err(AppError::ConfigError(
+                "Canvas Worker 返回的图片节点类型不一致".into(),
+            ));
         };
-        let image_input =
-            build_canvas_image_node_input(input.node, &document, checkpoints.as_deref())
-                .map_err(AppError::InvalidArgument)?;
-        let step_key = crate::canvas::canvas_node_step_key(input.node.id)
+        let step_key = crate::canvas::canvas_node_step_key(input.node_id)
             .map_err(AppError::InvalidArgument)?;
         let input_json = json!({
             "project_id": input.project_id,
             "graph_id": input.graph_id,
-            "node_id": input.node.id,
+            "node_id": input.node_id,
             "prompt": image_input.prompt,
             "config_id": image_input.config_id,
             "width": image_input.width,
@@ -63,19 +66,26 @@ impl OrchestratorContext {
             .start_canvas_node_execution(
                 input.project_id,
                 input.graph_id,
-                input.document.graph.version,
-                input.mode,
+                prepared.graph_version,
+                &input.mode,
                 step_key,
                 input_json,
-                input.shared_run,
+                input.shared_run.map(|run| CanvasNodeRunHandle {
+                    workflow_run_id: run.workflow_run_id,
+                    finalize_on_success: run.finalize_on_success,
+                    graph_version: run.graph_version,
+                }),
             )
             .await?;
 
         let result = async {
-            let spec = self
-                .upsert_canvas_image_generation_spec(&input, &image_input)
+            let started = worker
+                .apply_media_artifact(
+                    input.user_id,
+                    lifecycle.media_artifact_input(input.node_id, CanvasMediaArtifactAction::Begin),
+                )
                 .await?;
-            lifecycle.generation_spec_id = spec;
+            lifecycle.generation_spec_id = Some(started.generation_spec_id);
             let config = host_port
                 .resolve_image_config(image_input.config_id)
                 .await?;
@@ -85,7 +95,7 @@ impl OrchestratorContext {
                 "image_type": IMAGE_TYPE_CANVAS,
                 "canvas": {
                     "graph_id": input.graph_id,
-                    "node_id": input.node.id,
+                    "node_id": input.node_id,
                     "workflow_run_id": lifecycle.run.workflow_run_id,
                     "source_node_ids": image_input.source_node_ids,
                 },
@@ -95,11 +105,11 @@ impl OrchestratorContext {
                 .run_image_generation_validated(
                     host_port,
                     ImageGenerationExecutionInput {
-                        requested_by_user_id: input.requested_by_user_id,
+                        requested_by_user_id: input.user_id,
                         project_id: input.project_id,
                         chapter_id: None,
                         image_type: IMAGE_TYPE_CANVAS.to_string(),
-                        command: "generate_canvas_image".to_string(),
+                        command: CANVAS_IMAGE_GENERATION_COMMAND.to_string(),
                         file_extra: None,
                         file_context: "图片文件".to_string(),
                         width: image_input.width,
@@ -123,31 +133,14 @@ impl OrchestratorContext {
                     progress,
                 )
                 .await?;
-            if let Some(spec) = &spec {
-                self.mark_canvas_generation_spec_status_record(*spec, WORKFLOW_STATUS_COMPLETED)
-                    .await?;
-            }
-            let media_asset_id = self
-                .sync_canvas_image_generation_asset(input.project_id, outcome.summary.id, spec)
-                .await?;
-            let artifact_json = json!({
-                "canvas_runtime_result": true,
-                "data_type": "image",
-                "generated_image_id": outcome.summary.id,
-                "file_path": outcome.summary.file_path,
-                "generation_spec_id": spec,
-                "media_asset_id": media_asset_id,
-            });
-            self.update_canvas_node_artifact_record(CanvasNodeArtifactUpdateInput {
-                node_id: input.node.id,
-                expected_graph_version: lifecycle.run.graph_version,
-                ref_type: CanvasNodeRefKind::GeneratedImage.to_string(),
-                ref_id: outcome.summary.id,
-                config_patch: artifact_json.clone(),
-            })
-            .await?;
-            self.finish_canvas_node_with_artifacts(&lifecycle, artifact_json)
-                .await
+            self.finish_canvas_media_node(
+                &lifecycle,
+                worker,
+                input.user_id,
+                input.node_id,
+                outcome.summary.id,
+            )
+            .await
         }
         .await;
 
@@ -155,75 +148,5 @@ impl OrchestratorContext {
             Ok(summary) => Ok(summary),
             Err(primary) => self.finish_canvas_node_error(lifecycle, primary).await,
         }
-    }
-
-    async fn upsert_canvas_image_generation_spec(
-        &self,
-        input: &CanvasImageNodeExecutionInput<'_>,
-        image_input: &super::contracts::CanvasImageNodeInput,
-    ) -> Result<Option<i64>, AppError> {
-        let project = self.project_by_id(input.project_id).await?.ok_or_else(|| {
-            AppError::InvalidArgument(format!("项目不存在: {}", input.project_id))
-        })?;
-        if project
-            .source_mode()
-            .map_err(|error| AppError::InvalidArgument(format!("项目 {}: {error}", project.id)))?
-            != ProjectSourceMode::Freeform
-        {
-            return Ok(None);
-        }
-        let source_material_json = json!({
-            "prompt": image_input.prompt,
-            "source_node_ids": image_input.source_node_ids,
-        });
-        self.upsert_freeform_canvas_generation_spec_record(
-            FreeformCanvasGenerationSpecUpsertInput {
-                project_id: input.project_id,
-                target_entity_id: input.node.id,
-                canvas_text_asset_id: image_input.canvas_text_asset_id,
-                target_kind: GENERATION_SPEC_TARGET_KIND_CANVAS_IMAGE.to_string(),
-                target_entity_kind: GENERATION_SPEC_TARGET_ENTITY_KIND_CANVAS_NODE.to_string(),
-                status: WORKFLOW_STATUS_RUNNING.to_string(),
-                params_json: json!({
-                    "canvas_graph_id": input.graph_id,
-                    "canvas_node_id": input.node.id,
-                    "source_material": source_material_json,
-                    "params": {
-                        "workflow": "generate_image",
-                        "config_id": image_input.config_id,
-                        "node_config": input.node.config_json,
-                    },
-                }),
-            },
-        )
-        .await
-        .map(Some)
-    }
-
-    async fn sync_canvas_image_generation_asset(
-        &self,
-        project_id: i64,
-        image_id: i64,
-        generation_spec_id: Option<i64>,
-    ) -> Result<Option<i64>, AppError> {
-        let Some(generation_spec_id) = generation_spec_id else {
-            return Ok(None);
-        };
-        let image =
-            self.generated_image_by_id(image_id)
-                .await?
-                .ok_or_else(|| AppError::InvalidState {
-                    current: "image_generated".to_string(),
-                    operation: format!("画布图片产物不存在: {image_id}"),
-                })?;
-        let asset = self
-            .ensure_canvas_image_media_asset_record(CanvasImageMediaAssetEnsureInput {
-                project_id,
-                image,
-                generation_spec_id: Some(generation_spec_id),
-                origin: "generated_canvas_image".to_string(),
-            })
-            .await?;
-        Ok(Some(asset.id))
     }
 }

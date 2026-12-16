@@ -4,11 +4,11 @@ use super::super::{AgentApplication, AgentWorkerRun};
 use super::*;
 use a4n_agent_runtime_contract::AgentApprovalExpiryApplicationPort;
 use a4n_agent_runtime_contract::AgentWorkerApprovalApplicationPort;
-use a4n_error::AppError;
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentWorkerApprovalCheckRequest, AgentWorkerApprovalCheckSnapshotWire,
     AgentWorkerApprovalRequest,
 };
+use a4n_error::AppError;
 use chrono::NaiveDateTime;
 use serde_json::Value;
 

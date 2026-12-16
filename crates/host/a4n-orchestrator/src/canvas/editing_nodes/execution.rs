@@ -1,366 +1,178 @@
+use a4n_api_contract::canvas::CanvasRunSummary;
 use a4n_canvas_contract::{
-    CanvasAssembleVideosHostInput, CanvasEditingNodeHostPort, CanvasExtractFrameHostInput,
-    CanvasTrimVideoHostInput,
-};
-use a4n_db::{
-    canvas::{
-        CanvasImageMediaAssetEnsureInput, CanvasNodeArtifactUpdateInput,
-        CanvasVideoMediaAssetEnsureInput,
-    },
-    generation::{
-        GENERATION_SPEC_TARGET_ENTITY_KIND_CANVAS_NODE,
-        GENERATION_SPEC_TARGET_KIND_CANVAS_ASSEMBLY, GENERATION_SPEC_TARGET_KIND_CANVAS_IMAGE,
-        GENERATION_SPEC_TARGET_KIND_CANVAS_VIDEO,
-    },
-};
-use a4n_domain::{
-    CanvasNodeRefKind,
-    canvas::{
-        CanvasAssemblyContractSyncInput, CanvasAssemblySourceVideoInput,
-        FreeformCanvasGenerationSpecUpsertInput,
+    CanvasAssembleVideosHostInput, CanvasEditingNodeApplicationInput,
+    CanvasEditingNodeApplicationPort, CanvasEditingNodeHostPort, CanvasExtractFrameHostInput,
+    CanvasNodeTarget, CanvasNodeWorkerPort, CanvasTrimVideoHostInput,
+    editing_node::{CanvasEditingNodeInput, canvas_editing_step_key},
+    media_node::{
+        CanvasMediaArtifactAction, CanvasNodePreparation, PrepareCanvasNodeInput,
+        PreparedCanvasNodeInput,
     },
 };
 use a4n_error::AppError;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{
-    OrchestratorContext,
-    project::ProjectSourceMode,
-    workflow::{WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_RUNNING},
+    OrchestratorContext, canvas::CanvasNodeRunHandle, workflow::CompletedWorkflowCheckpointInput,
 };
 
-use super::{
-    contracts::{
-        CanvasEditingNodeExecutionInput, CanvasEditingNodeInput, CanvasExtractFrameNodeInput,
-        CanvasTrimVideoNodeInput,
-    },
-    input::build_canvas_editing_node_input,
-};
-
-impl OrchestratorContext {
-    pub async fn run_canvas_editing_node_validated(
+#[async_trait::async_trait]
+impl CanvasEditingNodeApplicationPort for OrchestratorContext {
+    async fn run_editing(
         &self,
-        input: CanvasEditingNodeExecutionInput<'_>,
+        input: CanvasEditingNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn CanvasEditingNodeHostPort,
-    ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError> {
-        let checkpoints = match input.shared_run {
-            Some(run) => Some(
-                self.workflow_checkpoint_summaries(run.workflow_run_id)
-                    .await?,
-            ),
-            None => None,
+    ) -> Result<CanvasRunSummary, AppError> {
+        let prepared = worker
+            .prepare_node(
+                input.user_id,
+                PrepareCanvasNodeInput {
+                    target: CanvasNodeTarget {
+                        project_id: input.project_id,
+                        graph_id: input.graph_id,
+                        node_id: input.node_id,
+                    },
+                    workflow_run_id: input.shared_run.map(|run| run.workflow_run_id),
+                    expected_graph_version: input.shared_run.map(|run| run.graph_version),
+                    preparation: CanvasNodePreparation::Edit,
+                },
+            )
+            .await?;
+        let PreparedCanvasNodeInput::Editing(node) = prepared.input else {
+            return Err(AppError::ConfigError(
+                "Canvas Worker 返回的编辑节点类型不一致".into(),
+            ));
         };
-        let node_input =
-            build_canvas_editing_node_input(input.node, input.document, checkpoints.as_deref())
-                .map_err(AppError::InvalidArgument)?;
-        let step_key = crate::canvas::canvas_node_step_key(input.node.id)
+        let step_key = crate::canvas::canvas_node_step_key(input.node_id)
             .map_err(AppError::InvalidArgument)?;
-        let input_json = editing_input_json(&input, &node_input);
+        let mut checkpoint = match &node {
+            CanvasEditingNodeInput::ExtractFrame(node) => serde_json::to_value(node)?,
+            CanvasEditingNodeInput::TrimVideo(node) => serde_json::to_value(node)?,
+            CanvasEditingNodeInput::AssembleVideo(node) => serde_json::to_value(node)?,
+        };
+        checkpoint["project_id"] = json!(input.project_id);
+        checkpoint["graph_id"] = json!(input.graph_id);
+        checkpoint["node_id"] = json!(input.node_id);
         let mut lifecycle = self
             .start_canvas_node_execution(
                 input.project_id,
                 input.graph_id,
-                input.document.graph.version,
-                input.mode,
+                prepared.graph_version,
+                &input.mode,
                 step_key,
-                input_json,
-                input.shared_run,
+                checkpoint,
+                input.shared_run.map(|run| CanvasNodeRunHandle {
+                    workflow_run_id: run.workflow_run_id,
+                    finalize_on_success: run.finalize_on_success,
+                    graph_version: run.graph_version,
+                }),
             )
             .await?;
-
         let result = async {
-            let spec = self
-                .upsert_canvas_editing_generation_spec(&input, &node_input)
+            let started = worker
+                .apply_media_artifact(
+                    input.user_id,
+                    lifecycle.media_artifact_input(input.node_id, CanvasMediaArtifactAction::Begin),
+                )
                 .await?;
-            lifecycle.generation_spec_id = spec;
-            let artifact_json = match &node_input {
-                CanvasEditingNodeInput::ExtractFrame(node_input) => {
-                    let output = host_port
-                        .extract_frame(CanvasExtractFrameHostInput {
-                            user_id: input.user_id,
-                            project_id: input.project_id,
-                            workflow_run_id: lifecycle.run.workflow_run_id,
-                            video_id: node_input.video_id,
-                            frame_kind: node_input.frame_kind,
-                            at_secs: node_input.at_secs,
-                        })
-                        .await?;
-                    let image = self
-                        .generated_image_by_id(output.generated_image_id)
-                        .await?
-                        .ok_or_else(|| AppError::InvalidState {
-                            current: "extract_frame_completed".to_string(),
-                            operation: format!("画布抽帧产物不存在: {}", output.generated_image_id),
-                        })?;
-                    let media_asset = self
-                        .ensure_canvas_image_media_asset_record(CanvasImageMediaAssetEnsureInput {
-                            project_id: input.project_id,
-                            image: image.clone(),
-                            generation_spec_id: spec,
-                            origin: "canvas_extracted_frame".to_string(),
-                        })
-                        .await?;
-                    json!({
-                        "canvas_runtime_result": true,
-                        "data_type": "image",
-                        "generated_image_id": image.id,
-                        "file_path": image.file_path,
-                        "generation_spec_id": spec,
-                        "media_asset_id": media_asset.id,
-                    })
-                }
-                CanvasEditingNodeInput::TrimVideo(node_input) => {
-                    let output = host_port
-                        .trim_video(CanvasTrimVideoHostInput {
-                            user_id: input.user_id,
-                            project_id: input.project_id,
-                            workflow_run_id: lifecycle.run.workflow_run_id,
-                            video_id: node_input.video_id,
-                            start_secs: node_input.start_secs,
-                            end_secs: node_input.end_secs,
-                        })
-                        .await?;
-                    let video = self
-                        .generated_video_by_id(output.generated_video_id)
-                        .await?
-                        .ok_or_else(|| AppError::InvalidState {
-                            current: "trim_video_completed".to_string(),
-                            operation: format!("画布裁剪产物不存在: {}", output.generated_video_id),
-                        })?;
-                    let media_asset = self
-                        .ensure_canvas_video_media_asset_record(CanvasVideoMediaAssetEnsureInput {
-                            project_id: input.project_id,
-                            video: video.clone(),
-                            generation_spec_id: spec,
-                            origin: "canvas_trim".to_string(),
-                        })
-                        .await?;
-                    json!({
-                        "canvas_runtime_result": true,
-                        "data_type": "video",
-                        "generated_video_id": video.id,
-                        "file_path": video.file_path,
-                        "thumbnail_path": video.thumbnail_path,
-                        "generation_spec_id": spec,
-                        "media_asset_id": media_asset.id,
-                    })
-                }
-                CanvasEditingNodeInput::AssembleVideo(node_input) => {
-                    let output = host_port
-                        .assemble_videos(CanvasAssembleVideosHostInput {
-                            user_id: input.user_id,
-                            project_id: input.project_id,
-                            workflow_run_id: lifecycle.run.workflow_run_id,
-                            video_ids: node_input.video_ids.clone(),
-                            title: node_input.title.clone(),
-                        })
-                        .await?;
-                    let video = self
-                        .generated_video_by_id(output.generated_video_id)
-                        .await?
-                        .ok_or_else(|| AppError::InvalidState {
-                            current: "assemble_video_completed".to_string(),
-                            operation: format!("画布成片产物不存在: {}", output.generated_video_id),
-                        })?;
-                    let contract = self
-                        .sync_canvas_assembly_contract_records(CanvasAssemblyContractSyncInput {
-                            project_id: input.project_id,
-                            graph_id: input.graph_id,
-                            node_id: input.node.id,
-                            assembly_video_id: video.id,
-                            source_videos: node_input
-                                .video_ids
-                                .iter()
-                                .copied()
-                                .map(|video_id| CanvasAssemblySourceVideoInput { video_id })
-                                .collect(),
-                            generation_spec_id: spec,
-                        })
-                        .await?;
-                    json!({
-                        "canvas_runtime_result": true,
-                        "data_type": "video",
-                        "generated_video_id": video.id,
-                        "file_path": video.file_path,
-                        "thumbnail_path": video.thumbnail_path,
-                        "generation_spec_id": spec,
-                        "media_asset_id": contract.preview_media_asset_id,
-                    })
-                }
+            lifecycle.generation_spec_id = Some(started.generation_spec_id);
+            let workflow_run_id = Some(lifecycle.run.workflow_run_id);
+            let step_key =
+                canvas_editing_step_key(input.node_id).map_err(AppError::InvalidArgument)?;
+            let previous = self
+                .load_completed_workflow_checkpoint(
+                    workflow_run_id,
+                    &step_key,
+                    &lifecycle.input_json,
+                )
+                .await?;
+            let generated_id = if let Some(previous) = previous {
+                previous
+                    .checkpoint_json
+                    .as_ref()
+                    .and_then(|value| value["generated_id"].as_i64())
+                    .filter(|id| *id > 0)
+                    .ok_or_else(|| AppError::InvalidState {
+                        current: step_key,
+                        operation: "复用画布编辑产物".into(),
+                    })?
+            } else {
+                let generated_id =
+                    render_edit(host_port, &input, lifecycle.run.workflow_run_id, node).await?;
+                self.save_completed_workflow_checkpoint(CompletedWorkflowCheckpointInput {
+                    workflow_run_id,
+                    step_key,
+                    step_order: 1,
+                    input_fingerprint_json: lifecycle.input_json.clone(),
+                    checkpoint_json: Some(json!({"generated_id": generated_id})),
+                })
+                .await?;
+                generated_id
             };
-            if let Some(spec) = &spec {
-                self.mark_canvas_generation_spec_status_record(*spec, WORKFLOW_STATUS_COMPLETED)
-                    .await?;
-            }
-            let (ref_type, ref_id) = match artifact_json.get("data_type").and_then(Value::as_str) {
-                Some("image") => (
-                    CanvasNodeRefKind::GeneratedImage,
-                    artifact_json
-                        .get("generated_image_id")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| AppError::InvalidState {
-                            current: "extract_frame_completed".to_string(),
-                            operation: "画布图片结果缺少 generated_image_id".to_string(),
-                        })?,
-                ),
-                Some("video") => (
-                    CanvasNodeRefKind::GeneratedVideo,
-                    artifact_json
-                        .get("generated_video_id")
-                        .and_then(Value::as_i64)
-                        .ok_or_else(|| AppError::InvalidState {
-                            current: "canvas_video_edit_completed".to_string(),
-                            operation: "画布视频结果缺少 generated_video_id".to_string(),
-                        })?,
-                ),
-                other => {
-                    return Err(AppError::InvalidState {
-                        current: format!("canvas_edit_data_type={other:?}"),
-                        operation: "保存画布编辑节点结果".to_string(),
-                    });
-                }
-            };
-            self.update_canvas_node_artifact_record(CanvasNodeArtifactUpdateInput {
-                node_id: input.node.id,
-                expected_graph_version: lifecycle.run.graph_version,
-                ref_type: ref_type.to_string(),
-                ref_id,
-                config_patch: artifact_json.clone(),
-            })
-            .await?;
-            self.finish_canvas_node_with_artifacts(&lifecycle, artifact_json)
-                .await
+            self.finish_canvas_media_node(
+                &lifecycle,
+                worker,
+                input.user_id,
+                input.node_id,
+                generated_id,
+            )
+            .await
         }
         .await;
-
         match result {
             Ok(summary) => Ok(summary),
             Err(primary) => self.finish_canvas_node_error(lifecycle, primary).await,
         }
     }
+}
 
-    async fn upsert_canvas_editing_generation_spec(
-        &self,
-        input: &CanvasEditingNodeExecutionInput<'_>,
-        node_input: &CanvasEditingNodeInput,
-    ) -> Result<Option<i64>, AppError> {
-        let project = self.project_by_id(input.project_id).await?.ok_or_else(|| {
-            AppError::InvalidArgument(format!("项目不存在: {}", input.project_id))
-        })?;
-        if project
-            .source_mode()
-            .map_err(|error| AppError::InvalidArgument(format!("项目 {}: {error}", project.id)))?
-            != ProjectSourceMode::Freeform
-        {
-            return Ok(None);
+async fn render_edit(
+    host_port: &dyn CanvasEditingNodeHostPort,
+    input: &CanvasEditingNodeApplicationInput,
+    workflow_run_id: i64,
+    node: CanvasEditingNodeInput,
+) -> Result<i64, AppError> {
+    let project_id = input.project_id;
+    let user_id = input.user_id;
+    match node {
+        CanvasEditingNodeInput::ExtractFrame(node) => {
+            let output = host_port
+                .extract_frame(CanvasExtractFrameHostInput {
+                    user_id,
+                    project_id,
+                    workflow_run_id,
+                    video_id: node.video_id,
+                    frame_kind: node.frame_kind,
+                    at_secs: node.at_secs,
+                })
+                .await?;
+            Ok(output.generated_image_id)
         }
-        let (target_kind, workflow, canvas_text_asset_id, source_material_json) =
-            editing_spec_fields(node_input);
-        self.upsert_freeform_canvas_generation_spec_record(
-            FreeformCanvasGenerationSpecUpsertInput {
-                project_id: input.project_id,
-                target_entity_id: input.node.id,
-                canvas_text_asset_id,
-                target_kind: target_kind.to_string(),
-                target_entity_kind: GENERATION_SPEC_TARGET_ENTITY_KIND_CANVAS_NODE.to_string(),
-                status: WORKFLOW_STATUS_RUNNING.to_string(),
-                params_json: json!({
-                    "canvas_graph_id": input.graph_id,
-                    "canvas_node_id": input.node.id,
-                    "source_material": source_material_json,
-                    "params": {
-                        "workflow": workflow,
-                        "node_config": input.node.config_json,
-                    },
-                }),
-            },
-        )
-        .await
-        .map(Some)
-    }
-}
-
-fn editing_input_json(
-    input: &CanvasEditingNodeExecutionInput<'_>,
-    node_input: &CanvasEditingNodeInput,
-) -> Value {
-    match node_input {
-        CanvasEditingNodeInput::ExtractFrame(node_input) => json!({
-            "project_id": input.project_id,
-            "graph_id": input.graph_id,
-            "node_id": input.node.id,
-            "video_id": node_input.video_id,
-            "frame_kind": node_input.frame_kind,
-            "at_secs": node_input.at_secs,
-            "source_node_ids": node_input.source_node_ids,
-        }),
-        CanvasEditingNodeInput::TrimVideo(node_input) => json!({
-            "project_id": input.project_id,
-            "graph_id": input.graph_id,
-            "node_id": input.node.id,
-            "video_id": node_input.video_id,
-            "start_secs": node_input.start_secs,
-            "end_secs": node_input.end_secs,
-            "source_node_ids": node_input.source_node_ids,
-        }),
-        CanvasEditingNodeInput::AssembleVideo(node_input) => json!({
-            "project_id": input.project_id,
-            "graph_id": input.graph_id,
-            "node_id": input.node.id,
-            "video_ids": node_input.video_ids,
-            "title": node_input.title,
-            "source_node_ids": node_input.source_node_ids,
-        }),
-    }
-}
-
-fn editing_spec_fields(
-    node_input: &CanvasEditingNodeInput,
-) -> (&'static str, &'static str, Option<i64>, Value) {
-    match node_input {
-        CanvasEditingNodeInput::ExtractFrame(CanvasExtractFrameNodeInput {
-            video_id,
-            frame_kind,
-            at_secs,
-            canvas_text_asset_id,
-            source_node_ids,
-        }) => (
-            GENERATION_SPEC_TARGET_KIND_CANVAS_IMAGE,
-            "extract_frame",
-            *canvas_text_asset_id,
-            json!({
-                "video_id": video_id,
-                "frame_kind": frame_kind,
-                "at_secs": at_secs,
-                "source_node_ids": source_node_ids,
-            }),
-        ),
-        CanvasEditingNodeInput::TrimVideo(CanvasTrimVideoNodeInput {
-            video_id,
-            start_secs,
-            end_secs,
-            canvas_text_asset_id,
-            source_node_ids,
-        }) => (
-            GENERATION_SPEC_TARGET_KIND_CANVAS_VIDEO,
-            "trim_video",
-            *canvas_text_asset_id,
-            json!({
-                "video_id": video_id,
-                "start_secs": start_secs,
-                "end_secs": end_secs,
-                "source_node_ids": source_node_ids,
-            }),
-        ),
-        CanvasEditingNodeInput::AssembleVideo(node_input) => (
-            GENERATION_SPEC_TARGET_KIND_CANVAS_ASSEMBLY,
-            "assemble",
-            node_input.canvas_text_asset_id,
-            json!({
-                "video_ids": node_input.video_ids,
-                "title": node_input.title,
-                "source_node_ids": node_input.source_node_ids,
-            }),
-        ),
+        CanvasEditingNodeInput::TrimVideo(node) => {
+            let output = host_port
+                .trim_video(CanvasTrimVideoHostInput {
+                    user_id,
+                    project_id,
+                    workflow_run_id,
+                    video_id: node.video_id,
+                    start_secs: node.start_secs,
+                    end_secs: node.end_secs,
+                })
+                .await?;
+            Ok(output.generated_video_id)
+        }
+        CanvasEditingNodeInput::AssembleVideo(node) => {
+            let output = host_port
+                .assemble_videos(CanvasAssembleVideosHostInput {
+                    user_id,
+                    project_id,
+                    workflow_run_id,
+                    video_ids: node.video_ids,
+                    title: node.title,
+                })
+                .await?;
+            Ok(output.generated_video_id)
+        }
     }
 }

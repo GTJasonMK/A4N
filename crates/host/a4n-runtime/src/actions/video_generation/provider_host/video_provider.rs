@@ -1,11 +1,12 @@
-use a4n_canvas_host_contract::{CanvasVideoFileInput, CanvasVideoGenerationHostPort};
+use a4n_api_contract::package::PackageId;
 use a4n_domain::media::{GeneratedMediaArtifactFile, video_mime_from_path};
-use a4n_video::{VideoJobState, is_canvas_video_record_fields};
+use a4n_provider_runtime_contract::ProviderTaskContext;
+use a4n_video::VideoJobState;
 use a4n_video_host_contract::{
-    PersistedVideoResult, VideoCancellationHandle, VideoProviderHostPort, VideoProviderResultTarget,
+    PersistedVideoResult, VideoCancellationHandle, VideoProviderHostPort, VideoProviderPollingPort,
+    VideoProviderResultTarget,
 };
 use async_trait::async_trait;
-use serde_json::json;
 
 use crate::{
     actions::video_generation::{
@@ -17,6 +18,49 @@ use crate::{
 };
 
 use super::*;
+
+#[async_trait]
+impl VideoProviderPollingPort for RuntimeVideoProviderHostPort<'_> {
+    async fn poll_video_job(
+        &self,
+        project_id: i64,
+        workflow_run_id: i64,
+        canvas_job: bool,
+        config: &VideoProviderConfig,
+        job_id: &str,
+        cancel_token: &VideoCancellationHandle,
+    ) -> Result<VideoJobState, AppError> {
+        let root_project_id = video_sidecar_root_project_id(
+            self.state.runtime_profile(),
+            self.state.project_access_application(),
+            project_id,
+        )
+        .await
+        .map_err(host_error)?;
+        let provider_cancel = CancellationToken::new();
+        let poll = poll_provider_job(
+            self.state,
+            config,
+            ProviderTaskContext {
+                project_id: Some(project_id),
+                workflow_run_id: Some(workflow_run_id),
+                task_scope: canvas_job.then_some(PackageId::Canvas.as_str()),
+            },
+            root_project_id,
+            job_id,
+            provider_cancel.clone(),
+        );
+        tokio::pin!(poll);
+        let result = tokio::select! {
+            result = &mut poll => result,
+            _ = cancel_token.cancelled() => {
+                provider_cancel.cancel();
+                (&mut poll).await
+            }
+        };
+        result.map_err(host_error)
+    }
+}
 
 #[async_trait]
 impl VideoProviderHostPort for RuntimeVideoProviderHostPort<'_> {
@@ -34,42 +78,6 @@ impl VideoProviderHostPort for RuntimeVideoProviderHostPort<'_> {
         .map_err(host_error)
     }
 
-    async fn poll_video_job(
-        &self,
-        project_id: i64,
-        workflow_run_id: i64,
-        config: &VideoProviderConfig,
-        job_id: &str,
-        cancel_token: &VideoCancellationHandle,
-    ) -> Result<VideoJobState, AppError> {
-        let root_project_id = video_sidecar_root_project_id(
-            self.state.runtime_profile(),
-            self.state.project_access_application(),
-            project_id,
-        )
-        .await
-        .map_err(host_error)?;
-        let provider_cancel = CancellationToken::new();
-        let poll = poll_provider_job(
-            self.state,
-            config,
-            project_id,
-            root_project_id,
-            job_id,
-            workflow_run_id,
-            provider_cancel.clone(),
-        );
-        tokio::pin!(poll);
-        let result = tokio::select! {
-            result = &mut poll => result,
-            _ = cancel_token.cancelled() => {
-                provider_cancel.cancel();
-                (&mut poll).await
-            }
-        };
-        result.map_err(host_error)
-    }
-
     async fn persist_video_result(
         &self,
         target: &VideoProviderResultTarget,
@@ -77,27 +85,6 @@ impl VideoProviderHostPort for RuntimeVideoProviderHostPort<'_> {
         mut result: VideoGenerationResult,
     ) -> Result<PersistedVideoResult, AppError> {
         result.metadata = super::super::preview::completed_video_artifact_metadata(&result);
-        if is_canvas_video_record_fields(target.chapter_id, target.workflow_mode.as_deref()) {
-            let persisted = self
-                .persist_canvas_video_file(CanvasVideoFileInput {
-                    project_id: target.project_id,
-                    video_id: target.video_id,
-                    bytes: &result.bytes,
-                    format: &result.format,
-                })
-                .await?;
-            return Ok(PersistedVideoResult {
-                video_id: target.video_id,
-                project_id: target.project_id,
-                file_path: persisted.relative_path,
-                thumbnail_path: None,
-                properties: persisted.properties,
-                metadata_json: Some(json!({
-                    "provider": result.metadata,
-                    "canvas_video": true,
-                })),
-            });
-        }
         persist_video_result(self.state, target, result)
             .await
             .map_err(host_error)

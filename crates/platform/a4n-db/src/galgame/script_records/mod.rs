@@ -12,5 +12,5 @@ pub use lines::{
 };
 pub(crate) use mapping::{line_record, scene_record};
 pub use scenes::update_galgame_scene_with_generation_cleanup_record;
-pub use script::replace_galgame_script_for_project_record;
+pub use script::replace_galgame_script_in_transaction;
 pub(crate) use script::{GalgameScriptCleanupResult, delete_galgame_script_records_for_project};

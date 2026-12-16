@@ -1,9 +1,9 @@
 use super::super::{AgentApplication, AgentRunContext};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerMemoryReadApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerMemoryRequest;
 use a4n_api_contract::agent::{AgentMemorySearchResult, ReadAgentMemoryInput};
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerMemoryRequest;
 
 impl AgentApplication {
     pub(crate) async fn read_memory_for_run(

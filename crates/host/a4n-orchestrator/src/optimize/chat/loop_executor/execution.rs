@@ -89,11 +89,9 @@ impl OrchestratorContext {
                     )
                     .await?;
                     let result = match self
-                        .execute_accounted_optimization_tool(
-                            generation,
+                        .execute_optimization_tool(
                             session,
                             turn_id,
-                            step,
                             &tool_name,
                             tool_arguments.clone(),
                             &chat_context,
@@ -140,13 +138,6 @@ impl OrchestratorContext {
                     observations.push(observation);
                 }
                 ValidatedAgentLoopAction::Final(reply) => {
-                    if crate::optimize::runtime_tools::accounting::has_new_user_input(
-                        self, generation,
-                    )
-                    .await?
-                    {
-                        continue;
-                    }
                     return self
                         .finish_chat_agent_loop(session, reply)
                         .await

@@ -1,4 +1,4 @@
-use a4n_api_contract::command_manifest::command_descriptor;
+use a4n_api_contract::command_manifest::command_admission;
 use a4n_api_contract::generation_tasks::generation_start_path;
 use anyhow::{Result, anyhow, bail};
 use reqwest::Method;
@@ -20,7 +20,7 @@ pub(crate) fn command_request(command: &str, args: Value) -> Result<JsonRequest>
             authenticated: true,
         });
     }
-    let authenticated = command_descriptor(command).is_none_or(|command| command.auth != "public");
+    let authenticated = command_admission(command).is_none_or(|command| command.auth != "public");
     Ok(JsonRequest {
         method: Method::POST,
         path: format!("/commands/{command}"),

@@ -28,6 +28,7 @@ use crate::OrchestratorContext;
 const BATCH_DELAY: Duration = Duration::from_millis(50);
 const BATCH_BYTES: usize = MAX_TEXT_DELTA_BYTES;
 pub(crate) const REASONING_STREAM_ID: &str = "reasoning";
+pub(crate) const PREVIEW_STREAM_PREFIX: &str = "preview.";
 const MODEL_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(8);
 
 pub(crate) struct LlmGenerationCheckpoint<'a> {
@@ -161,6 +162,15 @@ pub(crate) async fn execute_llm_generation(
     llm: &dyn LlmProvider,
     publisher: &dyn GenerationEventPublisher,
     input: LlmGenerationRequest<'_>,
+) -> Result<LlmGenerationOutput, GenerationError> {
+    execute_llm_generation_with_usage(llm, publisher, input, &mut None).await
+}
+
+pub(crate) async fn execute_llm_generation_with_usage(
+    llm: &dyn LlmProvider,
+    publisher: &dyn GenerationEventPublisher,
+    input: LlmGenerationRequest<'_>,
+    observed_usage: &mut Option<GenerationUsage>,
 ) -> Result<LlmGenerationOutput, GenerationError> {
     let LlmGenerationRequest {
         request,
@@ -390,6 +400,7 @@ pub(crate) async fn execute_llm_generation(
                 }
                 if let Some(chunk_usage) = chunk.usage {
                     let cumulative = generation_usage(chunk_usage)?;
+                    *observed_usage = Some(cumulative.clone());
                     publish_generation_usage(publisher, &cumulative, usage_base.as_ref()).await?;
                     usage = Some(cumulative);
                 }
@@ -406,6 +417,7 @@ pub(crate) async fn execute_llm_generation(
 struct ValidatedOutputPublisher<'a> {
     inner: &'a dyn GenerationEventPublisher,
     adopted_stream: &'a str,
+    preview_stream: &'a str,
     correcting: bool,
 }
 
@@ -423,12 +435,7 @@ impl GenerationEventPublisher for ValidatedOutputPublisher<'_> {
         if stream_id != self.adopted_stream {
             return self.inner.text_delta(stream_id, delta).await;
         }
-        self.progress(generation_progress(
-            "provider_read",
-            ProgressPhaseKind::ModelStream,
-            "模型正在输出，完整结果校验通过后采用",
-        ))
-        .await
+        self.inner.text_delta(self.preview_stream, delta).await
     }
 
     async fn usage(&self, _event: UsageEvent) -> Result<(), GenerationSessionError> {
@@ -449,9 +456,12 @@ pub(crate) async fn execute_validated_llm_generation<T>(
     let cancellation = input.cancellation.clone();
     let stream_id = input.stream_id.clone();
     let base = input.usage_base.take();
+    let preview_stream = format!("{PREVIEW_STREAM_PREFIX}{}", uuid::Uuid::new_v4().simple());
+    let correction_stream = format!("{preview_stream}.correction");
     let buffered = ValidatedOutputPublisher {
         inner: publisher,
         adopted_stream: &stream_id,
+        preview_stream: &preview_stream,
         correcting: false,
     };
     let initial = execute_llm_generation(llm, &buffered, input).await?;
@@ -486,6 +496,7 @@ pub(crate) async fn execute_validated_llm_generation<T>(
             let correction = ValidatedOutputPublisher {
                 inner: publisher,
                 adopted_stream: &stream_id,
+                preview_stream: &correction_stream,
                 correcting: true,
             };
             let output = execute_llm_generation(
@@ -534,7 +545,7 @@ pub(crate) async fn execute_validated_llm_generation<T>(
         publish_generation_usage(publisher, usage, base.as_ref()).await?;
     }
     // Publishing rejected attempts would break the adopted stream's hash.
-    // Progress/reasoning and provider traces retain diagnostics while collecting.
+    // Separate previews retain incremental output without changing the adopted stream's hash.
     for delta in crate::generation::checkpoint::split_text_delta(&content) {
         publisher
             .text_delta(&stream_id, &delta)
@@ -680,7 +691,7 @@ async fn flush_full_batches(
     Ok(())
 }
 
-async fn flush_text(
+pub(crate) async fn flush_text(
     publisher: &dyn GenerationEventPublisher,
     stream_id: &str,
     pending_text: &mut String,
@@ -996,6 +1007,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn validated_generation_streams_preview_before_model_completion() {
+        struct GatedProvider(CancellationToken);
+
+        #[async_trait]
+        impl LlmProvider for GatedProvider {
+            async fn chat_stream(
+                &self,
+                _: ChatRequest,
+            ) -> Result<Pin<Box<dyn Stream<Item = Result<ChatChunk, AppError>> + Send>>, AppError>
+            {
+                let release = self.0.clone();
+                let chunks = stream::once(async {
+                    Ok(ChatChunk {
+                        content: Some(r#"{"id":"#.into()),
+                        reasoning_content: None,
+                        tool_calls: None,
+                        finish_reason: None,
+                        index: 0,
+                        usage: None,
+                    })
+                })
+                .chain(stream::once(async move {
+                    release.cancelled().await;
+                    Ok(ChatChunk {
+                        content: Some("1}".into()),
+                        reasoning_content: None,
+                        tool_calls: None,
+                        finish_reason: Some("stop".into()),
+                        index: 1,
+                        usage: None,
+                    })
+                }));
+                Ok(Box::pin(chunks))
+            }
+            fn model_name(&self) -> &str {
+                "gated"
+            }
+            fn capabilities(&self) -> ModelCapabilities {
+                FakeProvider(Vec::new()).capabilities()
+            }
+        }
+        let release = CancellationToken::new();
+        let provider = GatedProvider(release.clone());
+        let publisher = RecordingPublisher::default();
+        let generation = execute_validated_llm_generation(
+            &provider,
+            &publisher,
+            LlmGenerationRequest {
+                request: ChatRequest::system_user("JSON integer id", "task", None, Some(100)),
+                stream_id: "raw_json".into(),
+                cancellation: CancellationToken::new(),
+                checkpoint: None,
+                usage_base: None,
+            },
+            "test",
+            |raw| serde_json::from_str::<serde_json::Value>(raw).map_err(AppError::Serialization),
+        );
+        tokio::pin!(generation);
+        tokio::select! {
+            _ = &mut generation => panic!("model must remain blocked before release"),
+            _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+        }
+        {
+            let streams = publisher.streams.lock().unwrap();
+            assert!(
+                streams.values().any(|text| text == r#"{"id":"#),
+                "preview must be visible before validation"
+            );
+            assert!(
+                !streams.contains_key("raw_json"),
+                "incomplete output must not be adopted"
+            );
+        }
+        release.cancel();
+        let (output, _) = generation.await.unwrap();
+        assert_eq!(output.content, r#"{"id":1}"#);
+        assert_eq!(
+            publisher.streams.lock().unwrap()["raw_json"],
+            output.content
+        );
+    }
+
+    #[tokio::test]
     async fn validated_generation_keeps_rejected_attempts_out_of_the_adopted_stream() {
         let provider =
             a4n_test_support::llm::SequenceLlmProvider::new(vec![r#"{"id":"1"}"#, r#"{"id":1}"#]);
@@ -1030,10 +1124,18 @@ mod tests {
                 .any(|event| event.stage_code == "model_output_correction")
         );
         let streams = publisher.streams.lock().unwrap();
-        assert_eq!(
-            streams.len(),
-            1,
-            "rejected content must not become a public text stream"
+        assert_eq!(streams.len(), 3);
+        assert!(
+            streams
+                .iter()
+                .any(|(id, text)| id.starts_with(PREVIEW_STREAM_PREFIX)
+                    && !id.ends_with(".correction")
+                    && text == r#"{"id":"1"}"#)
+        );
+        assert!(
+            streams
+                .iter()
+                .any(|(id, text)| id.ends_with(".correction") && text == r#"{"id":1}"#)
         );
         assert_eq!(streams["raw_json"], output.content);
         assert_eq!(

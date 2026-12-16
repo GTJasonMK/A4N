@@ -18,7 +18,6 @@ pub(super) use media::{
     remap_manga_generated_image_metadata, remap_media_request_snapshot,
     remap_media_source_external_path,
 };
-pub use snapshots::snapshot_profile_key;
 pub(super) use snapshots::{
     remap_chapter_hashes_json, remap_profile_hashes_json, remap_source_snapshot_outline_payload,
     remap_source_snapshot_profile_payload,

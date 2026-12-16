@@ -5,11 +5,11 @@ use super::super::{
 };
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerExecutionApplicationPort;
-use a4n_error::AppError;
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentWorkerExecutionCreateRequest, AgentWorkerExecutionLookupRequest,
     AgentWorkerExecutionUpdateRequest,
 };
+use a4n_error::AppError;
 
 impl AgentApplication {
     pub(crate) async fn worker_execution_by_key(

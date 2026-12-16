@@ -1,4 +1,7 @@
+use std::future::Future;
+
 use a4n_error::AppError;
+use a4n_llm_provider_contract::ChatRequest;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -16,11 +19,11 @@ use restoration::restore_workflow_llm_once;
 pub(crate) const WORKFLOW_LLM_TEMPERATURE: f32 = 0.25;
 
 pub(crate) fn workflow_json_request(
-    system: String,
+    system: a4n_domain::prompt::PromptDefinition,
     user: String,
     prompt_name: &str,
 ) -> Result<a4n_llm_provider_contract::provider::ChatRequest, AppError> {
-    use a4n_llm_provider_contract::provider::{ChatMessage, ChatRequest};
+    use a4n_llm_provider_contract::provider::ChatRequest;
     let schema = if prompt_name == "chapter_media_adaptation_plan" {
         a4n_domain::json_contract::typed_output_schema::<
             a4n_domain::media_authoring::AdaptationPlanV1,
@@ -28,11 +31,13 @@ pub(crate) fn workflow_json_request(
     } else {
         crate::galgame::galgame_output_schema(prompt_name)?
     };
-    ChatRequest::new(
-        vec![ChatMessage::system(system), ChatMessage::user(user)],
+    ChatRequest::from_prompt_definition(
+        system,
+        user,
+        Vec::new(),
         Some(WORKFLOW_LLM_TEMPERATURE),
         None,
-    )
+    )?
     .with_json_schema_response_format(prompt_name, schema, false)
 }
 
@@ -52,34 +57,22 @@ pub(crate) struct WorkflowLlmOnceInput<'a> {
 }
 
 struct PreparedWorkflowLlmOnce {
-    system_prompt: String,
+    request: ChatRequest,
     fingerprint_json: Value,
     input_fingerprint_sha256: String,
 }
 
 impl OrchestratorContext {
-    pub(crate) async fn run_workflow_llm_once<T, F>(
-        &self,
-        input: WorkflowLlmOnceInput<'_>,
-        validate: F,
-    ) -> Result<(Value, T), AppError>
-    where
-        T: serde::Serialize,
-        F: Fn(Value) -> Result<T, AppError>,
-    {
-        self.run_workflow_llm_once_with_stream_reporter(input, None, validate)
-            .await
-    }
-
-    pub(crate) async fn run_workflow_llm_once_with_stream_reporter<T, F>(
+    pub(crate) async fn run_workflow_llm_once<T, F, Validation>(
         &self,
         input: WorkflowLlmOnceInput<'_>,
         stream_reporter: Option<&(dyn Fn(&str) + Send + Sync)>,
         validate: F,
     ) -> Result<(Value, T), AppError>
     where
-        T: serde::Serialize,
-        F: Fn(Value) -> Result<T, AppError>,
+        T: serde::Serialize + Send,
+        F: Fn(Value) -> Validation + Sync,
+        Validation: Future<Output = Result<T, AppError>> + Send,
     {
         if self
             .workflow_run_status_record_by_id(input.workflow_run_id)

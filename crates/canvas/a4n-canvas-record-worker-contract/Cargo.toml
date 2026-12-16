@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 a4n-api-contract = { workspace = true }
+a4n-canvas-contract = { workspace = true }
 a4n-worker-contract = { workspace = true }

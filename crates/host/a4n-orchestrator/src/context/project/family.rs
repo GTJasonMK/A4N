@@ -8,15 +8,15 @@ use crate::project::{
 };
 use crate::project::{
     ExportDerivedProjectPackageApplicationInput, ExportProjectFamilyPackageApplicationInput,
-    ExportedProjectPackage, ImportMediaPayload, ImportProjectPackageApplicationInput,
-    ProjectFamilyPackage, ProjectPackageTransferError, ProjectPackageTransferHostPort,
-    assemble_project_family_export_package, import_result_with_file_rollback,
-    imported_project_family_media_path, index_import_media_payload, media_file_key,
+    ExportedProjectPackage, ImportProjectPackageApplicationInput, ProjectFamilyPackage,
+    ProjectPackageMediaWriter, ProjectPackageTransferError, ProjectPackageTransferHostPort,
+    assemble_project_family_export_package, family_package_from_manifest,
+    import_result_with_file_rollback, index_import_media_payload, into_family_import_package,
     project_family_export_media_files, project_package_export_input,
-    validate_family_media_manifest, validate_family_package_manifest,
+    validate_family_media_manifest,
 };
 use a4n_db::project::family::import::{
-    ProjectFamilyMediaFileImporter, ProjectFamilyMediaImportError,
+    ProjectFamilyImportMappings, ProjectFamilyMediaFileImporter,
 };
 use a4n_db::{DbHandle, project::MangaCharacterPortraitRefSummary};
 use a4n_domain::collaboration::ProjectAccessRole;
@@ -112,7 +112,7 @@ impl ProjectFamilyApplication {
         include_derived_projects: bool,
     ) -> Result<ProjectFamilyExportSelection, AppError> {
         a4n_db::project::project_family_export_selection(
-            self.database.executor(),
+            self.database.connection(),
             root_project_id,
             include_derived_projects,
         )
@@ -125,7 +125,7 @@ impl ProjectFamilyApplication {
         derived_project_id: i64,
     ) -> Result<ProjectFamilyExportSelection, AppError> {
         a4n_db::project::derived_project_export_selection(
-            self.database.executor(),
+            self.database.connection(),
             derived_project_id,
         )
         .await
@@ -148,42 +148,14 @@ impl ProjectFamilyApplication {
         .map_err(project_family_export_error_to_app_error)
     }
 
-    pub(in crate::context) async fn import_package_rows<Importer>(
+    pub(in crate::context) async fn import_package_rows(
         &self,
         user_id: i64,
         package: &ProjectFamilyImportPackage,
-        media_importer: &mut Importer,
-    ) -> Result<Vec<ProjectRecord>, AppError>
-    where
-        Importer: ProjectFamilyMediaFileImporter,
-    {
-        a4n_db::project::family::import::import_project_family_package_rows(
-            self.database.executor(),
-            user_id,
-            package,
-            media_importer,
-        )
-        .await
-        .map_err(project_family_import_error_to_app_error)
-    }
-
-    pub(in crate::context) async fn import_package_rows_with_mappings<Importer>(
-        &self,
-        user_id: i64,
-        package: &ProjectFamilyImportPackage,
-        media_importer: &mut Importer,
-    ) -> Result<
-        (
-            Vec<ProjectRecord>,
-            a4n_db::project::family::import::ProjectFamilyImportMappings,
-        ),
-        AppError,
-    >
-    where
-        Importer: ProjectFamilyMediaFileImporter,
-    {
+        media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+    ) -> Result<(Vec<ProjectRecord>, ProjectFamilyImportMappings), AppError> {
         a4n_db::project::family::import::import_project_family_package_rows_with_mappings(
-            self.database.executor(),
+            self.database.connection(),
             user_id,
             package,
             media_importer,
@@ -482,21 +454,6 @@ impl OrchestratorContext {
             .await
     }
 
-    pub(crate) async fn manga_reference_asset_project_ids(
-        &self,
-        project_id: i64,
-    ) -> Result<Vec<i64>, AppError> {
-        let (project_id, root_project_id) = self
-            .project_family
-            .project_or_derived_access_ids(project_id)
-            .await?;
-        let mut project_ids = vec![project_id];
-        if let Some(root_project_id) = root_project_id {
-            project_ids.push(root_project_id);
-        }
-        Ok(project_ids)
-    }
-
     pub(crate) async fn chapter_manga_source_by_id(
         &self,
         chapter_id: i64,
@@ -792,14 +749,11 @@ impl OrchestratorContext {
         })
     }
 
-    pub(crate) async fn import_project_family_package_validated<Host>(
+    pub(crate) async fn import_project_family_package_validated(
         &self,
         input: ImportProjectPackageApplicationInput,
-        host_port: &mut Host,
-    ) -> Result<Vec<ProjectRecord>, ProjectPackageTransferError>
-    where
-        Host: ProjectPackageTransferHostPort + ?Sized,
-    {
+        host_port: &mut dyn ProjectPackageTransferHostPort,
+    ) -> Result<Vec<ProjectRecord>, ProjectPackageTransferError> {
         if input.package_bytes.is_empty() {
             return Err(ProjectPackageTransferError::Message(
                 "项目族导入包不能为空".to_string(),
@@ -815,7 +769,7 @@ impl OrchestratorContext {
             .await
             .map_err(ProjectPackageTransferError::Message)?;
         let mut media_bytes = read_package.media_bytes;
-        let package = ProjectFamilyPackage::from_manifest(
+        let package = family_package_from_manifest(
             read_package.manifest,
             &mut Default::default(),
             &mut media_bytes,
@@ -824,18 +778,19 @@ impl OrchestratorContext {
         .map_err(ProjectPackageTransferError::Message)?;
         let media_payload = index_import_media_payload(&package.media_files, media_bytes)
             .map_err(ProjectPackageTransferError::Message)?;
-        validate_family_package_manifest(&package)
-            .and_then(|_| validate_family_media_manifest(&package, &media_payload))
+        host_port
+            .validate_family_manifest(input.user_id, &package)
+            .await?;
+        validate_family_media_manifest(&package, &media_payload)
             .map_err(AppError::InvalidArgument)?;
-        let import_package = package.into_import_package();
+        let import_package = into_family_import_package(package);
         let import_result = {
-            let mut importer = ProjectFamilyImportMediaWriter {
-                host_port,
-                media_payload: &media_payload,
-            };
+            let mut importer =
+                ProjectPackageMediaWriter::new(host_port, &media_payload, "项目族包媒体文件");
             self.project_family
                 .import_package_rows(input.user_id, &import_package, &mut importer)
                 .await
+                .map(|(projects, _)| projects)
         };
         import_result_with_file_rollback(import_result, host_port).await
     }
@@ -872,54 +827,5 @@ impl OrchestratorContext {
             media_files,
         )
         .map_err(ProjectPackageTransferError::Message)
-    }
-}
-
-struct ProjectFamilyImportMediaWriter<'a, Host: ?Sized> {
-    host_port: &'a mut Host,
-    media_payload: &'a ImportMediaPayload,
-}
-
-impl<Host> ProjectFamilyMediaFileImporter for ProjectFamilyImportMediaWriter<'_, Host>
-where
-    Host: ProjectPackageTransferHostPort + ?Sized,
-{
-    fn write_imported_media_field(
-        &mut self,
-        project_id: i64,
-        owner_kind: &str,
-        old_owner_id: i64,
-        new_owner_id: i64,
-        field: &str,
-    ) -> Result<Option<String>, ProjectFamilyMediaImportError> {
-        let Some(entry) =
-            self.media_payload
-                .entries
-                .get(&media_file_key(owner_kind, old_owner_id, field))
-        else {
-            return Ok(None);
-        };
-        let bytes = self
-            .media_payload
-            .bytes
-            .get(&entry.package_path)
-            .ok_or_else(|| {
-                ProjectFamilyMediaImportError::Write(format!(
-                    "媒体文件字节缺失: {}",
-                    entry.package_path
-                ))
-            })?;
-        let relative_path = imported_project_family_media_path(
-            project_id,
-            owner_kind,
-            new_owner_id,
-            field,
-            &entry.package_path,
-        )
-        .map_err(ProjectFamilyMediaImportError::Write)?;
-        self.host_port
-            .write_imported_media_file(&relative_path, bytes, "项目族包媒体文件")
-            .map_err(ProjectFamilyMediaImportError::Write)?;
-        Ok(Some(relative_path))
     }
 }

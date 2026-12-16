@@ -1,0 +1,784 @@
+use a4n_api_contract::video::{
+    ReferenceMediaVideoImportApplicationPort, VideoAssemblyPlanningApplicationPort,
+    VideoAssemblyPostprocessApplicationPort, VideoAssemblyPushApplicationPort,
+    VideoPromptTimelineApplicationPort, VideoPromptWritePort, VideoSegmentPlanApplicationPort,
+};
+use a4n_domain::video_prompt::ChapterVideoPromptRecord;
+use a4n_error::AppError;
+use a4n_video_host_contract::ImportedVideoRecordFacts;
+use a4n_video_host_contract::final_prompt::{FinalVideoPromptHost, GenerateFinalVideoPromptInput};
+use a4n_video_host_contract::frame_generation::{
+    FramePromptHost, FramePromptKind, FramePromptProgress, GenerateFramePromptInput,
+};
+use a4n_video_host_contract::preparation::{
+    PrepareAssemblyInsertInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
+    PrepareVideoPromptMaterialsInput, PreparedAssemblyInsert, PreparedChapterVideo,
+    PreparedReferenceMediaVideo, PreparedVideoPromptMaterials, PublishChapterVideoPromptsInput,
+    ReferenceMediaVideoTarget, ValidateChapterVideosInput, ValidateVideoSegmentPlanInput,
+    VideoPreparationPort, VideoSegmentPlanV2,
+};
+use a4n_video_host_contract::prompt_context::{
+    PrepareVideoPromptContextInput, PreparedVideoPromptContext,
+};
+use a4n_video_host_contract::prompt_optimization::{
+    VideoPromptOptimizationHost, VideoPromptOptimizationValidator,
+};
+use a4n_video_host_contract::prompt_output::ValidateVideoPromptOutputInput;
+use a4n_video_host_contract::segment_plan::{GenerateVideoSegmentPlanInput, SegmentPlanHost};
+use a4n_video_host_contract::timeline::{
+    PrepareInsertedSegmentDraftInput, PreparedInsertedSegmentDraft,
+    ValidateInsertedSegmentOutputInput,
+};
+use a4n_video_record_worker_contract::*;
+use a4n_worker_client::{
+    user_principal_with_scope, validate_command_response, worker_response_payload,
+};
+use a4n_worker_runtime::{callback_app_error, worker_frames};
+use futures::{SinkExt, StreamExt};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::codec::{Framed, LengthDelimitedCodec};
+
+use super::{VideoRpcClient, map_worker_response_error_for_worker};
+
+#[async_trait::async_trait]
+impl VideoPromptWritePort for VideoRpcClient {
+    async fn optimize_video_prompt(
+        &self,
+        user_id: i64,
+        prompt_id: i64,
+        input: OptimizeChapterVideoPromptInput,
+        host: &mut dyn VideoPromptOptimizationHost,
+    ) -> Result<VideoPromptMutationOutcome, AppError> {
+        let operation = VIDEO_PROMPT_OPTIMIZE_OPERATION;
+        let principal = user_principal_with_scope(user_id, None, "user_id 必须大于 0")?;
+        let (transport, envelope) = self
+            .rpc
+            .resolve_command(principal, None, operation, false)?;
+        let stream = transport
+            .encode_command(
+                operation,
+                envelope.clone(),
+                &OptimizeVideoPromptInput { prompt_id, input },
+            )
+            .map_err(|error| self.rpc.command_error(error))?
+            .open_stream()
+            .await
+            .map_err(|error| self.rpc.command_error(error))?;
+        let mut stream = OptimizationStream {
+            frames: worker_frames(stream),
+            timeout: transport.request_timeout(),
+        };
+        let mut prepared = false;
+        let mut started = false;
+        let mut called_model = false;
+        loop {
+            let reply = match stream.receive().await? {
+                VideoOptimizationWorkerFrame::Prepare(input) if !prepared => {
+                    let audit = host.prepare(*input).await?;
+                    prepared = true;
+                    VideoOptimizationHostFrame::Prepare(audit)
+                }
+                VideoOptimizationWorkerFrame::Begin(input) if prepared && !started => {
+                    let run = host.begin(*input).await?;
+                    started = true;
+                    VideoOptimizationHostFrame::Begin(run)
+                }
+                VideoOptimizationWorkerFrame::Model if started && !called_model => {
+                    called_model = true;
+                    VideoOptimizationHostFrame::Model(host.model(&mut stream).await?)
+                }
+                VideoOptimizationWorkerFrame::Result(response) => {
+                    validate_command_response(&envelope.request_id, &envelope.trace_id, &*response)
+                        .map_err(|error| AppError::ConfigError(error.to_string()))?;
+                    let outcome = worker_response_payload(
+                        *response,
+                        VIDEO_RECORD_WORKER_ID,
+                        Some(operation),
+                        |error| callback_app_error(error.clone(), "执行视频提示词优化"),
+                    )?;
+                    if !started {
+                        return Err(unexpected_optimization_frame());
+                    }
+                    return Ok(outcome);
+                }
+                _ => return Err(unexpected_optimization_frame()),
+            };
+            stream.send(reply).await?;
+        }
+    }
+
+    async fn mutate_video_prompt(
+        &self,
+        user_id: i64,
+        prompt_id: i64,
+        mutation: VideoPromptMutation,
+    ) -> Result<VideoPromptMutationOutcome, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                None,
+                VIDEO_PROMPT_MUTATE_OPERATION,
+                VideoPromptMutationInput {
+                    prompt_id,
+                    mutation,
+                },
+            )
+            .await
+    }
+}
+
+struct OptimizationStream<S> {
+    frames: Framed<S, LengthDelimitedCodec>,
+    timeout: std::time::Duration,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> OptimizationStream<S> {
+    async fn send(&mut self, frame: VideoOptimizationHostFrame) -> Result<(), AppError> {
+        self.frames
+            .send(serde_json::to_vec(&frame)?.into())
+            .await
+            .map_err(frame_prompt_stream_error)
+    }
+
+    async fn receive(&mut self) -> Result<VideoOptimizationWorkerFrame, AppError> {
+        let frame = tokio::time::timeout(self.timeout, self.frames.next())
+            .await
+            .map_err(|_| AppError::Timeout("等待视频提示词优化 Worker 超时".into()))?
+            .ok_or_else(|| AppError::ConfigError("视频提示词优化 Worker 已断开连接".into()))?
+            .map_err(frame_prompt_stream_error)?;
+        Ok(serde_json::from_slice(&frame)?)
+    }
+}
+
+#[async_trait::async_trait]
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> VideoPromptOptimizationValidator
+    for OptimizationStream<S>
+{
+    async fn validate(&mut self, raw: &str) -> Result<(), AppError> {
+        self.send(VideoOptimizationHostFrame::Validate(raw.into()))
+            .await?;
+        match self.receive().await? {
+            VideoOptimizationWorkerFrame::Validation(result) => {
+                result.map_err(|error| callback_app_error(error, "校验视频提示词优化结果"))
+            }
+            _ => Err(unexpected_optimization_frame()),
+        }
+    }
+}
+
+fn unexpected_optimization_frame() -> AppError {
+    AppError::ConfigError("视频提示词优化 Worker 返回了不匹配的消息".into())
+}
+
+#[async_trait::async_trait]
+impl ReferenceMediaVideoImportApplicationPort for VideoRpcClient {
+    async fn create_imported_reference_media_video_record(
+        &self,
+        user_id: i64,
+        target: ReferenceMediaVideoTarget<'_>,
+        facts: ImportedVideoRecordFacts<'_>,
+    ) -> Result<i64, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(target.project_id),
+                VIDEO_REFERENCE_MEDIA_IMPORT_OPERATION,
+                CreateImportedReferenceMediaVideoInput {
+                    target,
+                    properties: facts.properties,
+                    source_file_name: facts.source_file_name.into(),
+                    source_extension: facts.source_extension.into(),
+                    imported_at: facts.imported_at.into(),
+                },
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl VideoSegmentPlanApplicationPort for VideoRpcClient {
+    async fn update_chapter_video_segment_plan(
+        &self,
+        user_id: i64,
+        prompt_id: i64,
+        input: UpdateChapterVideoSegmentPlanInput,
+    ) -> Result<ChapterVideoPromptSummary, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                None,
+                VIDEO_SEGMENT_PLAN_UPDATE_OPERATION,
+                UpdateVideoSegmentPlanInput { prompt_id, input },
+            )
+            .await
+    }
+
+    async fn load_video_segment_plan_draft(
+        &self,
+        user_id: i64,
+        input: LoadVideoSegmentPlanDraftInput,
+    ) -> Result<VideoSegmentPlanDraftSummary, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_DRAFT_LOAD_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn update_video_segment_plan_draft_recipe(
+        &self,
+        user_id: i64,
+        input: UpdateVideoSegmentPlanDraftRecipeInput,
+    ) -> Result<(), AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_DRAFT_UPDATE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn update_chapter_video_segment_recipe(
+        &self,
+        user_id: i64,
+        prompt_id: i64,
+        recipe: VideoSegmentExecutionRecipeV1,
+    ) -> Result<Vec<VideoSegmentExecutionRecipeV1>, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                None,
+                VIDEO_PROMPT_RECIPE_UPDATE_OPERATION,
+                UpdateChapterVideoSegmentRecipeInput { prompt_id, recipe },
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl VideoPromptTimelineApplicationPort for VideoRpcClient {
+    async fn get_video_timeline(
+        &self,
+        user_id: i64,
+        input: GetVideoTimelineInput,
+    ) -> Result<VideoTimelineSummary, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_TIMELINE_GET_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn commit_inserted_segment_draft(
+        &self,
+        user_id: i64,
+        input: CommitInsertedSegmentDraftInput,
+    ) -> Result<VideoTimelineSummary, AppError> {
+        self.rpc
+            .command(user_id, None, VIDEO_TIMELINE_COMMIT_OPERATION, input)
+            .await
+    }
+
+    async fn move_video_timeline_item(
+        &self,
+        user_id: i64,
+        input: MoveInsertedSegmentInput,
+    ) -> Result<VideoTimelineSummary, AppError> {
+        self.rpc
+            .command(user_id, None, VIDEO_TIMELINE_MOVE_OPERATION, input)
+            .await
+    }
+
+    async fn delete_video_timeline_item(
+        &self,
+        user_id: i64,
+        input: DeleteInsertedSegmentInput,
+    ) -> Result<VideoTimelineSummary, AppError> {
+        self.rpc
+            .command(user_id, None, VIDEO_TIMELINE_DELETE_OPERATION, input)
+            .await
+    }
+}
+
+enum VideoPromptStreamHost<'a> {
+    Frame(&'a mut dyn FramePromptHost),
+    Final(&'a mut dyn FinalVideoPromptHost),
+    SegmentPlan(&'a mut dyn SegmentPlanHost),
+}
+
+impl VideoRpcClient {
+    async fn run_video_prompt(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        input: VideoPromptGenerationRequest<'_>,
+        mut host: VideoPromptStreamHost<'_>,
+    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+        let operation = VIDEO_PROMPT_GENERATE_OPERATION;
+        let project_id = Some(project_id);
+        let mut remaining_calls = match &input {
+            VideoPromptGenerationRequest::Frame(input) => input.prompt_batch_size,
+            VideoPromptGenerationRequest::Final(_) => 1,
+            VideoPromptGenerationRequest::SegmentPlan(_) => 0,
+        };
+        let principal =
+            user_principal_with_scope(user_id, project_id, "user_id 和 project_id 必须大于 0")?;
+        let (transport, envelope) = self
+            .rpc
+            .resolve_command(principal, project_id, operation, false)?;
+        let stream = transport
+            .encode_command(operation, envelope.clone(), &input)
+            .map_err(|error| self.rpc.command_error(error))?
+            .open_stream()
+            .await
+            .map_err(|error| self.rpc.command_error(error))?;
+        let mut stream = worker_frames(stream);
+        let mut previous_call = None;
+        let mut committed_frame = None;
+        let mut materials = None;
+        loop {
+            let frame = tokio::time::timeout(transport.request_timeout(), stream.next())
+                .await
+                .map_err(|_| AppError::Timeout("等待视频提示词 Worker 超时".into()))?
+                .ok_or_else(|| AppError::ConfigError("视频提示词 Worker 已断开连接".into()))?
+                .map_err(frame_prompt_stream_error)?;
+            match (
+                serde_json::from_slice::<VideoPromptWorkerFrame<'static>>(&frame)?,
+                &input,
+                &mut host,
+            ) {
+                (
+                    VideoPromptWorkerFrame::Progress(update),
+                    VideoPromptGenerationRequest::Frame(input),
+                    VideoPromptStreamHost::Frame(host),
+                ) => {
+                    if let FramePromptProgress::Committed { frame_number, .. } = &update {
+                        if !input
+                            .kind
+                            .frame_numbers(input.target_segment_number)
+                            .contains(frame_number)
+                        {
+                            return Err(AppError::ConfigError(
+                                "帧提示词 Worker 返回了无效的已保存帧编号".into(),
+                            ));
+                        }
+                        committed_frame = Some(*frame_number);
+                    }
+                    host.progress(update).await?;
+                }
+                (
+                    VideoPromptWorkerFrame::Model {
+                        request,
+                        materials: initial_materials,
+                    },
+                    VideoPromptGenerationRequest::Frame(input),
+                    VideoPromptStreamHost::Frame(host),
+                ) => {
+                    let frame_numbers = input.kind.frame_numbers(input.target_segment_number);
+                    let number = request.frame_number;
+                    if remaining_calls <= 0
+                        || !frame_numbers.contains(&number)
+                        || previous_call.is_some_and(|previous| {
+                            committed_frame != Some(previous)
+                                || number.checked_sub(1) != Some(previous)
+                        })
+                        || (previous_call.is_none()
+                            && input.regenerate_existing
+                            && number != *frame_numbers.start())
+                        || request.previous_frame_image_id.is_some_and(|id| {
+                            id <= 0 || input.kind != FramePromptKind::Boundary || number != 2
+                        })
+                    {
+                        return Err(AppError::ConfigError(
+                            "帧提示词 Worker 请求了无效的模型调用顺序".into(),
+                        ));
+                    }
+                    if let Some(initial_materials) = initial_materials
+                        && materials.replace(initial_materials).is_some()
+                    {
+                        return Err(AppError::ConfigError(
+                            "帧提示词 Worker 重复发送了项目素材".into(),
+                        ));
+                    }
+                    let materials = materials.as_deref().ok_or_else(|| {
+                        AppError::ConfigError("帧提示词 Worker 未发送项目素材".into())
+                    })?;
+                    remaining_calls -= 1;
+                    previous_call = Some(number);
+                    let output = host.model(request, materials).await?;
+                    stream
+                        .send(serde_json::to_vec(&output)?.into())
+                        .await
+                        .map_err(frame_prompt_stream_error)?;
+                }
+                (
+                    VideoPromptWorkerFrame::FinalModel(request),
+                    VideoPromptGenerationRequest::Final(input),
+                    VideoPromptStreamHost::Final(host),
+                ) => {
+                    let segment = &request.segment;
+                    if remaining_calls != 1
+                        || segment.segment_number != input.recipe.segment_number
+                        || segment.duration_secs != input.recipe.duration_secs
+                        || segment.aspect_ratio != input.recipe.aspect_ratio
+                    {
+                        return Err(AppError::ConfigError(
+                            "Worker 请求了无效的最终视频提示词模型调用".into(),
+                        ));
+                    }
+                    remaining_calls = 0;
+                    let output = host.model(request).await?;
+                    stream
+                        .send(serde_json::to_vec(&output)?.into())
+                        .await
+                        .map_err(frame_prompt_stream_error)?;
+                }
+                (
+                    VideoPromptWorkerFrame::SegmentPlan(request),
+                    VideoPromptGenerationRequest::SegmentPlan(_),
+                    VideoPromptStreamHost::SegmentPlan(host),
+                ) => {
+                    let output = host.step(request).await?;
+                    stream
+                        .send(serde_json::to_vec(&output)?.into())
+                        .await
+                        .map_err(frame_prompt_stream_error)?;
+                }
+                (VideoPromptWorkerFrame::Result(response), _, _) => {
+                    validate_command_response(&envelope.request_id, &envelope.trace_id, &response)
+                        .map_err(|error| AppError::ConfigError(error.to_string()))?;
+                    if response.operation.operation_id != operation {
+                        return Err(AppError::ConfigError(
+                            "视频提示词 Worker 返回了其他操作的结果".into(),
+                        ));
+                    }
+                    return worker_response_payload(
+                        response,
+                        VIDEO_RECORD_WORKER_ID,
+                        Some(operation),
+                        |error| {
+                            map_worker_response_error_for_worker(
+                                error,
+                                VIDEO_RECORD_WORKER_ID,
+                                operation,
+                            )
+                        },
+                    );
+                }
+                _ => {
+                    return Err(AppError::ConfigError(
+                        "视频提示词 Worker 返回了不匹配的消息".into(),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl VideoPreparationPort for VideoRpcClient {
+    async fn generate_final_video_prompt(
+        &self,
+        user_id: i64,
+        input: GenerateFinalVideoPromptInput<'_>,
+        host: &mut dyn FinalVideoPromptHost,
+    ) -> Result<ChapterVideoPromptRecord, AppError> {
+        let rows = self
+            .run_video_prompt(
+                user_id,
+                input.project_id,
+                VideoPromptGenerationRequest::Final(input),
+                VideoPromptStreamHost::Final(host),
+            )
+            .await?;
+        let [row] = <[_; 1]>::try_from(rows)
+            .map_err(|_| AppError::ConfigError("Worker 未返回唯一的最终视频提示词".into()))?;
+        Ok(row)
+    }
+
+    async fn generate_frame_prompt(
+        &self,
+        user_id: i64,
+        input: GenerateFramePromptInput<'_>,
+        host: &mut dyn FramePromptHost,
+    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+        self.run_video_prompt(
+            user_id,
+            input.project_id,
+            VideoPromptGenerationRequest::Frame(input),
+            VideoPromptStreamHost::Frame(host),
+        )
+        .await
+    }
+
+    async fn prepare_prompt_materials(
+        &self,
+        user_id: i64,
+        input: PrepareVideoPromptMaterialsInput<'_>,
+    ) -> Result<PreparedVideoPromptMaterials, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn publish_chapter_prompts(
+        &self,
+        user_id: i64,
+        input: PublishChapterVideoPromptsInput,
+    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_PUBLISH_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn generate_video_segment_plan(
+        &self,
+        user_id: i64,
+        input: GenerateVideoSegmentPlanInput<'_>,
+        host: &mut dyn SegmentPlanHost,
+    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+        self.run_video_prompt(
+            user_id,
+            input.project_id,
+            VideoPromptGenerationRequest::SegmentPlan(input),
+            VideoPromptStreamHost::SegmentPlan(host),
+        )
+        .await
+    }
+
+    async fn prepare_prompt_context(
+        &self,
+        input: PrepareVideoPromptContextInput<'_>,
+    ) -> Result<PreparedVideoPromptContext, AppError> {
+        self.rpc
+            .service_command(
+                Some(input.project_id),
+                VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn validate_video_segment_plan(
+        &self,
+        input: ValidateVideoSegmentPlanInput<'_>,
+    ) -> Result<Vec<VideoSegmentPlanV2>, AppError> {
+        self.rpc
+            .service_command(
+                Some(input.project_id),
+                VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn validate_video_prompt_output(
+        &self,
+        input: ValidateVideoPromptOutputInput<'_>,
+    ) -> Result<serde_json::Value, AppError> {
+        self.rpc
+            .service_command(
+                Some(input.project_id),
+                VIDEO_PROMPT_VALIDATE_OUTPUT_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn prepare_assembly_insert(
+        &self,
+        user_id: i64,
+        input: PrepareAssemblyInsertInput,
+    ) -> Result<PreparedAssemblyInsert, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_ASSEMBLY_PREPARE_INSERT_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn prepare_chapter_video(
+        &self,
+        user_id: i64,
+        input: PrepareChapterVideoInput,
+    ) -> Result<PreparedChapterVideo, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn prepare_reference_media_video(
+        &self,
+        user_id: i64,
+        input: PrepareReferenceMediaVideoInput<'_>,
+    ) -> Result<PreparedReferenceMediaVideo, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.target.project_id),
+                VIDEO_REFERENCE_MEDIA_PREPARE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn validate_chapter_videos(
+        &self,
+        user_id: i64,
+        input: ValidateChapterVideosInput,
+    ) -> Result<Vec<i64>, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_VALIDATE_BATCH_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn prepare_inserted_segment_draft(
+        &self,
+        user_id: i64,
+        input: PrepareInsertedSegmentDraftInput,
+    ) -> Result<PreparedInsertedSegmentDraft, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_TIMELINE_PREPARE_INSERT_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn validate_inserted_segment_output(
+        &self,
+        user_id: i64,
+        input: ValidateInsertedSegmentOutputInput,
+    ) -> Result<serde_json::Value, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_TIMELINE_VALIDATE_INSERT_OUTPUT_OPERATION,
+                input,
+            )
+            .await
+    }
+}
+
+fn frame_prompt_stream_error(error: std::io::Error) -> AppError {
+    AppError::ConfigError(format!("帧提示词跨进程连接失败：{error}"))
+}
+
+#[async_trait::async_trait]
+impl VideoAssemblyPlanningApplicationPort for VideoRpcClient {
+    async fn assembly_records(
+        &self,
+        user_id: i64,
+        input: AssemblyRecordsInput,
+    ) -> Result<AssemblyVideoRecords, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_ASSEMBLY_RECORDS_OPERATION,
+                input,
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl VideoAssemblyPostprocessApplicationPort for VideoRpcClient {
+    async fn prepare_assembly_postprocess_edit(
+        &self,
+        user_id: i64,
+        input: PrepareAssemblyPostprocessEditInput,
+    ) -> Result<AssemblyPostprocessPlan, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                None,
+                VIDEO_ASSEMBLY_PREPARE_POSTPROCESS_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn create_assembly_postprocess_edit_record(
+        &self,
+        user_id: i64,
+        input: AssemblyPostprocessEditRecordInput,
+    ) -> Result<PreparedAssemblyPostprocessEditRecord, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_ASSEMBLY_CREATE_POSTPROCESS_OPERATION,
+                input,
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl VideoAssemblyPushApplicationPort for VideoRpcClient {
+    async fn create_assembly_push_record(
+        &self,
+        user_id: i64,
+        input: CreateAssemblyPushRecordInput,
+    ) -> Result<PreparedAssemblyPushRecord, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_ASSEMBLY_CREATE_PUSH_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn update_assembly_push_status(
+        &self,
+        user_id: i64,
+        video_id: i64,
+        input: UpdateAssemblyPushStatusInput,
+    ) -> Result<GeneratedVideoSummary, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                None,
+                VIDEO_ASSEMBLY_UPDATE_PUSH_STATUS_OPERATION,
+                AssemblyPushStatusInput { video_id, input },
+            )
+            .await
+    }
+}

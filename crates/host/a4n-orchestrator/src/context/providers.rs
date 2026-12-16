@@ -23,8 +23,25 @@ impl OrchestratorContext {
         response: ChatResponse,
         context: &str,
         cancel_token: Option<&CancellationToken>,
-        validate: impl FnMut(&str) -> Result<T, AppError>,
+        mut validate: impl FnMut(&str) -> Result<T, AppError>,
     ) -> Result<(ChatResponse, T), AppError> {
+        self.validate_llm_response_using(request, response, context, cancel_token, |raw| {
+            std::future::ready(validate(raw))
+        })
+        .await
+    }
+
+    pub(crate) async fn validate_llm_response_using<T, V>(
+        &self,
+        request: &ChatRequest,
+        response: ChatResponse,
+        context: &str,
+        cancel_token: Option<&CancellationToken>,
+        validate: impl FnMut(&str) -> V,
+    ) -> Result<(ChatResponse, T), AppError>
+    where
+        V: std::future::Future<Output = Result<T, AppError>>,
+    {
         let publisher = ModelProgressPublisher::new(self, request, None, false).await?;
         publisher
             .progress(generation_progress(
@@ -34,54 +51,59 @@ impl OrchestratorContext {
             ))
             .await
             .map_err(map_session_error_to_app)?;
-        crate::structured_llm::correct_llm_response(
+        crate::structured_llm::correct_llm_response_using(
             request,
             response,
             context,
             cancel_token,
             validate,
-            |corrective_request| async move {
-                let publisher =
-                    ModelProgressPublisher::new(self, &corrective_request, None, true).await?;
-                publisher
-                    .progress(generation_progress(
-                        "model_output_correction",
-                        ProgressPhaseKind::Validate,
-                        "输出未通过校验，正在进行唯一一次纠正",
-                    ))
-                    .await
-                    .map_err(map_session_error_to_app)?;
-                let workflow_run_id = corrective_request
-                    .trace_context
-                    .as_ref()
-                    .and_then(|trace| trace.workflow_run_id);
-                if let Some(id) = workflow_run_id
-                    && self.workflow_run_status_record_by_id(id).await?.status
-                        == a4n_domain::workflow::WORKFLOW_STATUS_CANCELLED
-                {
-                    return Err(AppError::Cancelled);
-                }
-                let cancellation = cancel_token
-                    .cloned()
-                    .or_else(|| publisher.task_cancellation())
-                    .unwrap_or_default();
-                let response = crate::generation::stream::execute_llm_chat_response_with_publisher(
-                    self.llm.as_ref(),
-                    corrective_request,
-                    cancellation,
-                    &publisher,
-                )
-                .await?;
-                if let Some(id) = workflow_run_id
-                    && self.workflow_run_status_record_by_id(id).await?.status
-                        == a4n_domain::workflow::WORKFLOW_STATUS_CANCELLED
-                {
-                    return Err(AppError::Cancelled);
-                }
-                Ok(response)
-            },
+            |corrective_request| self.stream_llm_correction(corrective_request, cancel_token),
         )
         .await
+    }
+
+    async fn stream_llm_correction(
+        &self,
+        corrective_request: ChatRequest,
+        cancel_token: Option<&CancellationToken>,
+    ) -> Result<ChatResponse, AppError> {
+        let publisher = ModelProgressPublisher::new(self, &corrective_request, None, true).await?;
+        publisher
+            .progress(generation_progress(
+                "model_output_correction",
+                ProgressPhaseKind::Validate,
+                "输出未通过校验，正在进行唯一一次纠正",
+            ))
+            .await
+            .map_err(map_session_error_to_app)?;
+        let workflow_run_id = corrective_request
+            .trace_context
+            .as_ref()
+            .and_then(|trace| trace.workflow_run_id);
+        if let Some(id) = workflow_run_id
+            && self.workflow_run_status_record_by_id(id).await?.status
+                == a4n_domain::workflow::WORKFLOW_STATUS_CANCELLED
+        {
+            return Err(AppError::Cancelled);
+        }
+        let cancellation = cancel_token
+            .cloned()
+            .or_else(|| publisher.task_cancellation())
+            .unwrap_or_default();
+        let response = crate::generation::stream::execute_llm_chat_response_with_publisher(
+            self.llm.as_ref(),
+            corrective_request,
+            cancellation,
+            &publisher,
+        )
+        .await?;
+        if let Some(id) = workflow_run_id
+            && self.workflow_run_status_record_by_id(id).await?.status
+                == a4n_domain::workflow::WORKFLOW_STATUS_CANCELLED
+        {
+            return Err(AppError::Cancelled);
+        }
+        Ok(response)
     }
 
     /// 生产 LLM 完整结果入口：只走统一 stream driver，禁止 provider `chat()`。

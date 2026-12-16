@@ -12,7 +12,7 @@ pub(super) async fn resolve_chapter_video_image_inputs(
     state: &AppState,
     input: ChapterVideoImageInput,
 ) -> Result<ResolvedChapterVideoImageInputs, AppError> {
-    let video = state.video_record_read_application();
+    let video = state.video_media_application();
     match input.mode {
         VideoProviderValidationMode::Generate => {
             let jwt_secret = if input.transport == ProviderImageInputTransport::PublicUrl {

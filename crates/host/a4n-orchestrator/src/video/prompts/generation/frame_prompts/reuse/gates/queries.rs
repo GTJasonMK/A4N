@@ -1,29 +1,10 @@
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use std::collections::BTreeSet;
 
-use a4n_domain::video_prompt as chapter_video_prompt;
 use a4n_error::AppError;
 
 use crate::video::OrchestratorContext;
 use crate::video::prompts::store::PromptWorkflowMode;
-
-pub(in crate::video::prompts::generation::frame_prompts) async fn video_prompt_rows_for_workflow(
-    service: &OrchestratorContext,
-    project_id: i64,
-    chapter_id: i64,
-    workflow_mode: PromptWorkflowMode,
-) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-    a4n_db::video::read_models::chapter_video_prompt_workflow_records(
-        service.database.executor(),
-        project_id,
-        chapter_id,
-        chapter_video_prompt::PROMPT_TYPE_VIDEO,
-        workflow_mode.as_str(),
-        false,
-    )
-    .await
-    .map_err(AppError::from)
-}
 
 pub(in crate::video::prompts::generation::frame_prompts) async fn ignored_prompt_ids_by_types(
     service: &OrchestratorContext,

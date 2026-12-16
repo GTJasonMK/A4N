@@ -2,17 +2,16 @@
 
 use a4n_api_contract::canvas::CanvasRunSummary;
 use a4n_canvas_contract::{
-    CanvasImageNodeApplicationInput, CanvasLlmTextNodeApplicationInput,
-    CanvasPreviewNodeApplicationInput, CanvasVideoNodeApplicationInput,
+    CanvasImageNodeApplicationInput, CanvasNodeWorkerPort, CanvasPreviewNodeApplicationInput,
+    CanvasTextNodeApplicationInput, CanvasVideoNodeApplicationInput,
 };
 use a4n_error::AppError;
 use a4n_image_host_contract::{ImageGenerationHostPort, ImageGenerationProgress};
 use a4n_llm_provider_contract::provider::{ChatRequest, ChatResponse};
+use a4n_media_contract::VideoProbeProperties;
 use a4n_provider_contract::VideoProviderConfig;
-use a4n_video_host_contract::{
-    CanvasVideoImageInput, CanvasVideoPreviewHostPort, CanvasVideoResolvedImages,
-};
-use a4n_video_provider_contract::{VideoGenerationResult, VideoJobState};
+use a4n_video_host_contract::{CanvasVideoPreviewHostPort, VideoProviderPollingPort};
+use a4n_video_provider_contract::VideoGenerationResult;
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -45,15 +44,17 @@ pub trait CanvasPreviewApplicationPort: Send + Sync {
     async fn prepare_node(
         &self,
         input: CanvasPreviewNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
     ) -> Result<CanvasNodeRequestPreview, AppError>;
 }
 
 #[async_trait]
-pub trait CanvasLlmTextNodeApplicationPort: Send + Sync {
-    async fn run_llm_text(
+pub trait CanvasTextNodeApplicationPort: Send + Sync {
+    async fn run_text(
         &self,
-        input: CanvasLlmTextNodeApplicationInput,
-        llm_port: &dyn CanvasTextGenerationLlmPort,
+        input: CanvasTextNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
+        llm_port: Option<&dyn CanvasTextGenerationLlmPort>,
     ) -> Result<CanvasRunSummary, AppError>;
 }
 
@@ -62,6 +63,7 @@ pub trait CanvasImageNodeApplicationPort: Send + Sync {
     async fn run_image(
         &self,
         input: CanvasImageNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn ImageGenerationHostPort,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<CanvasRunSummary, AppError>;
@@ -76,50 +78,33 @@ pub struct CanvasVideoProviderInput {
     pub request: a4n_video_sidecar_contract::VideoGenerationInput,
 }
 
-pub struct CanvasVideoFileInput<'a> {
-    pub project_id: i64,
-    pub video_id: i64,
-    pub bytes: &'a [u8],
-    pub format: &'a str,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CanvasVideoPersistedFile {
-    pub relative_path: String,
-    pub properties: a4n_video_host_contract::VideoFileProperties,
+pub struct PreparedCanvasVideoFile {
+    pub staging_path: String,
+    pub final_path: String,
 }
 
 #[async_trait]
-pub trait CanvasVideoGenerationHostPort: CanvasVideoPreviewHostPort + Send + Sync {
-    async fn resolve_video_config(
-        &self,
-        config_id: Option<i64>,
-    ) -> Result<VideoProviderConfig, AppError>;
-
-    async fn resolve_canvas_video_images(
-        &self,
-        input: CanvasVideoImageInput,
-    ) -> Result<CanvasVideoResolvedImages, AppError>;
-
+pub trait CanvasVideoGenerationHostPort:
+    CanvasVideoPreviewHostPort + VideoProviderPollingPort
+{
     async fn submit_canvas_video(
         &self,
         input: CanvasVideoProviderInput,
     ) -> Result<VideoGenerationResult, AppError>;
 
-    async fn poll_canvas_video(
+    fn prepare_canvas_video_file(
         &self,
         project_id: i64,
-        workflow_run_id: i64,
-        config: &VideoProviderConfig,
-        job_id: &str,
-    ) -> Result<VideoJobState, AppError>;
+        video_id: i64,
+        format: &str,
+    ) -> Result<PreparedCanvasVideoFile, AppError>;
 
-    async fn persist_canvas_video_file(
+    fn write_canvas_video_file(&self, staging_path: &str, bytes: &[u8]) -> Result<(), AppError>;
+
+    async fn probe_canvas_video_file(
         &self,
-        input: CanvasVideoFileInput<'_>,
-    ) -> Result<CanvasVideoPersistedFile, AppError>;
-
-    async fn remove_canvas_video_file(&self, relative_path: &str) -> Result<(), AppError>;
+        staging_path: &str,
+    ) -> Result<VideoProbeProperties, AppError>;
 
     fn runtime_config_snapshot(&self) -> Option<Value>;
 }
@@ -129,6 +114,7 @@ pub trait CanvasVideoNodeApplicationPort: Send + Sync {
     async fn run_video(
         &self,
         input: CanvasVideoNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn CanvasVideoGenerationHostPort,
     ) -> Result<CanvasRunSummary, AppError>;
 }

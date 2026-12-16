@@ -34,16 +34,6 @@ pub(super) fn required_string<'a>(value: &'a Value, field: &str) -> Result<&'a s
         .ok_or_else(|| AppError::LlmError(format!("模型协议字段 {field} 必须是非空字符串")))
 }
 
-pub(super) fn function_definition(value: &Value) -> Result<&Value, AppError> {
-    if value["type"] != "function" || !value["function"].is_object() {
-        return Err(AppError::InvalidArgument(
-            "模型工具必须是 function 定义".into(),
-        ));
-    }
-    required_string(&value["function"]["name"], "function.name")?;
-    Ok(&value["function"])
-}
-
 struct NativeStream<S> {
     source: Pin<Box<S>>,
     buffer: Vec<u8>,

@@ -19,6 +19,50 @@ impl OrchestratorContext {
             .await?;
         Ok(())
     }
+    #[cfg(test)]
+    pub(crate) async fn pending_index_runs(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<a4n_db::workflow::WorkflowRunSummary>, AppError> {
+        let runs = self.pending_chapter_index_runs(project_id).await?;
+        self.require_chapter_index_local_processing(&runs).await?;
+        Ok(runs)
+    }
+
+    pub(crate) async fn require_chapter_index_local_processing(
+        &self,
+        runs: &[a4n_db::workflow::WorkflowRunSummary],
+    ) -> Result<(), AppError> {
+        let ids = runs.iter().map(|run| run.id).collect::<Vec<_>>();
+        let checkpoints =
+            a4n_db::workflow::workflow_checkpoint_summaries_for_runs(&self.database, &ids)
+                .await
+                .map_err(crate::workflow::workflow_read_app_error)?;
+        let mut by_run = std::collections::HashMap::<i64, Vec<_>>::new();
+        for checkpoint in checkpoints {
+            by_run
+                .entry(checkpoint.workflow_run_id)
+                .or_default()
+                .push(checkpoint);
+        }
+        for run in runs {
+            let local = by_run.get(&run.id).map(Vec::as_slice).unwrap_or_default();
+            if run.status == a4n_domain::workflow::WORKFLOW_STATUS_RUNNING
+                || !run.can_resume
+                || !super::sync::content_sync_phase_completed(
+                    run,
+                    local,
+                    a4n_chapter_content_core::CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP,
+                )?
+            {
+                return Err(AppError::InvalidState {
+                    current: "chapter_postprocess_pending".into(),
+                    operation: "本地章节资料尚未处理完成，不能构建索引".into(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]

@@ -1,55 +1,11 @@
 use crate::AppState;
 use a4n_api_contract::{
     agent::AgentScope,
-    canvas::{
-        CanvasGraphDocument, CanvasGraphSaveResult, CanvasNodeContract, CanvasRunSummary,
-        GetCanvasGraphInput, GetCanvasNodeContractsInput, RunCanvasGraphInput, RunCanvasNodeInput,
-        SaveCanvasGraphInput,
-    },
+    canvas::{CanvasRunSummary, RunCanvasGraphInput, RunCanvasNodeInput},
     workflow::{GetWorkflowRunInput, WorkflowRunDetailSummary},
 };
 use a4n_domain::agent::AgentWorkflowOrigin;
 use a4n_error::AppError;
-
-pub(crate) async fn get_graph(
-    state: &AppState,
-    user_id: i64,
-    scope: &AgentScope,
-    input: GetCanvasGraphInput,
-) -> Result<CanvasGraphDocument, AppError> {
-    super::super::agent_runtime::ensure_project_scope(scope, input.project_id)?;
-    if input.graph_id.is_none() {
-        return Err(AppError::InvalidArgument(
-            "Agent 工具 get_canvas_graph 必须提供 graphId，避免读取时隐式创建默认画布".into(),
-        ));
-    }
-    crate::actions::canvas_workflow::get_canvas_graph(state, user_id, input)
-        .await
-        .map_err(AppError::InvalidArgument)
-}
-
-pub(crate) async fn get_node_contracts(
-    state: &AppState,
-    user_id: i64,
-    input: GetCanvasNodeContractsInput,
-) -> Result<Vec<CanvasNodeContract>, AppError> {
-    crate::actions::canvas_workflow::get_canvas_node_contracts(state, user_id, input)
-        .await
-        .map_err(AppError::InvalidArgument)
-}
-
-pub(crate) async fn save_graph(
-    state: &AppState,
-    user_id: i64,
-    scope: &AgentScope,
-    input: SaveCanvasGraphInput,
-) -> Result<CanvasGraphSaveResult, AppError> {
-    super::super::agent_runtime::ensure_project_scope(scope, input.project_id)?;
-    validate_save_version(&input)?;
-    crate::actions::canvas_workflow::save_canvas_graph(state, user_id, input)
-        .await
-        .map_err(AppError::InvalidArgument)
-}
 
 pub(crate) async fn run_graph(
     state: &AppState,
@@ -111,18 +67,6 @@ pub(crate) async fn get_workflow_run(
     Ok(detail)
 }
 
-fn validate_save_version(input: &SaveCanvasGraphInput) -> Result<(), AppError> {
-    match (input.graph.id, input.expected_version) {
-        (Some(_), None) => Err(AppError::InvalidArgument(
-            "Agent 更新画布必须提供 expectedVersion".into(),
-        )),
-        (None, Some(_)) => Err(AppError::InvalidArgument(
-            "Agent 新建画布不能提供 expectedVersion".into(),
-        )),
-        _ => Ok(()),
-    }
-}
-
 fn ensure_running_workflow(result: &CanvasRunSummary) -> Result<(), AppError> {
     if result.status == "running" {
         Ok(())
@@ -137,47 +81,6 @@ fn ensure_running_workflow(result: &CanvasRunSummary) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use a4n_api_contract::canvas::CanvasGraphInput;
-
-    fn graph(id: Option<i64>) -> CanvasGraphInput {
-        CanvasGraphInput {
-            id,
-            name: "Agent graph".into(),
-            graph_kind: "video_studio".into(),
-            viewport_json: None,
-            nodes: Vec::new(),
-            edges: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn save_version_contract_distinguishes_create_and_update() {
-        assert!(
-            validate_save_version(&SaveCanvasGraphInput {
-                project_id: 1,
-                expected_version: None,
-                graph: graph(Some(2)),
-            })
-            .is_err()
-        );
-        assert!(
-            validate_save_version(&SaveCanvasGraphInput {
-                project_id: 1,
-                expected_version: Some(1),
-                graph: graph(None),
-            })
-            .is_err()
-        );
-        assert!(
-            validate_save_version(&SaveCanvasGraphInput {
-                project_id: 1,
-                expected_version: Some(1),
-                graph: graph(Some(2)),
-            })
-            .is_ok()
-        );
-    }
-
     #[test]
     fn canvas_run_is_an_async_workflow_handle() {
         let running = CanvasRunSummary {

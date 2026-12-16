@@ -1,8 +1,8 @@
 use super::super::{AgentApplication, AgentMessageSnapshot};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerMessageRequestApplicationPort;
+use a4n_agent_runtime_contract::{AgentWorkerMessageRequest, AgentWorkerRunLeaseRequest};
 use a4n_error::AppError;
-use a4n_worker_contract::{AgentWorkerMessageRequest, AgentWorkerRunLeaseRequest};
 
 impl AgentApplication {
     pub(super) fn worker_message_request_for_claimed(

@@ -494,7 +494,7 @@ export const DomainAgentConsole: React.FC<DomainAgentConsoleProps> = ({
   useEffect(() => {
     if (!threadId) return undefined;
     const requestBindingKey = bindingKey;
-    return startAgentSnapshotRefreshPolling(threadId, () => connected, () => streamActivityAtRef.current, (pollThreadId) => {
+    return startAgentSnapshotRefreshPolling(threadId, () => connected && !snapshotReadUnavailableRef.current, () => streamActivityAtRef.current, (pollThreadId) => {
       if (
         isCurrentBinding(requestBindingKey) &&
         !hasDomainAgentOperation(resolvedComposerDirtyKey, requestBindingKey, "clear")

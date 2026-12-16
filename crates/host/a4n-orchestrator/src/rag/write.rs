@@ -1,4 +1,3 @@
-mod api;
 mod embedded;
 mod provider;
 mod records;

@@ -26,6 +26,7 @@ pub(super) async fn import_canvas_image(
         .canvas_image_import_application()
         .import_image(
             &host_port,
+            state.canvas_node_worker(),
             user_id,
             CanvasImageImportHostInput {
                 project_id: input.project_id,

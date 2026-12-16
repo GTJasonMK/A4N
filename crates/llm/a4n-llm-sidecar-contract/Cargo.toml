@@ -5,6 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+a4n-prompt-value-contract = { workspace = true }
 a4n-provider-access-contract = { workspace = true }
 a4n-service-protocol = { workspace = true }
 serde = { workspace = true }

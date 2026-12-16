@@ -5,9 +5,11 @@ import { fileURLToPath } from "node:url";
 import { installUiFixtures } from "../ui-presentation/fixtures.mjs";
 import { visualFixtures } from "../ui-presentation/visual-fixtures.mjs";
 import { accountModelFixtures, providerModelFixtures } from "../ui-presentation/provider-fixtures.mjs";
+import { promptEntryFixture } from "../prompt-sections/fixtures.mjs";
 
 const seed = JSON.parse(await readFile(new URL("./settings-fixtures.json", import.meta.url), "utf8"));
 Object.assign(seed.invoke, providerModelFixtures(seed.invoke));
+seed.invoke.prompt_list = seed.invoke.prompt_list.map(promptEntryFixture);
 const phase = process.env.A4N_UI_PAGE_PHASE ?? "current";
 const runId = new Date().toISOString().replace(/[:.]/g, "-");
 const output = fileURLToPath(new URL(
@@ -16,7 +18,7 @@ const output = fileURLToPath(new URL(
 ));
 const widths = [1440, 1024, 900, 390];
 const minPromptEditorHeight = 112;
-const promptEditor = '[data-prompt-editor] textarea';
+const promptEditor = '[data-prompt-region] textarea';
 const report = { phase, runId, setupComplete: false, visualReview: "pending", planned: [], screenshots: [], tests: [] };
 const prompt = seed.invoke.prompt_list.find((item) => item.name === "blueprint");
 const pendingTaskIndex = seed.invoke.list_pending_tasks.map(({
@@ -345,15 +347,16 @@ describe("Settings detail pages and complete dialog workflows", function () {
     const editor = await $(promptEditor);
     const originalParagraph = await editor.getValue();
     const content = originalParagraph + "\n界面审查：保留原文证据，再推进人物选择。";
-    const savedContent = prompt.content.replace(originalParagraph, content);
     await editor.setValue(content);
     step("修改正文，等待保存");
     await capture("dirty-content", { anchor: promptEditor });
     await defer("prompt_update");
     await click(await button("保存"), "提交提示词正文");
     const request = await pending("prompt_update");
-    assert.deepEqual(request.input, { name: prompt.name, content: savedContent });
-    const saved = { ...prompt, content: savedContent, is_modified: true, version: "ui-details-saved" };
+    const submittedDefinition = structuredClone(prompt.definition);
+    submittedDefinition.regions[0].content = content;
+    assert.deepEqual(request.input, { name: prompt.name, definition: submittedDefinition, expected_version: prompt.version });
+    const saved = { ...prompt, definition: submittedDefinition, is_modified: true, version: "ui-details-saved" };
     await respond("prompt_update", saved, {
       fixtures: { prompt_list: seed.invoke.prompt_list.map((item) => item.name === prompt.name ? saved : item) },
     });
@@ -406,11 +409,12 @@ describe("Settings detail pages and complete dialog workflows", function () {
     assert.equal(new URL(await browser.getUrl()).hash, "#prompt");
     assert.equal(await dialog("未保存修改").isExisting(), false);
     await capture("save-blocked-navigation");
-    const contentDuringLeave = savedContent.replace(content, savedDuringLeave);
-    assert.equal(saveRequest.input.content, contentDuringLeave);
-    await respond("prompt_update", { ...prompt, content: contentDuringLeave, is_modified: true, version: "ui-details-leave-save" }, {
+    assert.equal(saveRequest.input.definition.regions[0].content, savedDuringLeave);
+    assert.equal(saveRequest.input.expected_version, saved.version);
+    const savedOnLeave = { ...saved, definition: saveRequest.input.definition, is_modified: true, version: "ui-details-leave-save" };
+    await respond("prompt_update", savedOnLeave, {
       fixtures: { prompt_list: seed.invoke.prompt_list.map((item) => item.name === prompt.name
-        ? { ...item, content: contentDuringLeave, is_modified: true, version: "ui-details-leave-save" }
+        ? savedOnLeave
         : item) },
     });
     await browser.waitUntil(async () => browser.execute(() =>
@@ -505,7 +509,7 @@ describe("Settings detail pages and complete dialog workflows", function () {
     }
   });
 
-  workflow("SD29-prompt-paragraphs preserves list and editor layout", async () => {
+  workflow("SD29-prompt-regions preserves list and editor layout", async () => {
     await begin("prompt");
     await $(promptEditor).waitForDisplayed();
     const inspectLayout = async () => browser.execute(() => {
@@ -514,8 +518,8 @@ describe("Settings detail pages and complete dialog workflows", function () {
       if (!(list instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
         throw new Error("提示词列表或编辑区不可用");
       }
-      const firstParagraph = editor.querySelector("textarea");
-      if (!firstParagraph) throw new Error("提示词没有直接显示可编辑段落");
+      const firstParagraph = editor.querySelector("[data-prompt-region] textarea");
+      if (!firstParagraph) throw new Error("提示词没有直接显示可编辑区域");
       const listRect = list.getBoundingClientRect();
       const editorRect = editor.getBoundingClientRect();
       const firstParagraphRect = firstParagraph.getBoundingClientRect();
@@ -526,6 +530,7 @@ describe("Settings detail pages and complete dialog workflows", function () {
         list: { left: listRect.left, right: listRect.right, bottom: listRect.bottom },
         editor: { left: editorRect.left, top: editorRect.top, width: editorRect.width },
         firstParagraphTop: firstParagraphRect.top,
+        firstParagraphVisibleHeight: Math.max(0, Math.min(firstParagraphRect.bottom, innerHeight) - Math.max(firstParagraphRect.top, 0)),
         listScrollHeight: list.scrollHeight,
         listClientHeight: list.clientHeight,
         scrollHintVisible: Boolean(document.querySelector("[data-prompt-scroll-hint]")),
@@ -547,11 +552,12 @@ describe("Settings detail pages and complete dialog workflows", function () {
         assert.equal(layout.width, 390);
         assert.equal(layout.overflow, 0);
         assert.ok(layout.editor.top > layout.list.bottom, "Mobile editor must follow the prompt list");
-        assert.ok(layout.firstParagraphTop < layout.viewportHeight, "An editable paragraph must enter the mobile first view");
+        assert.ok(layout.firstParagraphVisibleHeight >= 112, "The mobile first view must expose at least four lines of the editable region");
         assert.ok(layout.listScrollHeight > layout.listClientHeight, "Mobile prompt list must remain scrollable");
         assert.equal(layout.scrollHintVisible, true, "Scrollable mobile prompt list must expose its continuation cue");
-        step("首屏直接显示可编辑段落", {
+        step("首屏直接显示可编辑区域", {
           firstParagraphTop: layout.firstParagraphTop,
+          firstParagraphVisibleHeight: layout.firstParagraphVisibleHeight,
           viewportHeight: layout.viewportHeight,
           listOverflow: layout.listScrollHeight - layout.listClientHeight,
           scrollHintVisible: layout.scrollHintVisible,
@@ -2050,7 +2056,7 @@ describe("Settings detail pages and complete dialog workflows", function () {
     await browser.execute(() => window.__uiAudit.resolveBackupRead("{}"));
     const confirmation = await dialog("导入配置");
     await confirmation.waitForDisplayed();
-    assert((await confirmation.getText()).includes("服务器密钥"));
+    assert((await confirmation.getText()).includes("系统厂家目录、连接、模型模板"));
     assert((await confirmation.getText()).includes("覆盖"), "Confirmation must reflect the selected overwrite mode");
     assert.match(await confirmation.$("button=导入完整配置").getAttribute("class"), /!border-current/);
     await capture("advanced-backup-confirmation", { anchor: '//div[@role="dialog"][.//h3[normalize-space()="导入配置"]]' });

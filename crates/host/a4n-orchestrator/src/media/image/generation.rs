@@ -224,6 +224,7 @@ impl OrchestratorContext {
         input: StartImageGenerationInput,
         handle: GenerationTaskHandle,
         host_port: &dyn ImageGenerationHostPort,
+        manga_records: &dyn a4n_api_contract::manga::MangaRecordApplicationPort,
     ) -> Result<(), String> {
         let Some(execution) = self
             .acquire_generation_task_execution(&handle)
@@ -264,8 +265,14 @@ impl OrchestratorContext {
         };
         let application_result = {
             let progress = ImageGenerationProgress::new(Some(&reporter), Some(&cancel_token));
-            self.execute_image_generation_operation(user_id, input, host_port, &progress)
-                .await
+            self.execute_image_generation_operation(
+                user_id,
+                input,
+                host_port,
+                manga_records,
+                &progress,
+            )
+            .await
         };
         drop(reporter);
         let mut progress_result = match progress_worker.await {
@@ -327,6 +334,7 @@ impl OrchestratorContext {
         user_id: i64,
         input: StartImageGenerationInput,
         host_port: &dyn ImageGenerationHostPort,
+        manga_records: &dyn a4n_api_contract::manga::MangaRecordApplicationPort,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<ImageGenerationResult, AppError> {
         let project_id = input.project_id;
@@ -334,7 +342,12 @@ impl OrchestratorContext {
             ImageGenerationOperation::MangaReference { options } => {
                 let summary = self
                     .generate_manga_reference_image_validated(
-                        host_port, user_id, project_id, options, progress,
+                        host_port,
+                        manga_records,
+                        user_id,
+                        project_id,
+                        options,
+                        progress,
                     )
                     .await?;
                 single_image_result(host_port, summary, "漫画参考图已生成并绑定")

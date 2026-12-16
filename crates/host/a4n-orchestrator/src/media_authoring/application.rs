@@ -14,13 +14,14 @@ impl OrchestratorContext {
         source_content_sha256: &str,
         chapter_number: i32,
     ) -> Result<String, AppError> {
-        let portraits = self.manga_character_portrait_refs(project_id).await?;
-        let reference_assets = a4n_manga_core::manga_reference_assets_json(&portraits);
-        Ok(a4n_domain::manga::manga_preprocessing_input_fingerprint(
+        a4n_db::manga::current_manga_preprocessing_input_fingerprint(
+            self.database.executor(),
+            project_id,
             source_content_sha256,
             chapter_number,
-            &reference_assets,
-        ))
+        )
+        .await
+        .map_err(AppError::from)
     }
 
     pub(super) async fn current_manga_preprocessing_fingerprint(
@@ -192,7 +193,7 @@ impl OrchestratorContext {
         })
     }
 
-    pub(crate) async fn validate_authoring_payload(
+    pub(super) async fn validate_authoring_payload(
         &self,
         project_id: i64,
         target: AdaptationTarget,
@@ -271,44 +272,7 @@ impl OrchestratorContext {
                 crate::manga::parse_manga_page_plan(value, &adaptation, "保存分页分镜")?;
             }
             AuthoringDocumentKind::GalgameBranchPlan => {
-                if target != AdaptationTarget::Galgame || inputs.dependencies.len() != sources.len()
-                {
-                    return Err(AppError::InvalidArgument(
-                        "游戏分支需要范围内全部章节的已采用改编计划".into(),
-                    ));
-                }
-                let mut context = self.galgame_pipeline_prompt_context(project_id).await?;
-                context.adaptations.clear();
-                for (source, dependency) in sources.iter().zip(&inputs.dependencies) {
-                    let record = records::authoring_document(
-                        self.database.executor(),
-                        project_id,
-                        dependency.id,
-                    )
-                    .await
-                    .map_err(authoring_error)?;
-                    if record.reference() != *dependency {
-                        return Err(AppError::InvalidArgument(
-                            "分支依赖的改编计划版本已变化".into(),
-                        ));
-                    }
-                    let adaptation = parse_adaptation(record, source, target)?;
-                    context
-                        .adaptations
-                        .push(crate::galgame::GalgameChapterAdaptation {
-                            source_chapter_id: source.source_chapter_id,
-                            source_snapshot_chapter_id: authoring_source(source)?
-                                .source_snapshot_chapter_id,
-                            chapter_number: source.chapter_number,
-                            adaptation_plan_id: adaptation.record.id,
-                            adaptation_plan_revision: adaptation.record.revision,
-                            plan: adaptation.plan,
-                        });
-                }
-                let projection = crate::galgame::galgame_adaptation_projection(&context)?;
-                let branches =
-                    crate::galgame::branch_design_from_value(value.clone(), "保存分支计划")?;
-                crate::galgame::validate_galgame_branch_design(&branches, &projection)?;
+                return Err(AppError::InvalidArgument("当前操作不支持分支计划".into()));
             }
         }
         Ok(())
@@ -343,9 +307,13 @@ impl OrchestratorContext {
         let source = sources
             .pop()
             .ok_or_else(|| AppError::NotFound("改编原文章节不存在".into()))?;
-        let existing = self
-            .authoring_edit_base(input.project_id, input.record_id, input.expected_revision)
-            .await?;
+        let existing = records::authoring_edit_base(
+            self.database.executor(),
+            input.project_id,
+            input.record_id,
+            input.expected_revision,
+        )
+        .await?;
         if let Some(record) = &existing {
             if Some(record.source_snapshot_id) == source.source_snapshot_id {
                 parse_adaptation(record.clone(), &source, target)?;
@@ -399,30 +367,5 @@ impl OrchestratorContext {
             },
         };
         Ok((target, source, inputs, existing))
-    }
-
-    pub(super) async fn authoring_edit_base(
-        &self,
-        project_id: i64,
-        record_id: Option<i64>,
-        expected_revision: Option<i32>,
-    ) -> Result<Option<AuthoringDocumentRecord>, AppError> {
-        match (record_id, expected_revision) {
-            (None, None) => Ok(None),
-            (Some(id), Some(revision)) if revision > 0 => {
-                let record = records::authoring_document(self.database.executor(), project_id, id)
-                    .await
-                    .map_err(authoring_error)?;
-                if record.revision != revision {
-                    return Err(authoring_error(
-                        records::AuthoringDocumentError::RevisionConflict(id),
-                    ));
-                }
-                Ok(Some(record))
-            }
-            _ => Err(AppError::InvalidArgument(
-                "文档 ID 和预期 revision 必须同时提供且大于 0".into(),
-            )),
-        }
     }
 }

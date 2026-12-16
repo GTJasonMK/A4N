@@ -175,6 +175,7 @@ include!("generation.rs");
 include!("contracts.rs");
 
 #[cfg(all(test, feature = "novel-evaluation"))]
+#[path = "tests/novel_evaluation.rs"]
 mod novel_evaluation;
 
 fn generation_prompt_parts(

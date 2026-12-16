@@ -5,13 +5,11 @@ use super::{GalgameAssetGenerationSummary, GalgameAssetPlan, RunGalgameAssetGene
 
 use crate::actions::{image_generation, portrait_generation};
 use a4n_api_contract::{
-    image::GeneratedImageSummary,
-    image_generation::GenerateGalgameImageInput,
-    portrait::{GeneratePortraitInput, PortraitSummary},
+    image_generation::GenerateGalgameImageInput, portrait::GeneratePortraitInput,
 };
+use a4n_domain::galgame::GalgameGenerationTargetKind;
 use a4n_error::AppError;
 use a4n_galgame_host_contract::GalgameAssetGenerationHostPort;
-use a4n_storage::canonicalize_data_file_path;
 use async_trait::async_trait;
 
 pub async fn plan_galgame_assets(
@@ -31,32 +29,50 @@ pub async fn run_galgame_asset_generation(
     user_id: i64,
     input: RunGalgameAssetGenerationInput,
 ) -> Result<GalgameAssetGenerationSummary, String> {
-    let host_port = RuntimeGalgameAssetGenerationHostPort { state };
+    let _active =
+        crate::actions::package::retain_command_worker_call(state, "run_galgame_asset_generation")
+            .await
+            .map_err(crate::actions::app_error_message)?;
+    let mut host_port = RuntimeGalgameAssetGenerationHostPort {
+        state,
+        user_id,
+        project_id: input.project_id,
+    };
     state
         .galgame_asset_generation_application()
-        .run(&host_port, user_id, input)
+        .run(&mut host_port, user_id, input)
         .await
         .map_err(crate::actions::app_error_message)
 }
 
 struct RuntimeGalgameAssetGenerationHostPort<'a> {
     state: &'a AppState,
+    user_id: i64,
+    project_id: i64,
 }
 
 #[async_trait]
 impl GalgameAssetGenerationHostPort for RuntimeGalgameAssetGenerationHostPort<'_> {
     async fn render_image_prompt(
-        &self,
-        template_name: &str,
-        variables: &std::collections::HashMap<String, serde_json::Value>,
-        project_id: i64,
+        &mut self,
+        target_kind: GalgameGenerationTargetKind,
+        variables: std::collections::HashMap<String, serde_json::Value>,
     ) -> Result<String, AppError> {
+        let template_name = match target_kind {
+            GalgameGenerationTargetKind::GalgameBackground => "galgame_background_image_prompt",
+            GalgameGenerationTargetKind::GalgameCg => "galgame_event_cg_prompt",
+            GalgameGenerationTargetKind::PortraitExpression => {
+                return Err(AppError::Forbidden(
+                    "Galgame 立绘使用人物立绘生成入口".into(),
+                ));
+            }
+        };
         a4n_prompt::rendering::PromptRenderer::render_prompt_for_call(
             self.state,
             "galgame_records::run_galgame_visual_spec_generation",
             template_name,
-            variables,
-            Some(project_id),
+            &variables,
+            Some(self.project_id),
         )
         .await
         .map_err(|error| AppError::InvalidState {
@@ -66,29 +82,34 @@ impl GalgameAssetGenerationHostPort for RuntimeGalgameAssetGenerationHostPort<'_
     }
 
     async fn generate_visual_image(
-        &self,
-        user_id: i64,
+        &mut self,
         input: GenerateGalgameImageInput,
-    ) -> Result<GeneratedImageSummary, AppError> {
-        image_generation::generate_galgame_image(self.state, user_id, input)
+    ) -> Result<i64, AppError> {
+        image_generation::generate_galgame_image(self.state, self.user_id, input)
             .await
+            .map(|image| image.id)
             .map_err(generation_host_error)
     }
 
     async fn generate_portrait_image(
-        &self,
-        user_id: i64,
+        &mut self,
+        _generation_spec_id: i64,
         input: GeneratePortraitInput,
-    ) -> Result<PortraitSummary, AppError> {
-        portrait_generation::generate_portrait_inline(self.state, user_id, input)
+    ) -> Result<i64, AppError> {
+        let root = self
+            .state
+            .project_access_application()
+            .collaboration_root(self.project_id)
+            .await?;
+        if input.project_id != root.id {
+            return Err(AppError::Forbidden(
+                "Galgame 立绘生成请求超出当前根项目".into(),
+            ));
+        }
+        portrait_generation::generate_portrait_inline(self.state, self.user_id, input)
             .await
+            .map(|portrait| portrait.id)
             .map_err(generation_host_error)
-    }
-
-    fn validate_data_file(&self, relative_path: &str, label: &str) -> Result<(), AppError> {
-        canonicalize_data_file_path(self.state.data_dir(), relative_path, label)
-            .map(|_| ())
-            .map_err(|error| AppError::InvalidArgument(error.to_string()))
     }
 }
 

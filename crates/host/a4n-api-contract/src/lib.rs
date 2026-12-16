@@ -54,7 +54,6 @@ pub mod storage;
 pub mod task;
 pub mod temp_media;
 pub mod theme;
-pub mod updates;
 pub mod video;
 pub mod web_fetch;
 pub mod web_search;

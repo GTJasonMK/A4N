@@ -5,12 +5,8 @@ use a4n_api_contract::project_transfer::{
     ProjectBundleImportReport, ProjectPackageTransferHostPort,
 };
 use a4n_config_read_core::provider_access::visible_models;
-use a4n_db::canvas::{VideoStudioProjectImportMediaError, VideoStudioProjectImportMediaFileWriter};
 use a4n_db::project::bundle::{
     ProjectBundleEntityIdMaps, ProjectBundleHistoryImportSummary, ProjectBundleHistoryRows,
-};
-use a4n_db::project::family::import::{
-    ProjectFamilyMediaFileImporter, ProjectFamilyMediaImportError,
 };
 use a4n_domain::config::StoredProviderModel;
 use a4n_domain::provider_access::{ConfigScope, ModelModality};
@@ -20,12 +16,12 @@ use super::super::OrchestratorContext;
 use crate::project::{
     ExportedProjectPackage as InternalExportedProjectPackage, ImportMediaPayload,
     PROJECT_BUNDLE_MANIFEST_PATH, ProjectBundlePackage, ProjectBundleProviderSlot,
-    ProjectFamilyPackage, ProjectPackageTransferError as InternalTransferError,
-    VideoStudioProjectPackage, assemble_project_bundle, assemble_project_family_export_package,
-    assemble_video_studio_export_package, imported_project_family_media_path,
-    index_import_media_payload, media_file_key, project_family_export_media_files,
-    project_package_export_input, required_package_extension, validate_canvas_package_manifest,
-    validate_family_media_manifest, validate_family_package_manifest,
+    ProjectFamilyPackage, ProjectPackageMediaWriter,
+    ProjectPackageTransferError as InternalTransferError, VideoStudioProjectPackage,
+    assemble_project_bundle, assemble_project_family_export_package,
+    assemble_video_studio_export_package, index_import_media_payload, into_family_import_package,
+    project_family_export_media_files, project_package_export_input,
+    validate_canvas_package_manifest, validate_family_media_manifest,
 };
 use a4n_domain::collaboration::ProjectAccessRole;
 
@@ -314,26 +310,24 @@ impl OrchestratorContext {
     {
         let user_id = input.user_id;
         let (package, media_bytes) = self.read_project_bundle(input, host_port).await?;
-        validate_bundle_media(&package, &media_bytes)?;
+        validate_bundle_media(&package, &media_bytes, user_id, host_port).await?;
         Ok(bundle_report(
             history_summary(&package.history),
             self.provider_slot_reports(user_id, &package).await?,
         ))
     }
 
-    pub(super) async fn import_project_bundle_validated<Host>(
+    pub(super) async fn import_project_bundle_validated(
         &self,
         input: ImportProjectPackageApplicationInput,
-        host_port: &mut Host,
-    ) -> Result<ProjectBundleImportReport, InternalTransferError>
-    where
-        Host: ProjectPackageTransferHostPort + ?Sized,
-    {
+        host_port: &mut dyn ProjectPackageTransferHostPort,
+    ) -> Result<ProjectBundleImportReport, InternalTransferError> {
         let user_id = input.user_id;
         let mut imported_project_ids = HashMap::new();
         let result = async {
             let (package, media_bytes) = self.read_project_bundle(input, host_port).await?;
-            let (family_payload, canvas_payloads) = validate_bundle_media(&package, &media_bytes)?;
+            let (family_payload, canvas_payloads) =
+                validate_bundle_media(&package, &media_bytes, user_id, host_port).await?;
             let provider_resolutions = self
                 .resolve_provider_slots(user_id, &package.provider_slots)
                 .await?;
@@ -344,14 +338,15 @@ impl OrchestratorContext {
 
             if let Some(family) = package.family.clone() {
                 let old_projects = family.projects.clone();
-                let family_rows = family.into_import_package();
-                let mut writer = BundleFamilyMediaWriter {
+                let family_rows = into_family_import_package(family);
+                let mut writer = ProjectPackageMediaWriter::new(
                     host_port,
-                    media_payload: &family_payload,
-                };
+                    &family_payload,
+                    "统一项目包媒体文件",
+                );
                 let (imported, mappings) = self
                     .project_family
-                    .import_package_rows_with_mappings(user_id, &family_rows, &mut writer)
+                    .import_package_rows(user_id, &family_rows, &mut writer)
                     .await?;
                 if imported.len() != old_projects.len() {
                     return Err(InternalTransferError::Message(
@@ -419,10 +414,8 @@ impl OrchestratorContext {
                 })?;
                 let old_project_id = canvas.project.id;
                 let imported = {
-                    let mut writer = BundleCanvasMediaWriter {
-                        host_port,
-                        media_payload: payload,
-                    };
+                    let mut writer =
+                        ProjectPackageMediaWriter::new(host_port, payload, "统一项目包媒体文件");
                     self.canvas
                         .import_video_studio_package(
                             user_id,
@@ -546,9 +539,11 @@ fn package_project_ids(package: &ProjectFamilyPackage) -> Vec<i64> {
     package.projects.iter().map(|project| project.id).collect()
 }
 
-fn validate_bundle_media(
+async fn validate_bundle_media(
     package: &ProjectBundlePackage,
     media_bytes: &HashMap<String, Vec<u8>>,
+    user_id: i64,
+    host_port: &(impl ProjectPackageTransferHostPort + ?Sized),
 ) -> Result<(ImportMediaPayload, HashMap<i64, ImportMediaPayload>), InternalTransferError> {
     let root_paths = package
         .media_files
@@ -597,7 +592,7 @@ fn validate_bundle_media(
     }
     let family_payload = if let Some(family) = &package.family {
         let payload = scoped_import_media_payload(&family.media_files, media_bytes)?;
-        validate_family_package_manifest(family).map_err(InternalTransferError::Message)?;
+        host_port.validate_family_manifest(user_id, family).await?;
         validate_family_media_manifest(family, &payload).map_err(InternalTransferError::Message)?;
         payload
     } else {
@@ -746,100 +741,5 @@ pub(super) fn remap_canvas_provider_slots(
                 serde_json::Value::Bool(true),
             );
         }
-    }
-}
-
-struct BundleFamilyMediaWriter<'a, Host: ?Sized> {
-    host_port: &'a mut Host,
-    media_payload: &'a ImportMediaPayload,
-}
-
-impl<Host> ProjectFamilyMediaFileImporter for BundleFamilyMediaWriter<'_, Host>
-where
-    Host: ProjectPackageTransferHostPort + ?Sized,
-{
-    fn write_imported_media_field(
-        &mut self,
-        project_id: i64,
-        owner_kind: &str,
-        old_owner_id: i64,
-        new_owner_id: i64,
-        field: &str,
-    ) -> Result<Option<String>, ProjectFamilyMediaImportError> {
-        let Some(entry) =
-            self.media_payload
-                .entries
-                .get(&media_file_key(owner_kind, old_owner_id, field))
-        else {
-            return Ok(None);
-        };
-        let bytes = self
-            .media_payload
-            .bytes
-            .get(&entry.package_path)
-            .ok_or_else(|| {
-                ProjectFamilyMediaImportError::Write(format!(
-                    "媒体文件字节缺失: {}",
-                    entry.package_path
-                ))
-            })?;
-        let relative_path = imported_project_family_media_path(
-            project_id,
-            owner_kind,
-            new_owner_id,
-            field,
-            &entry.package_path,
-        )
-        .map_err(ProjectFamilyMediaImportError::Write)?;
-        self.host_port
-            .write_imported_media_file(&relative_path, bytes, "统一项目包媒体文件")
-            .map_err(ProjectFamilyMediaImportError::Write)?;
-        Ok(Some(relative_path))
-    }
-}
-
-struct BundleCanvasMediaWriter<'a, Host: ?Sized> {
-    host_port: &'a mut Host,
-    media_payload: &'a ImportMediaPayload,
-}
-
-impl<Host> VideoStudioProjectImportMediaFileWriter for BundleCanvasMediaWriter<'_, Host>
-where
-    Host: ProjectPackageTransferHostPort + ?Sized,
-{
-    fn write_imported_media_file(
-        &mut self,
-        project_id: i64,
-        owner_kind: &str,
-        owner_id: i64,
-        field: &str,
-        folder: &str,
-        stem: &str,
-    ) -> Result<Option<String>, VideoStudioProjectImportMediaError> {
-        let Some(entry) = self
-            .media_payload
-            .entries
-            .get(&media_file_key(owner_kind, owner_id, field))
-        else {
-            return Ok(None);
-        };
-        let bytes = self
-            .media_payload
-            .bytes
-            .get(&entry.package_path)
-            .ok_or_else(|| {
-                VideoStudioProjectImportMediaError::Write(format!(
-                    "媒体文件字节缺失: {}",
-                    entry.package_path
-                ))
-            })?;
-        let extension = required_package_extension(&entry.package_path)
-            .map_err(VideoStudioProjectImportMediaError::Write)?;
-        let relative_path =
-            format!("projects/{project_id}/{folder}/{stem}_{owner_id}_{field}.{extension}");
-        self.host_port
-            .write_imported_media_file(&relative_path, bytes, "统一项目包媒体文件")
-            .map_err(VideoStudioProjectImportMediaError::Write)?;
-        Ok(Some(relative_path))
     }
 }

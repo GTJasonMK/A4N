@@ -7,6 +7,7 @@ use a4n_video_contract::VideoSegmentPlanV2;
 pub use a4n_domain::video_prompt::ChapterVideoPromptSummary;
 pub use a4n_domain::{AssemblyPostprocessOperation, CanvasFrameKind, DownstreamConflictStrategy};
 pub use a4n_video_contract::VideoSegmentExecutionRecipeV1;
+pub use a4n_video_contract::timeline::VideoInsertedSegmentGenerationOptions;
 
 use crate::serde_update::{deserialize_non_null_update_field, deserialize_nullable_update_field};
 
@@ -20,6 +21,8 @@ mod prompt_ports;
 pub use prompt_ports::*;
 mod record_ports;
 pub use record_ports::*;
+
+pub const VIDEO_GENERATION_BODY_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 
 /// 视频生产的唯一启动合同。
 ///
@@ -155,34 +158,6 @@ pub struct VideoSegmentTarget {
     pub source_shot_id: String,
     #[schemars(range(min = 1))]
     pub segment_index_in_shot: i32,
-}
-
-/// 插入规划生成输入；只生成草稿，不修改共享原生片段规划。
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct VideoInsertedSegmentGenerationOptions {
-    #[schemars(range(min = 1))]
-    pub timeline_id: i64,
-    #[schemars(range(min = 1))]
-    pub expected_timeline_revision: i64,
-    #[serde(default)]
-    #[schemars(range(min = 1))]
-    pub previous_item_id: Option<i64>,
-    #[serde(default)]
-    #[schemars(range(min = 1))]
-    pub next_item_id: Option<i64>,
-    #[schemars(length(min = 1))]
-    pub user_prompt: String,
-    pub style: String,
-    pub prompt_output_language: String,
-    #[schemars(range(min = 1, max = 60))]
-    pub duration_secs: i32,
-    pub duration_secs_options: Vec<i32>,
-    pub aspect_ratio: String,
-    #[serde(default)]
-    pub reference_image_ids: Vec<i64>,
-    #[serde(default)]
-    pub allow_without_visual_anchor: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -461,7 +436,7 @@ pub struct DeleteChapterVideoPromptInput {
     pub downstream_strategy: DownstreamConflictStrategy,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct VideoPromptDeletionEffects {
     pub deleted_prompt_ids: Vec<i64>,
     pub deleted_image_ids: Vec<i64>,
@@ -506,6 +481,38 @@ pub struct GeneratedVideoSummary {
     pub is_favorite: bool,
     pub created_at: String,
     pub updated_at: String,
+}
+
+pub fn generated_video_summary(
+    video: &a4n_domain::media::GeneratedVideoRecord,
+) -> GeneratedVideoSummary {
+    GeneratedVideoSummary {
+        id: video.id,
+        project_id: video.project_id,
+        chapter_id: video.chapter_id,
+        video_type: video.video_type.clone(),
+        workflow_mode: video.workflow_mode.clone(),
+        file_path: video.file_path.clone(),
+        thumbnail_path: video.thumbnail_path.clone(),
+        prompt: video.prompt.clone(),
+        negative_prompt: video.negative_prompt.clone(),
+        model: video.model.clone(),
+        width: video.width,
+        height: video.height,
+        duration_secs: video.duration_secs,
+        fps: video.fps,
+        file_size: video.file_size,
+        source_video_id: video.source_video_id,
+        source_image_id: video.source_image_id,
+        status: video.status.clone(),
+        provider_job_id: video.provider_job_id.clone(),
+        error_message: video.error_message.clone(),
+        metadata_json: video.metadata_json.clone(),
+        timeline_item_id: video.timeline_item_id,
+        is_favorite: video.is_favorite,
+        created_at: video.created_at.and_utc().to_rfc3339(),
+        updated_at: video.updated_at.and_utc().to_rfc3339(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

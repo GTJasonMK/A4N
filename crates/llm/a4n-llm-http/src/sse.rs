@@ -4,7 +4,7 @@ use super::response::{
 };
 use a4n_error::AppError;
 use a4n_llm_provider_contract::ChatChunk;
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use std::collections::VecDeque;
 
 pub(super) enum ParsedSseLine {
@@ -207,18 +207,4 @@ pub(super) fn drain_sse_tail(
         outcome.observe(parse_sse_data_line(&tail), queue);
     }
     outcome
-}
-
-pub(super) fn enable_stream_usage(body: &mut Map<String, Value>) {
-    match body.get_mut("stream_options") {
-        Some(Value::Object(options)) => {
-            options.insert("include_usage".to_string(), Value::Bool(true));
-        }
-        _ => {
-            body.insert(
-                "stream_options".to_string(),
-                json!({ "include_usage": true }),
-            );
-        }
-    }
 }

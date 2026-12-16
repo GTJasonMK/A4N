@@ -23,6 +23,9 @@ def json_task_payload(combined: str) -> dict[str, Any]:
     payload, consumed = decoder.raw_decode(text)
     remainder = text[consumed:].strip()
     while remainder:
+        # Editable stage regions can follow the current input as separate messages.
+        if remainder.startswith("## "):
+            break
         feedback, consumed = decoder.raw_decode(remainder)
         if not isinstance(feedback, dict) or feedback.get("kind") != "model_output_correction":
             raise ValueError("unexpected content after JSON task payload")

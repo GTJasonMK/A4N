@@ -28,14 +28,14 @@ fn beat_reference(scene: i64) -> GalgamePipelineBeatRefV4 {
     }
 }
 use super::progress::galgame_progress_update;
-use super::validation::{
+use crate::structured_llm::restored_llm_stage_output as restored_galgame_llm_stage_output;
+use a4n_galgame_core::pipeline::source_sync::{
     ensure_single_regenerated_scene_lines, ensure_single_regenerated_staged_lines,
     ensure_single_regenerated_visual_plan,
 };
-use crate::structured_llm::restored_llm_stage_output as restored_galgame_llm_stage_output;
 
-#[test]
-fn restored_galgame_llm_stage_output_revalidates_parsed_output() {
+#[tokio::test]
+async fn restored_galgame_llm_stage_output_revalidates_parsed_output() {
     let validations = std::cell::Cell::new(0);
     let restored = restored_galgame_llm_stage_output(
         &json!({ "choices": [] }),
@@ -44,9 +44,13 @@ fn restored_galgame_llm_stage_output_revalidates_parsed_output() {
         "galgame_branch_design",
         |value| {
             validations.set(validations.get() + 1);
-            crate::galgame::branch_design_from_value(value, "galgame_branch_design")
+            std::future::ready(a4n_galgame_core::pipeline::json::branch_design_from_value(
+                value,
+                "galgame_branch_design",
+            ))
         },
     )
+    .await
     .expect("restored checkpoint");
 
     assert_eq!(restored.0, json!({ "choices": [] }));
@@ -54,15 +58,16 @@ fn restored_galgame_llm_stage_output_revalidates_parsed_output() {
     assert_eq!(validations.get(), 1);
 }
 
-#[test]
-fn restored_galgame_llm_stage_output_rejects_mismatched_checkpoint() {
+#[tokio::test]
+async fn restored_galgame_llm_stage_output_rejects_mismatched_checkpoint() {
     let error = restored_galgame_llm_stage_output(
         &json!({ "value": 2 }),
         r#"{"value":1}"#,
         "scenes",
         "galgame_test",
-        Ok,
+        |value| std::future::ready(Ok(value)),
     )
+    .await
     .expect_err("mismatched checkpoint must fail");
 
     assert!(

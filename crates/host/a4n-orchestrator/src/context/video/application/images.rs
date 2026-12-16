@@ -44,35 +44,11 @@ impl VideoApplication {
         .map_err(video_db_error)
     }
 
-    pub(in crate::context) async fn generated_images_for_video_prompt_references(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<Vec<GeneratedImageReferenceRecord>, AppError> {
-        let project_ids = self.video_asset_project_ids_record(project_id).await?;
-        a4n_db::video::read_models::generated_images_for_projects_chapter_by_id_desc(
-            self.connection(),
-            &project_ids,
-            chapter_id,
-        )
-        .await
-        .map_err(AppError::from)
-    }
-
     pub(in crate::context) async fn generated_images_by_ids(
         &self,
         image_ids: &[i64],
     ) -> Result<Vec<GeneratedImageRecord>, AppError> {
         a4n_db::video::read_models::generated_images_by_ids(self.database.executor(), image_ids)
-            .await
-            .map_err(video_db_error)
-    }
-
-    pub(in crate::context) async fn generated_image_ids_by_ids(
-        &self,
-        image_ids: &[i64],
-    ) -> Result<Vec<i64>, AppError> {
-        a4n_db::video::generated_image_ids_by_ids(self.connection(), image_ids)
             .await
             .map_err(video_db_error)
     }
@@ -195,10 +171,11 @@ impl VideoApplication {
         .map_err(video_db_error)
     }
 
-    pub(in crate::context) async fn video_tail_frame_images(
+    pub(in crate::context) async fn delete_video_tail_frame_records(
         &self,
-    ) -> Result<Vec<(i64, String, Option<serde_json::Value>)>, AppError> {
-        a4n_db::video::video_tail_frame_images(self.connection())
+        video_id: i64,
+    ) -> Result<(), AppError> {
+        a4n_db::video::delete_video_tail_frame_assets(self.connection(), video_id)
             .await
             .map_err(video_db_error)
     }

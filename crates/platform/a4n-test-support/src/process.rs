@@ -15,7 +15,7 @@ use a4n_service_protocol::{HealthStatus, SIDECAR_AUTH_TOKEN_ENV, ServiceRequest}
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::{StatusCode, header},
     routing::any,
 };
@@ -631,13 +631,19 @@ impl FakeJsonProvider {
             .local_addr()
             .expect("fake provider should expose its local address");
         let response = Arc::new(response);
-        let router = Router::new().fallback(any(move || {
-            let response = response.clone();
-            async move {
-                tokio::time::sleep(delay).await;
-                (status, Json((*response).clone()))
-            }
-        }));
+        let body_limit = a4n_service_protocol::sidecar_resource_policy(VIDEO_SERVICE_NAME)
+            .expect("video resource policy must be registered")
+            .media_body_limit_bytes;
+        // Read uploads before replying so large requests cannot race an early connection close.
+        let router = Router::new()
+            .fallback(any(move |_: Bytes| {
+                let response = response.clone();
+                async move {
+                    tokio::time::sleep(delay).await;
+                    (status, Json((*response).clone()))
+                }
+            }))
+            .layer(DefaultBodyLimit::max(body_limit));
         let (shutdown, shutdown_rx) = oneshot::channel();
         let task = tokio::spawn(async move {
             axum::serve(listener, router)
@@ -720,4 +726,43 @@ pub fn provider_request_context<T>(
     )
     .with_payload(capability_version, payload)
     .expect("provider sidecar process request context should be valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn fake_json_provider_waits_for_the_complete_request_body() {
+        let expected = serde_json::json!({"id": "complete-upload"});
+        let provider = FakeJsonProvider::start(expected.clone()).await;
+        let mut connection = TcpStream::connect(provider.addr).await.unwrap();
+        connection
+            .write_all(b"POST /videos HTTP/1.1\r\nHost: localhost\r\nContent-Length: 11\r\nConnection: close\r\n\r\nfirst")
+            .await
+            .unwrap();
+        let early_response = timeout(Duration::from_millis(150), connection.read_u8()).await;
+        if early_response.is_ok() {
+            drop(connection);
+            provider.stop().await;
+            panic!("fake provider responded before the upload completed: {early_response:?}");
+        }
+
+        connection.write_all(b"-frame").await.unwrap();
+        let mut response = Vec::new();
+        timeout(
+            Duration::from_secs(2),
+            connection.read_to_end(&mut response),
+        )
+        .await
+        .expect("completed upload must receive a response")
+        .unwrap();
+        drop(connection);
+        provider.stop().await;
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), expected);
+    }
 }

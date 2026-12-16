@@ -8,12 +8,18 @@ use a4n_service_protocol::{SIDECAR_CONNECT_TIMEOUT, SIDECAR_HEALTH_TIMEOUT, Serv
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock as SyncRwLock};
 use std::time::UNIX_EPOCH;
 use tokio::sync::{RwLock, watch};
 
 pub(crate) type HttpClientFactory =
     Arc<dyn Fn() -> Result<reqwest::Client, String> + Send + Sync + 'static>;
+
+pub struct ServiceConnection {
+    pub url: String,
+    pub auth_token: Option<String>,
+    pub client_factory: HttpClientFactory,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct RemoteFileFingerprint {
@@ -34,14 +40,24 @@ struct CachedRemoteClient {
     client: reqwest::Client,
 }
 
-#[derive(Debug)]
 pub struct ServiceManager {
-    configs: HashMap<String, ManagedServiceConfig>,
+    configs: SyncRwLock<HashMap<String, Arc<ManagedServiceConfig>>>,
     client: reqwest::Client,
     capability_client: reqwest::Client,
+    remote_client_factories: Mutex<HashMap<String, (Arc<ManagedServiceConfig>, HttpClientFactory)>>,
     integrity: Option<BinaryIntegrityVerifier>,
     process_statuses:
         RwLock<HashMap<String, watch::Receiver<super::process::ManagedSidecarStatus>>>,
+}
+
+impl std::fmt::Debug for ServiceManager {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ServiceManager")
+            .field("configs", &self.configs)
+            .field("integrity", &self.integrity)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ServiceManager {
@@ -49,7 +65,10 @@ impl ServiceManager {
         let mut by_name = HashMap::new();
         for config in configs {
             config.validate()?;
-            if by_name.insert(config.name.clone(), config).is_some() {
+            if by_name
+                .insert(config.name.clone(), Arc::new(config))
+                .is_some()
+            {
                 return Err(ServiceManagerError::InvalidConfig(
                     "duplicate service name".to_string(),
                 ));
@@ -73,22 +92,34 @@ impl ServiceManager {
                 ))
             })?;
         Ok(Self {
-            configs: by_name,
+            configs: SyncRwLock::new(by_name),
             client,
             capability_client,
+            remote_client_factories: Mutex::new(HashMap::new()),
             integrity: BinaryIntegrityVerifier::from_env()?,
             process_statuses: RwLock::new(HashMap::new()),
         })
     }
 
-    pub fn config(&self, name: &str) -> Result<&ManagedServiceConfig, ServiceManagerError> {
+    pub fn config(&self, name: &str) -> Result<Arc<ManagedServiceConfig>, ServiceManagerError> {
         self.configs
+            .read()
+            .map_err(|_| {
+                ServiceManagerError::InvalidConfig("service configuration lock is poisoned".into())
+            })?
             .get(name)
+            .cloned()
             .ok_or_else(|| ServiceManagerError::UnknownService(name.to_string()))
     }
 
     pub fn configs(&self) -> Vec<ManagedServiceConfig> {
-        let mut configs = self.configs.values().cloned().collect::<Vec<_>>();
+        let mut configs = self
+            .configs
+            .read()
+            .expect("service configuration lock is poisoned")
+            .values()
+            .map(|config| config.as_ref().clone())
+            .collect::<Vec<_>>();
         configs.sort_by(|left, right| left.name.cmp(&right.name));
         configs
     }
@@ -101,8 +132,97 @@ impl ServiceManager {
             .ok_or_else(|| ServiceManagerError::UnknownService(name.to_string()))
     }
 
+    pub fn verify_bundled_binary(
+        &self,
+        name: &str,
+        binary: &std::path::Path,
+    ) -> Result<(), ServiceManagerError> {
+        if let Some(verifier) = &self.integrity {
+            verifier.verify(name, binary)?;
+        }
+        Ok(())
+    }
+
     pub fn auth_token(&self, name: &str) -> Result<Option<String>, ServiceManagerError> {
-        configured_auth_token(self.config(name)?)
+        configured_auth_token(self.config(name)?.as_ref())
+    }
+
+    /// Replace one stopped service; callers retain immutable snapshots for in-flight requests.
+    pub async fn configure(&self, config: ManagedServiceConfig) -> Result<(), ServiceManagerError> {
+        config.validate()?;
+        let statuses = self.process_statuses.write().await;
+        if statuses.get(&config.name).is_some_and(|status| {
+            !matches!(
+                status.borrow().state,
+                super::process::ManagedSidecarState::Stopped
+                    | super::process::ManagedSidecarState::CircuitOpen
+            )
+        }) {
+            return Err(ServiceManagerError::InvalidConfig(format!(
+                "service {} must stop before reconfiguration",
+                config.name
+            )));
+        }
+        let mut configs = self.configs.write().map_err(|_| {
+            ServiceManagerError::InvalidConfig("service configuration lock is poisoned".into())
+        })?;
+        let entry = configs
+            .get_mut(&config.name)
+            .ok_or_else(|| ServiceManagerError::UnknownService(config.name.clone()))?;
+        self.remote_client_factories
+            .lock()
+            .map_err(|_| {
+                ServiceManagerError::InvalidConfig(
+                    "remote HTTP client cache lock is poisoned".into(),
+                )
+            })?
+            .remove(&config.name);
+        *entry = Arc::new(config);
+        Ok(())
+    }
+
+    pub fn connection_for(
+        &self,
+        config: &Arc<ManagedServiceConfig>,
+    ) -> Result<ServiceConnection, ServiceManagerError> {
+        let client_factory: HttpClientFactory = match config.mode {
+            ServiceMode::Remote => {
+                let mut factories = self.remote_client_factories.lock().map_err(|_| {
+                    ServiceManagerError::InvalidConfig(
+                        "remote HTTP client cache lock is poisoned".into(),
+                    )
+                })?;
+                let factory = match factories.get(&config.name) {
+                    Some((previous, factory)) if Arc::ptr_eq(previous, config) => factory.clone(),
+                    _ => {
+                        let factory = remote_client_factory(config.as_ref().clone());
+                        factories.insert(config.name.clone(), (config.clone(), factory.clone()));
+                        factory
+                    }
+                };
+                factory
+            }
+            ServiceMode::Sidecar => {
+                let client = self.capability_client.clone();
+                Arc::new(move || Ok(client.clone()))
+            }
+            ServiceMode::Disabled => {
+                return Err(ServiceManagerError::CapabilityDisabled(config.name.clone()));
+            }
+            _ => {
+                return Err(ServiceManagerError::InvalidConfig(format!(
+                    "service {} does not use HTTP transport",
+                    config.name
+                )));
+            }
+        };
+        Ok(ServiceConnection {
+            url: config.url.clone().ok_or_else(|| {
+                ServiceManagerError::InvalidConfig(format!("service {} has no URL", config.name))
+            })?,
+            auth_token: configured_auth_token(config)?,
+            client_factory,
+        })
     }
 
     /// Build a capability client factory that reloads changed remote TLS material
@@ -111,18 +231,7 @@ impl ServiceManager {
         &self,
         name: &str,
     ) -> Result<HttpClientFactory, ServiceManagerError> {
-        let config = self.config(name)?.clone();
-        match config.mode {
-            ServiceMode::Remote => Ok(remote_client_factory(config)),
-            ServiceMode::Sidecar => {
-                let client = self.capability_client.clone();
-                Ok(Arc::new(move || Ok(client.clone())))
-            }
-            _ => Err(ServiceManagerError::InvalidConfig(format!(
-                "service {} does not use HTTP transport",
-                config.name
-            ))),
-        }
+        Ok(self.connection_for(&self.config(name)?)?.client_factory)
     }
 
     pub async fn health(&self, name: &str) -> Result<ServiceHealth, ServiceManagerError> {
@@ -132,8 +241,11 @@ impl ServiceManager {
             ServiceMode::Disabled => {
                 Err(ServiceManagerError::CapabilityDisabled(config.name.clone()))
             }
-            ServiceMode::Remote => self.http_health(config).await,
-            ServiceMode::Sidecar => http_health(&self.client, config, None).await,
+            ServiceMode::Remote => self.http_health(&config).await,
+            ServiceMode::Sidecar => {
+                let token = configured_auth_token(&config)?;
+                http_health(&self.client, &config, token.as_deref()).await
+            }
         }
     }
 
@@ -154,7 +266,8 @@ impl ServiceManager {
         &self,
         name: &str,
     ) -> Result<ManagedSidecarProcess, ServiceManagerError> {
-        let config = self.config(name)?.clone();
+        let mut process_statuses = self.process_statuses.write().await;
+        let config = self.config(name)?.as_ref().clone();
         if config.mode != ServiceMode::Sidecar {
             return Err(ServiceManagerError::InvalidConfig(format!(
                 "service {} is not configured as sidecar",
@@ -162,7 +275,6 @@ impl ServiceManager {
             )));
         }
         config.validate()?;
-        let mut process_statuses = self.process_statuses.write().await;
         if let Some(status) = process_statuses.get(&config.name)
             && !matches!(
                 status.borrow().state,
@@ -197,6 +309,102 @@ impl ServiceManager {
 fn remote_client_factory(config: ManagedServiceConfig) -> HttpClientFactory {
     let cache = Arc::new(Mutex::new(None));
     Arc::new(move || refresh_remote_client_cache(&cache, &config))
+}
+
+#[cfg(test)]
+mod configuration_tests {
+    use super::*;
+    use crate::ManagedSidecarState;
+
+    #[tokio::test]
+    async fn configuration_replacement_keeps_in_flight_snapshots_immutable() {
+        let manager = ServiceManager::new(vec![ManagedServiceConfig::sidecar(
+            "media",
+            "binary-v1",
+            "http://127.0.0.1:9001",
+        )])
+        .unwrap();
+        let original = manager.config("media").unwrap();
+        manager
+            .configure(ManagedServiceConfig::sidecar(
+                "media",
+                "binary-v2",
+                "http://127.0.0.1:9002",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(original.url.as_deref(), Some("http://127.0.0.1:9001"));
+        let current = manager.config("media").unwrap();
+        assert_eq!(current.url.as_deref(), Some("http://127.0.0.1:9002"));
+        assert!(!Arc::ptr_eq(&original, &current));
+        assert!(
+            manager
+                .configure(ManagedServiceConfig::disabled("unknown"))
+                .await
+                .is_err()
+        );
+        assert!(manager.config("unknown").is_err());
+    }
+
+    #[tokio::test]
+    async fn owned_service_must_finish_stopping_before_configuration_changes() {
+        let manager = ServiceManager::new(vec![ManagedServiceConfig::sidecar(
+            "media",
+            "binary-v1",
+            "http://127.0.0.1:9001",
+        )])
+        .unwrap();
+        let original = manager.config("media").unwrap();
+        let (sender, receiver) = watch::channel(super::super::process::ManagedSidecarStatus {
+            state: ManagedSidecarState::Running,
+            pid: Some(123),
+        });
+        manager
+            .process_statuses
+            .write()
+            .await
+            .insert("media".into(), receiver);
+        assert!(
+            manager
+                .configure(ManagedServiceConfig::disabled("media"))
+                .await
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&original, &manager.config("media").unwrap()));
+        sender
+            .send(super::super::process::ManagedSidecarStatus {
+                state: ManagedSidecarState::Stopped,
+                pid: None,
+            })
+            .unwrap();
+        manager
+            .configure(ManagedServiceConfig::disabled("media"))
+            .await
+            .unwrap();
+        assert_eq!(manager.config("media").unwrap().mode, ServiceMode::Disabled);
+    }
+
+    #[tokio::test]
+    async fn remote_client_pool_is_reused_until_its_configuration_is_replaced() {
+        let manager = ServiceManager::new(vec![ManagedServiceConfig::remote(
+            "llm",
+            "http://127.0.0.1:9001",
+        )])
+        .unwrap();
+        let config = manager.config("llm").unwrap();
+        let first = manager.connection_for(&config).unwrap();
+        let second = manager.connection_for(&config).unwrap();
+        assert!(Arc::ptr_eq(&first.client_factory, &second.client_factory));
+        manager
+            .configure(ManagedServiceConfig::remote("llm", "http://127.0.0.1:9002"))
+            .await
+            .unwrap();
+        let current = manager
+            .connection_for(&manager.config("llm").unwrap())
+            .unwrap();
+        assert_eq!(current.url, "http://127.0.0.1:9002");
+        assert!(!Arc::ptr_eq(&first.client_factory, &current.client_factory));
+    }
 }
 
 fn refresh_remote_client_cache(

@@ -487,7 +487,11 @@ impl OrchestratorContext {
         profile: &CharacterProfileRecord,
         event: &CharacterAttributeEventRecord,
     ) -> Result<(), CharacterAttributeLifecycleError> {
-        self.sync_character_attribute_event_rag(profile.project_id, event, &profile.name)
+        let revision = self
+            .rag_project_revision(profile.project_id)
+            .await
+            .map_err(CharacterAttributeLifecycleError::rag)?;
+        self.sync_character_attribute_event_rag(revision, event, &profile.name)
             .await
             .map_err(CharacterAttributeLifecycleError::rag)
     }

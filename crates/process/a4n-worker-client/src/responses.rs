@@ -1,5 +1,5 @@
 use a4n_error::AppError;
-use a4n_worker_contract::{WorkerEnvelope, WorkerResponse};
+use a4n_worker_contract::WorkerResponse;
 
 use super::{WorkerClientError, WorkerError, WorkerOperationStatus};
 
@@ -9,17 +9,18 @@ fn validate_response<T>(response: &WorkerResponse<T>) -> Result<(), WorkerClient
         .map_err(WorkerClientError::InvalidResponse)
 }
 
-pub(super) fn validate_command_response<I, O>(
-    request: &WorkerEnvelope<I>,
-    response: &WorkerResponse<O>,
+pub fn validate_command_response<T>(
+    request_id: &str,
+    trace_id: &str,
+    response: &WorkerResponse<T>,
 ) -> Result<(), WorkerClientError> {
     validate_response(response)?;
-    if response.request_id != request.request_id {
+    if response.request_id != request_id {
         return Err(WorkerClientError::ResponseIdentityMismatch {
             field: "request_id",
         });
     }
-    if response.trace_id != request.trace_id {
+    if response.trace_id != trace_id {
         return Err(WorkerClientError::ResponseIdentityMismatch { field: "trace_id" });
     }
     Ok(())

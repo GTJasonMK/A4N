@@ -1,103 +1,98 @@
-# 自定义结构化输出
+# 提示词区域、请求定义与成果版本
 
-[开发与测试](README.md)
+[开发与测试](README.md) · [实施设计](../design/prompt-tuning.zh.md)
 
-“设置 → 提示词”只保留普通文本的分段编辑。选择提示词后立即显示各段，可以修改、添加、删除、上下移动并保存，也可以确认后恢复默认内容。切换提示词或离开设置前会保护未保存的修改。
+## 编辑与编译
 
-现有内容按空行分段，标题与随后的正文保持在一起。代码块、模板条件、循环、注释和表达式内部不拆开，防止移动段落破坏模板。没有修改的文字和换行原样保留。保存继续使用 `prompt_update`，提交拼接后的完整模板内容。
+设置中的提示词按功能和阶段注册，区域使用稳定 ID，边界不依赖空行或 Markdown 标题。区域编辑和完整请求编辑操作同一份草稿。消息显式选择区域、本次输入或真实历史；历史消息保留原角色及工具调用关系。组件只提供共享区域与资料绑定，图片和视频只生成媒体正文。
 
-分段识别完整的多行模板语句、字符串和 `raw` 内容，其中的示例标签不会被误当成条件结束符。自定义状态以当前文字是否等于默认原文为准；普通保存、批量导入及启动重读使用同一规则。手动保存回默认原文后立即取消“已自定义”，非覆盖导入可以继续更新该项。
+生成参数中的空值沿用任务设置。用户设置的温度和输出上限进入实际请求，模型能力与上下文预算仍由运行时校验。区域正文保留 Tera 的条件和循环，每个区域须独立闭合。
 
-以下为后端自定义输出协议的开发参考。设置页已移除调用装配、资料选择、输出字段与 JSON 编辑界面；已有协议与保存数据继续保留。已有调用装配或项目独立模板仍遵守原有优先级，独立内容不会随全局模板编辑而改写。
+活跃模板只接受区域定义，纯文本模板和旧 `@include` 装配入口已移除。共享内容统一使用定义中的 `imports`。保存和文件加载保留区域正文首尾空行，批量导入语义相同的定义不会创建新版本。
 
-输出合同包含两个部分：
+共享类型和校验统一归属 `a4n-prompt-value-contract`，该包不依赖业务领域、数据库或服务实现。提示词和 LLM 的传输合同直接使用该包中的类型。
 
-- `schema` 是模型实际接收、应用实际校验的 JSON Schema。可以定义中文字段名、嵌套对象、数组、枚举、必填项及取值范围。
-- `projection` 把自定义 JSON 映射到当前功能的输入。模型返回完整自定义结果，应用执行映射，再验证现有功能需要的字段、来源、图片绑定、时长和权限。模型不能通过自定义字段赋予自己写数据库或执行工具的权限。
+全局配置从提示词引擎或独立提示词服务读取；项目覆盖从数据库读取。编译器在配置锁内取得独立快照，在该快照上解析共享区域，然后绑定资料、渲染正文和编译消息。预览、试跑与正式生成使用相同定义和渲染入口，运行时资料不会被重新解析为定义或输出合同。
 
-下面的合同把视频首帧的模型输出改为中文字段，额外保存评注。业务映射只取画面部分，完整评注仍保存在断点并可供后续提示词读取。
+`compiled_from`、`bound_sources` 为程序维护的只读信息。保存可编辑定义时不能提供编译来源或伪造资料身份、版本。外部模型请求不包含这些内部字段；持久化断点和 LLM Sidecar 保留它们。
+
+输出合同由请求元数据确定，系统消息中的文本不会被反解析成合同。A/B 的原始版本同时使用默认模板和默认共享区域，不混入当前全局或项目对共享区域的修改。
+
+## 输出格式的来源与查看
+
+模板中的“输出要求”负责内容语义、来源引用和创作取舍。结构化任务的完整 JSON Schema 由执行方在构造请求时附加，同时写入系统消息中的 `[A4N_OUTPUT_CONTRACT]`；支持原生 Schema 的接入服务也会收到 `response_format`。纯文本任务直接返回正文。Agent 使用选定的 JSON 决策或原生工具协议。
+
+设置编辑器在区域、请求和预览视图中均显示“输出格式”，可展开完整字段、必填项、类型与约束。自定义结构显示当前 Schema 和下游映射。共享组件和媒体提示词单独说明其作用，不将它们伪装为独立 JSON 任务。结构化定义继续复用各执行方的 Schema，不在模板中再维护一份结构副本。
+
+当前 94 个模板中，72 个独立聊天请求均有明确输出登记。`output_definitions` 按 `format` 区分 `json`、`text` 和 `tool_calls`，仅 `json` 包含 `schema`。未登记的新模板明确报错。JSON 数组预览使用与正式执行相同的提示合同，不强制转成 JSON 对象；纯文本与原生工具协议不能配置 JSON 字段映射。
+
+通用预览使用样例输入，实际任务中的数量、来源 ID、启用工具等约束仍须在业务请求中核对。Agent 的通用 JSON 预览将样例任务放入历史用户消息，原生工具模式需要当前任务的工具和权限上下文，在通用调优页不派发试跑。试跑同时校验模型 JSON 与下游字段映射，保留原响应和错误。
+
+## 全局与项目版本
+
+`prompt_update` 提交 `name`、`definition` 和 `expected_version`。`prompt_reset` 同样要求预期版本，通过统一保存入口恢复默认。版本冲突保留当前已保存配置，客户端保留草稿，须读取新版本后合并。
+
+`prompt_set_project_override` 提交 `project_id`、`name`、`definition`、`expected_version`。首次创建的预期版本为 `null`；已有覆盖的版本由 `prompt_list_project_overrides` 返回。`prompt_remove_project_override` 使用同样的版本检查，使项目继续继承当前全局配置。
+
+项目覆盖与版本记录在同一事务保存。`prompt_project_history` 返回最近 30 个版本，保存展开共享引用后的完整定义，旧版本不会随共享模板继续变化。界面可将旧版本载入草稿，再按当前版本保存。
+
+保存前验证所有受影响的共享引用和字段绑定。全局更新也检查已有项目覆盖，防止全局共享区域变化破坏项目请求。项目配置不再通过先修改运行时、后写数据库及失败回滚来维护。
+
+## 资料绑定
+
+`bindings` 为具名 Tera 变量声明来源：
 
 ```json
 {
-  "schema": {
-    "type": "object",
-    "properties": {
-      "画面": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "type": "object",
-          "properties": {
-            "title": { "type": "string" },
-            "scene_summary": { "type": "string" },
-            "画面提示词": { "type": "string" },
-            "blocking_state": { "type": "object" },
-            "lighting_state": { "type": "object" },
-            "negative_prompt": { "type": "string" }
-          },
-          "required": ["title", "scene_summary", "画面提示词", "blocking_state", "lighting_state", "negative_prompt"],
-          "additionalProperties": false
-        }
-      },
-      "评注": {
-        "type": "object",
-        "properties": {
-          "张力": { "type": "integer", "minimum": 1 },
-          "用途": { "type": "string" }
-        },
-        "required": ["张力", "用途"],
-        "additionalProperties": false
-      }
-    },
-    "required": ["画面", "评注"],
-    "additionalProperties": false
-  },
-  "projection": {
-    "kind": "object",
-    "fields": {
-      "frames": {
-        "kind": "array",
-        "path": "/画面",
-        "item": {
-          "kind": "object",
-          "fields": {
-            "title": { "kind": "path", "path": "/title" },
-            "scene_summary": { "kind": "path", "path": "/scene_summary" },
-            "frame_prompt": { "kind": "path", "path": "/画面提示词" },
-            "blocking_state": { "kind": "path", "path": "/blocking_state" },
-            "lighting_state": { "kind": "path", "path": "/lighting_state" },
-            "negative_prompt": { "kind": "path", "path": "/negative_prompt" }
-          }
-        }
-      }
-    }
-  }
+  "variable": "creative_note",
+  "producer": "blueprint_story_core",
+  "field_id": "story_note",
+  "required": true,
+  "document_id": null,
+  "chapter_id": null
 }
 ```
 
-映射只做显式的数据读取和组装，不执行脚本：
+`document_id` 固定同项目的一个不可变成果版本；`chapter_id` 选择同项目指定章节的最新有效成果，两者不能同时填写。两者均为空时，选择同项目该阶段最新有效成果。`field_id` 为空表示读取完整数据。编译结果记录成果 ID、修订号和 Schema 摘要，确保恢复与对照可以确认真实来源。
 
-| `kind` | 作用 |
-| --- | --- |
-| `path` | 用 JSON Pointer 读取当前对象的字段，空路径表示当前完整值。 |
-| `object` | 按 `fields` 逐项构建目标对象。 |
-| `array` | 读取 `path` 指向的数组，用 `item` 映射每个元素；元素内的路径相对于该元素。 |
-| `literal` | 使用 `value` 中明确给出的固定 JSON 值。 |
+字段通过 Schema 中的 `x-a4n-field-id` 识别。改名或移动到嵌套对象时保留 ID，下游绑定继续读取该字段；数组字段保持对应顺序。删除仍被消费者引用的字段会阻止保存，错误指出具体消费者。不存在的路径、跨项目 ID、无效 Schema 和版本冲突均明确报错。
 
-不存在的路径、错误类型和不合法的 Schema 都会报错。`/` 和 `~` 在 JSON Pointer 中分别转义为 `~1` 和 `~0`。不允许外部 Schema 引用，合同最多 100000 字节，映射最多 32 层，组装结果限制为 8 MiB，避免重复复制大字段耗尽进程内存。
+绑定值保留原 JSON 类型。字符串可用 `{{ creative_note }}`；对象或数组需要完整展示时使用 `{{ creative_note | json_encode() }}`，也可以在模板中访问字段或循环，不会预先转换为字符串。
 
-输出预览接口只调用本地应用校验，不请求模型。预览验证自定义 Schema、映射结果和当前环节公开的业务 Schema；最终生成继续检查本次任务的完整合同与实际来源。额外字段无需加入 Rust DTO，也不应直接删除 `deny_unknown_fields` 来接收它们。
+## 创作成果
 
-调用断点的 `artifacts_json.custom_output` 保存合同快照、`model_response_content` 原文、`model_output` 完整 JSON 和 `business_output` 映射结果。断点的 `response_content` 保存供原流程恢复的业务 JSON，`parsed_output` 保留已通过业务校验及默认值补齐后的结果。原始自定义结果不被覆盖；恢复复用已保存结果，不把业务 JSON 再当作自定义模型输出映射一次。
+`ContentDocument` 保存完整数据及其 `ContentSchemaRevision`，Schema 摘要由程序根据规范化定义生成。结构化生成及已接入的纯文本生成与调用断点在同一事务保存，重放同一调用复用原成果。
 
-后续装配可加入 `project_info.structured_outputs` 变量，取得当前项目最近 20 个已完成调用的完整自定义结果及其 `workflow_run_id`、`call_key`。作用域由当前项目决定，结果不跨项目读取。该上下文只有显式加入装配后才进入模型输入。
+视频帧生成的断点以业务输入作为指纹，保存时从实际执行请求附带成果文档，包含纠正成功后的完整模型输出。成果保存不要求业务指纹重复携带整份请求。
 
-变量模块支持按数组位置和对象字段读取，例如 `project_info.structured_outputs.0.output.评注.用途`。自定义 Tera 模块也可读取对应的嵌套路径；不存在的路径会报错。
+蓝图、分部大纲、章节大纲、节拍映射和导入反推也从实际请求附带完整成果，不从消息文字推断合同。自定义 Schema 的字段 ID 在保存定义和构造请求时校验，重复或无效 ID 会在模型派发前报错。
 
-当前业务执行接口仍定义章节、图片、视频和工具操作真正需要的数据含义。自定义输出可以使用自己的字段组织，通过映射交给这些接口；新增业务行为或新的工作流步骤仍需相应执行能力。没有结构化业务合同的纯文本调用不能直接启用这份结构化字段映射。
+`content_document_list` 按项目分页列出成果，可按生成阶段、章节和 `before_id` 筛选。`content_document_get` 读取指定历史版本。`content_document_save` 接收 `producer`、`schema`、`data`，程序生成 Schema 版本；编辑还须提供成果 ID 与预期修订号。编辑和导入均创建新版本，不覆盖历史。
 
-提示词 sidecar 合同为 `prompt-render-v9`，需与 Host、CLI 和前端一起更新并重启。既有模板及装配配置未声明自定义合同时继续使用系统默认结构，历史创作成果不改写。
+版本按项目、生成阶段和服务端 `scope_key` 隔离。章节成果的范围包含章节 ID；项目成果和单独导入的成果各自拥有范围。界面直接使用返回的范围键选择编辑基准。旧成果迁移仅调整范围，保留 ID、数据、Schema 和已有修订号；显式资料绑定同时检查项目、阶段和指定章节。
 
-回归包含自定义 Schema、嵌套数组映射、一次纠正、完整结果保存与后续上下文读取。真实 CLI/Server 验收使用隔离 Mock：`scripts/tests/run_director_timeline_cli_e2e.py` 覆盖视频首帧和后续生成，`scripts/tests/run_custom_output_cli_e2e.py` 覆盖蓝图四阶段、分部及章节大纲的完整自定义结果与业务断点保存，并已注册到 `run_creation_e2e.py` 的创作阶段验收。通过 Mock 不表示真实模型已完成质量验收。
+项目提示词编辑器提供成果查看、编辑、导入和导出。导出只包含生成阶段、Schema 和数据，不携带项目身份、权限或数据库 ID。用户可以将历史版本作为新版本保存，旧结构与原文仍保留。
 
-`frontend/e2e/prompt-sections/check.mjs` 在隔离 Server 上检查直接分段、修改、增删、排序、保存重读、未保存保护、恢复默认、键盘操作以及 1440、1024、390 像素布局。传入 `A4N_CUSTOM_UI_SERVER`、`A4N_CUSTOM_UI_OUTPUT`、`A4N_EVAL_PASSWORD`，使用隔离账户 `novel-eval`；运行前清除代理环境变量。测试不请求真实模型。
+章节来源变化和项目生成数据重置会将旧成果标为失效，历史仍可读取或显式按版本绑定。自动“最新成果”绑定只使用有效版本。清理工作流不删除创作成果；删除整个项目按项目归属清理成果。
+
+## 预览与文字试跑
+
+`prompt_preview_request` 接收当前草稿、样例变量、样例任务和项目范围，返回编译定义、外部请求、输出定义及 token 估算。组件、图片和视频可以预览，文字聊天请求可以使用 `prompt_run_trial` 试跑。
+
+试跑在派发模型前登记 ID、输入摘要和真实请求，同一用户的同一 ID 只能对应同一份输入。重复读取返回已保存状态和结果，不再次派发。试跑保存模型原文、实际用量、校验错误和调用错误；不执行工具调用，不自动进行输出纠正。
+
+执行进程中断后，已派发请求标为 `outcome_unknown`，原请求和输入仍保留，不能自动重发。用户选择再次试跑时创建新 ID。历史接口 `prompt_trial_history` 按用户隔离，返回最近 20 次结果。
+
+## 升级与验证
+
+旧模板 Git 仓库在切换默认前完整归档，包括未提交文件。升级会实际恢复到验证目录并逐文件核对，失败时不切换；完成标记避免重启覆盖新的调优。旧全局装配、项目装配与项目覆盖保存到 `prompt_configuration_archive`，核对归档一致后移出活跃配置。
+
+旧 `prompt_assembly_*` 外部接口、装配 DTO、数据库写入口和引擎装配器已移除。提示词服务不再保存或写入项目覆盖，项目配置由 Host 从数据库取得后以独立定义快照编译。提示词列表只返回明确的当前与默认定义；提示词服务渲染只返回编译定义，不再重复携带文本。提示词协议为 `prompt-render-v14`，新增按名称批量查询默认定义和调用归属，Sidecar Host 无须本地模板资源。LLM 协议为 `llm-chat-v12`，Agent Worker 为 `agent-worker-v4`；提示词协议升级后须同时更新 Host 和 Prompt Service。
+
+CLI Mock 验收入口为 `scripts/tests/run_custom_output_cli_e2e.py` 和 `scripts/tests/run_director_timeline_cli_e2e.py`。真实 Chromium 验收为 `frontend/e2e/prompt-sections/check.mjs`，检查区域与请求编辑、版本冲突、预览、试跑、项目范围、成果导入、键盘，以及 1440、1024、390 像素布局。
+
+成果历史的下一页入口以最近一页服务端结果为准，保存新版本不会改变下一页状态。完整浏览器夹具从账户接口配置模型，版本冲突仍明确报错；运行时工具上下文不携带旧模型字段。最新验收汇总见实施设计。
+
+## 尚在实施的结构迁移
+
+当前请求定义的 `output_contract` 仍使用旧 Schema 加 `projection`，业务消费者仍读取固定结构。成果版本、稳定字段 ID 和通用编辑器已接入，但还不能据此认为全业务已支持自由创作结构。该合同及固定消费者的迁移、全量输出定义路由、跨阶段恢复和真实模型旧新对照仍须完成；最新状态与证据在实施设计中记录。

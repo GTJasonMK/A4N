@@ -16,7 +16,7 @@ struct OptimizationPatchLlmResponse {
     patches: Vec<OptimizationPatch>,
 }
 
-pub(super) fn output_schema() -> Value {
+pub(in crate::optimize) fn output_schema() -> Value {
     a4n_domain::json_contract::typed_output_schema::<OptimizationPatchLlmResponse>()
 }
 

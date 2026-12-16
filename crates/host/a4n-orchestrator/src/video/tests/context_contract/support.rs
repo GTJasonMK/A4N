@@ -1,6 +1,10 @@
 use super::*;
 use a4n_domain::prompt_language::PromptOutputLanguage;
+use a4n_video_host_contract::prompt_context::{FinalPromptMode, FramePromptMode};
+use std::borrow::Cow;
 use std::future::Future;
+
+use crate::video::prompts::context::test_video_preparation;
 
 const PROMPT_PROJECT_ID: i64 = 1;
 
@@ -34,20 +38,23 @@ macro_rules! final_video_context {
         $reference_ids:expr $(,)?
     ) => {
         crate::video::prompts::context::FinalVideoPromptContext {
-            prompt_renderer: $prompt_renderer,
-            project_id: PROMPT_PROJECT_ID,
-            chapter_summary: None,
-            chapter_analysis: None,
-            segment_plan: $segment_plan,
+            common: crate::video::prompts::context::FramePromptContext {
+                preparation: test_video_preparation(),
+                prompt_renderer: $prompt_renderer,
+                project_id: PROMPT_PROJECT_ID,
+                chapter_summary: None,
+                chapter_analysis: None,
+                segment_plan: $segment_plan,
+                available_assets: $available_assets,
+                style: $style,
+                prompt_output_language: $prompt_output_language,
+                aspect_ratio: $aspect_ratio,
+                reference_ids: $reference_ids,
+            },
             frame_prompts: $frame_prompts,
             current_segment: $current_segment,
             previous_completed_shot: $previous_completed_shot,
-            available_assets: $available_assets,
-            style: $style,
-            prompt_output_language: $prompt_output_language,
             duration_secs: $duration_secs,
-            aspect_ratio: $aspect_ratio,
-            reference_ids: $reference_ids,
         }
     };
 }
@@ -63,6 +70,7 @@ macro_rules! frame_prompt_context {
         $reference_ids:expr $(,)?
     ) => {
         crate::video::prompts::context::FramePromptContext {
+            preparation: test_video_preparation(),
             prompt_renderer: $prompt_renderer,
             project_id: PROMPT_PROJECT_ID,
             chapter_summary: None,

@@ -49,14 +49,14 @@ pub(in crate::workflow) use validation::{
 };
 
 mod runs;
-pub(crate) use runs::locked_workflow_run_by_id;
+pub use runs::locked_workflow_run_by_id;
 pub(in crate::workflow) use runs::trim_workflow_progress_events;
 pub use runs::{
     claim_exclusive_workflow_run, claim_exclusive_workflow_run_summary,
     completed_workflow_checkpoint_by_fingerprint, continue_completed_workflow_run,
     continue_completed_workflow_run_summary, delete_workflow_checkpoints_by_keys,
-    invalidate_chapter_analysis_after_source_change, latest_workflow_run_by_business_key,
-    latest_workflow_run_by_business_key_for_update,
+    invalidate_chapter_analysis_after_source_change, latest_project_chapter_workflow_runs,
+    latest_workflow_run_by_business_key, latest_workflow_run_by_business_key_for_update,
     latest_workflow_run_recovery_records_by_business_keys,
     latest_workflow_run_status_record_by_business_key, latest_workflow_run_summaries_for_chapters,
     latest_workflow_run_summary_by_business_key,
@@ -67,22 +67,24 @@ pub use runs::{
     mark_workflow_status_in_transaction, mark_workflow_status_summary,
     mutate_completed_workflow_checkpoint_artifacts_unless_step_exists,
     persist_workflow_progress_snapshot, persist_workflow_progress_snapshot_summary,
-    record_workflow_progress_event, record_workflow_progress_phase,
-    restart_interrupted_workflow_run, restart_interrupted_workflow_run_summary,
-    resume_or_upsert_workflow_run, resume_or_upsert_workflow_run_summary, resume_workflow_run,
-    resume_workflow_run_summary, resume_workflow_run_with_active_task,
-    resume_workflow_run_with_active_task_summary, upsert_workflow_checkpoint,
+    project_has_unfinished_chapter_workflow, record_workflow_progress_event,
+    record_workflow_progress_phase, restart_interrupted_workflow_run,
+    restart_interrupted_workflow_run_summary, resume_or_upsert_workflow_run,
+    resume_or_upsert_workflow_run_summary, resume_workflow_run, resume_workflow_run_summary,
+    resume_workflow_run_with_active_task, resume_workflow_run_with_active_task_summary,
+    resume_workflow_run_with_step_summary, upsert_workflow_checkpoint,
     upsert_workflow_checkpoint_in_transaction, upsert_workflow_run,
     upsert_workflow_run_in_transaction, upsert_workflow_run_summary,
-    upsert_workflow_run_summary_in_transaction, workflow_checkpoint_statuses_for_runs,
-    workflow_checkpoint_step_statuses, workflow_checkpoint_summaries,
-    workflow_checkpoint_summaries_for_runs, workflow_checkpoint_summary_by_step_in,
-    workflow_checkpoint_summary_from_model, workflow_progress_events,
-    workflow_run_access_record_by_active_task_id, workflow_run_detail, workflow_run_model_by_id,
-    workflow_run_models_by_ids, workflow_run_resume_record_by_id,
-    workflow_run_resume_records_by_project_kind, workflow_run_status_record_by_id,
-    workflow_run_statuses_by_ids, workflow_run_summary_by_id, workflow_run_summary_by_id_record,
-    workflow_run_summary_from_model, workflow_runs_by_project_kind,
+    upsert_workflow_run_summary_in_transaction, upsert_workflow_run_summary_with_initiator,
+    workflow_checkpoint_statuses_for_runs, workflow_checkpoint_step_statuses,
+    workflow_checkpoint_summaries, workflow_checkpoint_summaries_for_runs,
+    workflow_checkpoint_summary_by_step_in, workflow_checkpoint_summary_from_model,
+    workflow_progress_events, workflow_run_access_record_by_active_task_id, workflow_run_detail,
+    workflow_run_initiator_package_id, workflow_run_model_by_id, workflow_run_models_by_ids,
+    workflow_run_resume_record_by_id, workflow_run_resume_records_by_project_kind,
+    workflow_run_status_record_by_id, workflow_run_statuses_by_ids, workflow_run_summary_by_id,
+    workflow_run_summary_by_id_record, workflow_run_summary_from_model,
+    workflow_runs_by_project_kind,
 };
 #[cfg(test)]
 pub(in crate::workflow) use runs::{
@@ -111,8 +113,9 @@ pub use llm_checkpoint::{
     CompletedLlmCallCheckpoint, CompletedLlmCallCheckpointInput,
     completed_llm_call_checkpoint_from_fields, completed_llm_call_checkpoint_from_model,
     llm_call_checkpoint_fingerprint_sha256, load_completed_llm_call_checkpoint,
-    recent_custom_outputs, reject_completed_llm_call_checkpoint, required_llm_call_workflow_run_id,
-    save_completed_llm_call_checkpoint,
+    load_standard_llm_call_checkpoint, recent_custom_outputs, reject_completed_llm_call_checkpoint,
+    required_llm_call_workflow_run_id, save_completed_llm_call_checkpoint,
+    standard_llm_call_checkpoint_from_fields, validate_llm_call_output,
 };
 
 // ── LLM call level checkpoint 合同（阶段 11 收口） ──────────────────────────

@@ -1,13 +1,11 @@
-pub(crate) use a4n_db::project::family::import::{
-    ProjectFamilyImportPackage, snapshot_profile_key,
-};
+pub(crate) use a4n_db::project::family::import::ProjectFamilyImportPackage;
 pub(crate) use a4n_db::project::{
-    ChapterMangaSourceSummary, ForeshadowingAnalysisDraft, PROJECT_KIND_VIDEO,
-    ProjectFamilyExportRows, ProjectFamilyExportSelection, SOURCE_SYNC_CURRENT,
-    is_valid_source_sync_status, normalize_derived_project_kind, normalize_project_kind,
-    normalize_project_type,
+    ChapterMangaSourceSummary, ForeshadowingAnalysisDraft, ProjectFamilyExportRows,
+    ProjectFamilyExportSelection, normalize_project_type,
 };
 pub(crate) use a4n_db::project::{PROJECT_KIND_CANVAS, PROJECT_KIND_TEXT};
+#[cfg(test)]
+pub(crate) use a4n_db::project::{PROJECT_KIND_VIDEO, SOURCE_SYNC_CURRENT};
 pub(crate) use a4n_db::project::{
     ProjectFamilyContext, ProjectFamilyMetadata, ProjectFamilyMetadataQuery, ProjectProgressQuery,
 };
@@ -45,13 +43,16 @@ mod bundle;
 mod errors;
 mod family_package;
 mod family_transfer;
-mod generation_params_rules;
-mod json_field_rules;
-mod package_rules;
 mod package_transfer;
 mod video_studio_package;
 mod video_studio_transfer;
 
+pub(crate) use a4n_api_contract::project_transfer::package_rules::{
+    collect_unique_ids, media_asset_path, required_package_extension, required_path_extension,
+    sha256_bytes, validate_canvas_project,
+};
+#[cfg(test)]
+pub(crate) use a4n_api_contract::project_transfer::package_rules::{hash_json, hash_text};
 pub(crate) use a4n_api_contract::project_transfer::{
     CanvasProjectTransferApplicationPort, ExportCanvasProjectApplicationInput,
     ExportDerivedProjectPackageApplicationInput, ExportProjectFamilyPackageApplicationInput,
@@ -60,38 +61,23 @@ pub(crate) use a4n_api_contract::project_transfer::{
     ProjectPackageTransferHostPort,
 };
 #[cfg(test)]
+pub(crate) use a4n_import_review_core::validate_family_package_manifest;
+#[cfg(test)]
 pub(crate) use family_package::PROJECT_FAMILY_PACKAGE_VERSION;
 pub(crate) use family_package::{
     MANIFEST_PATH as FAMILY_PACKAGE_MANIFEST_PATH, ProjectFamilyPackage,
 };
 pub(crate) use family_package::{
     assemble_project_family_export_package, family_media_package_path,
+    family_package_from_manifest, into_family_import_package,
     validate_media_manifest as validate_family_media_manifest,
-    validate_package_manifest as validate_family_package_manifest,
 };
 pub(crate) use family_transfer::{
     imported_project_family_media_path, project_family_export_media_files,
 };
-pub(crate) use generation_params_rules::{
-    generation_spec_params_object, optional_params_i64, required_generation_spec_target_id,
-    required_params_i64, required_params_i64_array, required_params_object, required_params_string,
-    required_params_string_array, validate_generation_spec_canonical_key,
-    validate_params_id_equals, validate_required_galgame_cg_importance,
-    validate_snapshot_character_profile_id,
-};
-pub(crate) use json_field_rules::{
-    required_json_i32_field, required_json_i64_field, required_json_string_field,
-    required_optional_json_string_field,
-};
-pub(crate) use package_rules::{ImportMediaPayload, media_asset_path, media_file_key};
-pub(crate) use package_rules::{
-    collect_unique_ids, hash_json, hash_text, is_valid_snapshot_outline_kind,
-    is_valid_snapshot_profile_kind, parse_chapter_scope_json, required_package_extension,
-    required_path_extension, sha256_bytes, validate_canvas_project, validate_import_unique_ids,
-    validate_import_unique_key_strings, validate_snapshot_payload_identity,
-};
 pub(crate) use package_transfer::{
-    import_result_with_file_rollback, index_import_media_payload, project_package_export_input,
+    ImportMediaPayload, ProjectPackageMediaWriter, import_result_with_file_rollback,
+    index_import_media_payload, media_file_key, project_package_export_input,
 };
 
 pub(crate) use bundle::{

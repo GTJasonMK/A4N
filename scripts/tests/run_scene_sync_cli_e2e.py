@@ -44,15 +44,15 @@ def main():
                         continue
                     body = entry.get("body", {})
                     messages = body.get("messages", body.get("input", []))
-                    _,combined,_=fixture_prompt_parts(messages)
-                    if "[阶段指令]" not in combined:
+                    _,combined,contracts=fixture_prompt_parts(messages)
+                    if not contracts or not str(contracts[0].get("name", "")).startswith("scene_"):
                         continue
                     payload = json_task_payload(combined)
                     name = payload["task"]["name"]
+                    assert name == contracts[0]["name"], (name, contracts[0]["name"])
                     if name and name.startswith("scene_"):
                         names.append(name)
                         if name == "scene_occurrence_extraction":
-                            assert "occurrences[].timeline_position 只能是 string|null" in combined
                             response_format = body["text"]["format"] if args.llm_provider == "openai-responses" else body["response_format"]
                             assert response_format["type"] == "json_schema", response_format
                             output_schema = response_format["schema"] if args.llm_provider == "openai-responses" else response_format["json_schema"]["schema"]

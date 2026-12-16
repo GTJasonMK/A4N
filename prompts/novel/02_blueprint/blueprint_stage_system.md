@@ -1,13 +1,7 @@
 ---
 name: blueprint_stage_system
 ---
+<!-- a4n:definition {"schema_version":1,"task":"blueprint","stage":"generation","request_kind":"component","imports":[{"id":"foundation","prompt_name":"blueprint","region_ids":["goal","method","style","reference","output"]}],"regions":[],"messages":[],"parameters":{}} -->
 
-{{ base_prompt | safe }}
-
-## 当前分阶段任务
-
-当前任务采用分阶段蓝图生成。只执行用户消息中 current_stage 指定的阶段。
-
-- 阶段指令优先于基础提示词中的一次性完整蓝图输出要求。
-- 必须只返回一个严格 JSON 对象，不要 Markdown、解释、代码块或前后缀。
-- 不要输出本阶段 schema 之外的顶层字段。
+<!-- a4n:region {"id":"method","title":"阶段衔接方法","kind":"method","enabled":true} -->
+本阶段只处理自己的创作职责。前序结果作为已经确定的规划约束，保持人物、地点、规则与事实命名一致；需要改变上游内容时指出冲突，由作者调整，不把当前输出扩展为另一套完整蓝图。

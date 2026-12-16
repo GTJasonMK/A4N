@@ -22,22 +22,26 @@ const STREAM_PRIORITY = ["main", "raw_json"];
 export function pickDisplayStreamText(
   streams: GenerationTaskViewState["streams"],
 ): string | null {
-  const latestStream = Object.values(streams)
-    .filter((stream) => stream?.text)
-    .reduce<GenerationTaskViewState["streams"][string] | null>(
-      (latest, stream) =>
-        latest == null || (stream.lastSequence ?? 0) > (latest.lastSequence ?? 0)
-          ? stream
+  const latestStream = Object.entries(streams)
+    .filter(([, stream]) => stream?.text)
+    .reduce<[string, GenerationTaskViewState["streams"][string]] | null>(
+      (latest, entry) =>
+        latest == null || (entry[1].lastSequence ?? 0) >= (latest[1].lastSequence ?? 0)
+          ? entry
           : latest,
       null,
     );
+  // Snapshots preserve stream creation order, but do not carry each delta's sequence.
+  if (latestStream?.[0].startsWith("preview.") && !latestStream[1].lastSequence) {
+    return latestStream[1].text;
+  }
   for (const id of STREAM_PRIORITY) {
     const text = streams[id]?.text;
-    if (text && (streams[id]?.lastSequence ?? 0) >= (latestStream?.lastSequence ?? 0)) {
+    if (text && (streams[id]?.lastSequence ?? 0) >= (latestStream?.[1].lastSequence ?? 0)) {
       return text;
     }
   }
-  return latestStream?.text ?? null;
+  return latestStream?.[1].text ?? null;
 }
 
 export async function runGenerationProgressTaskThen<T>(

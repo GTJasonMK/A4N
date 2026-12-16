@@ -160,9 +160,9 @@ pub(super) struct PreparedChapterShootingScriptRequest {
     pub(super) visual_plan_projection: DirectorScriptPlan,
     pub(super) shot_ids: Vec<String>,
     pub(super) scene_profiles: Vec<serde_json::Value>,
-    pub(super) layout_unit_system_prompt: String,
-    pub(super) unit_adaptation_system_prompt: String,
-    pub(super) design_unit_system_prompt: String,
+    pub(super) layout_unit_system_prompt: a4n_domain::prompt::PromptDefinition,
+    pub(super) unit_adaptation_system_prompt: a4n_domain::prompt::PromptDefinition,
+    pub(super) design_unit_system_prompt: a4n_domain::prompt::PromptDefinition,
 }
 
 impl PreparedChapterShootingScriptRequest {

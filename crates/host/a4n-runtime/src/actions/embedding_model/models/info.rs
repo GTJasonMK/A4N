@@ -17,7 +17,7 @@ pub async fn get_embedding_model_download_info(
     if state.runtime_profile().uses_sidecars() {
         let model = required_text(&input.model, "fastembed 模型名")?;
         return crate::sidecar_clients::embedding_model_download_info(
-            state.capabilities().embedding.clone(),
+            state.capabilities().embedding_local.clone(),
             &model,
         )
         .await;

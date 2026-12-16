@@ -116,6 +116,22 @@ class TestMatrixTest(unittest.TestCase):
         self.assertTrue({"core-boundaries", "worker-isolation"}.issubset(full))
         self.assertEqual(len(full), len(set(full)))
 
+    def test_full_profile_covers_desktop_model_and_director_workflows(self) -> None:
+        matrix = load_matrix()
+        full = selected_suites(matrix, "full", [])
+        self.assertTrue({"tauri-functional", "model-full", "browser-director-timeline", "orm-boundary"}.issubset(full))
+        self.assertNotIn("creation-e2e", full)
+        self.assertIn("--browser-feature-flows", matrix["suites"]["creation-e2e"]["command"])
+        delegated = {
+            "model-full": {"model-fast", "creation-e2e"},
+            "python-tests": {"novel-eval-validation"},
+            "rust-workspace": {"rust-service-protocol", "affected-rust-integration"},
+        }
+        covered = set(full)
+        for suite in full:
+            covered.update(delegated.get(suite, set()))
+        self.assertEqual(covered, set(matrix["suites"]))
+
     def test_feature_workflows_are_in_nightly_and_creation_e2e_runs_browser_flows(self) -> None:
         matrix = load_matrix()
         nightly = selected_suites(matrix, "nightly", [])
@@ -260,6 +276,15 @@ class TestMatrixTest(unittest.TestCase):
             self.assertNotIn(key, child_env)
         self.assertEqual(child_env["NO_PROXY"], "example.test,localhost,127.0.0.1,::1")
         self.assertEqual(child_env["no_proxy"], child_env["NO_PROXY"])
+
+    def test_worktree_mode_only_changes_the_model_full_command(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for name, worktree in (("model-full", True), ("model-full", False), ("frontend-unit", True)):
+                with self.subTest(name=name, worktree=worktree), patch("run_test_matrix.subprocess.Popen") as spawn:
+                    spawn.return_value.wait.return_value = 0
+                    result = run_suite(name, {"command": ["runner"], "timeout_seconds": 1}, Path(directory), worktree=worktree)
+                    self.assertEqual(result["status"], "passed")
+                    self.assertEqual(spawn.call_args.args[0], ["runner", "--worktree"] if worktree and name == "model-full" else ["runner"])
 
 
 if __name__ == "__main__":

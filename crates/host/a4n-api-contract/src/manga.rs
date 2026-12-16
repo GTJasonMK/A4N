@@ -25,19 +25,93 @@ pub use a4n_domain::manga::{
 };
 pub use a4n_domain::media_authoring::AdaptationBeatRef;
 
-/// Host-facing Manga prompt read boundary.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPipelineRunInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub chapter_number: i32,
+    pub page_number: Option<u32>,
+    pub workflow_run_id: i64,
+    pub task_id: String,
+    pub resume_from_checkpoint: bool,
+    pub stop_after: Option<MangaPipelineStopAfter>,
+    pub run_stage: Option<MangaPipelineArtifactStage>,
+    pub image_size: Option<a4n_domain::ImageSize>,
+}
+
+pub struct MangaModelCall {
+    pub request: a4n_llm_provider_contract::ChatRequest,
+    pub prompt_name: String,
+    pub input_fingerprint: Value,
+    pub call_key: String,
+    pub call_order: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaModelOutput {
+    pub response_text: String,
+    pub usage: Option<a4n_domain::llm::LlmCallUsageTraceInput>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "payload",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum MangaGenerationEvent {
+    Progress(a4n_service_protocol::ProgressEvent),
+    Text { stream_id: String, delta: String },
+}
+
 #[async_trait::async_trait]
-pub trait MangaRecordReadApplicationPort: Send + Sync {
+pub trait MangaModelOutputValidator: Send + Sync {
+    async fn validate(&self, text: &str) -> Result<Value, a4n_error::AppError>;
+}
+
+#[async_trait::async_trait]
+pub trait MangaPipelineGenerationHost: Send + Sync {
+    fn cancel_token(&self) -> &CancellationToken;
+    fn publish(&self, event: MangaGenerationEvent) -> Result<(), a4n_error::AppError>;
+    async fn run_model(
+        &self,
+        scope: &MangaPipelineRunInput,
+        call: MangaModelCall,
+        validator: &dyn MangaModelOutputValidator,
+        on_delta: &(dyn for<'a> Fn(&'a str) + Send + Sync),
+    ) -> Result<MangaModelOutput, a4n_error::AppError>;
+    fn image_generator(&self) -> &dyn MangaPipelinePageImageGenerator;
+}
+
+#[async_trait::async_trait]
+pub trait MangaPipelineWorkerPort: Send + Sync {
+    async fn generate(
+        &self,
+        user_id: i64,
+        input: MangaPipelineRunInput,
+        renderer: &dyn crate::prompt::PromptRenderPort,
+        host: &dyn MangaPipelineGenerationHost,
+    ) -> Result<Vec<(i64, i32, Option<i64>)>, a4n_error::AppError>;
+}
+
+/// Manga source preparation, record reads and manual record maintenance.
+#[async_trait::async_trait]
+pub trait MangaRecordApplicationPort: Send + Sync {
+    async fn prepare_standalone_source(
+        &self,
+        user_id: i64,
+        input: PrepareStandaloneComicSourceInput,
+    ) -> Result<MangaStandaloneSourceSummary, a4n_error::AppError>;
+
     async fn list_page_prompts(
         &self,
         user_id: i64,
         project_id: i64,
         chapter_id: i64,
     ) -> Result<Vec<MangaPagePromptSummary>, a4n_error::AppError>;
-}
-
-#[async_trait::async_trait]
-pub trait MangaPipelineArtifactApplicationPort: Send + Sync {
     async fn list_artifacts(
         &self,
         user_id: i64,
@@ -51,6 +125,12 @@ pub trait MangaPipelineArtifactApplicationPort: Send + Sync {
         input: SaveMangaPipelineArtifactInput,
     ) -> Result<MangaPipelineArtifactRecord, a4n_error::AppError>;
 
+    async fn update_prompt(
+        &self,
+        user_id: i64,
+        input: UpdateMangaPromptInput,
+    ) -> Result<MangaPagePromptSummary, a4n_error::AppError>;
+
     async fn preview_artifact_deletion(
         &self,
         user_id: i64,
@@ -62,13 +142,6 @@ pub trait MangaPipelineArtifactApplicationPort: Send + Sync {
         user_id: i64,
         input: DeleteMangaPipelineArtifactInput,
     ) -> Result<(), a4n_error::AppError>;
-}
-
-/// Host-facing Manga prompt mutation boundary.
-///
-/// The Manga owner keeps authorization, persistence and prompt projection.
-#[async_trait::async_trait]
-pub trait MangaRecordMutationApplicationPort: Send + Sync {
     async fn delete_page(
         &self,
         user_id: i64,
@@ -79,12 +152,6 @@ pub trait MangaRecordMutationApplicationPort: Send + Sync {
         &self,
         user_id: i64,
         input: BindMangaReferenceImageInput,
-    ) -> Result<MangaPagePromptSummary, a4n_error::AppError>;
-
-    async fn update_prompt(
-        &self,
-        user_id: i64,
-        input: UpdateMangaPromptInput,
     ) -> Result<MangaPagePromptSummary, a4n_error::AppError>;
 
     async fn delete_by_chapter(
@@ -99,13 +166,6 @@ pub trait MangaRecordMutationApplicationPort: Send + Sync {
         user_id: i64,
         input: DeleteMangaPromptInput,
     ) -> Result<(), a4n_error::AppError>;
-
-    async fn optimize_prompt(
-        &self,
-        user_id: i64,
-        input: OptimizeMangaPromptInput,
-        prompt_renderer: &dyn crate::prompt::PromptRenderPort,
-    ) -> Result<MangaPagePromptSummary, a4n_error::AppError>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -126,6 +186,12 @@ pub struct MangaPipelineStartInput {
     pub image_size: Option<a4n_domain::ImageSize>,
     #[serde(default)]
     pub resume_from_checkpoint: bool,
+}
+
+pub struct PreparedMangaPipelineRun {
+    pub input: MangaPipelineStartInput,
+    pub chapter_id: i64,
+    pub source_fingerprint: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -198,6 +264,29 @@ pub struct SaveMangaPipelineArtifactInput {
     #[schemars(length(min = 1))]
     pub expected_prompt_updated_at: Option<String>,
     pub payload: Value,
+}
+
+impl SaveMangaPipelineArtifactInput {
+    pub fn drawing_prompt(
+        prompt: &a4n_domain::manga::MangaPagePromptRecord,
+        image_prompt: String,
+        expected_prompt_updated_at: String,
+    ) -> Result<Self, a4n_error::AppError> {
+        let page_number = u32::try_from(prompt.page_number)
+            .map_err(|_| a4n_error::AppError::InvalidArgument("漫画页码无效".into()))?;
+        Ok(Self {
+            project_id: prompt.project_id,
+            chapter_id: prompt.chapter_id,
+            stage: MangaPipelineArtifactStage::DrawingPrompt,
+            page_number: Some(page_number),
+            expected_prompt_updated_at: Some(expected_prompt_updated_at),
+            payload: serde_json::to_value(MangaPageDrawingPromptV2 {
+                schema_version: MangaPageDrawingPromptSchemaVersion::V2,
+                page_number,
+                image_prompt,
+            })?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -298,37 +387,29 @@ pub struct MangaPipelinePreviewStep {
 /// supplies rendering and routes the typed results.
 #[async_trait::async_trait]
 pub trait MangaPipelineExecutionApplicationPort: Send + Sync {
-    async fn prepare_standalone_source(
+    async fn optimize_prompt(
         &self,
         user_id: i64,
-        input: PrepareStandaloneComicSourceInput,
-    ) -> Result<MangaStandaloneSourceSummary, a4n_error::AppError>;
+        input: OptimizeMangaPromptInput,
+        prompt_renderer: &dyn crate::prompt::PromptRenderPort,
+        records: &dyn MangaRecordApplicationPort,
+    ) -> Result<MangaPagePromptSummary, a4n_error::AppError>;
 
     async fn start_task(
         &self,
         user_id: i64,
-        input: &MangaPipelineStartInput,
-    ) -> Result<GenerationTaskStart, GenerationTaskStartError>;
+        input: MangaPipelineStartInput,
+    ) -> Result<(GenerationTaskStart, PreparedMangaPipelineRun), GenerationTaskStartError>;
 
     async fn run_task(
         &self,
         user_id: i64,
-        input: MangaPipelineStartInput,
+        prepared: PreparedMangaPipelineRun,
         handle: GenerationTaskHandle,
         prompt_renderer: &dyn crate::prompt::PromptRenderPort,
         page_image_generator: &dyn MangaPipelinePageImageGenerator,
+        worker: &dyn MangaPipelineWorkerPort,
     ) -> Result<(), String>;
-
-    async fn preflight(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        chapter_number: i32,
-        page_number: Option<u32>,
-        stop_after: Option<MangaPipelineStopAfter>,
-        run_stage: Option<MangaPipelineArtifactStage>,
-        prompt_renderer: &dyn crate::prompt::PromptRenderPort,
-    ) -> Result<(), a4n_error::AppError>;
 }
 
 #[async_trait::async_trait]
@@ -343,9 +424,20 @@ pub trait MangaPipelinePageImageGenerator: Send + Sync {
     ) -> Result<crate::image::GeneratedImageSummary, a4n_error::AppError>;
 }
 
-/// Host-facing Manga pipeline request-preview boundary.
+/// Host-facing Manga pipeline preflight and request preview.
 #[async_trait::async_trait]
 pub trait MangaPipelinePreviewApplicationPort: Send + Sync {
+    async fn preflight(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_number: i32,
+        page_number: Option<u32>,
+        stop_after: Option<MangaPipelineStopAfter>,
+        run_stage: Option<MangaPipelineArtifactStage>,
+        prompt_renderer: &dyn crate::prompt::PromptRenderPort,
+    ) -> Result<(), a4n_error::AppError>;
+
     async fn preview(
         &self,
         user_id: i64,

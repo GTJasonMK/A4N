@@ -10,6 +10,17 @@ pub enum WorkflowReadError {
     Database(#[source] sea_orm::DbErr),
 }
 
+impl From<WorkflowReadError> for a4n_error::AppError {
+    fn from(error: WorkflowReadError) -> Self {
+        match error {
+            WorkflowReadError::InvalidArgument(message) => Self::InvalidArgument(message),
+            WorkflowReadError::NotFound(message) => Self::NotFound(message),
+            WorkflowReadError::InvalidData(message) => Self::Internal(anyhow::anyhow!(message)),
+            WorkflowReadError::Database(error) => Self::database(error),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum WorkflowWriteError {
     #[error("{0}")]
@@ -22,6 +33,25 @@ pub enum WorkflowWriteError {
     StatusConflict { current: String, operation: String },
     #[error("工作流写入数据库操作失败: {0}")]
     Database(#[source] sea_orm::DbErr),
+}
+
+impl From<WorkflowWriteError> for a4n_error::AppError {
+    fn from(error: WorkflowWriteError) -> Self {
+        match error {
+            WorkflowWriteError::InvalidArgument(message) => Self::InvalidArgument(message),
+            WorkflowWriteError::NotFound(message) => Self::NotFound(message),
+            WorkflowWriteError::InvalidData(message) => Self::Internal(anyhow::anyhow!(message)),
+            WorkflowWriteError::StatusConflict { current, .. }
+                if current == a4n_domain::workflow::WORKFLOW_STATUS_CANCELLED =>
+            {
+                Self::Cancelled
+            }
+            WorkflowWriteError::StatusConflict { current, operation } => {
+                Self::InvalidState { current, operation }
+            }
+            WorkflowWriteError::Database(error) => Self::database(error),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

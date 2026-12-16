@@ -4,8 +4,7 @@ mod queries;
 mod types;
 
 pub use candidates::{
-    chapter_video_boundary_frame_prompt_candidates,
-    chapter_video_first_frame_chain_prompt_candidates, chapter_video_first_frame_prompt_candidates,
+    chapter_video_boundary_frame_prompt_candidates, chapter_video_first_frame_prompt_candidates,
     chapter_video_prompts_for_batch_generation, chapter_video_storyboard_prompt_candidates,
 };
 pub use mutations::update_chapter_video_prompt_record;

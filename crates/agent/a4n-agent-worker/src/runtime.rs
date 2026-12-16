@@ -2,8 +2,7 @@ use super::{config::worker_id, health, host::HttpAgentRuntimeHost};
 use a4n_agent_application::agent::AgentApplication;
 use a4n_agent_runtime::{AgentRuntimeState, engine};
 use a4n_db::DbHandle;
-use reqwest::Client;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::sync::oneshot;
 
 pub fn run() -> anyhow::Result<()> {
@@ -17,7 +16,6 @@ pub fn run() -> anyhow::Result<()> {
 async fn async_main() -> anyhow::Result<()> {
     a4n_worker_runtime::init_worker_tracing();
     let control_address = a4n_config::control_listen_addr()?;
-    let control_base_url = format!("http://{control_address}");
     let worker_address = health::bind_addr(control_address)?;
     let worker_id = worker_id()?;
     let worker_token = a4n_config::required_non_empty_env_string("A4N_AGENT_WORKER_TOKEN")?;
@@ -25,15 +23,11 @@ async fn async_main() -> anyhow::Result<()> {
     a4n_config::validate_postgres_database_url("A4N_DATABASE_URL", &database_url)?;
     let database = DbHandle::connect_default(database_url).await?;
     let application = Arc::new(AgentApplication::new(database));
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .build()?;
     let host = Arc::new(HttpAgentRuntimeHost::new(
-        client,
-        control_base_url.clone(),
-        worker_token.clone(),
+        control_address,
+        &worker_token,
         application.clone(),
-    ));
+    )?);
     let runtime = Arc::new(AgentRuntimeState::new(host));
     let listener = tokio::net::TcpListener::bind(worker_address).await?;
     let (shutdown_sender, shutdown_receiver) = oneshot::channel();
@@ -50,7 +44,7 @@ async fn async_main() -> anyhow::Result<()> {
 
     tracing::info!(
         worker_id = %worker_id,
-        control = %control_base_url,
+        control = %control_address,
         health = %worker_address,
         "A4N Agent worker started"
     );

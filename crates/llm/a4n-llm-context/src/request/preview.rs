@@ -24,8 +24,12 @@ pub fn preview_context_aware_chat_request(
     let system_messages = request
         .messages
         .iter()
-        .filter(|message| matches!(message.role, MessageRole::System))
-        .cloned()
+        .enumerate()
+        .filter(|(index, message)| {
+            Some(*index) != request.context_input_index
+                && matches!(message.role, MessageRole::System)
+        })
+        .map(|(_, message)| message.clone())
         .collect::<Vec<_>>();
     let requirement_inputs = preview_requirement_inputs(&system_messages, &manifest)?;
     let protocol_tokens = request

@@ -4,6 +4,7 @@
 //! 向量库读写仍经 `context/rag/store`；搜索/同步编排仍在 `rag/` 模块。
 
 pub(super) mod ingest;
+mod project_sync;
 pub(super) mod search;
 pub(super) mod store;
 

@@ -12,7 +12,10 @@ pub(in crate::state) async fn create_rag_store(
     client: Option<Arc<dyn RagClient>>,
 ) -> Result<Arc<dyn VectorStore>, AppError> {
     if runtime_profile.uses_sidecars() {
-        return crate::sidecar_clients::create_sidecar_rag_store(client);
+        return match client {
+            Some(client) => crate::sidecar_clients::create_sidecar_rag_store(Some(client)),
+            None => Ok(Arc::new(DisabledVectorStore::new(runtime_profile))),
+        };
     }
 
     if !runtime_profile.initializes_rag() {

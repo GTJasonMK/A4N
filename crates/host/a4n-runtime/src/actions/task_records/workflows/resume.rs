@@ -32,18 +32,20 @@ pub async fn resume_workflow_run_for_user(
     )?;
     match dispatch {
         UnifiedResumeDispatch::VideoProviderJob { video_id } => {
-            state
-                .workflow_cancellation_application()
-                .mark_running(input.workflow_run_id)
-                .await
-                .map_err(|err| err.to_string())?;
             video_generation::poll_video_job(state, user_id, video_id).await?;
             load_workflow_run_summary(state, input.workflow_run_id).await
         }
         UnifiedResumeDispatch::VideoCanvasGraph => {
-            let summary =
-                canvas_workflow::resume_canvas_graph_run(state, user_id, input.workflow_run_id)
-                    .await?;
+            let project_id = run
+                .project_id
+                .ok_or_else(|| "画布运行缺少 project_id".to_string())?;
+            let summary = canvas_workflow::resume_canvas_graph_run(
+                state,
+                user_id,
+                project_id,
+                input.workflow_run_id,
+            )
+            .await?;
             load_workflow_run_summary(state, summary.workflow_run_id).await
         }
         UnifiedResumeDispatch::ChapterAnalysis => {

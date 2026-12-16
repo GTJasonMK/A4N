@@ -64,10 +64,7 @@ async fn chunk_text(
         return Ok(vec![text.to_string()]);
     }
 
-    let (embeddings, embedding_identity) = provider
-        .embed_with_identity(sentences.clone())
-        .await
-        .map_err(|err| AppError::Embedding(err.to_string()))?;
+    let (embeddings, embedding_identity) = provider.embed_with_identity(sentences.clone()).await?;
     validate_embedding_batch(&embeddings, sentences.len(), embedding_identity.dimension)?;
 
     chunk_sentences_with_embeddings(sentences, embeddings, config)

@@ -1,7 +1,6 @@
-use super::claim::{
-    process_claimed_cleanup, process_claimed_file_artifact_cleanup,
-    process_claimed_generation_cleanup,
-};
+#[cfg(any(test, feature = "embedded-transforms"))]
+use super::claim::process_claimed_file_artifact_cleanup;
+use super::claim::{process_claimed_cleanup, process_claimed_generation_cleanup};
 use super::publication::recover_image_publications;
 use crate::actions::app_error_message;
 use crate::{AppState, state::RuntimeProfile};
@@ -14,12 +13,14 @@ const GENERATION_TASK_TREE_TTL_LIMIT: usize = 32;
 const WORKER_INTERVAL: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CleanupKind {
+    #[cfg(any(test, feature = "embedded-transforms"))]
     FileArtifact,
     ProjectDeletion,
     Generation,
 }
 
-const CLEANUP_KINDS: [CleanupKind; 3] = [
+#[cfg(any(test, feature = "embedded-transforms"))]
+const INLINE_CLEANUP_KINDS: [CleanupKind; 3] = [
     CleanupKind::FileArtifact,
     CleanupKind::ProjectDeletion,
     CleanupKind::Generation,
@@ -27,20 +28,19 @@ const CLEANUP_KINDS: [CleanupKind; 3] = [
 const HOST_CLEANUP_KINDS: [CleanupKind; 2] =
     [CleanupKind::ProjectDeletion, CleanupKind::Generation];
 
-fn cleanup_kinds_for(artifact_media_worker_enabled: bool) -> &'static [CleanupKind] {
-    if artifact_media_worker_enabled {
-        &HOST_CLEANUP_KINDS
-    } else {
-        &CLEANUP_KINDS
+fn cleanup_kinds_for(_artifact_media_worker_enabled: bool) -> &'static [CleanupKind] {
+    #[cfg(any(test, feature = "embedded-transforms"))]
+    if !_artifact_media_worker_enabled {
+        return &INLINE_CLEANUP_KINDS;
     }
+    &HOST_CLEANUP_KINDS
 }
 
 fn artifact_media_worker_owns_file_artifacts(runtime_profile: RuntimeProfile) -> bool {
     matches!(runtime_profile, RuntimeProfile::Sidecar)
 }
 
-fn next_cleanup_kind(index: &mut usize, artifact_media_worker_enabled: bool) -> CleanupKind {
-    let kinds = cleanup_kinds_for(artifact_media_worker_enabled);
+fn next_cleanup_kind(index: &mut usize, kinds: &[CleanupKind]) -> CleanupKind {
     let kind = kinds[*index];
     *index = (*index + 1) % kinds.len();
     kind
@@ -59,9 +59,10 @@ pub async fn drain_cleanup_outbox(
         artifact_media_worker_owns_file_artifacts(state.runtime_profile());
     let kinds = cleanup_kinds_for(artifact_media_worker_enabled);
     while processed < limit && empty_kinds < kinds.len() {
-        let kind = next_cleanup_kind(&mut next_kind, artifact_media_worker_enabled);
+        let kind = next_cleanup_kind(&mut next_kind, kinds);
         let mut claimed = false;
         match kind {
+            #[cfg(any(test, feature = "embedded-transforms"))]
             CleanupKind::FileArtifact => {
                 if let Some(claim) = state
                     .cleanup_outbox_application()
@@ -211,8 +212,9 @@ mod tests {
     #[test]
     fn cleanup_kinds_rotate_before_repeating() {
         let mut index = 0;
-        let order = (0..cleanup_kinds_for(false).len() * 2)
-            .map(|_| next_cleanup_kind(&mut index, false))
+        let kinds = cleanup_kinds_for(false);
+        let order = (0..kinds.len() * 2)
+            .map(|_| next_cleanup_kind(&mut index, kinds))
             .collect::<Vec<_>>();
         assert_eq!(
             order,

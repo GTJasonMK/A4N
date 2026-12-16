@@ -297,7 +297,7 @@ if ! rg -n 'object_profile_mutation_application\(\)' \
    ! rg -n '\.(create|update|delete)\(user_id, input\)' \
     crates/host/a4n-runtime/src/actions/object_profile_records/mutations.rs || \
    ! rg -n 'ObjectProfileWorkerClient::from_env\(\)' crates/host/a4n-host-assembly/src/lib.rs || \
-   ! rg -n 'object_profile_mutation_application: object_profile_worker' \
+   ! rg -nU 'object_profile_mutation_application: selected_port!\(\s*object_profile_worker,' \
     crates/host/a4n-host-assembly/src/lib.rs; then
     printf 'Object profile mutations must route through the injected Worker application port\n' >&2
     exit 1
@@ -308,7 +308,7 @@ if ! rg -n 'scene_profile_mutation_application\(\)' \
    ! rg -n '\.(create|update|delete)\(user_id, input\)' \
     crates/host/a4n-runtime/src/actions/scene_profile_records/mutations.rs || \
    ! rg -n 'SceneProfileWorkerClient::from_env\(\)' crates/host/a4n-host-assembly/src/lib.rs || \
-   ! rg -n 'scene_profile_mutation_application: scene_profile_worker' \
+   ! rg -nU 'scene_profile_mutation_application: selected_port!\(\s*scene_profile_worker\.clone\(\),' \
     crates/host/a4n-host-assembly/src/lib.rs; then
     printf 'Scene profile mutations must route through the injected Worker application port\n' >&2
     exit 1

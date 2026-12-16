@@ -9,6 +9,7 @@ import {
   type CanvasTextAssetVersionSummary,
 } from "../../api/canvas";
 import { importProjectTextAssetUpload } from "../../api/import";
+import { CAPABILITY_MODULES_CHANGED_EVENT, listPackageCommandAvailability } from "../../api/package";
 import { LoadingSpinner } from "../../components/ui/LoadingSpinner";
 import { BookButton, BookIconButton } from "../../components/ui/BookButton";
 import { ThemedSelect } from "../../components/ui/ThemedSelect";
@@ -20,6 +21,9 @@ import { useI18n } from "../../i18n";
 import { pickLocalFile, readFileAsBase64 } from "../../utils/fileUpload";
 import { useNovelDetailDirty } from "../novel-detail/novelDetailDirty";
 import { EmptyHint } from "../novel-detail/shared";
+
+const IMPORT_TEXT_COMMAND = "import_project_text_asset_upload";
+const GENERATE_DRAFT_COMMAND = "generate_canvas_text_asset_draft";
 
 export interface ProjectTextSourceSelection {
   assetId: number;
@@ -80,6 +84,36 @@ export const ProjectTextMaterialsPanel: React.FC<ProjectTextMaterialsPanelProps>
   const [generatingDraft, setGeneratingDraft] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [assetsLoaded, setAssetsLoaded] = useState(false);
+  const [availableCommands, setAvailableCommands] = useState<string[]>([]);
+  const canImport = canEdit && availableCommands.includes(IMPORT_TEXT_COMMAND);
+  const canGenerate = canEdit && availableCommands.includes(GENERATE_DRAFT_COMMAND);
+  useEffect(() => {
+    if (!canEdit) return;
+    let active = true;
+    let latest = 0;
+    const refresh = async () => {
+      const request = ++latest;
+      try {
+        const result = await listPackageCommandAvailability([IMPORT_TEXT_COMMAND, GENERATE_DRAFT_COMMAND]);
+        if (active && request === latest) {
+          setAvailableCommands(result.filter((item) => item.available).map((item) => item.command));
+        }
+      } catch (cause) {
+        if (active && request === latest) {
+          setAvailableCommands([]);
+          addToast(extractErrorMessage(cause, t("settingsAdmin.packageLoadFailed")), "error");
+        }
+      }
+    };
+    void refresh();
+    window.addEventListener(CAPABILITY_MODULES_CHANGED_EVENT, refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener(CAPABILITY_MODULES_CHANGED_EVENT, refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [addToast, canEdit, t]);
   const requestRef = useRef(0);
   const selectedIdRef = useRef<number | null>(null);
   const activeProjectIdRef = useRef(projectId);
@@ -306,7 +340,7 @@ export const ProjectTextMaterialsPanel: React.FC<ProjectTextMaterialsPanelProps>
   };
 
   const importFile = async () => {
-    if (!canEdit || !assetsLoaded || loading || importing || saving) return;
+    if (!canImport || !assetsLoaded || loading || importing || saving) return;
     const requestProjectId = projectId;
     if (dirty && !await confirmDraftDiscard()) return;
     if (activeProjectIdRef.current !== requestProjectId) return;
@@ -336,7 +370,7 @@ export const ProjectTextMaterialsPanel: React.FC<ProjectTextMaterialsPanelProps>
   };
 
   const openAiAssistant = () => {
-    if (!canEdit || saving || importing || generatingDraft) return;
+    if (!canGenerate || saving || importing || generatingDraft) return;
     if (editorDirty) {
       addToast(t("novel.textMaterialsSaveBeforeAi"), "info");
       return;
@@ -345,7 +379,7 @@ export const ProjectTextMaterialsPanel: React.FC<ProjectTextMaterialsPanelProps>
   };
 
   const generateDraft = async () => {
-    if (!canEdit || saving || importing || generatingDraft || !aiInstruction.trim()) return;
+    if (!canGenerate || saving || importing || generatingDraft || !aiInstruction.trim()) return;
     if (editorDirty) {
       addToast(t("novel.textMaterialsSaveBeforeAi"), "info");
       return;
@@ -424,23 +458,22 @@ export const ProjectTextMaterialsPanel: React.FC<ProjectTextMaterialsPanelProps>
         <BookIconButton label={t("novel.textMaterialsNew")} onClick={createNew} disabled={!canEdit || !assetsLoaded || loading || saving || importing} variant="secondary" size="sm">
           <FilePlus2 size={14} />
         </BookIconButton>
-        <BookButton variant="secondary" size="sm" onClick={() => void importFile()} disabled={!canEdit || !assetsLoaded || loading || importing || saving}>
-          {importing ? <LoadingSpinner size="sm" /> : <Upload size={14} />}
-          {t("novel.textMaterialsImport")}
-        </BookButton>
+        {canImport ? (
+          <BookButton variant="secondary" size="sm" onClick={() => void importFile()} disabled={!assetsLoaded || loading || importing || saving}>
+            {importing ? <LoadingSpinner size="sm" /> : <Upload size={14} />}
+            {t("novel.textMaterialsImport")}
+          </BookButton>
+        ) : null}
         <BookButton variant="primary" size="sm" onClick={() => void save()} disabled={!canEdit || !assetsLoaded || loading || !editorDirty || saving || importing || !title.trim() || !content.trim()}>
           {saving ? <LoadingSpinner size="sm" /> : <Save size={14} />}
           {t("common.save")}
         </BookButton>
-        <BookButton
-          variant="secondary"
-          size="sm"
-          onClick={openAiAssistant}
-          disabled={!canEdit || saving || importing || generatingDraft}
-        >
-          <Sparkles size={14} />
-          {t("novel.textMaterialsAiAssist")}
-        </BookButton>
+        {canGenerate ? (
+          <BookButton variant="secondary" size="sm" onClick={openAiAssistant} disabled={saving || importing || generatingDraft}>
+            <Sparkles size={14} />
+            {t("novel.textMaterialsAiAssist")}
+          </BookButton>
+        ) : null}
         {onSelectSource && selected ? (
           <BookButton variant="secondary" size="sm" onClick={() => setSourceDialogOpen(true)} disabled={!canEdit || dirty || saving || importing || loading}>
             <ArrowRight size={14} />
@@ -517,7 +550,7 @@ export const ProjectTextMaterialsPanel: React.FC<ProjectTextMaterialsPanelProps>
             </BookButton>
             {aiDraftContent ? (
               <>
-                <BookButton variant="secondary" size="sm" onClick={() => void generateDraft()} disabled={generatingDraft || !aiInstruction.trim()}>
+                <BookButton variant="secondary" size="sm" onClick={() => void generateDraft()} disabled={!canGenerate || generatingDraft || !aiInstruction.trim()}>
                   {generatingDraft ? <LoadingSpinner size="sm" /> : <Sparkles size={14} />}
                   {t("novel.textMaterialsRegenerateDraft")}
                 </BookButton>
@@ -526,7 +559,7 @@ export const ProjectTextMaterialsPanel: React.FC<ProjectTextMaterialsPanelProps>
                 </BookButton>
               </>
             ) : (
-              <BookButton variant="primary" size="sm" onClick={() => void generateDraft()} disabled={generatingDraft || !aiInstruction.trim()}>
+              <BookButton variant="primary" size="sm" onClick={() => void generateDraft()} disabled={!canGenerate || generatingDraft || !aiInstruction.trim()}>
                 {generatingDraft ? <LoadingSpinner size="sm" /> : <Sparkles size={14} />}
                 {t("novel.textMaterialsGenerateDraft")}
               </BookButton>

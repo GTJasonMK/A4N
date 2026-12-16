@@ -135,6 +135,10 @@ impl LlmResponseFormat {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LlmChatRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_definition: Option<a4n_prompt_value_contract::prompt::PromptDefinition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protected_output_contract: Option<Value>,
     pub messages: Vec<LlmChatMessage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vision_images: Vec<LlmChatImage>,
@@ -357,6 +361,8 @@ mod tests {
         assert!(error.to_string().contains("legacy_field"));
 
         let request = LlmChatRequest {
+            prompt_definition: None,
+            protected_output_contract: None,
             messages: vec![LlmChatMessage {
                 role: LlmMessageRole::Tool,
                 content: "result".to_string(),

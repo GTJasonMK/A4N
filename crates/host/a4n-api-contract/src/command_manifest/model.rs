@@ -103,13 +103,21 @@ pub enum RuntimeConfigPolicy {
     Full,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandAdmission {
+    pub package_id: PackageId,
+    pub package_category: PackageCommandCategory,
+    pub worker: Option<&'static str>,
+    pub auth: &'static str,
+    pub effect: &'static str,
+    pub required_capabilities: &'static [&'static str],
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
 pub struct RuntimeEquivalent {
     pub desktop_runtime_command: String,
     pub cli: String,
 }
-
-pub(crate) type SchemaFactory = fn() -> Value;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Identity {
@@ -126,18 +134,14 @@ pub(crate) struct Effect {
 #[derive(Clone, Copy)]
 pub(crate) struct CommandSpec {
     pub(crate) name: &'static str,
-    pub(crate) args_schema: SchemaFactory,
-    pub(crate) result_schema: SchemaFactory,
-    pub(crate) auth: &'static str,
     pub(crate) domain: &'static str,
-    pub(crate) effect: &'static str,
+    pub(crate) admission: CommandAdmission,
     pub(crate) execution: &'static str,
     pub(crate) context_fields: &'static [&'static str],
     pub(crate) secret_pointers: &'static [&'static str],
     pub(crate) file_inputs: &'static [&'static str],
     pub(crate) file_outputs: &'static [&'static str],
     pub(crate) result_references: &'static [&'static str],
-    pub(crate) required_capabilities: &'static [&'static str],
     pub(crate) runtime_config_policy: RuntimeConfigPolicy,
     pub(crate) idempotency: &'static str,
 }
@@ -155,37 +159,40 @@ pub(crate) struct AgentPolicySpec {
 impl CommandSpec {
     pub(crate) const fn new(
         name: &'static str,
-        args_schema: SchemaFactory,
-        result_schema: SchemaFactory,
         domain: &'static str,
+        package_id: PackageId,
+        package_category: PackageCommandCategory,
     ) -> Self {
         Self {
             name,
-            args_schema,
-            result_schema,
-            auth: "user",
             domain,
-            effect: "write",
+            admission: CommandAdmission {
+                package_id,
+                package_category,
+                worker: None,
+                auth: "user",
+                effect: "write",
+                required_capabilities: NO_CONTEXT,
+            },
             execution: "immediate",
             context_fields: NO_CONTEXT,
             secret_pointers: NO_CONTEXT,
             file_inputs: NO_CONTEXT,
             file_outputs: NO_CONTEXT,
             result_references: NO_CONTEXT,
-            required_capabilities: NO_CONTEXT,
             runtime_config_policy: RuntimeConfigPolicy::None,
             idempotency: "none",
         }
     }
 
     pub(crate) const fn identity(mut self, identity: Identity) -> Self {
-        self.auth = identity.auth;
+        self.admission.auth = identity.auth;
         self.context_fields = identity.context_fields;
         self
     }
 
     pub(crate) const fn effect(mut self, effect: Effect) -> Self {
-        self.effect = effect.effect;
+        self.admission.effect = effect.effect;
         self.idempotency = effect.idempotency;
         self
     }
@@ -221,7 +228,12 @@ impl CommandSpec {
     }
 
     pub(crate) const fn capabilities(mut self, values: &'static [&'static str]) -> Self {
-        self.required_capabilities = values;
+        self.admission.required_capabilities = values;
+        self
+    }
+
+    pub(crate) const fn worker(mut self, name: &'static str) -> Self {
+        self.admission.worker = Some(name);
         self
     }
 

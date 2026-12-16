@@ -21,6 +21,14 @@ impl VideoProviderExecutionApplicationPort for crate::OrchestratorContext {
         if !crate::video::has_active_provider_job(video.provider_job_id.as_deref(), &video.status) {
             return Ok(generated_video_summary(&video));
         }
+        if let Some(canvas) = crate::video::canvas_video_workflow_context(&video)
+            .map_err(AppError::InvalidArgument)?
+        {
+            return Err(AppError::InvalidState {
+                current: format!("generated_video_id={video_id}"),
+                operation: format!("请从所属画布工作流 #{} 恢复视频", canvas.workflow_run_id),
+            });
+        }
         let config = self.restore_video_execution(video_id).await?;
         config
             .identity

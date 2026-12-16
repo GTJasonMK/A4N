@@ -1,7 +1,11 @@
 use super::*;
+use crate::video::prompts::context::test_video_preparation;
+use a4n_video_host_contract::prompt_context::{
+    PromptGenerationContextForWorkflow, prompt_resume_context_matches,
+};
 
-#[test]
-fn resume_uses_edited_metadata_instead_of_display_prompt_json() {
+#[tokio::test]
+async fn resume_uses_edited_metadata_instead_of_display_prompt_json() {
     let mut row = segment_plan_row(14, Some("current-source"));
     row.visual_prompt = "旧显示文本，不是可执行规划".into();
     let metadata = row.metadata_json.as_mut().unwrap();
@@ -13,33 +17,9 @@ fn resume_uses_edited_metadata_instead_of_display_prompt_json() {
         video_execution_chain_identity(&projection, &segments, "测试风格", 5, "16:9").unwrap();
     let source_metadata = json!({"content_sha256": "current-source"});
     let source_spans = vec![source_span("s1", 1)];
-    let reused = reusable_segment_plan_from_row(ReusableSegmentPlanFromRowInput {
-        row,
-        source_metadata: &source_metadata,
-        source_spans: &source_spans,
-        style: "测试风格",
-        duration_secs: 5,
-        aspect_ratio: "16:9",
-        shooting_script_projection: &projection,
-        contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-        context: "视频片段规划",
-        draft_workflow_mode: PromptWorkflowMode::SharedSegmentPlan,
-        draft_prompt_type: "frame_segment_plan",
-        draft_title: "视频片段规划",
-    })
-    .unwrap();
-    assert!(reused.plan_complete);
-}
-
-#[test]
-fn partial_segment_plan_is_validated_without_being_treated_as_complete() {
-    let mut row = segment_plan_row(14, Some("current-source"));
-    row.metadata_json.as_mut().unwrap()["plan_complete"] = json!(false);
-    let source_metadata = json!({"content_sha256": "current-source"});
-    let source_spans = vec![source_span("s1", 1)];
-    let projection = shooting_script_projection();
-    let validate = |row| {
-        reusable_segment_plan_from_row(ReusableSegmentPlanFromRowInput {
+    let reused = reusable_segment_plan_from_row(
+        test_video_preparation(),
+        ReusableSegmentPlanFromRowInput {
             row,
             source_metadata: &source_metadata,
             source_spans: &source_spans,
@@ -52,11 +32,42 @@ fn partial_segment_plan_is_validated_without_being_treated_as_complete() {
             draft_workflow_mode: PromptWorkflowMode::SharedSegmentPlan,
             draft_prompt_type: "frame_segment_plan",
             draft_title: "视频片段规划",
-        })
+        },
+    )
+    .await
+    .unwrap();
+    assert!(reused.plan_complete);
+}
+
+#[tokio::test]
+async fn partial_segment_plan_is_validated_without_being_treated_as_complete() {
+    let mut row = segment_plan_row(14, Some("current-source"));
+    row.metadata_json.as_mut().unwrap()["plan_complete"] = json!(false);
+    let source_metadata = json!({"content_sha256": "current-source"});
+    let source_spans = vec![source_span("s1", 1)];
+    let projection = shooting_script_projection();
+    let validate = |row| {
+        reusable_segment_plan_from_row(
+            test_video_preparation(),
+            ReusableSegmentPlanFromRowInput {
+                row,
+                source_metadata: &source_metadata,
+                source_spans: &source_spans,
+                style: "测试风格",
+                duration_secs: 5,
+                aspect_ratio: "16:9",
+                shooting_script_projection: &projection,
+                contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
+                context: "视频片段规划",
+                draft_workflow_mode: PromptWorkflowMode::SharedSegmentPlan,
+                draft_prompt_type: "frame_segment_plan",
+                draft_title: "视频片段规划",
+            },
+        )
     };
-    assert!(!validate(row.clone()).unwrap().plan_complete);
+    assert!(!validate(row.clone()).await.unwrap().plan_complete);
     row.metadata_json.as_mut().unwrap()["source"]["content_sha256"] = json!("changed");
-    assert!(validate(row).is_err());
+    assert!(validate(row).await.is_err());
 }
 
 #[test]
@@ -89,27 +100,32 @@ fn prompt_resume_requires_matching_nonempty_source_hashes() {
     ));
 }
 
-#[test]
-fn segment_plan_reuse_requires_saved_source_hash() {
+#[tokio::test]
+async fn segment_plan_reuse_requires_saved_source_hash() {
     let row = segment_plan_row(11, None);
     let source_metadata = json!({ "content_sha256": "current-source" });
     let source_spans = vec![source_span("s1", 1)];
     let projection = shooting_script_projection();
 
-    let err = match reusable_segment_plan_from_row(ReusableSegmentPlanFromRowInput {
-        row,
-        source_metadata: &source_metadata,
-        source_spans: &source_spans,
-        style: "测试风格",
-        duration_secs: 5,
-        aspect_ratio: "16:9",
-        shooting_script_projection: &projection,
-        contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-        context: "视频片段规划",
-        draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
-        draft_prompt_type: "frame_segment_plan",
-        draft_title: "视频片段规划",
-    }) {
+    let err = match reusable_segment_plan_from_row(
+        test_video_preparation(),
+        ReusableSegmentPlanFromRowInput {
+            row,
+            source_metadata: &source_metadata,
+            source_spans: &source_spans,
+            style: "测试风格",
+            duration_secs: 5,
+            aspect_ratio: "16:9",
+            shooting_script_projection: &projection,
+            contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
+            context: "视频片段规划",
+            draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
+            draft_prompt_type: "frame_segment_plan",
+            draft_title: "视频片段规划",
+        },
+    )
+    .await
+    {
         Ok(_) => panic!("segment plan without source hash must not be silently reused"),
         Err(err) => err,
     };
@@ -120,28 +136,33 @@ fn segment_plan_reuse_requires_saved_source_hash() {
     );
 }
 
-#[test]
-fn segment_plan_reuse_requires_metadata_json() {
+#[tokio::test]
+async fn segment_plan_reuse_requires_metadata_json() {
     let mut row = segment_plan_row(13, Some("current-source"));
     row.metadata_json = None;
     let source_metadata = json!({ "content_sha256": "current-source" });
     let source_spans = vec![source_span("s1", 1)];
     let projection = shooting_script_projection();
 
-    let err = match reusable_segment_plan_from_row(ReusableSegmentPlanFromRowInput {
-        row,
-        source_metadata: &source_metadata,
-        source_spans: &source_spans,
-        style: "测试风格",
-        duration_secs: 5,
-        aspect_ratio: "16:9",
-        shooting_script_projection: &projection,
-        contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-        context: "视频片段规划",
-        draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
-        draft_prompt_type: "frame_segment_plan",
-        draft_title: "视频片段规划",
-    }) {
+    let err = match reusable_segment_plan_from_row(
+        test_video_preparation(),
+        ReusableSegmentPlanFromRowInput {
+            row,
+            source_metadata: &source_metadata,
+            source_spans: &source_spans,
+            style: "测试风格",
+            duration_secs: 5,
+            aspect_ratio: "16:9",
+            shooting_script_projection: &projection,
+            contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
+            context: "视频片段规划",
+            draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
+            draft_prompt_type: "frame_segment_plan",
+            draft_title: "视频片段规划",
+        },
+    )
+    .await
+    {
         Ok(_) => panic!("segment plan without metadata_json must not be silently reused"),
         Err(err) => err,
     };
@@ -149,27 +170,32 @@ fn segment_plan_reuse_requires_metadata_json() {
     assert!(err.to_string().contains("缺少 metadata_json"));
 }
 
-#[test]
-fn segment_plan_reuse_rejects_source_mismatch() {
+#[tokio::test]
+async fn segment_plan_reuse_rejects_source_mismatch() {
     let row = segment_plan_row(12, Some("old-source"));
     let source_metadata = json!({ "content_sha256": "current-source" });
     let source_spans = vec![source_span("s1", 1)];
     let projection = shooting_script_projection();
 
-    let err = match reusable_segment_plan_from_row(ReusableSegmentPlanFromRowInput {
-        row,
-        source_metadata: &source_metadata,
-        source_spans: &source_spans,
-        style: "测试风格",
-        duration_secs: 5,
-        aspect_ratio: "16:9",
-        shooting_script_projection: &projection,
-        contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-        context: "视频片段规划",
-        draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
-        draft_prompt_type: "frame_segment_plan",
-        draft_title: "视频片段规划",
-    }) {
+    let err = match reusable_segment_plan_from_row(
+        test_video_preparation(),
+        ReusableSegmentPlanFromRowInput {
+            row,
+            source_metadata: &source_metadata,
+            source_spans: &source_spans,
+            style: "测试风格",
+            duration_secs: 5,
+            aspect_ratio: "16:9",
+            shooting_script_projection: &projection,
+            contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
+            context: "视频片段规划",
+            draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
+            draft_prompt_type: "frame_segment_plan",
+            draft_title: "视频片段规划",
+        },
+    )
+    .await
+    {
         Ok(_) => panic!("segment plan from another source must not be reused"),
         Err(err) => err,
     };
@@ -206,7 +232,7 @@ fn image_lookup_context_ignores_generation_asset_fingerprint() {
     )
     .unwrap()
     .remove(0);
-    let execution_identity = video_segment_frame_execution_identity(
+    let execution_identity = a4n_video_contract::video_segment_frame_execution_identity(
         video_execution_chain_identity(
             &shooting_script_projection(),
             std::slice::from_ref(&segment),
@@ -215,8 +241,8 @@ fn image_lookup_context_ignores_generation_asset_fingerprint() {
             "16:9",
         )
         .unwrap(),
-        Some(44),
-        Some(&recipe),
+        44,
+        &recipe,
         (&segment.source_shot_id, segment.segment_index_in_shot),
     )
     .unwrap();
@@ -230,44 +256,19 @@ fn image_lookup_context_ignores_generation_asset_fingerprint() {
             execution_identity.clone(),
         );
 
-    assert!(frame_row_matches_image_lookup_context(
-        &row,
-        &FrameImageLookupContext {
-            workflow_mode: PromptWorkflowMode::BoundaryFrames,
+    assert!(
+        PromptGenerationContextForWorkflow {
+            expected_workflow_mode: PromptWorkflowMode::BoundaryFrames.as_str(),
             prompt_type: "frame_prompt",
             source_metadata: &source_metadata,
             style: "测试风格",
             aspect_ratio: "16:9",
             video_execution_identity: &execution_identity,
-            source_prompt_type: "frame_segment_plan",
+            source_prompt_type: Some("frame_segment_plan"),
+            reference_ids: &json!([3]),
+            generation_asset_fingerprint: Some(&json!({"available_assets_sha256": "new-assets"})),
             prompt_output_language: PromptOutputLanguage::ZhCn,
-        },
-    ));
-}
-
-#[test]
-fn trims_reusable_frame_prefix_when_previous_image_is_missing_from_prompt_refs() {
-    let frames = vec![frame(1, vec![3, 9]), frame(2, vec![3, 9])];
-    let image_id_by_frame_number = HashMap::from([(1, 13)]);
-
-    let keep_len =
-        reusable_frame_prefix_len_with_previous_images(&frames, &image_id_by_frame_number);
-
-    assert_eq!(keep_len, 1);
-}
-
-#[test]
-fn reusable_boundary_frame_prefix_stops_before_stale_reference_image() {
-    let segment_plan = vec![segment(1), segment(2)];
-    let rows = vec![
-        row_for_boundary_frame(45, boundary_frame(1, vec![3, 9], vec![1])),
-        row_for_boundary_frame(50, boundary_frame(2, vec![3, 9, 13], vec![1, 2])),
-    ];
-    let allowed = HashSet::from([3, 9]);
-
-    let prefix =
-        boundary_frame_prompt_rows_prefix(rows, &segment_plan, &allowed, &HashMap::new()).unwrap();
-
-    assert_eq!(prefix.len(), 1);
-    assert_eq!(prefix[0].id, 45);
+        }
+        .matches_frame_image_source(&row)
+    );
 }

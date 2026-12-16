@@ -171,6 +171,22 @@ describe("runGenerationProgressTaskThen", () => {
     })).toBe("纠正中的输出");
   });
 
+  it("restores the latest preview from a snapshot and switches to adopted output", () => {
+    const streams = {
+      "preview.first": { text: "首次输出", nextOffset: 12, version: 1, lastSequence: 0 },
+      "preview.first.correction": { text: "纠正输出", nextOffset: 12, version: 1, lastSequence: 0 },
+    };
+    expect(pickDisplayStreamText(streams)).toBe("纠正输出");
+    expect(pickDisplayStreamText({
+      ...streams,
+      raw_json: { text: "正式结果", nextOffset: 12, version: 1, lastSequence: 0 },
+    })).toBe("正式结果");
+    expect(pickDisplayStreamText({
+      raw_json: { text: "上一阶段结果", nextOffset: 18, version: 1, lastSequence: 0 },
+      ...streams,
+    })).toBe("纠正输出");
+  });
+
   it("uses the authoritative transport phase without a stage-code mapping", async () => {
     const setProgress = vi.fn();
     const runProgressTask: RunProgressTask = async (_options, task) =>

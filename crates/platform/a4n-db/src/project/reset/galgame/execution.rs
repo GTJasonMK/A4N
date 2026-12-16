@@ -2,7 +2,7 @@ use a4n_db_models::models::project::novel_project;
 use a4n_domain::project::{ProjectStatus, ProjectStatusHistoryInput};
 use a4n_domain::project_reset::ProjectGeneratedDataResetOutcome;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, Set};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, Set};
 
 use super::super::types::ProjectResetDbError;
 use super::result::{GalgameResetOutcomeInput, galgame_reset_outcome};
@@ -49,6 +49,7 @@ pub(in crate::project::reset) async fn reset_galgame_generated_data_in_tx(
     .await?;
     let conversation_cleanup = project_db::delete_project_conversations(&tx, project_id).await?;
     let task_cleanup = project_db::delete_project_task_queue_records(&tx, project_id).await?;
+    crate::project::cleanup::delete_project_workflow_runs(&tx, project_id).await?;
 
     let mut active: novel_project::ActiveModel = project.into();
     active.status = Set(ProjectStatus::Draft.as_str().to_string());
@@ -79,7 +80,9 @@ pub(in crate::project::reset) async fn reset_galgame_generated_data_in_tx(
         format!("project-generated-data-reset:{project_id}"),
     )
     .await?;
-    // gate 保持 resetting；Host 清理 RAG 成功后再完成，崩溃时由同一 gate 接续。
+    crate::generation::complete_project_reset_in(&tx, project_id)
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
     tx.commit().await?;
 
     Ok(galgame_reset_outcome(GalgameResetOutcomeInput {

@@ -1,19 +1,18 @@
-use std::collections::HashSet;
-
-use a4n_api_contract::command_manifest::{API_COMMANDS, CommandDescriptor, command_descriptor};
+use a4n_api_contract::command_manifest::{API_COMMANDS, CommandAdmission, command_admission};
 use a4n_api_contract::package::{
-    PackageCommandAvailability, PackageCommandCategory, PackageDefinition, PackageHealth,
-    PackageHostState, PackageId, PackageInstallationState, PackageLifecycleAction,
-    PackageLifecycleState, PackageLifecycleSummary, PackageOverview, PackagePreferencesSummary,
-    PackageReasonCode, StartPackageLifecycleInput, UpdatePackagePreferencesInput, package_catalog,
+    GetPackageDownloadProgressInput, InstallPackageBundleInput, PackageBundleInstallSummary,
+    PackageBundleRemoveSummary, PackageBundleRollbackSummary, PackageCommandAvailability,
+    PackageCommandCategory, PackageDefinition, PackageDownloadProgressSummary,
+    PackageDownloadState, PackageHealth, PackageHostState, PackageId, PackageInstallationState,
+    PackageLifecycleAction, PackageLifecycleState, PackageLifecycleSummary, PackageOverview,
+    PackagePreferencesSummary, PackageProcesses, PackageReasonCode, RemovePackageBundleInput,
+    RollbackPackageBundleInput, StartPackageLifecycleInput, UpdatePackagePreferencesInput,
+    package_catalog,
 };
 use a4n_domain::package::HostPackageOperationRecord;
 use a4n_error::AppError;
-use a4n_service_protocol::{
-    EMBEDDING_SERVICE_NAME, EXPORT_SERVICE_NAME, HealthStatus, IMAGE_SERVICE_NAME,
-    IMPORT_SERVICE_NAME, LLM_SERVICE_NAME, PROMPT_SERVICE_NAME, RAG_SERVICE_NAME,
-    VIDEO_SERVICE_NAME,
-};
+use a4n_service_protocol::HealthStatus;
+use sha2::Digest;
 
 use super::OrchestratorContext;
 use crate::admin::AdminPermission;
@@ -21,6 +20,59 @@ use crate::admin::AdminPermission;
 mod mutations;
 
 impl OrchestratorContext {
+    fn package_download_path(&self, operation_id: &str, suffix: &str) -> std::path::PathBuf {
+        let key = format!("{:x}", sha2::Sha256::digest(operation_id.as_bytes()));
+        self.temp_dir()
+            .join("package-bundle-downloads")
+            .join(format!("{key}.{suffix}"))
+    }
+
+    pub(crate) async fn package_download_progress(
+        &self,
+        user_id: i64,
+        input: GetPackageDownloadProgressInput,
+    ) -> Result<PackageDownloadProgressSummary, AppError> {
+        self.require_admin_permission(user_id, AdminPermission::ManageSettings)
+            .await?;
+        let path = self.package_download_path(&input.operation_id, "progress.json");
+        if !path.is_file() {
+            return Ok(PackageDownloadProgressSummary {
+                operation_id: input.operation_id,
+                state: PackageDownloadState::Pending,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                error: None,
+            });
+        }
+        serde_json::from_slice(&std::fs::read(path).map_err(AppError::Io)?).map_err(|error| {
+            AppError::InvalidState {
+                current: format!("解析 package 下载进度失败: {error}"),
+                operation: "读取 package 下载进度".to_string(),
+            }
+        })
+    }
+
+    pub(crate) async fn cancel_package_download(
+        &self,
+        user_id: i64,
+        input: a4n_api_contract::package::CancelPackageDownloadInput,
+    ) -> Result<PackageDownloadProgressSummary, AppError> {
+        self.require_admin_permission(user_id, AdminPermission::ManageSettings)
+            .await?;
+        let marker = self.package_download_path(&input.operation_id, "cancel");
+        if let Some(parent) = marker.parent() {
+            std::fs::create_dir_all(parent).map_err(AppError::Io)?;
+        }
+        std::fs::write(marker, b"cancel\n").map_err(AppError::Io)?;
+        self.package_download_progress(
+            user_id,
+            GetPackageDownloadProgressInput {
+                operation_id: input.operation_id,
+            },
+        )
+        .await
+    }
+
     pub(crate) async fn package_overview(&self) -> Result<Vec<PackageOverview>, AppError> {
         let states = a4n_db::package::list_host_package_states(self.database.executor()).await?;
         let mut overview = Vec::new();
@@ -54,8 +106,16 @@ impl OrchestratorContext {
                 package_id: definition.id,
                 required: definition.required,
                 installation,
+                installed_version: state.and_then(|state| state.installed_version.clone()),
                 host_state,
-                health: self.package_health(definition.id).await,
+                health: if lifecycle.as_ref().is_some_and(|operation| {
+                    operation.action == PackageLifecycleAction::Enable
+                        && operation.state == PackageLifecycleState::Failed
+                }) {
+                    PackageHealth::Unhealthy
+                } else {
+                    self.package_health(definition.id).await
+                },
                 status_version,
                 lifecycle,
             });
@@ -68,9 +128,9 @@ impl OrchestratorContext {
         user_id: i64,
         command: &str,
     ) -> Result<PackageCommandAvailability, AppError> {
-        let descriptor = command_descriptor(command)
+        let admission = command_admission(command)
             .ok_or_else(|| AppError::NotFound(format!("未知 Host API 命令: {command}")))?;
-        self.package_command_availability_for_descriptor(user_id, &descriptor)
+        self.package_command_availability_for(user_id, command.to_owned(), admission)
             .await
     }
 
@@ -89,7 +149,7 @@ impl OrchestratorContext {
             });
         let mut result = Vec::with_capacity(command_names.len());
         for command in command_names {
-            let Some(descriptor) = command_descriptor(&command) else {
+            let Some(admission) = command_admission(&command) else {
                 result.push(PackageCommandAvailability {
                     command,
                     package_id: PackageId::Platform,
@@ -101,7 +161,7 @@ impl OrchestratorContext {
                 continue;
             };
             result.push(
-                self.package_command_availability_for_descriptor(user_id, &descriptor)
+                self.package_command_availability_for(user_id, command, admission)
                     .await?,
             );
         }
@@ -142,6 +202,27 @@ impl OrchestratorContext {
         else {
             return Ok(Some(PackageReasonCode::NotInstalled));
         };
+        if let Some(operation) =
+            a4n_db::package::latest_package_operation(self.database.executor(), package_id.as_str())
+                .await?
+        {
+            let artifact_operation = matches!(
+                operation.action.as_str(),
+                a4n_db::package::ACTION_INSTALL
+                    | a4n_db::package::ACTION_REMOVE
+                    | a4n_db::package::ACTION_UPDATE
+                    | a4n_db::package::ACTION_ROLLBACK
+            );
+            let operation_pending = matches!(
+                operation.state.as_str(),
+                a4n_db::package::OPERATION_PENDING
+                    | a4n_db::package::OPERATION_DRAINING
+                    | a4n_db::package::OPERATION_WAITING_EXTERNAL
+            );
+            if artifact_operation && operation_pending {
+                return Ok(Some(PackageReasonCode::OperationInProgress));
+            }
+        }
         if installation_state(&state.installation_state) != PackageInstallationState::Installed {
             return Ok(Some(match installation_state(&state.installation_state) {
                 PackageInstallationState::Incompatible => PackageReasonCode::Incompatible,
@@ -171,23 +252,347 @@ impl OrchestratorContext {
         a4n_db::package::pending_package_operations(self.database.executor()).await
     }
 
-    pub(crate) async fn enabled_package_service_names(&self) -> Result<Vec<String>, AppError> {
-        let states = a4n_db::package::list_host_package_states(self.database.executor()).await?;
-        let mut services = HashSet::new();
-        for state in states {
-            if state.installation_state != a4n_db::package::INSTALLATION_INSTALLED
-                || state.host_state != a4n_db::package::HOST_STATE_ENABLED
-            {
-                continue;
-            }
-            let Some(package_id) = PackageId::parse(&state.package_id) else {
-                continue;
-            };
-            services.extend(services_for_package(package_id).iter().copied());
+    pub(crate) async fn install_package_bundle(
+        &self,
+        user_id: i64,
+        input: InstallPackageBundleInput,
+    ) -> Result<PackageBundleInstallSummary, AppError> {
+        self.require_admin_permission(user_id, AdminPermission::ManageSettings)
+            .await?;
+        if input.bundle_url.is_some() {
+            return Err(AppError::InvalidState {
+                current: "bundle_url 必须先由 Runtime 下载并解包".into(),
+                operation: "安装 package bundle".into(),
+            });
         }
-        let mut services = services.into_iter().map(str::to_string).collect::<Vec<_>>();
-        services.sort();
-        Ok(services)
+        let bundle_path = input.bundle_path.as_deref().unwrap_or_default().trim();
+        if bundle_path.is_empty() {
+            return Err(AppError::InvalidArgument("bundle_path 不能为空".into()));
+        }
+        let path = std::path::Path::new(bundle_path);
+        if !path.is_absolute() {
+            return Err(AppError::InvalidArgument(
+                "bundle_path 必须是绝对路径".into(),
+            ));
+        }
+        let manifest_path = path.join(a4n_process_catalog::PACKAGE_BUNDLE_MANIFEST_FILE);
+        let manifest_bytes = std::fs::read(&manifest_path).map_err(AppError::Io)?;
+        let manifest: a4n_process_catalog::PackageBundleManifest =
+            serde_json::from_slice(&manifest_bytes).map_err(|error| {
+                AppError::InvalidArgument(format!("解析 package bundle manifest 失败: {error}"))
+            })?;
+        if manifest
+            .package_ids
+            .iter()
+            .filter_map(|id| PackageId::parse(id))
+            .any(PackageId::is_required)
+        {
+            return Err(AppError::InvalidArgument(
+                "基础功能包由核心应用更新，能力安装包不得覆盖基础功能包".into(),
+            ));
+        }
+        let operation_package = manifest
+            .package_ids
+            .iter()
+            .find_map(|id| PackageId::parse(id).filter(|package| !package.is_required()))
+            .or_else(|| {
+                manifest
+                    .package_ids
+                    .iter()
+                    .find_map(|id| PackageId::parse(id))
+            })
+            .ok_or_else(|| {
+                AppError::InvalidArgument("package bundle 没有已知 package id".into())
+            })?;
+        let store = a4n_process_catalog::PackageStore::new(self.data_dir());
+        let manifest_sha256 = format!("{:x}", sha2::Sha256::digest(&manifest_bytes));
+        let is_update = store
+            .load_lock()
+            .map_err(AppError::ConfigError)?
+            .is_some_and(|lock| {
+                lock.packages.iter().any(|entry| {
+                    entry.id == operation_package.as_str()
+                        && entry.manifest_sha256 != manifest_sha256
+                })
+            });
+        let action = if is_update {
+            a4n_db::package::ACTION_UPDATE
+        } else {
+            a4n_db::package::ACTION_INSTALL
+        };
+        let operation_id = input
+            .operation_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let operation = a4n_db::package::start_package_artifact_operation(
+            self.database.executor(),
+            &operation_id,
+            operation_package.as_str(),
+            action,
+            Some((&manifest.version, &manifest_sha256)),
+            Some(user_id),
+        )
+        .await?;
+        if operation.state == a4n_db::package::OPERATION_FAILED {
+            return Err(AppError::InvalidState {
+                current: operation
+                    .error
+                    .unwrap_or_else(|| "功能包文件操作已失败".to_string()),
+                operation: "重试功能包文件操作".to_string(),
+            });
+        }
+        if operation.state != a4n_db::package::OPERATION_COMPLETED {
+            if let Err(error) = store.install_signed_bundle(path, &manifest_sha256) {
+                a4n_db::package::finish_package_artifact_operation(
+                    self.database.executor(),
+                    &operation_id,
+                    operation.status_version,
+                    a4n_db::package::OPERATION_FAILED,
+                    Some(PackageReasonCode::CapabilityUnavailable.as_str()),
+                    Some(&error),
+                )
+                .await?;
+                return Err(AppError::ConfigError(error));
+            }
+            self.initialize_package_states().await?;
+            a4n_db::package::finish_package_artifact_operation(
+                self.database.executor(),
+                &operation_id,
+                operation.status_version,
+                a4n_db::package::OPERATION_COMPLETED,
+                None,
+                None,
+            )
+            .await?;
+        }
+        let version = manifest.version;
+        let mut packages = manifest
+            .package_ids
+            .iter()
+            .filter_map(|id| PackageId::parse(id))
+            .collect::<Vec<_>>();
+        packages.sort_by_key(|package| package.as_str());
+        Ok(PackageBundleInstallSummary {
+            operation_id,
+            packages,
+            version,
+        })
+    }
+
+    pub(crate) async fn remove_package_bundle(
+        &self,
+        user_id: i64,
+        input: RemovePackageBundleInput,
+    ) -> Result<PackageBundleRemoveSummary, AppError> {
+        self.require_admin_permission(user_id, AdminPermission::ManageSettings)
+            .await?;
+        if let Some(operation_id) = input.operation_id.as_deref()
+            && let Some(operation) =
+                a4n_db::package::package_operation(self.database.executor(), operation_id).await?
+        {
+            if operation.package_id != input.package_id.as_str()
+                || operation.action != a4n_db::package::ACTION_REMOVE
+            {
+                return Err(AppError::InvalidArgument(
+                    "operation_id 已绑定到不同的功能包移除请求".to_string(),
+                ));
+            }
+            if operation.state == a4n_db::package::OPERATION_FAILED {
+                return Err(AppError::InvalidState {
+                    current: operation
+                        .error
+                        .unwrap_or_else(|| "功能包移除操作已失败".to_string()),
+                    operation: "重试功能包移除操作".to_string(),
+                });
+            }
+            if operation.state == a4n_db::package::OPERATION_COMPLETED {
+                let lock = a4n_process_catalog::PackageStore::new(self.data_dir())
+                    .load_lock()
+                    .map_err(AppError::ConfigError)?
+                    .ok_or_else(|| AppError::InvalidState {
+                        current: "已完成移除操作但安装锁不存在".to_string(),
+                        operation: "读取功能包移除结果".to_string(),
+                    })?;
+                let mut remaining_packages = lock
+                    .package_ids()
+                    .into_iter()
+                    .filter_map(|id| PackageId::parse(&id))
+                    .collect::<Vec<_>>();
+                remaining_packages.sort_by_key(|package| package.as_str());
+                return Ok(PackageBundleRemoveSummary {
+                    operation_id: operation_id.to_string(),
+                    package_id: input.package_id,
+                    remaining_packages,
+                });
+            }
+        }
+        let current = a4n_db::package::host_package_state(
+            self.database.executor(),
+            input.package_id.as_str(),
+        )
+        .await?
+        .ok_or_else(|| {
+            AppError::NotFound(format!("功能包状态不存在: {}", input.package_id.as_str()))
+        })?;
+        if current.installation_state != a4n_db::package::INSTALLATION_INSTALLED {
+            return Err(package_lifecycle_error(
+                input.package_id,
+                PackageReasonCode::NotInstalled,
+                "功能包尚未安装",
+            ));
+        }
+        if current.host_state != a4n_db::package::HOST_STATE_DISABLED {
+            return Err(package_lifecycle_error(
+                input.package_id,
+                PackageReasonCode::OperationInProgress,
+                "移除前必须先停用功能包",
+            ));
+        }
+        if !a4n_db::package::package_workload_snapshot(
+            self.database.executor(),
+            input.package_id.as_str(),
+        )
+        .await?
+        .is_empty()
+        {
+            return Err(package_lifecycle_error(
+                input.package_id,
+                PackageReasonCode::OperationInProgress,
+                "功能包仍有在途工作，不能移除",
+            ));
+        }
+        let operation_id = input
+            .operation_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let operation = a4n_db::package::start_package_artifact_operation(
+            self.database.executor(),
+            &operation_id,
+            input.package_id.as_str(),
+            a4n_db::package::ACTION_REMOVE,
+            None,
+            Some(user_id),
+        )
+        .await?;
+        if operation.state == a4n_db::package::OPERATION_FAILED {
+            return Err(AppError::InvalidState {
+                current: operation
+                    .error
+                    .unwrap_or_else(|| "功能包移除操作已失败".to_string()),
+                operation: "重试功能包移除操作".to_string(),
+            });
+        }
+        let lock = match a4n_process_catalog::PackageStore::new(self.data_dir())
+            .remove_package(input.package_id.as_str())
+        {
+            Ok(lock) => lock,
+            Err(error) => {
+                let _ = a4n_db::package::finish_package_artifact_operation(
+                    self.database.executor(),
+                    &operation_id,
+                    operation.status_version,
+                    a4n_db::package::OPERATION_FAILED,
+                    Some(PackageReasonCode::CapabilityUnavailable.as_str()),
+                    Some(&error),
+                )
+                .await;
+                return Err(AppError::ConfigError(error));
+            }
+        };
+        self.initialize_package_states().await?;
+        a4n_db::package::finish_package_artifact_operation(
+            self.database.executor(),
+            &operation_id,
+            operation.status_version,
+            a4n_db::package::OPERATION_COMPLETED,
+            None,
+            None,
+        )
+        .await?;
+        let mut remaining_packages = lock
+            .package_ids()
+            .into_iter()
+            .filter_map(|id| PackageId::parse(&id))
+            .collect::<Vec<_>>();
+        remaining_packages.sort_by_key(|package| package.as_str());
+        Ok(PackageBundleRemoveSummary {
+            operation_id,
+            package_id: input.package_id,
+            remaining_packages,
+        })
+    }
+
+    pub(crate) async fn rollback_package_bundle(
+        &self,
+        user_id: i64,
+        input: RollbackPackageBundleInput,
+    ) -> Result<PackageBundleRollbackSummary, AppError> {
+        self.require_admin_permission(user_id, AdminPermission::ManageSettings)
+            .await?;
+        let operation = if let Some(operation) =
+            a4n_db::package::package_operation(self.database.executor(), &input.operation_id)
+                .await?
+        {
+            if operation.package_id != input.package_id.as_str()
+                || operation.action != a4n_db::package::ACTION_ROLLBACK
+            {
+                return Err(AppError::InvalidArgument(
+                    "operation_id 已绑定到不同的功能包回滚请求".into(),
+                ));
+            }
+            operation
+        } else {
+            let current = a4n_db::package::host_package_state(
+                self.database.executor(),
+                input.package_id.as_str(),
+            )
+            .await?
+            .ok_or_else(|| AppError::NotFound("功能包状态不存在".into()))?;
+            if current.host_state != a4n_db::package::HOST_STATE_DISABLED
+                || !a4n_db::package::package_workload_snapshot(
+                    self.database.executor(),
+                    input.package_id.as_str(),
+                )
+                .await?
+                .is_empty()
+            {
+                return Err(package_lifecycle_error(
+                    input.package_id,
+                    PackageReasonCode::OperationInProgress,
+                    "回滚前必须先停用功能包并等待在途任务结束",
+                ));
+            }
+            let target = a4n_process_catalog::PackageStore::new(self.data_dir())
+                .rollback_target(input.package_id.as_str())
+                .map_err(AppError::ConfigError)?;
+            a4n_db::package::start_package_artifact_operation(
+                self.database.executor(),
+                &input.operation_id,
+                input.package_id.as_str(),
+                a4n_db::package::ACTION_ROLLBACK,
+                target
+                    .as_ref()
+                    .map(a4n_process_catalog::PackageInstallationEntry::artifact_identity),
+                Some(user_id),
+            )
+            .await?
+        };
+        let operation = self
+            .advance_package_lifecycle(&operation.operation_id)
+            .await?;
+        if operation.state == a4n_db::package::OPERATION_FAILED {
+            return Err(AppError::InvalidState {
+                current: operation
+                    .error
+                    .unwrap_or_else(|| "功能包回滚操作已失败".to_string()),
+                operation: "重试功能包回滚操作".to_string(),
+            });
+        }
+        Ok(PackageBundleRollbackSummary {
+            operation_id: input.operation_id,
+            package_id: input.package_id,
+            version: operation.requested_version,
+        })
     }
 
     pub(crate) async fn package_workload_snapshot(
@@ -197,57 +602,43 @@ impl OrchestratorContext {
         a4n_db::package::package_workload_snapshot(self.database.executor(), package_id).await
     }
 
-    /// 返回可以安全停止的 managed service。任何其他包处于未知、过渡或
-    /// 明确启用状态时都保留共享 service，避免停用一个包误杀另一个包。
-    pub(crate) async fn package_services_safe_to_stop(
+    /// Keep shared processes while another package is enabled, transitioning, or unknown.
+    async fn package_processes_safe_to_stop(
         &self,
         package_id: PackageId,
-    ) -> Result<Vec<String>, AppError> {
-        let target_services = services_for_package(package_id);
-        if target_services.is_empty() {
-            return Ok(Vec::new());
-        }
+    ) -> Result<PackageProcesses, AppError> {
+        let mut target = processes_for_package(package_id);
         let states = a4n_db::package::list_host_package_states(self.database.executor()).await?;
         let catalog = package_catalog();
-        let safe_services = target_services
+        for definition in catalog
+            .packages
             .iter()
-            .filter(|service| {
-                catalog
-                    .packages
-                    .iter()
-                    .filter(|definition| definition.id != package_id)
-                    .all(|definition| {
-                        if !services_for_package(definition.id).contains(service) {
-                            return true;
-                        }
-                        let Some(state) = states
-                            .iter()
-                            .find(|state| state.package_id == definition.id.as_str())
-                        else {
-                            return false;
-                        };
-                        matches!(
-                            (state.installation_state.as_str(), state.host_state.as_str()),
-                            (
-                                a4n_db::package::INSTALLATION_MISSING
-                                    | a4n_db::package::INSTALLATION_INCOMPATIBLE,
-                                _
-                            ) | (_, a4n_db::package::HOST_STATE_DISABLED)
-                        )
-                    })
-            })
-            .map(|service| (*service).to_string())
-            .collect();
-        Ok(safe_services)
-    }
-
-    /// 返回该包直接拥有的 service。生命周期进程装配由 Runtime 执行，
-    /// 但 service 归属必须继续由包策略唯一维护。
-    pub(crate) fn package_service_names(&self, package_id: PackageId) -> Vec<String> {
-        services_for_package(package_id)
-            .iter()
-            .map(|service| (*service).to_string())
-            .collect()
+            .filter(|definition| definition.id != package_id)
+        {
+            let may_require_processes = states
+                .iter()
+                .find(|state| state.package_id == definition.id.as_str())
+                .is_none_or(|state| {
+                    !matches!(
+                        (state.installation_state.as_str(), state.host_state.as_str()),
+                        (
+                            a4n_db::package::INSTALLATION_MISSING
+                                | a4n_db::package::INSTALLATION_INCOMPATIBLE,
+                            _
+                        ) | (_, a4n_db::package::HOST_STATE_DISABLED)
+                    )
+                });
+            if may_require_processes {
+                let retained = processes_for_package(definition.id);
+                target
+                    .services
+                    .retain(|name| !retained.services.contains(name));
+                target
+                    .workers
+                    .retain(|name| !retained.workers.contains(name));
+            }
+        }
+        Ok(target)
     }
 
     pub(crate) async fn get_package_operation(
@@ -279,14 +670,15 @@ impl OrchestratorContext {
         })
     }
 
-    async fn package_command_availability_for_descriptor(
+    async fn package_command_availability_for(
         &self,
         user_id: i64,
-        descriptor: &CommandDescriptor,
+        command: String,
+        admission: &CommandAdmission,
     ) -> Result<PackageCommandAvailability, AppError> {
         let state = a4n_db::package::host_package_state(
             self.database.executor(),
-            descriptor.package_id.as_str(),
+            admission.package_id.as_str(),
         )
         .await?;
         let status_version = state
@@ -296,10 +688,10 @@ impl OrchestratorContext {
             .unwrap_or(0);
         let mut reason_code = PackageReasonCode::Allowed;
         let mut available = true;
-        let read_or_maintenance = descriptor.effect == "read"
-            || descriptor.package_category == PackageCommandCategory::Maintenance;
+        let read_or_maintenance = admission.effect == "read"
+            || admission.package_category == PackageCommandCategory::Maintenance;
 
-        if descriptor.auth == "admin" && !self.is_active_admin_user(user_id).await? {
+        if admission.auth == "admin" && !self.is_active_admin_user(user_id).await? {
             available = false;
             reason_code = PackageReasonCode::HostAdminRequired;
         } else if let Some(state) = state {
@@ -314,8 +706,12 @@ impl OrchestratorContext {
                     reason_code = PackageReasonCode::NotInstalled;
                 }
             }
-            if available && !read_or_maintenance {
-                match host_state(&state.host_state)? {
+            let current_host_state = host_state(&state.host_state)?;
+            let retained_access = read_or_maintenance
+                && (admission.worker.is_none()
+                    || current_host_state == PackageHostState::Disabling);
+            if available && !retained_access {
+                match current_host_state {
                     PackageHostState::Enabled => {}
                     PackageHostState::Disabled => {
                         available = false;
@@ -337,16 +733,20 @@ impl OrchestratorContext {
         }
 
         if available && !read_or_maintenance {
-            let dependencies_available = self.dependencies_available(descriptor.package_id).await?;
-            if !dependencies_available || !self.required_capabilities_available(descriptor).await {
+            let dependencies_available = self.dependencies_available(admission.package_id).await?;
+            if !dependencies_available
+                || !self
+                    .required_capabilities_available(admission.required_capabilities)
+                    .await
+            {
                 available = false;
                 reason_code = PackageReasonCode::CapabilityUnavailable;
             }
         }
         Ok(PackageCommandAvailability {
-            command: descriptor.name.clone(),
-            package_id: descriptor.package_id,
-            category: descriptor.package_category,
+            command,
+            package_id: admission.package_id,
+            category: admission.package_category,
             available,
             reason_code,
             status_version,
@@ -391,8 +791,8 @@ impl OrchestratorContext {
         Ok(true)
     }
 
-    async fn required_capabilities_available(&self, descriptor: &CommandDescriptor) -> bool {
-        for capability in &descriptor.required_capabilities {
+    async fn required_capabilities_available(&self, capabilities: &[&str]) -> bool {
+        for capability in capabilities {
             let Some(service) = service_for_capability(capability) else {
                 return false;
             };
@@ -415,7 +815,7 @@ impl OrchestratorContext {
             return PackageHealth::Healthy;
         }
         let mut unknown = false;
-        for service in services {
+        for service in &services {
             match self.service_manager.health(service).await {
                 Ok(health) if health.status == HealthStatus::Healthy => {}
                 Ok(_) => return PackageHealth::Unhealthy,
@@ -457,16 +857,19 @@ impl a4n_api_contract::package::PackageReadApplicationPort for OrchestratorConte
         self.package_execution_enabled(package_id).await
     }
 
-    fn owned_services(&self, package_id: PackageId) -> Vec<String> {
-        self.package_service_names(package_id)
+    async fn health(&self, package_id: PackageId) -> PackageHealth {
+        self.package_health(package_id).await
     }
 
-    async fn services_safe_to_stop(&self, package_id: PackageId) -> Result<Vec<String>, AppError> {
-        self.package_services_safe_to_stop(package_id).await
+    fn owned_processes(&self, package_id: PackageId) -> PackageProcesses {
+        processes_for_package(package_id)
     }
 
-    async fn enabled_services(&self) -> Result<Vec<String>, AppError> {
-        self.enabled_package_service_names().await
+    async fn processes_safe_to_stop(
+        &self,
+        package_id: PackageId,
+    ) -> Result<PackageProcesses, AppError> {
+        self.package_processes_safe_to_stop(package_id).await
     }
 
     async fn has_workload(&self, package_id: PackageId) -> Result<bool, AppError> {
@@ -488,6 +891,7 @@ impl a4n_api_contract::package::PackageReadApplicationPort for OrchestratorConte
                     operation_id: operation.operation_id,
                     package_id: operation.package_id,
                     action: operation.action,
+                    requested_by_user_id: operation.requested_by_user_id,
                 },
             )
             .collect())
@@ -507,6 +911,14 @@ impl a4n_api_contract::package::PackageReadApplicationPort for OrchestratorConte
         user_id: i64,
     ) -> Result<a4n_api_contract::package::PackagePreferencesSummary, AppError> {
         self.package_preferences(user_id).await
+    }
+
+    async fn download_progress(
+        &self,
+        user_id: i64,
+        input: a4n_api_contract::package::GetPackageDownloadProgressInput,
+    ) -> Result<a4n_api_contract::package::PackageDownloadProgressSummary, AppError> {
+        self.package_download_progress(user_id, input).await
     }
 }
 
@@ -533,10 +945,16 @@ fn package_lifecycle_error(
     }
 }
 
-fn lifecycle_action(action: &PackageLifecycleAction) -> &'static str {
+fn lifecycle_action(action: &PackageLifecycleAction) -> Result<&'static str, AppError> {
     match action {
-        PackageLifecycleAction::Enable => "enable",
-        PackageLifecycleAction::Disable => "disable",
+        PackageLifecycleAction::Enable => Ok(a4n_db::package::ACTION_ENABLE),
+        PackageLifecycleAction::Disable => Ok(a4n_db::package::ACTION_DISABLE),
+        PackageLifecycleAction::Install
+        | PackageLifecycleAction::Remove
+        | PackageLifecycleAction::Update
+        | PackageLifecycleAction::Rollback => Err(AppError::InvalidArgument(
+            "安装、更新和移除必须使用对应的 bundle 命令".to_string(),
+        )),
     }
 }
 
@@ -575,6 +993,10 @@ fn package_lifecycle_summary(
     let action = match operation.action.as_str() {
         "enable" => PackageLifecycleAction::Enable,
         "disable" => PackageLifecycleAction::Disable,
+        "install" => PackageLifecycleAction::Install,
+        "remove" => PackageLifecycleAction::Remove,
+        "update" => PackageLifecycleAction::Update,
+        "rollback" => PackageLifecycleAction::Rollback,
         other => {
             return Err(AppError::InvalidState {
                 current: format!("未知功能包操作动作: {other}"),
@@ -653,33 +1075,20 @@ fn parse_hidden_package_ids(value: serde_json::Value) -> Result<Vec<PackageId>, 
 }
 
 fn service_for_capability(capability: &str) -> Option<&'static str> {
-    match capability {
-        "prompt" => Some(PROMPT_SERVICE_NAME),
-        "llm" => Some(LLM_SERVICE_NAME),
-        "embedding" => Some(EMBEDDING_SERVICE_NAME),
-        "rag" => Some(RAG_SERVICE_NAME),
-        "image" => Some(IMAGE_SERVICE_NAME),
-        "video" => Some(VIDEO_SERVICE_NAME),
-        "import" => Some(IMPORT_SERVICE_NAME),
-        "export" => Some(EXPORT_SERVICE_NAME),
-        _ => None,
-    }
+    a4n_process_catalog::service_catalog_entry_ref(capability).map(|entry| entry.name.as_str())
 }
 
-fn services_for_package(package_id: PackageId) -> &'static [&'static str] {
-    match package_id {
-        PackageId::AiWorkflow => &[PROMPT_SERVICE_NAME, LLM_SERVICE_NAME],
-        PackageId::VectorRag => &[EMBEDDING_SERVICE_NAME, RAG_SERVICE_NAME],
-        PackageId::Manga => &[IMAGE_SERVICE_NAME],
-        PackageId::Video => &[VIDEO_SERVICE_NAME],
-        PackageId::Galgame => &[IMAGE_SERVICE_NAME, VIDEO_SERVICE_NAME],
-        PackageId::ExternalImport => &[IMPORT_SERVICE_NAME],
-        PackageId::Export => &[EXPORT_SERVICE_NAME],
-        PackageId::Platform
-        | PackageId::NovelManagement
-        | PackageId::LineageView
-        | PackageId::Agent
-        | PackageId::Canvas => &[],
+fn services_for_package(package_id: PackageId) -> Vec<String> {
+    processes_for_package(package_id).services
+}
+
+fn processes_for_package(package_id: PackageId) -> PackageProcesses {
+    let selection =
+        a4n_process_catalog::resolve_capability_package_set(&[package_id.as_str().to_string()])
+            .expect("embedded capability dependencies must be valid");
+    PackageProcesses {
+        services: selection.services,
+        workers: selection.workers,
     }
 }
 
@@ -701,6 +1110,575 @@ mod tests {
         );
         assert!(host_state("unknown").is_err());
         assert!(parse_status_version(-1, "test").is_err());
+    }
+
+    #[tokio::test]
+    async fn artifact_recovery_completes_an_already_switched_rollback() {
+        use a4n_process_catalog::{
+            PACKAGE_INSTALLATION_LOCK_SCHEMA_VERSION, PackageInstallationEntry,
+            PackageInstallationLock, PackageStore, resolve_capability_package_set,
+            write_package_installation_lock_atomic,
+        };
+
+        let database = Arc::new(connect_test_database().await);
+        let directory = a4n_test_support::process::SidecarProcessTestDir::new("package-rollback");
+        let context = crate::test_support::TestOrchestratorBuilder::new(database.clone())
+            .with_config(a4n_config::app_config::AppConfig {
+                data_dir: directory.path().into(),
+                ..Default::default()
+            })
+            .build()
+            .await;
+        let package_id = PackageId::LineageView.as_str();
+        let store = PackageStore::new(directory.path());
+        let switched = PackageInstallationLock {
+            schema_version: PACKAGE_INSTALLATION_LOCK_SCHEMA_VERSION,
+            packages: resolve_capability_package_set(&[package_id.into()])
+                .unwrap()
+                .packages
+                .into_iter()
+                .map(|id| PackageInstallationEntry {
+                    root: if id == package_id {
+                        "bundles/lineage-v1"
+                    } else {
+                        "builtin"
+                    }
+                    .into(),
+                    id,
+                    version: "1.0.0".into(),
+                    manifest_sha256: "a".repeat(64),
+                })
+                .collect(),
+        };
+        write_package_installation_lock_atomic(&store.lock_path(), &switched).unwrap();
+        context.initialize_package_states().await.unwrap();
+        context
+            .record_package_startup_failure(PackageId::LineageView, "disabled fixture".into())
+            .await
+            .unwrap();
+        let manifest = "a".repeat(64);
+        let update_id = Uuid::new_v4().to_string();
+        a4n_db::package::start_package_artifact_operation(
+            database.as_ref(),
+            &update_id,
+            package_id,
+            a4n_db::package::ACTION_UPDATE,
+            Some(("1.0.0", &"b".repeat(64))),
+            None,
+        )
+        .await
+        .unwrap();
+        let interrupted = context.advance_package_lifecycle(&update_id).await.unwrap();
+        assert_eq!(interrupted.state, a4n_db::package::OPERATION_FAILED);
+        assert_eq!(store.load_lock().unwrap().as_ref(), Some(&switched));
+
+        let operation_id = Uuid::new_v4().to_string();
+        a4n_db::package::start_package_artifact_operation(
+            database.as_ref(),
+            &operation_id,
+            package_id,
+            a4n_db::package::ACTION_ROLLBACK,
+            Some(("1.0.0", &manifest)),
+            None,
+        )
+        .await
+        .unwrap();
+
+        let finished = context
+            .advance_package_lifecycle(&operation_id)
+            .await
+            .unwrap();
+        assert_eq!(finished.state, a4n_db::package::OPERATION_COMPLETED);
+        assert_eq!(store.load_lock().unwrap(), Some(switched));
+    }
+
+    #[tokio::test]
+    async fn failed_first_activation_recovers_the_previous_package_version() {
+        use a4n_api_contract::package::PackageMutationApplicationPort;
+        use a4n_db::package as db;
+        use a4n_process_catalog::{
+            PACKAGE_BUNDLE_MANIFEST_FILE, PACKAGE_BUNDLE_MANIFEST_SCHEMA_VERSION,
+            PACKAGE_INSTALLATION_LOCK_SCHEMA_VERSION, PackageBundleManifest,
+            PackageInstallationEntry, PackageInstallationLock, PackageStore,
+            resolve_capability_package_set, write_package_installation_lock_atomic,
+        };
+
+        let database = Arc::new(connect_test_database().await);
+        let conn = database.as_ref();
+        let directory =
+            a4n_test_support::process::SidecarProcessTestDir::new("package-update-failed");
+        let context = crate::test_support::TestOrchestratorBuilder::new(database.clone())
+            .with_config(a4n_config::app_config::AppConfig {
+                data_dir: directory.path().into(),
+                ..Default::default()
+            })
+            .build()
+            .await;
+        let package = PackageId::LineageView;
+        let package_id = package.as_str();
+        let store = PackageStore::new(directory.path());
+        let manifest = serde_json::to_vec(&PackageBundleManifest {
+            schema_version: PACKAGE_BUNDLE_MANIFEST_SCHEMA_VERSION,
+            package_ids: vec![package_id.into()],
+            version: "1.0.0".into(),
+            required_core_libraries: Default::default(),
+            files: Vec::new(),
+        })
+        .unwrap();
+        let manifest_sha256 = format!("{:x}", sha2::Sha256::digest(&manifest));
+        let old_root = store.lock_path().parent().unwrap().join("bundles/old");
+        std::fs::create_dir_all(&old_root).unwrap();
+        std::fs::write(old_root.join(PACKAGE_BUNDLE_MANIFEST_FILE), manifest).unwrap();
+        let previous = PackageInstallationLock {
+            schema_version: PACKAGE_INSTALLATION_LOCK_SCHEMA_VERSION,
+            packages: resolve_capability_package_set(&[package_id.into()])
+                .unwrap()
+                .packages
+                .into_iter()
+                .map(|id| PackageInstallationEntry {
+                    root: if id == package_id {
+                        "bundles/old"
+                    } else {
+                        "builtin"
+                    }
+                    .into(),
+                    id,
+                    version: "1.0.0".into(),
+                    manifest_sha256: manifest_sha256.clone(),
+                })
+                .collect(),
+        };
+        let mut updated = previous.clone();
+        let entry = updated
+            .packages
+            .iter_mut()
+            .find(|entry| entry.id == package_id)
+            .unwrap();
+        entry.root = "bundles/updated".into();
+        let update_sha256 = "b".repeat(64);
+        entry.manifest_sha256 = update_sha256.clone();
+        let bundle = store.lock_path().parent().unwrap().join(&entry.root);
+        write_package_installation_lock_atomic(&bundle.join(".package-rollback.json"), &previous)
+            .unwrap();
+        write_package_installation_lock_atomic(&store.lock_path(), &updated).unwrap();
+        context.initialize_package_states().await.unwrap();
+        context
+            .record_package_startup_failure(package, "disabled fixture".into())
+            .await
+            .unwrap();
+        let update = db::start_package_artifact_operation(
+            conn,
+            "update",
+            package_id,
+            db::ACTION_UPDATE,
+            Some(("1.0.0", &update_sha256)),
+            Some(7),
+        )
+        .await
+        .unwrap();
+        db::finish_package_artifact_operation(
+            conn,
+            "update",
+            update.status_version,
+            db::OPERATION_COMPLETED,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        let state = db::host_package_state(conn, package_id)
+            .await
+            .unwrap()
+            .unwrap();
+        db::start_package_lifecycle(
+            conn,
+            "enable",
+            package_id,
+            db::ACTION_ENABLE,
+            None,
+            7,
+            state.status_version,
+        )
+        .await
+        .unwrap();
+        context
+            .fail_enable("enable", "Worker stopped before readiness")
+            .await
+            .unwrap();
+        context
+            .fail_enable("enable", "repeated completion")
+            .await
+            .unwrap();
+        let [rollback]: [a4n_domain::package::HostPackageOperationRecord; 1] =
+            db::pending_package_operations(conn)
+                .await
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let failure = db::package_operation(conn, "enable")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(failure.state, db::OPERATION_FAILED);
+        assert_eq!(
+            failure.error.as_deref(),
+            Some("Worker stopped before readiness")
+        );
+        assert_eq!(rollback.action, db::ACTION_ROLLBACK);
+        assert_eq!(
+            rollback.requested_artifact(),
+            Some(("1.0.0", manifest_sha256.as_str()))
+        );
+        assert_eq!(store.load_lock().unwrap(), Some(updated));
+        let state = db::host_package_state(conn, package_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.host_state, db::HOST_STATE_DISABLED);
+        assert!(
+            db::start_package_lifecycle(
+                conn,
+                "retry",
+                package_id,
+                db::ACTION_ENABLE,
+                None,
+                7,
+                state.status_version
+            )
+            .await
+            .is_err()
+        );
+
+        let completed = context
+            .advance_package_lifecycle(&rollback.operation_id)
+            .await
+            .unwrap();
+        assert_eq!(completed.state, db::OPERATION_COMPLETED);
+        let restored = store.load_lock().unwrap().unwrap();
+        assert_eq!(restored.packages.len(), previous.packages.len());
+        assert!(
+            previous
+                .packages
+                .iter()
+                .all(|entry| restored.packages.contains(entry))
+        );
+        let state = db::host_package_state(conn, package_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.host_state, db::HOST_STATE_DISABLED);
+        assert_eq!(state.installed_version.as_deref(), Some("1.0.0"));
+        assert!(
+            db::pending_package_operations(conn)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn startup_keeps_core_enabled_and_closes_optional_admission() {
+        let database = Arc::new(connect_test_database().await);
+        let context = crate::test_support::TestOrchestratorBuilder::new(database.clone())
+            .build()
+            .await;
+        let packages = package_catalog().packages;
+        ensure_host_package_states(
+            database.as_ref(),
+            &packages
+                .iter()
+                .map(|package| package.id.as_str().to_string())
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .unwrap();
+        a4n_api_contract::package::PackageMutationApplicationPort::prepare_startup(&context)
+            .await
+            .unwrap();
+        for package in packages {
+            let current = host_package_state(database.as_ref(), package.id.as_str())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                current.host_state,
+                if package.required {
+                    "enabled"
+                } else {
+                    "enabling"
+                }
+            );
+            assert_eq!(
+                context.package_execution_enabled(package.id).await.unwrap(),
+                package.required
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn optional_package_startup_failure_disables_only_that_package_and_records_reason() {
+        let database = Arc::new(connect_test_database().await);
+        let context = crate::test_support::TestOrchestratorBuilder::new(Arc::clone(&database))
+            .build()
+            .await;
+        ensure_host_package_states(
+            database.as_ref(),
+            &package_catalog()
+                .packages
+                .iter()
+                .map(|package| package.id.as_str().to_string())
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .unwrap();
+        context
+            .record_package_startup_failure(
+                PackageId::Video,
+                "video worker readiness failed".into(),
+            )
+            .await
+            .unwrap();
+        let state = host_package_state(database.as_ref(), PackageId::Video.as_str())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.host_state, a4n_db::package::HOST_STATE_DISABLED);
+        let operation =
+            a4n_db::package::latest_package_operation(database.as_ref(), PackageId::Video.as_str())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(operation.state, a4n_db::package::OPERATION_FAILED);
+        assert_eq!(operation.requested_by_user_id, None);
+        assert_eq!(
+            operation.reason_code.as_deref(),
+            Some("capability_unavailable")
+        );
+        assert!(operation.error.unwrap().contains("readiness failed"));
+        context
+            .record_package_startup_failure(
+                PackageId::LineageView,
+                "source-snapshot-worker exited".into(),
+            )
+            .await
+            .unwrap();
+        let source_read = context
+            .package_command_availability(1, "list_source_snapshot_chapters")
+            .await
+            .unwrap();
+        assert_eq!(source_read.package_id, PackageId::LineageView);
+        assert!(!source_read.available);
+        assert_eq!(source_read.reason_code, PackageReasonCode::Disabled);
+        let overview = context.package_overview().await.unwrap();
+        assert_eq!(
+            overview
+                .iter()
+                .find(|package| package.package_id == PackageId::Video)
+                .unwrap()
+                .health,
+            PackageHealth::Unhealthy
+        );
+        assert_eq!(
+            host_package_state(database.as_ref(), PackageId::AiWorkflow.as_str())
+                .await
+                .unwrap()
+                .unwrap()
+                .host_state,
+            a4n_db::package::HOST_STATE_ENABLED
+        );
+
+        let repair = start_package_lifecycle(
+            database.as_ref(),
+            &Uuid::new_v4().to_string(),
+            PackageId::Video.as_str(),
+            "enable",
+            None,
+            7,
+            state.status_version,
+        )
+        .await
+        .unwrap();
+        assert_eq!(repair.requested_by_user_id, Some(7));
+        assert!(repair.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn required_package_startup_failure_keeps_state_and_operation_ledger_unchanged() {
+        let database = Arc::new(connect_test_database().await);
+        let context = crate::test_support::TestOrchestratorBuilder::new(Arc::clone(&database))
+            .build()
+            .await;
+        ensure_host_package_states(database.as_ref(), &[PackageId::Platform.as_str().into()])
+            .await
+            .unwrap();
+        let before = host_package_state(database.as_ref(), PackageId::Platform.as_str())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            context
+                .record_package_startup_failure(PackageId::Platform, "failed".into())
+                .await
+                .is_err()
+        );
+        let after = host_package_state(database.as_ref(), PackageId::Platform.as_str())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(before, after);
+        assert!(
+            a4n_db::package::latest_package_operation(
+                database.as_ref(),
+                PackageId::Platform.as_str()
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn package_process_sets_keep_shared_dependencies_and_close_inactive_admission() {
+        let database = Arc::new(connect_test_database().await);
+        let context = crate::test_support::TestOrchestratorBuilder::new(Arc::clone(&database))
+            .build()
+            .await;
+        let ids = package_catalog()
+            .packages
+            .iter()
+            .map(|definition| definition.id.as_str().into())
+            .collect::<Vec<_>>();
+        ensure_host_package_states(database.as_ref(), &ids)
+            .await
+            .unwrap();
+        let video = host_package_state(database.as_ref(), PackageId::Video.as_str())
+            .await
+            .unwrap()
+            .unwrap();
+        start_package_lifecycle(
+            database.as_ref(),
+            &Uuid::new_v4().to_string(),
+            PackageId::Video.as_str(),
+            "disable",
+            None,
+            7,
+            video.status_version,
+        )
+        .await
+        .unwrap();
+        assert!(
+            !context
+                .package_execution_enabled(PackageId::Video)
+                .await
+                .unwrap()
+        );
+        assert!(
+            context
+                .package_execution_enabled(PackageId::Agent)
+                .await
+                .unwrap()
+        );
+        let safe = context
+            .package_processes_safe_to_stop(PackageId::Video)
+            .await
+            .unwrap();
+        assert!(
+            safe.workers.is_empty(),
+            "Canvas still requires shared video records"
+        );
+        assert!(
+            safe.services.is_empty(),
+            "other enabled packages still require the shared providers"
+        );
+        a4n_db::package::reconcile_package_installation_state(
+            database.as_ref(),
+            PackageId::Agent.as_str(),
+            a4n_db::package::INSTALLATION_MISSING,
+        )
+        .await
+        .unwrap();
+        assert!(
+            !context
+                .package_execution_enabled(PackageId::Agent)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn worker_reads_and_cancel_close_after_drain_but_remain_available_while_draining() {
+        let database = Arc::new(connect_test_database().await);
+        let context = crate::test_support::TestOrchestratorBuilder::new(Arc::clone(&database))
+            .build()
+            .await;
+        let user_id = crate::test_support::create_test_user(database.as_ref()).await;
+        ensure_host_package_states(
+            database.as_ref(),
+            &[
+                PackageId::Manga.as_str().into(),
+                PackageId::Platform.as_str().into(),
+            ],
+        )
+        .await
+        .unwrap();
+        let state = host_package_state(database.as_ref(), PackageId::Manga.as_str())
+            .await
+            .unwrap()
+            .unwrap();
+        let operation = start_package_lifecycle(
+            database.as_ref(),
+            &Uuid::new_v4().to_string(),
+            "manga",
+            "disable",
+            None,
+            user_id,
+            state.status_version,
+        )
+        .await
+        .unwrap();
+        let commands = [
+            "get_manga_pipeline_status",
+            "list_manga_page_prompts",
+            "cancel_manga_pipeline",
+        ];
+        for command in commands {
+            assert!(
+                context
+                    .package_command_availability(user_id, command)
+                    .await
+                    .unwrap()
+                    .available
+            );
+        }
+        a4n_db::package::finish_package_lifecycle(
+            database.as_ref(),
+            &operation.operation_id,
+            operation.status_version,
+            a4n_db::package::OPERATION_COMPLETED,
+            a4n_db::package::HOST_STATE_DISABLED,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        for command in commands {
+            let availability = context
+                .package_command_availability(user_id, command)
+                .await
+                .unwrap();
+            assert!(!availability.available, "{command}");
+            assert_eq!(availability.reason_code, PackageReasonCode::Disabled);
+        }
+        assert!(
+            context
+                .package_command_availability(user_id, "list_chapters")
+                .await
+                .unwrap()
+                .reason_code
+                != PackageReasonCode::Disabled
+        );
     }
 
     #[tokio::test]

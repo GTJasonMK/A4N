@@ -3,7 +3,7 @@ use std::path::Path;
 
 use a4n_domain::chapter::PartOutlineRecord;
 use a4n_llm_provider_contract::provider::MessageRole;
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use chrono::Utc;
 use serde_json::json;
 

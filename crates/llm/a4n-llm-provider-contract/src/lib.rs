@@ -1,7 +1,7 @@
 //! Pure in-process contracts shared by LLM providers and their Host adapters.
 //!
-//! Context assembly, gateway wire payloads, and provider implementations stay
-//! outside this crate so concrete providers do not compile the LLM workflow.
+//! The upstream request codec is shared by transport and cost history. Context
+//! assembly, gateway envelopes, and HTTP execution are owned by their callers.
 
 pub fn estimate_context_tokens(text: &str) -> usize {
     // ponytail: UTF-8 bytes conservatively bound text tokens; use model tokenizers

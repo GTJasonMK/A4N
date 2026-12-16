@@ -89,7 +89,7 @@ pub fn chapter_content_sync_workflow_run_input(chapter: &ChapterRecord) -> Upser
         mode: Some("content_change".to_string()),
         input_fingerprint_json: Some(chapter_content_sync_run_fingerprint(chapter)),
         status: a4n_domain::workflow::WORKFLOW_STATUS_RUNNING.to_string(),
-        current_step_key: Some(CHAPTER_CONTENT_SYNC_EXTERNAL_STEP.to_string()),
+        current_step_key: Some(crate::CHAPTER_CONTENT_SYNC_POSTPROCESS_STEP.to_string()),
         active_task_id: None,
         can_resume: true,
         resume_block_reason: None,

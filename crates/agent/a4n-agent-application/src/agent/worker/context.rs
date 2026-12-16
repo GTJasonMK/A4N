@@ -4,8 +4,8 @@ use super::super::AgentRunContext;
 use super::super::{AgentApplication, AgentWorkerRun};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerContextApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerContextSummaryRequest;
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerContextSummaryRequest;
 use serde_json::Value;
 
 impl AgentApplication {
@@ -94,6 +94,7 @@ impl AgentApplication {
             .delegation_depth_for_run(run_row.id, run_row.parent_run_id)
             .await?;
         Ok(AgentRunContext {
+            prompt_definitions: std::collections::HashMap::new(),
             owner_user_id: thread_row.owner_user_id,
             profile_id: thread_row.profile_id.clone(),
             default_model_config_id: thread_row.default_model_config_id,

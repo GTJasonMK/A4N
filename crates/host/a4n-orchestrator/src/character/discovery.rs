@@ -12,6 +12,7 @@ mod identity;
 mod output;
 mod persistence;
 mod request;
+pub(super) use request::character_discovery_output_schema;
 
 pub(crate) use a4n_character_host_contract::{
     CHARACTER_DISCOVERY_CALL_KEY, CHARACTER_DISCOVERY_KIND, CHARACTER_DISCOVERY_PROGRESS_TOTAL,

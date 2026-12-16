@@ -6,6 +6,7 @@ mod reuse;
 mod source_and_units;
 
 use super::*;
+use crate::video::prompts::store::PromptWorkflowMode;
 use a4n_db::project::{
     CreateDerivedProjectParams, CreateProjectRecordInput, DerivedChapterScope, PROJECT_KIND_VIDEO,
     create_derived_project_record, create_project_record,
@@ -14,7 +15,8 @@ use a4n_db_models::models::ai::generated_image;
 use a4n_db_models::models::chapter::{chapter, chapter_video_prompt};
 use a4n_domain::image::IMAGE_GENERATION_SOURCE_VIDEO_BOUNDARY_FRAME_PROMPT;
 use sea_orm::{ActiveModelTrait, Set};
-use std::collections::{HashMap, HashSet};
+use serde_json::json;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 const PROJECT_TYPE_NOVEL_LONG: &str = "novel_long";
@@ -144,6 +146,59 @@ pub(super) fn shooting_script_projection() -> VideoShootingScriptProjection {
         "scenes": []
     }))
     .expect("test shooting script projection should deserialize")
+}
+
+#[test]
+fn shot_participants_use_performers_and_speakers_without_scene_bystanders() {
+    use a4n_domain::chapter_visual_plan::{
+        SceneBindingV3, VisualFrameV3, VisualSegmentProjectionV3,
+    };
+
+    let mut script = crate::video::tests::test_chapter_shooting_script("source");
+    script.scenes[0].participants.push("在别处的人".into());
+    for shot in script.scenes.iter_mut().flat_map(|scene| &mut scene.shots) {
+        shot.visual_constraints = Some(VisualSegmentProjectionV3 {
+            segment_id: shot.shot_id.clone(),
+            title: shot.title.clone(),
+            start_ms: 0,
+            end_ms: 5_000,
+            frame: VisualFrameV3 {
+                width: 1024,
+                height: 576,
+            },
+            prompt: shot.narrative_purpose.clone(),
+            scene_binding: SceneBindingV3::Scene {
+                scene_profile_id: 1,
+            },
+            keyframes: Vec::new(),
+            end_frame: None,
+        });
+    }
+    let participants = |script: &a4n_domain::shooting_script::ChapterShootingScriptV2| {
+        video_projection_from_shooting_script(
+            script,
+            shooting_script_projection().shooting_script_identity,
+        )
+        .unwrap()
+        .scenes[0]
+            .shots[0]
+            .participants
+            .clone()
+    };
+    assert_eq!(participants(&script), ["小宦官"]);
+    for beat in &mut script.scenes[0].shots[0].performance_beats {
+        beat.actor = None;
+    }
+    assert!(participants(&script).is_empty());
+    script.scenes[0].shots[0].dialogue_cues.push(
+        a4n_domain::shooting_script::ShootingDialogueCueV1 {
+            beat_id: "voice".into(),
+            speaker: "画外音".into(),
+            line_or_intent: "停下".into(),
+            listener_reaction: None,
+        },
+    );
+    assert_eq!(participants(&script), ["画外音"]);
 }
 
 fn segment_plan_row(id: i64, source_hash: Option<&str>) -> ChapterVideoPromptRecord {

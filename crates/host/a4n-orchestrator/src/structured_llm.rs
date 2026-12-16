@@ -8,8 +8,10 @@ use crate::source_markers::SourceMarkerMap;
 mod custom_output;
 mod recovery;
 pub(crate) const UNVALIDATED_OUTPUT_ARTIFACT: &str = "shooting_script_raw_response_only_v1";
-pub(crate) use custom_output::{attach_custom_output_record, prepare_custom_output_checkpoint};
-pub(crate) use recovery::{correct_llm_response, structured_chat_response};
+pub(crate) use custom_output::{attach_model_output_artifacts, prepare_custom_output_checkpoint};
+pub(crate) use recovery::{
+    correct_llm_response, correct_llm_response_using, is_output_error, structured_chat_response,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StructuredLlmProgress {
@@ -32,22 +34,7 @@ pub(crate) struct ChatJsonStreamInput<'a> {
     pub(crate) cancel_token: Option<&'a CancellationToken>,
 }
 
-pub(crate) fn parse_strict_json_response<T>(raw: &str, context: &str) -> Result<T, AppError>
-where
-    T: DeserializeOwned,
-{
-    let trimmed = raw.trim();
-    let contract_hint = strict_json_contract_hint(trimmed);
-    a4n_domain::json_contract::parse_strict_json_value(trimmed)
-        .and_then(serde_json::from_value)
-        .map_err(|err| {
-        let parse_hint = strict_json_parse_error_hint(&err);
-        AppError::InvalidArgument(format!(
-            "{context} 响应必须是严格 JSON 对象{contract_hint}{parse_hint}: {err}; 输出预览：{}",
-            json_response_preview(trimmed)
-        ))
-    })
-}
+pub(crate) use a4n_domain::llm::parse_strict_json_response;
 
 pub(crate) fn parse_source_marked_json_response<T>(
     raw: &str,
@@ -62,21 +49,9 @@ where
     serde_json::from_value(value).map_err(AppError::Serialization)
 }
 
-pub(crate) fn ensure_checkpoint_parsed_output_matches<T: PartialEq + ?Sized>(
-    checkpoint_parsed_output: &T,
-    reparsed_output: &T,
-    context: &str,
-) -> Result<(), AppError> {
-    if checkpoint_parsed_output != reparsed_output {
-        return Err(AppError::InvalidState {
-            current: "checkpoint_parsed_output_mismatch".to_string(),
-            operation: format!("校验{context} checkpoint"),
-        });
-    }
-    Ok(())
-}
+pub(crate) use a4n_workflow_core::ensure_checkpoint_parsed_output_matches;
 
-pub(crate) fn restored_llm_stage_output<T, F>(
+pub(crate) async fn restored_llm_stage_output<T, F, Validation>(
     checkpoint_parsed_output: &serde_json::Value,
     response_content: &str,
     checkpoint_key: &str,
@@ -85,9 +60,10 @@ pub(crate) fn restored_llm_stage_output<T, F>(
 ) -> Result<(serde_json::Value, T), AppError>
 where
     T: serde::Serialize,
-    F: Fn(serde_json::Value) -> Result<T, AppError>,
+    F: FnOnce(serde_json::Value) -> Validation,
+    Validation: std::future::Future<Output = Result<T, AppError>>,
 {
-    let reparsed = validate(parse_strict_json_response(response_content, prompt_name)?)?;
+    let reparsed = validate(parse_strict_json_response(response_content, prompt_name)?).await?;
     let parsed_json = serde_json::to_value(&reparsed)?;
     ensure_checkpoint_parsed_output_matches(
         checkpoint_parsed_output,
@@ -115,41 +91,4 @@ pub(crate) fn llm_response_preview(raw: &str) -> String {
         .rev()
         .collect::<String>();
     format!("{prefix} … {suffix}")
-}
-
-fn strict_json_parse_error_hint(err: &serde_json::Error) -> &'static str {
-    if matches!(err.classify(), serde_json::error::Category::Eof) {
-        return "；响应在 JSON 闭合前结束，通常是模型输出被截断、连接提前结束或 max_tokens 不足";
-    }
-    ""
-}
-
-fn strict_json_contract_hint(text: &str) -> &'static str {
-    let lower = text.trim_start().to_ascii_lowercase();
-    if lower.starts_with("```") {
-        return "；检测到 Markdown 代码围栏，严格 JSON 响应必须直接以 JSON 对象开始，不能用 ``` 或 ```json 包裹";
-    }
-    if lower.starts_with("<antml thinking>")
-        || lower.starts_with("<thinking>")
-        || lower.starts_with("<think>")
-    {
-        return "；检测到模型把 thinking/reasoning 标签写入了正文 content，说明当前 LLM/代理没有遵守严格 JSON response_format；请关闭该模型配置的思考输出、降低/禁用 reasoning，或改用支持 JSON mode 的 LLM 配置";
-    }
-    ""
-}
-
-fn json_response_preview(trimmed: &str) -> String {
-    if trimmed.is_empty() {
-        return "<空响应>".to_string();
-    }
-
-    let mut chars = trimmed.chars();
-    let mut preview = chars.by_ref().take(240).collect::<String>();
-    if chars.next().is_some() {
-        preview.push_str("...");
-    }
-    preview
-        .replace('\r', "\\r")
-        .replace('\n', "\\n")
-        .replace('\t', "\\t")
 }

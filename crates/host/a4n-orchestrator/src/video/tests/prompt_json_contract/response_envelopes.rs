@@ -3,7 +3,7 @@ fn rejects_non_json_video_frame_prompt_response_with_preview() {
     let defaults = [VideoFramePromptDefaults {
         frame_number: 1,
         duration_secs: 6,
-        aspect_ratio: "16:9",
+        aspect_ratio: "16:9".into(),
         segment_numbers: vec![1],
         reference_image_ids: vec![],
     }];
@@ -25,7 +25,7 @@ fn rejects_video_frame_prompt_response_with_visible_thinking_tag() {
     let defaults = [VideoFramePromptDefaults {
         frame_number: 1,
         duration_secs: 6,
-        aspect_ratio: "16:9",
+        aspect_ratio: "16:9".into(),
         segment_numbers: vec![1],
         reference_image_ids: vec![],
     }];
@@ -47,7 +47,7 @@ fn rejects_complete_markdown_fenced_video_frame_prompt_response() {
     let defaults = [VideoFramePromptDefaults {
         frame_number: 1,
         duration_secs: 6,
-        aspect_ratio: "16:9",
+        aspect_ratio: "16:9".into(),
         segment_numbers: vec![1],
         reference_image_ids: vec![3],
     }];
@@ -81,7 +81,7 @@ fn rejects_invalid_markdown_fenced_video_frame_prompt_response_with_hint() {
     let defaults = [VideoFramePromptDefaults {
         frame_number: 1,
         duration_secs: 6,
-        aspect_ratio: "16:9",
+        aspect_ratio: "16:9".into(),
         segment_numbers: vec![1],
         reference_image_ids: vec![],
     }];
@@ -103,7 +103,7 @@ fn rejects_markdown_fenced_video_frame_prompt_response_with_explanatory_text() {
     let defaults = [VideoFramePromptDefaults {
         frame_number: 1,
         duration_secs: 6,
-        aspect_ratio: "16:9",
+        aspect_ratio: "16:9".into(),
         segment_numbers: vec![1],
         reference_image_ids: vec![],
     }];
@@ -125,7 +125,7 @@ fn static_frame_contract_rejects_storyboard_panels() {
     let defaults = [VideoFramePromptDefaults {
         frame_number: 1,
         duration_secs: 6,
-        aspect_ratio: "16:9",
+        aspect_ratio: "16:9".into(),
         segment_numbers: vec![1],
         reference_image_ids: vec![],
     }];
@@ -157,7 +157,7 @@ fn storyboard_contract_requires_storyboard_panels() {
     let defaults = [VideoFramePromptDefaults {
         frame_number: 1,
         duration_secs: 6,
-        aspect_ratio: "16:9",
+        aspect_ratio: "16:9".into(),
         segment_numbers: vec![1],
         reference_image_ids: vec![],
     }];

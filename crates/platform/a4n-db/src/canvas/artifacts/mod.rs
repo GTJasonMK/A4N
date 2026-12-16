@@ -13,7 +13,10 @@ pub use media::{
     canvas_media_asset_by_id, ensure_canvas_image_media_asset_record,
     ensure_canvas_video_media_asset_record,
 };
-pub use node::{update_canvas_node_artifact_record, update_canvas_node_observation_record};
+pub use node::{
+    lock_canvas_artifact_node, update_canvas_node_artifact_record,
+    update_canvas_node_observation_record,
+};
 pub use types::{
     CanvasAssemblyContractSyncSummary, CanvasImageMediaAssetEnsureInput,
     CanvasMediaAssetProbeRecord, CanvasNodeArtifactUpdateInput, CanvasNodeObservationUpdateInput,

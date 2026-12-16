@@ -50,25 +50,13 @@ pub(super) async fn reset_project_forward(
     state: &AppState,
     project_id: i64,
 ) -> Result<ProjectGeneratedDataResetApplicationResult, String> {
-    let publication_guard = state
+    let _publication_guard = state
         .image_publication_recovery_application()
         .lock_image_publications()
         .await;
-    let result = state
+    state
         .generation_lifecycle_application()
         .reset_project_generated_data_validated(project_id)
         .await
-        .map_err(|error| error.to_string())?;
-    drop(publication_guard);
-    state
-        .rag_ingest()
-        .clear_project_rag(project_id)
-        .await
-        .map_err(|error| error.to_string())?;
-    state
-        .generation_lifecycle_application()
-        .complete_generation_project_reset_gate(project_id)
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(result)
+        .map_err(|error| error.to_string())
 }

@@ -1,5 +1,6 @@
 use super::*;
-use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
+use a4n_db_models::models::chapter::chapter;
+use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, QueryTrait, Statement};
 use std::collections::HashSet;
 
 use super::super::summaries::{GenerationRunSummaryRecord, WorkflowCheckpointSummary};
@@ -8,6 +9,21 @@ use super::projections::{
     workflow_checkpoint_summary, workflow_run_resume_record, workflow_run_summary,
 };
 use crate::DbHandle;
+
+pub async fn workflow_run_initiator_package_id<C: ConnectionTrait>(
+    db: &C,
+    workflow_run_id: i64,
+) -> Result<Option<String>, WorkflowReadError> {
+    validate_positive_i64(workflow_run_id, "workflow_run_id")?;
+    workflow_run::Entity::find_by_id(workflow_run_id)
+        .select_only()
+        .column(workflow_run::Column::InitiatorPackageId)
+        .into_tuple::<Option<String>>()
+        .one(db)
+        .await
+        .map_err(WorkflowReadError::Database)?
+        .ok_or_else(|| WorkflowReadError::NotFound(format!("Workflow 不存在: {workflow_run_id}")))
+}
 
 #[derive(Debug, FromQueryResult)]
 struct WorkflowRunRecoveryQueryRecord {
@@ -38,6 +54,75 @@ pub async fn list_workflow_runs(
 ) -> Result<Vec<WorkflowRunSummary>, WorkflowReadError> {
     let runs = list_workflow_run_models(db, input).await?;
     runs.into_iter().map(workflow_run_summary).collect()
+}
+
+pub async fn latest_project_chapter_workflow_runs(
+    db: &impl crate::DbExecutor,
+    project_id: i64,
+    workflow_kind: &str,
+) -> Result<Vec<WorkflowRunSummary>, WorkflowReadError> {
+    let runs = workflow_runs_for_project(project_id, workflow_kind)?
+        .filter(workflow_run::Column::ChapterId.is_not_null())
+        .filter(
+            workflow_run::Column::ChapterId.in_subquery(
+                chapter::Entity::find_current()
+                    .select_only()
+                    .column(chapter::Column::Id)
+                    .filter(chapter::Column::ProjectId.eq(project_id))
+                    .into_query(),
+            ),
+        )
+        .distinct_on([workflow_run::Column::ChapterId])
+        .order_by_asc(workflow_run::Column::ChapterId)
+        .order_by_desc(workflow_run::Column::UpdatedAt)
+        .order_by_desc(workflow_run::Column::Id)
+        .all(db)
+        .await
+        .map_err(WorkflowReadError::Database)?;
+    runs.into_iter().map(workflow_run_summary).collect()
+}
+
+pub async fn project_has_unfinished_chapter_workflow(
+    db: &impl crate::DbExecutor,
+    project_id: i64,
+    workflow_kind: &str,
+    chapter_range: Option<(u32, u32)>,
+) -> Result<bool, WorkflowReadError> {
+    validate_positive_i64(project_id, "project_id")?;
+    required_text(workflow_kind.to_string(), "workflow_kind")?;
+    if chapter_range.is_some_and(|(first, last)| first == 0 || last < first) {
+        return Err(WorkflowReadError::InvalidArgument(
+            "章节索引查询范围无效".into(),
+        ));
+    }
+    let (first, last) = match chapter_range {
+        Some((first, last)) => (Some(i64::from(first)), Some(i64::from(last))),
+        None => (None, None),
+    };
+    let row = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT EXISTS(SELECT 1 FROM (SELECT DISTINCT ON (chapter_id) status FROM workflow_run \
+         WHERE project_id = $1 AND workflow_kind = $2 AND chapter_id IS NOT NULL \
+         AND chapter_id IN (SELECT id FROM chapter WHERE status <> $6 \
+         AND ($4::bigint IS NULL OR chapter_number BETWEEN $4 AND $5)) \
+         ORDER BY chapter_id, updated_at DESC, id DESC) latest WHERE status <> $3) AS pending",
+            [
+                project_id.into(),
+                workflow_kind.into(),
+                WORKFLOW_STATUS_COMPLETED.into(),
+                first.into(),
+                last.into(),
+                chapter::STATUS_DELETED.into(),
+            ],
+        ))
+        .await
+        .map_err(WorkflowReadError::Database)?;
+    row.ok_or_else(|| {
+        WorkflowReadError::Database(sea_orm::DbErr::Custom("索引状态查询缺少结果".into()))
+    })?
+    .try_get("", "pending")
+    .map_err(WorkflowReadError::Database)
 }
 
 pub async fn workflow_run_summary_by_id(
@@ -477,7 +562,7 @@ pub(in crate::workflow) async fn workflow_run_by_id(
         .ok_or_else(|| WorkflowReadError::NotFound(format!("工作流不存在: {workflow_run_id}")))
 }
 
-pub(crate) async fn locked_workflow_run_by_id<C: ConnectionTrait>(
+pub async fn locked_workflow_run_by_id<C: ConnectionTrait>(
     db: &C,
     workflow_run_id: i64,
 ) -> Result<workflow_run::Model, WorkflowReadError> {

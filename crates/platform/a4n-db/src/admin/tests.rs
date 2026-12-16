@@ -182,10 +182,10 @@ async fn insert_llm_usage_log_at(
 async fn usage_aggregates_preserve_daily_and_token_contracts() {
     let db = setup_db().await;
     let now = Utc::now().naive_utc();
-    insert_llm_usage_log_at(&db, 1, 7, now - Duration::hours(1), 10, 20, 30, true).await;
-    insert_llm_usage_log_at(&db, 2, 7, now - Duration::hours(2), 5, 6, 11, false).await;
-    insert_llm_usage_log_at(&db, 3, 7, now - Duration::hours(26), 100, 200, 300, true).await;
-    insert_llm_usage_log_at(&db, 4, 8, now - Duration::hours(1), 99, 99, 198, true).await;
+    insert_llm_usage_log_at(&db, 1, 7, now, 10, 20, 30, true).await;
+    insert_llm_usage_log_at(&db, 2, 7, now, 5, 6, 11, false).await;
+    insert_llm_usage_log_at(&db, 3, 7, now - Duration::days(1), 100, 200, 300, true).await;
+    insert_llm_usage_log_at(&db, 4, 8, now, 99, 99, 198, true).await;
 
     let summary = token_summary(&db, 7)
         .await

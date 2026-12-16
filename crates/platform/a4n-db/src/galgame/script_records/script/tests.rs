@@ -13,6 +13,7 @@ use a4n_domain::project::ProjectKind;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
 };
 use serde_json::json;
 
@@ -97,10 +98,11 @@ async fn persist_script_rejects_empty_scenes_before_database_access() {
 #[tokio::test]
 async fn persist_script_writes_scene_line_choice_graph_in_one_contract() {
     let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = a4n_test_support::database::ensure_test_user(&db, 1).await;
     let root = crate::project::create_project_record(
         &db,
         crate::project::CreateProjectRecordInput {
-            user_id: 1,
+            user_id: owner.id,
             title: "Galgame 批量写入根项目".to_string(),
             description: String::new(),
             project_type: "novel_long".to_string(),
@@ -128,7 +130,7 @@ async fn persist_script_writes_scene_line_choice_graph_in_one_contract() {
     .unwrap();
     let derived = crate::project::create_derived_project_record(
         &db,
-        1,
+        owner.id,
         crate::project::CreateDerivedProjectParams {
             root_project_id: root.id,
             derived_kind: ProjectKind::Galgame.as_str().to_string(),
@@ -230,159 +232,169 @@ async fn persist_script_writes_scene_line_choice_graph_in_one_contract() {
     )
     .await
     .unwrap();
-    let script = crate::galgame::replace_galgame_script_for_project_record(
-        &db,
-        derived.id,
-        PersistGalgameScriptRecordInput {
+    let tx = db.begin().await.unwrap();
+    crate::generation::require_project_owner_lifecycle_active_for_update(&tx, derived.id)
+        .await
+        .unwrap();
+    let publication = PersistGalgameScriptRecordInput {
+        project_id: derived.id,
+        root_project_id: root.id,
+        source_snapshot_id: derived.source_snapshot_id.unwrap(),
+        branch_plan: Some(branch.reference()),
+        title: "批量合同脚本".to_string(),
+        style_config_json: json!({}),
+        status: "draft".to_string(),
+        expected_story_graph_revision: 0,
+        story_graph: StoryGraph {
+            schema_version: GALGAME_STORY_GRAPH_SCHEMA_VERSION.into(),
+            id: format!("galgame:{}", derived.id),
             project_id: derived.id,
-            root_project_id: root.id,
             source_snapshot_id: derived.source_snapshot_id.unwrap(),
-            branch_plan: Some(branch.reference()),
-            title: "批量合同脚本".to_string(),
-            style_config_json: json!({}),
-            status: "draft".to_string(),
-            expected_story_graph_revision: 0,
-            story_graph: StoryGraph {
-                schema_version: GALGAME_STORY_GRAPH_SCHEMA_VERSION.into(),
-                id: format!("galgame:{}", derived.id),
-                project_id: derived.id,
-                source_snapshot_id: derived.source_snapshot_id.unwrap(),
-                revision: 1,
-                entry_node_id: "scene:1".into(),
-                terminal_node_ids: vec!["scene:2".into()],
-                nodes: vec![
-                    graph_node("scene:1", StoryNodeKind::Choice),
-                    graph_node("join:scene:2", StoryNodeKind::Join),
-                    graph_node("scene:2", StoryNodeKind::Terminal),
+            revision: 1,
+            entry_node_id: "scene:1".into(),
+            terminal_node_ids: vec!["scene:2".into()],
+            nodes: vec![
+                graph_node("scene:1", StoryNodeKind::Choice),
+                graph_node("join:scene:2", StoryNodeKind::Join),
+                graph_node("scene:2", StoryNodeKind::Terminal),
+            ],
+            edges: vec![
+                graph_edge(
+                    "choice:1",
+                    "scene:1",
+                    "join:scene:2",
+                    StoryEdgeKind::Choice,
+                    Some("branch:scene:1"),
+                ),
+                graph_edge(
+                    "choice:2",
+                    "scene:1",
+                    "join:scene:2",
+                    StoryEdgeKind::Choice,
+                    Some("branch:scene:1"),
+                ),
+                graph_edge(
+                    "join:continue",
+                    "join:scene:2",
+                    "scene:2",
+                    StoryEdgeKind::Sequence,
+                    None,
+                ),
+            ],
+            branch_groups: vec![StoryBranchGroup {
+                id: "branch:scene:1".into(),
+                fork_node_id: "scene:1".into(),
+                options: vec![
+                    StoryBranchOption {
+                        id: "option:1".into(),
+                        label: "前进".into(),
+                        edge_id: "choice:1".into(),
+                        condition: None,
+                        state_operations: Vec::new(),
+                    },
+                    StoryBranchOption {
+                        id: "option:2".into(),
+                        label: "观察".into(),
+                        edge_id: "choice:2".into(),
+                        condition: None,
+                        state_operations: Vec::new(),
+                    },
                 ],
-                edges: vec![
-                    graph_edge(
-                        "choice:1",
-                        "scene:1",
-                        "join:scene:2",
-                        StoryEdgeKind::Choice,
-                        Some("branch:scene:1"),
-                    ),
-                    graph_edge(
-                        "choice:2",
-                        "scene:1",
-                        "join:scene:2",
-                        StoryEdgeKind::Choice,
-                        Some("branch:scene:1"),
-                    ),
-                    graph_edge(
-                        "join:continue",
-                        "join:scene:2",
-                        "scene:2",
-                        StoryEdgeKind::Sequence,
-                        None,
-                    ),
-                ],
-                branch_groups: vec![StoryBranchGroup {
-                    id: "branch:scene:1".into(),
-                    fork_node_id: "scene:1".into(),
-                    options: vec![
-                        StoryBranchOption {
-                            id: "option:1".into(),
-                            label: "前进".into(),
-                            edge_id: "choice:1".into(),
-                            condition: None,
-                            state_operations: Vec::new(),
-                        },
-                        StoryBranchOption {
-                            id: "option:2".into(),
-                            label: "观察".into(),
-                            edge_id: "choice:2".into(),
-                            condition: None,
-                            state_operations: Vec::new(),
-                        },
-                    ],
-                    join_node_id: Some("join:scene:2".into()),
-                }],
-                loop_groups: Vec::new(),
-                state_variables: Vec::new(),
-            },
-            scenes: vec![
-                crate::galgame::PersistGalgameSceneRecordInput {
-                    scene_index: 1,
-                    source_snapshot_chapter_id: snapshot_chapter.id,
-                    adaptation_plan_id: Some(adaptation.id),
-                    adaptation_unit_id: Some("legacy-scene-1".into()),
-                    title: "序幕".to_string(),
-                    location: Some("大厅".to_string()),
-                    time_of_day: None,
-                    participants_json: json!([]),
-                    background_note: None,
-                    entry_kind: "main".to_string(),
-                    next_scene_index: Some(2),
-                    lines: vec![
-                        crate::galgame::PersistGalgameLineRecordInput {
-                            line_index: 1,
-                            line_type: "narration".to_string(),
-                            speaker_profile_id: None,
-                            text: "灯亮了。".to_string(),
-                            expression: None,
-                            pose: None,
-                            position: None,
-                            presentation_json: presentation.clone(),
-                            text_anchor_id: None,
-                            choices: Vec::new(),
-                        },
-                        crate::galgame::PersistGalgameLineRecordInput {
-                            line_index: 2,
-                            line_type: "choice".to_string(),
-                            speaker_profile_id: None,
-                            text: "接下来呢？".to_string(),
-                            expression: None,
-                            pose: None,
-                            position: None,
-                            presentation_json: presentation.clone(),
-                            text_anchor_id: None,
-                            choices: vec![
-                                crate::galgame::PersistGalgameChoiceRecordInput {
-                                    option_index: 1,
-                                    option_text: "前进".to_string(),
-                                    target_scene_index: 2,
-                                },
-                                crate::galgame::PersistGalgameChoiceRecordInput {
-                                    option_index: 2,
-                                    option_text: "观察".to_string(),
-                                    target_scene_index: 2,
-                                },
-                            ],
-                        },
-                    ],
-                },
-                crate::galgame::PersistGalgameSceneRecordInput {
-                    scene_index: 2,
-                    adaptation_plan_id: Some(adaptation.id),
-                    adaptation_unit_id: Some("legacy-scene-2".into()),
-                    source_snapshot_chapter_id: snapshot_chapter.id,
-                    title: "回收".to_string(),
-                    location: Some("走廊".to_string()),
-                    time_of_day: None,
-                    participants_json: json!([]),
-                    background_note: None,
-                    entry_kind: "main".to_string(),
-                    next_scene_index: None,
-                    lines: vec![crate::galgame::PersistGalgameLineRecordInput {
+                join_node_id: Some("join:scene:2".into()),
+            }],
+            loop_groups: Vec::new(),
+            state_variables: Vec::new(),
+        },
+        scenes: vec![
+            crate::galgame::PersistGalgameSceneRecordInput {
+                scene_index: 1,
+                source_snapshot_chapter_id: snapshot_chapter.id,
+                adaptation_plan_id: Some(adaptation.id),
+                adaptation_plan_revision: Some(adaptation.revision),
+                adaptation_unit_id: Some("legacy-scene-1".into()),
+                title: "序幕".to_string(),
+                location: Some("大厅".to_string()),
+                time_of_day: None,
+                participants_json: json!([]),
+                background_note: None,
+                entry_kind: "main".to_string(),
+                next_scene_index: Some(2),
+                lines: vec![
+                    crate::galgame::PersistGalgameLineRecordInput {
                         line_index: 1,
                         line_type: "narration".to_string(),
                         speaker_profile_id: None,
-                        text: "故事继续。".to_string(),
+                        text: "灯亮了。".to_string(),
                         expression: None,
                         pose: None,
                         position: None,
-                        presentation_json: presentation,
+                        presentation_json: presentation.clone(),
                         text_anchor_id: None,
                         choices: Vec::new(),
-                    }],
-                },
-            ],
-        },
-    )
-    .await
-    .unwrap();
+                    },
+                    crate::galgame::PersistGalgameLineRecordInput {
+                        line_index: 2,
+                        line_type: "choice".to_string(),
+                        speaker_profile_id: None,
+                        text: "接下来呢？".to_string(),
+                        expression: None,
+                        pose: None,
+                        position: None,
+                        presentation_json: presentation.clone(),
+                        text_anchor_id: None,
+                        choices: vec![
+                            crate::galgame::PersistGalgameChoiceRecordInput {
+                                option_index: 1,
+                                option_text: "前进".to_string(),
+                                target_scene_index: 2,
+                            },
+                            crate::galgame::PersistGalgameChoiceRecordInput {
+                                option_index: 2,
+                                option_text: "观察".to_string(),
+                                target_scene_index: 2,
+                            },
+                        ],
+                    },
+                ],
+            },
+            crate::galgame::PersistGalgameSceneRecordInput {
+                scene_index: 2,
+                adaptation_plan_id: Some(adaptation.id),
+                adaptation_plan_revision: Some(adaptation.revision),
+                adaptation_unit_id: Some("legacy-scene-2".into()),
+                source_snapshot_chapter_id: snapshot_chapter.id,
+                title: "回收".to_string(),
+                location: Some("走廊".to_string()),
+                time_of_day: None,
+                participants_json: json!([]),
+                background_note: None,
+                entry_kind: "main".to_string(),
+                next_scene_index: None,
+                lines: vec![crate::galgame::PersistGalgameLineRecordInput {
+                    line_index: 1,
+                    line_type: "narration".to_string(),
+                    speaker_profile_id: None,
+                    text: "故事继续。".to_string(),
+                    expression: None,
+                    pose: None,
+                    position: None,
+                    presentation_json: presentation,
+                    text_anchor_id: None,
+                    choices: Vec::new(),
+                }],
+            },
+        ],
+    };
+    let mut stale = publication.clone();
+    stale.scenes[0].adaptation_plan_revision = Some(adaptation.revision + 1);
+    assert!(matches!(
+        crate::galgame::replace_galgame_script_in_transaction(&tx, stale).await,
+        Err(GalgameScriptRecordError::InvalidArgument(message)) if message.contains("本地改编单元或来源版本已变化")
+    ));
+    let script = crate::galgame::replace_galgame_script_in_transaction(&tx, publication)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 
     let scenes = galgame_scene::Entity::find()
         .filter(galgame_scene::Column::ScriptId.eq(script.id))

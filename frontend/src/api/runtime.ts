@@ -13,6 +13,7 @@ import {
 } from "./authStorage";
 export {
   apiBaseUrl,
+  isDesktopTauriRuntime,
   isTauriRuntime,
   shouldUseHttpBackend,
 } from "../utils/runtimeMode";
@@ -33,6 +34,9 @@ type EventHandler<T> = (event: AppEvent<T>) => void;
 
 const NATIVE_TAURI_COMMANDS = new Set([
   "invoke_agent_command",
+  "get_frontend_module_manifest",
+  "load_frontend_module",
+  "verify_frontend_module",
   "register_user",
   "login_user",
   "refresh_token",
@@ -62,6 +66,8 @@ const NATIVE_TAURI_COMMANDS = new Set([
 ]);
 const NATIVE_USER_CONTEXT_COMMANDS = new Set([
   "invoke_agent_command",
+  "get_frontend_module_manifest",
+  "load_frontend_module",
   "get_log_dir",
   "get_log_level",
   "read_recent_logs",

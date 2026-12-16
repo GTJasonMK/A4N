@@ -1,8 +1,8 @@
 use super::super::{AgentApplication, AgentWorkerBudgetSnapshot};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerBudgetApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerBudgetRequest;
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerBudgetRequest;
 
 impl AgentApplication {
     pub(crate) async fn worker_budget_snapshot_request(

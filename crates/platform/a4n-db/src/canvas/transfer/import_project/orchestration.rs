@@ -19,46 +19,49 @@ use super::generated_media::{
     update_imported_video_source_refs,
 };
 use super::project::insert_video_studio_project_record;
-use a4n_db_models::models::project::novel_project;
-use sea_orm::ConnectionTrait;
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 
-pub async fn import_video_studio_project_record<Writer>(
-    db: &impl crate::DbExecutor,
+pub async fn import_video_studio_project_record(
+    db: &DatabaseConnection,
     user_id: i64,
     rows: VideoStudioProjectImportRows,
     now: chrono::NaiveDateTime,
-    media_file_writer: &mut Writer,
-) -> Result<i64, VideoStudioProjectImportError>
-where
-    Writer: VideoStudioProjectImportMediaFileWriter,
-{
+    media_file_writer: &mut dyn VideoStudioProjectImportMediaFileWriter,
+) -> Result<i64, VideoStudioProjectImportError> {
     let txn = db.begin().await?;
-    let project = insert_video_studio_project_record(&txn, user_id, &rows.project, now).await?;
-    import_video_studio_project_record_rows(&txn, project.clone(), rows, now, media_file_writer)
-        .await?;
+    let project_id =
+        import_video_studio_project_record_in(&txn, user_id, rows, now, media_file_writer).await?;
     txn.commit()
         .await
         .map_err(VideoStudioProjectImportError::TransactionCommit)?;
+    Ok(project_id)
+}
+
+pub(in crate::canvas::transfer) async fn import_video_studio_project_record_in(
+    txn: &DatabaseTransaction,
+    user_id: i64,
+    rows: VideoStudioProjectImportRows,
+    now: chrono::NaiveDateTime,
+    media_file_writer: &mut dyn VideoStudioProjectImportMediaFileWriter,
+) -> Result<i64, VideoStudioProjectImportError> {
+    let project = insert_video_studio_project_record(txn, user_id, &rows.project, now).await?;
+    import_video_studio_project_record_rows(txn, project.id, rows, now, media_file_writer).await?;
     Ok(project.id)
 }
 
-async fn import_video_studio_project_record_rows<C, Writer>(
-    db: &C,
-    project: novel_project::Model,
+async fn import_video_studio_project_record_rows(
+    db: &DatabaseTransaction,
+    project_id: i64,
     rows: VideoStudioProjectImportRows,
     now: chrono::NaiveDateTime,
-    media_file_writer: &mut Writer,
-) -> Result<novel_project::Model, VideoStudioProjectImportError>
-where
-    C: ConnectionTrait,
-    Writer: VideoStudioProjectImportMediaFileWriter,
-{
+    media_file_writer: &mut dyn VideoStudioProjectImportMediaFileWriter,
+) -> Result<(), VideoStudioProjectImportError> {
     let mut maps = VideoStudioProjectImportIdMaps::default();
 
     let imported_videos = {
         let mut media_context = VideoStudioProjectImportMediaRowsContext {
             db,
-            project_id: project.id,
+            project_id,
             maps: &mut maps,
             media_file_writer,
             now,
@@ -70,16 +73,16 @@ where
         .await?;
     import_video_studio_canvas_text_assets(
         db,
-        project.id,
+        project_id,
         &rows.canvas_text_assets,
         &mut maps,
         now,
     )
     .await?;
-    import_video_studio_canvas_graphs(db, project.id, &rows, &mut maps, now).await?;
+    import_video_studio_canvas_graphs(db, project_id, &rows, &mut maps, now).await?;
     let deferred_generation_spec_targets = import_video_studio_generation_specs(
         db,
-        project.id,
+        project_id,
         &rows.generation_specs,
         &mut maps,
         now,
@@ -88,15 +91,15 @@ where
     import_video_studio_prompt_artifacts(db, &rows.prompt_artifacts, &mut maps, now).await?;
     let mut media_context = VideoStudioProjectImportMediaRowsContext {
         db,
-        project_id: project.id,
+        project_id,
         maps: &mut maps,
         media_file_writer,
         now,
     };
     import_video_studio_media_assets(&mut media_context, &rows.media_assets).await?;
-    import_video_studio_video_segments(db, project.id, &rows.video_segments, &mut maps, now)
+    import_video_studio_video_segments(db, project_id, &rows.video_segments, &mut maps, now)
         .await?;
-    import_video_studio_assembly_rows(db, project.id, &rows, &mut maps, now).await?;
+    import_video_studio_assembly_rows(db, project_id, &rows, &mut maps, now).await?;
     update_imported_generation_spec_targets(db, &deferred_generation_spec_targets, &maps, now)
         .await?;
     update_imported_generation_spec_metadata(db, &rows.generation_specs, &maps, now).await?;
@@ -105,5 +108,5 @@ where
     update_imported_canvas_node_refs(db, &rows, &maps, now).await?;
     update_imported_media_metadata(db, &rows, &maps, now).await?;
 
-    Ok(project)
+    Ok(())
 }

@@ -3,7 +3,7 @@ if (!baseUrl) throw new Error("缺少 A4N_BROWSER_E2E_BASE_URL");
 
 const apiBaseUrl = new URL("/api", baseUrl).toString().replace(/\/$/, "");
 
-async function requestBrowserApi(path, args, { authenticated = true, method = "POST" } = {}) {
+export async function requestBrowserApi(path, args, { authenticated = true, method = "POST" } = {}) {
   const result = await browser.executeAsync(
     async (base, requestPath, requestArgs, requiresAuth, requestMethod, done) => {
       try {

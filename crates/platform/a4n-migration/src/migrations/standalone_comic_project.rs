@@ -6,7 +6,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-const VALIDATE_FAMILY_SQL: &str = r#"
+pub(super) const VALIDATE_FAMILY_SQL: &str = r#"
 CREATE OR REPLACE FUNCTION a4n_validate_novel_project_family()
 RETURNS trigger
 LANGUAGE plpgsql

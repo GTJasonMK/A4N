@@ -98,11 +98,19 @@ fn step_user_message_references_context_without_repeating_protocol_rules() {
 
 #[test]
 fn agent_loop_request_moves_base_task_into_context_manifest() {
+    let mut definition = a4n_domain::prompt::PromptDefinition::text("系统提示词".into());
+    definition
+        .messages
+        .push(a4n_domain::prompt::PromptMessageDefinition {
+            id: "history".into(),
+            role: None,
+            source: a4n_domain::prompt::PromptMessageSource::History,
+        });
     let request = build_first_agent_loop_chat_request(
         42,
         Some(7),
         "content_optimization_agent_loop",
-        "系统提示词".to_string(),
+        definition,
         "优化当前章节正文：主角突然转向。",
     )
     .unwrap();
@@ -117,9 +125,7 @@ fn agent_loop_request_moves_base_task_into_context_manifest() {
         .filter_map(|pack| pack["pack_kind"].as_str())
         .collect::<Vec<_>>();
     assert!(pack_kinds.contains(&"optimization_agent_base_task"));
-    assert!(pack_kinds.contains(&"optimization_agent_rules"));
     let manifest_text = serde_json::to_string(manifest).unwrap();
-    assert!(manifest_text.contains("completion_policy"));
     assert!(!manifest_text.contains("protocol_constraints"));
     let user_message = request
         .messages

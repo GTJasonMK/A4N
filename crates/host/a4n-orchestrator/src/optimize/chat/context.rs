@@ -52,14 +52,14 @@ impl OrchestratorContext {
         user_text: &str,
         chat_context: &ChatAgentContext,
         prompt_renderer: &dyn PromptRenderer,
-    ) -> Result<(String, String), AppError> {
+    ) -> Result<(a4n_domain::prompt::PromptDefinition, String), AppError> {
         let mut prompt_vars = HashMap::new();
         prompt_vars.insert(
             "tools_prompt".to_string(),
             serde_json::to_string(&optimization_runtime_tool_specs_for_prompt())?.into(),
         );
         let system_prompt = prompt_renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 "OptimizeService.send_user_message",
                 "content_optimization_chat",
                 &prompt_vars,

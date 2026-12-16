@@ -89,6 +89,7 @@ a4n-config = { workspace = true }
 a4n-control = { workspace = true, optional = true }
 a4n-edge = { workspace = true, optional = true }
 a4n-process-catalog = { workspace = true }
+a4n-service-protocol = { workspace = true }
 a4n-worker-runtime = { workspace = true }
 a4n-worker-contract = { workspace = true }
 
@@ -96,6 +97,9 @@ anyhow = { workspace = true }
 reqwest = { workspace = true, features = ["blocking", "json"] }
 tempfile = { workspace = true }
 uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
 
 [dev-dependencies]
 a4n-api-contract = { workspace = true }
@@ -105,7 +109,6 @@ a4n-db-models = { workspace = true }
 a4n-domain = { workspace = true }
 a4n-migration = { workspace = true }
 a4n-queue = { workspace = true }
-a4n-service-protocol = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }

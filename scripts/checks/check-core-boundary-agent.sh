@@ -6,7 +6,44 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/common.sh"
 cd "$PROJECT_ROOT"
 
+orchestrator_tree="$(cargo tree --locked -p a4n-orchestrator --edges normal,build)"
+if rg -n 'a4n-agent-application v' <<<"$orchestrator_tree"; then
+    printf 'Orchestrator production graph must not include AgentApplication\n' >&2
+    exit 1
+fi
+
+if rg -n 'a4n_agent_application|AgentOwnedTask|AgentTaskExecutionInput|\.agent\(\)' \
+    crates/host/a4n-orchestrator/src/optimize; then
+    printf 'Core optimization must not retain legacy Agent accounting or persistence access\n' >&2
+    exit 1
+fi
+
+if rg -n 'AgentWorkflowBindingApplicationPort|AgentGenerationCancelApplicationPort|AgentWorkflowCancelApplicationPort|AgentExternalTaskWaitApplicationPort' crates/agent/a4n-agent-runtime-contract/src/host_ports.rs; then
+    printf 'Agent workflow binding, task cancellation and wait ownership must be routed through the package Worker port\n' >&2
+    exit 1
+fi
+
+if rg -n 'a4n_agent_application|AgentApplication|AgentOwnedTask|AgentTaskExecutionInput|\.agent\(\)' \
+    crates/host/a4n-orchestrator/src/canvas \
+    crates/host/a4n-orchestrator/src/context/canvas.rs; then
+    printf 'Canvas must use the Agent workflow accounting port, not Agent persistence or implementation\n' >&2
+    exit 1
+fi
+
+if rg -n 'AgentWorkerApplicationPort|AgentTaskReconciliationApplicationPort|agent_worker_(tool_read|skill_read|message_request|delegation_review|event_write|subagent_thread)_application' \
+    crates/host/a4n-runtime/src \
+    crates/host/a4n-orchestrator/src/context/construction.rs; then
+    printf 'Core Host must not retain the full Worker data port or Worker-only adapters\n' >&2
+    exit 1
+fi
+
+if ! rg -q 'AgentHostApplicationPort' crates/host/a4n-runtime/src/state/application_ports.rs; then
+    printf 'Core Host must bind its own narrow Agent port\n' >&2
+    exit 1
+fi
+
 for core in \
+    crates/agent/a4n-agent-runtime-core \
     crates/config/a4n-config-read-core \
     crates/inspiration/a4n-inspiration-core \
     crates/manga/a4n-manga-core \
@@ -56,7 +93,7 @@ for accessor in \
     fi
 done
 
-if rg -n 'AgentApplicationPort|agent_application\(\)' \
+if rg -n '\bAgentApplicationPort\b|agent_application\(\)' \
     crates/host/a4n-api-contract/src/agent \
     crates/agent/a4n-agent-application/src \
     crates/host/a4n-runtime/src; then
@@ -92,9 +129,7 @@ if rg -U -n 'ensure_argument_resource_scope\(\s*self\.state\.application\(\)' \
     printf 'Agent worker resource scope checks must consume AgentResourceAccessApplicationPort\n' >&2
     exit 1
 fi
-if ! rg -U -q 'agent_resource_access_application\(\)\s*\.verify_chapters_in_project\(\s*request\.user_id,\s*request\.project_id,\s*&request\.chapter_ids,\s*&request\.source_chapter_ids' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/history.rs || \
-   ! rg -U -q 'self\.application\s*\.verify_chapters_in_project\(\s*request\.user_id,\s*request\.project_id,\s*&request\.chapter_ids,\s*&request\.source_chapter_ids' \
+if ! rg -U -q 'self\.application\s*\.verify_chapters_in_project\(\s*request\.user_id,\s*request\.project_id,\s*&request\.chapter_ids,\s*&request\.source_chapter_ids' \
     crates/agent/a4n-agent-worker/src/host.rs; then
     printf 'Agent worker chapter scope must validate chapter and source identities\n' >&2
     exit 1
@@ -107,7 +142,7 @@ fi
 if ! rg -q 'a4n_api_contract::agent::AgentResourceAccessApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -U -q 'agent_resource_access_application\(\)\s*\.verify_chapters_in_project' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/history.rs || \
+    crates/host/a4n-runtime/src/actions/agent_runtime/optimization.rs || \
    ! rg -U -q 'self\.application\s*\.verify_chapters_in_project' \
     crates/agent/a4n-agent-worker/src/host.rs; then
     printf 'Agent worker chapter scope checks must reuse AgentResourceAccessApplicationPort\n' >&2
@@ -120,22 +155,14 @@ fi
 if ! rg -q 'pub trait AgentWorkerToolReadApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -q 'impl AgentWorkerToolReadApplicationPort' \
-    crates/agent/a4n-agent-application/src/agent/worker/tool_read.rs || \
-   ! rg -q 'fn agent_worker_tool_read_application\(' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
-   ! rg -q 'agent_worker_tool_read_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime; then
+    crates/agent/a4n-agent-application/src/agent/worker/tool_read.rs; then
     printf 'Agent worker tool reads must use their dedicated application port\n' >&2
     exit 1
 fi
 if ! rg -q 'pub trait AgentWorkerSkillReadApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -q 'impl AgentWorkerSkillReadApplicationPort' \
-    crates/agent/a4n-agent-application/src/agent/worker/skill_read.rs || \
-   ! rg -q 'fn agent_worker_skill_read_application\(' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
-   ! rg -q 'agent_worker_skill_read_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/commands/reads.rs; then
+    crates/agent/a4n-agent-application/src/agent/worker/skill_read.rs; then
     printf 'Agent worker skill reads must use their dedicated application port\n' >&2
     exit 1
 fi
@@ -150,22 +177,14 @@ fi
 if ! rg -q 'pub trait AgentWorkerMemoryReadApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -q 'impl AgentWorkerMemoryReadApplicationPort' \
-    crates/agent/a4n-agent-application/src/agent/worker/memory_read.rs || \
-   ! rg -q 'fn agent_worker_memory_read_application\(' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
-   ! rg -q 'agent_worker_memory_read_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime; then
+    crates/agent/a4n-agent-application/src/agent/worker/memory_read.rs; then
     printf 'Agent worker memory reads must use their dedicated application port\n' >&2
     exit 1
 fi
 if ! rg -q 'pub trait AgentWorkerExecutionResultReadApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -q 'impl AgentWorkerExecutionResultReadApplicationPort' \
-    crates/agent/a4n-agent-application/src/agent/worker/execution_result_read.rs || \
-   ! rg -q 'fn agent_worker_execution_result_read_application\(' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
-   ! rg -q 'agent_worker_execution_result_read_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime; then
+    crates/agent/a4n-agent-application/src/agent/worker/execution_result_read.rs; then
     printf 'Agent worker execution-result reads must use their dedicated application port\n' >&2
     exit 1
 fi
@@ -188,11 +207,7 @@ fi
 if ! rg -q 'pub trait AgentWorkerMessageRequestApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -q 'impl AgentWorkerMessageRequestApplicationPort' \
-    crates/agent/a4n-agent-application/src/agent/worker/message_request.rs || \
-   ! rg -q 'fn agent_worker_message_request_application\(' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
-   ! rg -q 'agent_worker_message_request_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/history.rs; then
+    crates/agent/a4n-agent-application/src/agent/worker/message_request.rs; then
     printf 'Agent worker message request dispatch must use its own application port\n' >&2
     exit 1
 fi
@@ -207,8 +222,8 @@ if ! rg -q 'pub\(crate\) async fn apply_message_request' \
 fi
 if ! rg -q 'impl AgentWorkerHostCommandApplicationPort' \
     crates/agent/a4n-agent-application/src/agent/worker/host_command.rs || \
-   ! rg -q 'authorize_worker_host_command\(request\)' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
+   ! rg -q 'authorize_worker_host_command\(&request\)' \
+    crates/agent/a4n-agent-worker/src/health/host_state.rs || \
    rg -q 'authorize_worker_host_command' \
     crates/agent/a4n-agent-application/src/agent/worker/lease.rs; then
     printf 'Agent worker Host command authorization must live outside lease.rs\n' >&2
@@ -267,33 +282,21 @@ fi
 if ! rg -q 'pub trait AgentWorkerDelegationReviewApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -q 'impl AgentWorkerDelegationReviewApplicationPort' \
-    crates/agent/a4n-agent-application/src/agent/worker/delegation_review.rs || \
-   ! rg -q 'fn agent_worker_delegation_review_application\(' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
-   ! rg -q 'agent_worker_delegation_review_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime; then
+    crates/agent/a4n-agent-application/src/agent/worker/delegation_review.rs; then
     printf 'Agent worker delegation review must use its dedicated application port\n' >&2
     exit 1
 fi
 if ! rg -q 'pub trait AgentWorkerEventWriteApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -q 'impl AgentWorkerEventWriteApplicationPort' \
-    crates/agent/a4n-agent-application/src/agent/worker/events.rs || \
-   ! rg -q 'fn agent_worker_event_write_application\(' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
-   ! rg -q 'agent_worker_event_write_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime; then
+    crates/agent/a4n-agent-application/src/agent/worker/events.rs; then
     printf 'Agent worker event writes must use their dedicated application port\n' >&2
     exit 1
 fi
 if ! rg -q 'pub trait AgentWorkerSubagentThreadApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs || \
    ! rg -q 'impl AgentWorkerSubagentThreadApplicationPort' \
-    crates/agent/a4n-agent-application/src/agent/worker/subagent_thread.rs || \
-   ! rg -q 'fn agent_worker_subagent_thread_application\(' \
-    crates/host/a4n-runtime/src/state/app/agent.rs || \
-   ! rg -q 'agent_worker_subagent_thread_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime; then
+    crates/agent/a4n-agent-application/src/agent/worker/subagent_thread.rs; then
     printf 'Agent worker subagent Thread operations must use their dedicated application port\n' >&2
     exit 1
 fi
@@ -362,30 +365,15 @@ if ! rg -q 'impl AgentWorkerFailureApplicationPort' \
     exit 1
 fi
 
-for port in tool_read skill_read memory_read execution_result_read message_request delegation_review event_write subagent_thread; do
-    if ! rg -q "fn agent_worker_${port}_application\(" \
-        crates/host/a4n-runtime/src/state/app/agent.rs || \
-       ! rg -q "agent_worker_${port}_application\(\)" \
-        crates/host/a4n-runtime/src/actions/agent_runtime; then
-        printf 'Agent worker %s must use its dedicated application port\n' "$port" >&2
-        exit 1
-    fi
-done
-
 if ! rg -n 'pub trait AgentWorkerBudgetApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs; then
     printf 'Agent worker budget application port contract is missing\n' >&2
     exit 1
 fi
 
-if ! rg -n 'AgentWorkerBudgetSnapshot' \
-    crates/agent/a4n-agent-runtime-contract/src/lib.rs || \
-   ! rg -n 'agent_worker_budget_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,} || \
-   ! rg -n 'worker_budget_snapshot' \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
-    printf 'Agent worker budget must use its typed narrow accessor and snapshot\n' >&2
+if ! rg -n 'pub struct AgentWorkerBudgetSnapshot' \
+    crates/agent/a4n-agent-runtime-contract/src/budget.rs; then
+    printf 'Agent worker budget snapshot is missing\n' >&2
     exit 1
 fi
 
@@ -450,12 +438,9 @@ if ! rg -n 'pub trait AgentRunLeaseRecoveryApplicationPort' \
     exit 1
 fi
 
-if ! rg -n 'agent_run_lease_recovery_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,} || \
-   ! rg -U -n '(run_lease_recovery_application|agent_run_lease_recovery_application\(\))\s*\.\s*recover_expired_runs\((16|request\.limit)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
-    printf 'Agent expired-run recovery must use its typed narrow accessor\n' >&2
+if ! rg -U -q 'self\s*\.\s*application\s*\.\s*recover_expired_runs\(' \
+    crates/agent/a4n-agent-worker/src/host.rs; then
+    printf 'Agent Worker must execute recover_expired_runs through its local application owner\n' >&2
     exit 1
 fi
 
@@ -471,12 +456,9 @@ if ! rg -n 'pub trait AgentWorkerLeaseApplicationPort' \
     exit 1
 fi
 
-if ! rg -n 'agent_worker_lease_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,} || \
-   ! rg -U -n '(renew_agent\s*\.\s*renew_worker_lease\(\s*&renew_claim\s*\)|agent_worker_lease_application\(\)\s*\.\s*renew_worker_lease_request\(\s*request)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
-    printf 'Agent worker lease renewal must use its typed narrow accessor\n' >&2
+if ! rg -U -q 'self\s*\.\s*application\s*\.\s*renew_worker_lease_request\(' \
+    crates/agent/a4n-agent-worker/src/host.rs; then
+    printf 'Agent Worker must execute renew_worker_lease_request through its local application owner\n' >&2
     exit 1
 fi
 
@@ -492,15 +474,6 @@ if ! rg -n 'pub trait AgentWorkerClaimApplicationPort' \
     exit 1
 fi
 
-if ! rg -n 'agent_worker_claim_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,} || \
-   ! rg -U -n '(claim_application\s*\.\s*claim_worker_run\(\s*&worker_id\s*\)|agent_worker_claim_application\(\)\s*\.\s*claim_worker_run\(\s*worker_id\s*\))' \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
-    printf 'Agent worker claim must use its typed narrow accessor\n' >&2
-    exit 1
-fi
-
 if rg -n '(^|[^[:alnum:]_])agent\.claim_worker_run' \
     crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
     printf 'Agent worker claim must not use the broad worker owner accessor\n' >&2
@@ -510,17 +483,6 @@ fi
 if ! rg -n 'pub trait AgentWorkerFailureApplicationPort' \
     crates/agent/a4n-agent-runtime-contract/src/ports.rs; then
     printf 'Agent worker-failure application port contract is missing\n' >&2
-    exit 1
-fi
-
-if ! rg -n 'agent_worker_failure_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,} || \
-   ! rg -U -n 'agent_worker_failure_application\(\)\s*\.\s*fail_child_run\(\s*&claimed' \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,} || \
-   ! rg -U -n 'agent_worker_failure_application\(\)\s*\.\s*fail_worker_run\(\s*request' \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
-    printf 'Agent worker failure persistence must use its typed narrow accessor\n' >&2
     exit 1
 fi
 
@@ -536,12 +498,9 @@ if ! rg -n 'pub trait AgentApprovalExpiryApplicationPort' \
     exit 1
 fi
 
-if ! rg -n 'agent_approval_expiry_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,} || \
-   ! rg -U -n 'agent_approval_expiry_application\(\)\s*\.\s*expire_pending_approvals\(\s*(32|request\.limit)\s*\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
-    printf 'Agent approval expiry scan must use its typed narrow accessor\n' >&2
+if ! rg -U -q 'self\s*\.\s*application\s*\.\s*expire_pending_approvals\(' \
+    crates/agent/a4n-agent-worker/src/host.rs; then
+    printf 'Agent Worker must execute expire_pending_approvals through its local application owner\n' >&2
     exit 1
 fi
 
@@ -564,12 +523,9 @@ if ! rg -n 'pub trait AgentEditorWaitApplicationPort' \
     exit 1
 fi
 
-if ! rg -n 'agent_editor_wait_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,} || \
-   ! rg -U -n 'agent_editor_wait_application\(\)\s*\.\s*expire_editor_requests\(\s*(32|request\.limit)\s*\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
-    printf 'Agent editor-wait expiry scan must use its typed narrow accessor\n' >&2
+if ! rg -U -q 'self\s*\.\s*application\s*\.\s*expire_editor_requests\(' \
+    crates/agent/a4n-agent-worker/src/host.rs; then
+    printf 'Agent Worker must execute expire_editor_requests through its local application owner\n' >&2
     exit 1
 fi
 
@@ -592,7 +548,7 @@ if ! rg -n 'pub trait AgentExternalTaskWaitApplicationPort' \
 fi
 
 if ! rg -n 'AgentExternalTaskWaitSnapshot' \
-    crates/agent/a4n-agent-runtime-contract/src/lib.rs \
+    crates/agent/a4n-agent-runtime-contract/src/snapshots.rs \
     crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs; then
     printf 'Agent external-task wait snapshot contract is missing\n' >&2
     exit 1
@@ -604,17 +560,9 @@ if ! rg -n 'pub trait AgentGenerationCancelApplicationPort' \
     exit 1
 fi
 
-if ! rg -n 'AgentGenerationCancelSnapshot' \
-    crates/agent/a4n-agent-runtime-contract/src/lib.rs \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs || \
-   ! rg -n 'agent_generation_cancel_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs || \
-   ! rg -U -n 'generation_cancel_application\s*\.\s*generation_cancel_candidates' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs || \
-   ! rg -n 'cancel_generation_task' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs; then
-    printf 'Agent generation cancellation must use its typed narrow accessor and snapshot\n' >&2
+if ! rg -U -q 'agent_generation_cancel_application\(\)\s*\.generation_cancel_candidate\(task_id, attempt\)' \
+    crates/host/a4n-runtime/src/actions/agent_runtime/commands/mutations.rs; then
+    printf 'Agent generation cancellation must validate the exact durable task and attempt through its package port\n' >&2
     exit 1
 fi
 
@@ -630,17 +578,15 @@ if ! rg -n 'pub trait AgentWorkflowCancelApplicationPort' \
     exit 1
 fi
 
-if ! rg -n 'AgentWorkflowCancelSnapshot' \
-    crates/agent/a4n-agent-runtime-contract/src/lib.rs \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs || \
-   ! rg -n 'agent_workflow_cancel_application\(\)' \
-    crates/host/a4n-runtime/src/state/app{.rs,} \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs || \
-   ! rg -U -n 'workflow_cancel_application\s*\.\s*workflow_cancel_candidates' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs || \
-   ! rg -n 'workflow_cancellation_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs; then
-    printf 'Agent Workflow cancellation must use its typed narrow accessor and preserve the cancellation owner\n' >&2
+if ! rg -U -q 'agent_workflow_cancel_application\(\)\s*\.workflow_cancel_candidate\(workflow_run_id\)' \
+    crates/host/a4n-runtime/src/actions/agent_runtime/commands/mutations.rs; then
+    printf 'Agent Workflow cancellation must validate the exact durable workflow through its package port\n' >&2
+    exit 1
+fi
+
+if rg -n 'cancel_stopped_owned_tasks|generation_cancel_candidates|workflow_cancel_candidates|external_task_waits|wake_external_task_wait' \
+    crates/host/a4n-runtime/src/actions/agent_runtime{.rs,}; then
+    printf 'Agent cancellation and wait scanning must have one coordinator in the Worker\n' >&2
     exit 1
 fi
 
@@ -673,7 +619,7 @@ if rg -n 'state\.orchestrator\(\)' crates/host/a4n-runtime/src/actions/agent_run
 fi
 
 if ! rg -n 'workflow_cancellation_application\(\)' \
-    crates/host/a4n-runtime/src/actions/agent_runtime/task_wait.rs; then
+    crates/host/a4n-runtime/src/actions/agent_runtime/commands/mutations.rs; then
     printf 'Agent wait recovery must route workflow cancellation through its narrow port\n' >&2
     exit 1
 fi

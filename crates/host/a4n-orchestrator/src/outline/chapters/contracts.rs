@@ -53,7 +53,7 @@ pub(super) struct ChapterOutlineRequestInput<'a> {
 pub(super) struct ContextAwareChapterOutlineRequestInput<'a> {
     pub project_id: i64,
     pub context: &'a ChapterOutlineGenerationContext,
-    pub prompt_content: String,
+    pub prompt_content: a4n_domain::prompt::PromptDefinition,
     pub user_content: String,
     pub count: i32,
     pub start_chapter: i32,

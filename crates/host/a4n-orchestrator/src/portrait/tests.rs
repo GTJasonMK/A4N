@@ -1,7 +1,7 @@
 use super::prompt_generation::portrait_prompt_request;
 use super::*;
 use a4n_api_contract::portrait::PortraitType;
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -83,7 +83,7 @@ fn portrait_prompt_request_requires_chinese_prompt() {
     )
     .expect("prompt should serialize");
 
-    assert!(prompt.contains("中文人物三视图与人物拆解设定图 prompt"));
+    assert!(prompt.contains("中文提示词"));
     assert!(prompt.contains(r#""image_goal": "单张人物三视图与人物拆解设定图"#));
     assert!(prompt.contains("正面全身视图"));
     assert!(prompt.contains("侧面全身视图"));

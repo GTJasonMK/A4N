@@ -14,15 +14,12 @@ use crate::project::family::import::{
     remap_media_source_external_path,
 };
 
-pub(in crate::project::family::import::import_rows) async fn insert_media_rows<Importer>(
+pub(in crate::project::family::import::import_rows) async fn insert_media_rows(
     txn: &DatabaseTransaction,
     package: &DatabaseProjectFamilyImportPackage,
     maps: &mut ImportIdMaps,
-    media_importer: &mut Importer,
-) -> Result<(), ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<(), ProjectFamilyImportError> {
     if !package.media_assets.is_empty() {
         let rows = package
             .media_assets

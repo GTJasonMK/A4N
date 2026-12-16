@@ -1,19 +1,20 @@
 //! Typed client for the prompt sidecar service.
 
 use a4n_prompt_contract::{
-    CountOutput, PROMPT_RENDER_CAPABILITY_VERSION, PROMPT_SERVICE_NAME, PromptCategory,
-    PromptEmptyPayload, PromptEntry, PromptHydrateOverridesPayload, PromptListOutput,
+    CountOutput, PROMPT_SERVICE_NAME, PromptCategory, PromptDescriptionsOutput,
+    PromptDescriptionsPayload, PromptEmptyPayload, PromptEntry, PromptListOutput,
     PromptNamePayload, PromptRenderAbOutput, PromptRenderAbPayload, PromptRenderOutput,
-    PromptRenderPayload, PromptSetProjectOverridePayload, PromptUpdateManyPayload,
-    PromptUpdatePayload, PromptValidateOutput, PromptValidatePayload, PromptVersionDiffOutput,
-    PromptVersionDiffPayload, PromptVersionHistoryOutput,
+    PromptRenderPayload, PromptRenderResolvedPayload, PromptUpdateManyPayload, PromptUpdatePayload,
+    PromptValidateOutput, PromptValidatePayload, PromptValidateSourcesPayload,
+    PromptVersionDiffOutput, PromptVersionDiffPayload, PromptVersionHistoryOutput,
 };
 use a4n_service_client::{
     HttpClientFactory, HttpSidecarTransport, ServiceClient, ServiceClientConfig,
     ServiceClientResult,
 };
 use a4n_service_protocol::{
-    ServiceHealth, ServiceRequest, ServiceResponse, sidecar_resource_policy,
+    PROMPT_RENDER_CAPABILITY_VERSION, ServiceHealth, ServiceRequest, ServiceResponse,
+    sidecar_resource_policy,
 };
 use async_trait::async_trait;
 
@@ -59,6 +60,11 @@ impl ServiceClient for HttpPromptClient {
 
 #[async_trait]
 pub trait PromptClient: ServiceClient {
+    async fn describe(
+        &self,
+        request: ServiceRequest<PromptDescriptionsPayload>,
+    ) -> ServiceClientResult<ServiceResponse<PromptDescriptionsOutput>>;
+
     async fn list(
         &self,
         request: ServiceRequest<PromptEmptyPayload>,
@@ -71,6 +77,14 @@ pub trait PromptClient: ServiceClient {
         &self,
         request: ServiceRequest<PromptRenderPayload>,
     ) -> ServiceClientResult<ServiceResponse<PromptRenderOutput>>;
+    async fn render_resolved(
+        &self,
+        request: ServiceRequest<PromptRenderResolvedPayload>,
+    ) -> ServiceClientResult<ServiceResponse<PromptRenderOutput>>;
+    async fn validate_sources(
+        &self,
+        request: ServiceRequest<PromptValidateSourcesPayload>,
+    ) -> ServiceClientResult<ServiceResponse<CountOutput>>;
     async fn validate(
         &self,
         request: ServiceRequest<PromptValidatePayload>,
@@ -79,18 +93,6 @@ pub trait PromptClient: ServiceClient {
         &self,
         request: ServiceRequest<PromptRenderAbPayload>,
     ) -> ServiceClientResult<ServiceResponse<PromptRenderAbOutput>>;
-    async fn hydrate_project_overrides(
-        &self,
-        request: ServiceRequest<PromptHydrateOverridesPayload>,
-    ) -> ServiceClientResult<ServiceResponse<()>>;
-    async fn set_project_override(
-        &self,
-        request: ServiceRequest<PromptSetProjectOverridePayload>,
-    ) -> ServiceClientResult<ServiceResponse<()>>;
-    async fn remove_project_override(
-        &self,
-        request: ServiceRequest<PromptNamePayload>,
-    ) -> ServiceClientResult<ServiceResponse<()>>;
     async fn load_defaults(
         &self,
         request: ServiceRequest<PromptEmptyPayload>,
@@ -103,10 +105,6 @@ pub trait PromptClient: ServiceClient {
         &self,
         request: ServiceRequest<PromptUpdateManyPayload>,
     ) -> ServiceClientResult<ServiceResponse<Vec<PromptEntry>>>;
-    async fn reset(
-        &self,
-        request: ServiceRequest<PromptNamePayload>,
-    ) -> ServiceClientResult<ServiceResponse<PromptEntry>>;
     async fn version_history(
         &self,
         request: ServiceRequest<PromptNamePayload>,
@@ -123,6 +121,13 @@ pub trait PromptClient: ServiceClient {
 
 #[async_trait]
 impl PromptClient for HttpPromptClient {
+    async fn describe(
+        &self,
+        request: ServiceRequest<PromptDescriptionsPayload>,
+    ) -> ServiceClientResult<ServiceResponse<PromptDescriptionsOutput>> {
+        self.transport.post("/prompt/describe", request).await
+    }
+
     async fn list(
         &self,
         request: ServiceRequest<PromptEmptyPayload>,
@@ -144,6 +149,24 @@ impl PromptClient for HttpPromptClient {
         self.transport.post("/prompt/render", request).await
     }
 
+    async fn render_resolved(
+        &self,
+        request: ServiceRequest<PromptRenderResolvedPayload>,
+    ) -> ServiceClientResult<ServiceResponse<PromptRenderOutput>> {
+        self.transport
+            .post("/prompt/render_resolved", request)
+            .await
+    }
+
+    async fn validate_sources(
+        &self,
+        request: ServiceRequest<PromptValidateSourcesPayload>,
+    ) -> ServiceClientResult<ServiceResponse<CountOutput>> {
+        self.transport
+            .post("/prompt/validate_sources", request)
+            .await
+    }
+
     async fn validate(
         &self,
         request: ServiceRequest<PromptValidatePayload>,
@@ -156,31 +179,6 @@ impl PromptClient for HttpPromptClient {
         request: ServiceRequest<PromptRenderAbPayload>,
     ) -> ServiceClientResult<ServiceResponse<PromptRenderAbOutput>> {
         self.transport.post("/prompt/render_ab", request).await
-    }
-
-    async fn hydrate_project_overrides(
-        &self,
-        request: ServiceRequest<PromptHydrateOverridesPayload>,
-    ) -> ServiceClientResult<ServiceResponse<()>> {
-        self.transport
-            .post("/prompt/override/hydrate", request)
-            .await
-    }
-
-    async fn set_project_override(
-        &self,
-        request: ServiceRequest<PromptSetProjectOverridePayload>,
-    ) -> ServiceClientResult<ServiceResponse<()>> {
-        self.transport.post("/prompt/override/set", request).await
-    }
-
-    async fn remove_project_override(
-        &self,
-        request: ServiceRequest<PromptNamePayload>,
-    ) -> ServiceClientResult<ServiceResponse<()>> {
-        self.transport
-            .post("/prompt/override/remove", request)
-            .await
     }
 
     async fn load_defaults(
@@ -202,13 +200,6 @@ impl PromptClient for HttpPromptClient {
         request: ServiceRequest<PromptUpdateManyPayload>,
     ) -> ServiceClientResult<ServiceResponse<Vec<PromptEntry>>> {
         self.transport.post("/prompt/update_many", request).await
-    }
-
-    async fn reset(
-        &self,
-        request: ServiceRequest<PromptNamePayload>,
-    ) -> ServiceClientResult<ServiceResponse<PromptEntry>> {
-        self.transport.post("/prompt/reset", request).await
     }
 
     async fn version_history(

@@ -7,7 +7,13 @@ use a4n_api_contract::{
     image_generation::{ImageGenerationOperation, StartImageGenerationInput},
 };
 use a4n_config::app_config::AppConfig;
+use a4n_config_read_worker::ConfigReadWorker;
+use a4n_config_read_worker_client::ConfigReadWorkerClient;
+use a4n_config_read_worker_contract::CONFIG_READ_WORKER_ID;
 use a4n_domain::auth::ROLE_USER;
+use a4n_project_access_worker::ProjectAccessWorker;
+use a4n_project_access_worker_client::ProjectAccessWorkerClient;
+use a4n_project_access_worker_contract::PROJECT_ACCESS_WORKER_ID;
 use a4n_runtime::{RuntimeProfile, RuntimeRole};
 use a4n_service_protocol::{GenerationEvent, GenerationTaskStatus};
 use a4n_storage::paths::AppPaths;
@@ -17,6 +23,7 @@ use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{
     WebviewWindow, WebviewWindowBuilder,
@@ -150,13 +157,50 @@ async fn tauri_channel_remounts_active_image_generation_after_window_cleanup() {
     .ensure_dirs()
     .unwrap();
     let data_dir = config.data_dir.clone();
-    let state = a4n_host_assembly::initialize_runtime(
+    let worker_token = uuid::Uuid::new_v4().to_string();
+    let worker_database = a4n_db::DbHandle::new(Arc::new(db.clone()));
+    let router = axum::Router::new()
+        .nest(
+            "/config",
+            ConfigReadWorker::new(
+                worker_database.clone(),
+                CONFIG_READ_WORKER_ID,
+                &worker_token,
+            )
+            .router(),
+        )
+        .nest(
+            "/access",
+            ProjectAccessWorker::new(worker_database, PROJECT_ACCESS_WORKER_ID, &worker_token)
+                .router(),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker_url = format!("http://{}", listener.local_addr().unwrap());
+    let config_worker = Arc::new(ConfigReadWorkerClient::new(
+        format!("{worker_url}/config"),
+        Some(worker_token.clone()),
+    ));
+    let access_worker = Arc::new(ProjectAccessWorkerClient::new(
+        format!("{worker_url}/access"),
+        Some(worker_token),
+    ));
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let state = a4n_host_assembly::initialize_runtime_with_ports(
         config,
         RuntimeProfile::Full,
         RuntimeRole::DesktopHost,
+        |ports| {
+            ports.config_read_application = config_worker.clone();
+            ports.config_mutation_application = config_worker.clone();
+            ports.settings_export_application = config_worker.clone();
+            ports.settings_import_application = config_worker;
+            ports.project_access_application = access_worker;
+        },
     )
     .await
     .unwrap();
+    state.complete_host_startup().await.unwrap();
     a4n_db::package::ensure_host_package_states(&db, &["ai-workflow".into()])
         .await
         .unwrap();

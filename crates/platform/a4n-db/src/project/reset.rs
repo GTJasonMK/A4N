@@ -16,7 +16,7 @@ use crate::project::delete::{
 use crate::project::{self as project_db, PROJECT_KIND_TEXT, ProjectTextAnchorDeleteScope};
 
 mod types;
-pub use types::{ProjectResetDbError, ProjectStatusRollbackOutcome};
+pub use types::ProjectResetDbError;
 
 mod galgame;
 use galgame::reset_galgame_generated_data_in_tx;
@@ -57,6 +57,7 @@ pub async fn reset_project_generated_data_record(
     .map_err(|error| ProjectResetDbError::Database {
         source: sea_orm::DbErr::Custom(error.to_string()),
     })?;
+    crate::content::retire_documents(&tx, project_id, None, None).await?;
 
     if project.project_kind == ProjectKind::Galgame.as_str() {
         let mut candidate_media_paths = project_db::project_generated_media_paths(&tx, project_id)
@@ -155,6 +156,7 @@ pub async fn reset_project_generated_data_record(
 
     let conversation_cleanup = project_db::delete_project_conversations(&tx, project_id).await?;
     let task_cleanup = project_db::delete_project_task_queue_records(&tx, project_id).await?;
+    crate::project::cleanup::delete_project_workflow_runs(&tx, project_id).await?;
 
     let mut active: novel_project::ActiveModel = project.into();
     active.status = Set(ProjectStatus::Draft.as_str().to_string());
@@ -189,7 +191,9 @@ pub async fn reset_project_generated_data_record(
         format!("project-generated-data-reset:{project_id}"),
     )
     .await?;
-    // gate 保持 resetting；Host 清理 RAG 成功后再完成，崩溃时由同一 gate 接续。
+    generation::complete_project_reset_in(&tx, project_id)
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
     tx.commit().await?;
 
     Ok(ProjectGeneratedDataResetOutcome {

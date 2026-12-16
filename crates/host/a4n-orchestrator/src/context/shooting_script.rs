@@ -9,7 +9,6 @@ use a4n_api_contract::shooting_script::{
     PublishChapterShootingScriptInput, ShootingScriptRecordMutationApplicationPort,
 };
 use a4n_db::DbHandle;
-use a4n_db::chapter_visual_plan::ParsedChapterVisualPlan;
 use a4n_db::shooting_script::{ChapterVisualPlanIdentity, ParsedChapterShootingScript};
 use a4n_domain::{chapter::ResolvedChapterSource, shooting_script::ChapterShootingScriptV2};
 use a4n_error::AppError;
@@ -81,9 +80,7 @@ impl ShootingScriptApplication {
                 confirmed.record.id
             )));
         }
-        Ok(current_script_for_confirmed_visual_plan(
-            existing, &confirmed,
-        ))
+        Ok(existing.filter(|script| script.matches_visual_plan(&confirmed)))
     }
 
     async fn publish_chapter_shooting_script(
@@ -245,18 +242,6 @@ fn require_current_chapter_shooting_script(
             source.requested_project_id, source.chapter_number, source.source_chapter_id
         ))),
     }
-}
-
-fn current_script_for_confirmed_visual_plan(
-    existing: Option<ParsedChapterShootingScript>,
-    confirmed: &ParsedChapterVisualPlan,
-) -> Option<ParsedChapterShootingScript> {
-    existing.filter(|script| {
-        script.record.visual_plan_id == Some(confirmed.record.id)
-            && script.record.visual_plan_version == Some(confirmed.record.plan_version)
-            && script.record.visual_plan_sha256.as_deref()
-                == Some(confirmed.record.plan_sha256.as_str())
-    })
 }
 
 #[cfg(test)]

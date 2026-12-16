@@ -13,11 +13,12 @@ use a4n_video_provider_contract::{
 };
 use a4n_video_sidecar_contract::{VideoGenerationInput, VideoMediaSource};
 use async_trait::async_trait;
-use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 
 /// Media facts discovered by a Host probe before the video owner persists a
 /// generated or imported record.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ImportedVideoProperties {
     pub width: i32,
     pub height: i32,
@@ -49,7 +50,8 @@ pub struct VideoProviderRequestBody {
 }
 
 /// Request validation mode shared by preview and generation preparation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum VideoProviderValidationMode {
     Generate,
     Preview,
@@ -163,26 +165,30 @@ impl VideoCancellationHandle {
     }
 }
 
+#[async_trait]
+pub trait VideoProviderPollingPort: Send + Sync {
+    async fn poll_video_job(
+        &self,
+        project_id: i64,
+        workflow_run_id: i64,
+        canvas_job: bool,
+        config: &VideoProviderConfig,
+        job_id: &str,
+        cancel_token: &VideoCancellationHandle,
+    ) -> Result<VideoJobState, AppError>;
+}
+
 /// Runtime adapter for provider execution owned by the video application.
 ///
 /// The contract carries provider/file effects without exposing ORM entities or
 /// the Orchestrator facade to Runtime.
 #[async_trait]
-pub trait VideoProviderHostPort: Send + Sync {
+pub trait VideoProviderHostPort: VideoProviderPollingPort {
     fn inspect_video_file(
         &self,
         relative_path: &str,
         label: &str,
     ) -> Result<GeneratedMediaArtifactFile, AppError>;
-
-    async fn poll_video_job(
-        &self,
-        project_id: i64,
-        workflow_run_id: i64,
-        config: &VideoProviderConfig,
-        job_id: &str,
-        cancel_token: &VideoCancellationHandle,
-    ) -> Result<VideoJobState, AppError>;
 
     async fn persist_video_result(
         &self,
@@ -296,24 +302,10 @@ impl<T> VideoGenerationHostPort for T where
 {
 }
 
-/// Minimal prompt-worker Host. The owner adapts this renderer to its internal
-/// prompt implementation without exposing that implementation in the contract.
+/// Host capabilities for video prompt generation.
 #[async_trait]
 pub trait VideoPromptGenerationHostPort: Send + Sync {
-    async fn render_prompt(
-        &self,
-        template_name: &str,
-        variables: &HashMap<String, serde_json::Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError>;
-
-    async fn render_prompt_for_call(
-        &self,
-        call_key: &str,
-        template_name: &str,
-        variables: &HashMap<String, serde_json::Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError>;
+    fn prompt_renderer(&self) -> &dyn a4n_prompt_contract::rendering::PromptRenderer;
 
     async fn resolve_video_config(&self) -> Result<VideoProviderConfig, AppError>;
 }
@@ -395,3 +387,12 @@ pub trait ReferenceMediaVideoPreviewHostPort: Send + Sync {
         ))
     }
 }
+pub mod execution_unit;
+pub mod final_prompt;
+pub mod frame_generation;
+pub mod preparation;
+pub mod prompt_context;
+pub mod prompt_optimization;
+pub mod prompt_output;
+pub mod segment_plan;
+pub mod timeline;

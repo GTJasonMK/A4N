@@ -1,7 +1,7 @@
 #[test]
 fn video_prompt_user_includes_action_load_and_temporal_capacity_rules() {
     let engine = prompt_renderer();
-    let user = build_boundary_video_prompt_user(final_video_context!(
+    let user = final_video_context!(
         &engine,
         &json!({"segments": [{"segment_number": 1}]}),
         &json!({"frames": []}),
@@ -13,16 +13,27 @@ fn video_prompt_user_includes_action_load_and_temporal_capacity_rules() {
         10,
         "16:9",
         &json!([]),
-    ))
+    )
+    .render(FinalPromptMode::Boundary)
     .expect("video prompt user prompt should render");
 
     assert!(user.contains("\"action_load_rule\""));
     assert!(user.contains("\"style_preservation_rule\""));
     assert!(user.contains("风格模板：京阿尼动画风格"));
     assert!(user.contains("不要配背景音乐"));
-    assert!(user.contains("duration_secs 内自然完成且能被观众读懂的动作"));
-    assert!(user.contains("最后一个镜头必须稳定到本段结尾状态"));
     let payload = video_user_payload(&user);
+    for key in [
+        "action_load_rule",
+        "temporal_beat_rule",
+        "style_preservation_rule",
+    ] {
+        assert!(
+            payload["constraints"][key]
+                .as_str()
+                .is_some_and(|rule| !rule.trim().is_empty()),
+            "{key}"
+        );
+    }
     assert_eq!(payload["constraints"]["selected_duration_secs"], json!(10));
     assert!(
         !contains_json_key(&payload, "duration_secs_options"),
@@ -48,7 +59,7 @@ fn video_prompt_user_includes_action_load_and_temporal_capacity_rules() {
 #[test]
 fn final_video_prompt_payload_hides_internal_source_context_fields() {
     let engine = prompt_renderer();
-    let user = build_boundary_video_prompt_user(final_video_context!(
+    let user = final_video_context!(
             &engine,
             &json!({
                 "segments": [{
@@ -101,7 +112,8 @@ fn final_video_prompt_payload_hides_internal_source_context_fields() {
             5,
             "16:9",
             &json!([]),
-        ))
+        )
+    .render(FinalPromptMode::Boundary)
     .expect("boundary video user prompt should render");
     let payload = video_user_payload(&user);
 
@@ -134,7 +146,7 @@ fn final_video_prompt_payload_hides_internal_source_context_fields() {
 #[test]
 fn video_prompt_user_rejects_segment_without_number() {
     let engine = prompt_renderer();
-    let err = build_boundary_video_prompt_user(final_video_context!(
+    let err = final_video_context!(
         &engine,
         &json!({"segments": []}),
         &json!({"frames": []}),
@@ -146,7 +158,8 @@ fn video_prompt_user_rejects_segment_without_number() {
         5,
         "16:9",
         &json!([]),
-    ))
+    )
+    .render(FinalPromptMode::Boundary)
     .expect_err("missing segment_number must fail before LLM request construction");
 
     assert!(

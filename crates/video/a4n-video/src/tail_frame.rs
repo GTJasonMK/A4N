@@ -2,23 +2,7 @@
 
 use serde_json::Value;
 
-pub fn tail_frame_metadata_belongs_to_video(
-    image_type: &str,
-    metadata_json: Option<&Value>,
-    video_id: i64,
-) -> bool {
-    if image_type != a4n_domain::image::IMAGE_TYPE_VIDEO_TAIL_FRAME
-        || a4n_domain::image::image_generation_source(metadata_json)
-            != Some(a4n_domain::image::IMAGE_GENERATION_SOURCE_VIDEO_TAIL_FRAME_CAPTURE)
-    {
-        return false;
-    }
-    metadata_json
-        .and_then(|metadata| metadata.get("generation_context"))
-        .and_then(|context| context.get("video_id"))
-        .and_then(Value::as_i64)
-        == Some(video_id)
-}
+pub use a4n_domain::image::tail_frame_metadata_belongs_to_video;
 
 pub fn video_shot_number(metadata_json: Option<&Value>, video_id: i64) -> Result<i32, String> {
     metadata_json

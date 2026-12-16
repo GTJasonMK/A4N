@@ -9,6 +9,7 @@ mod contracts;
 mod execution;
 mod output;
 mod request;
+pub(super) use request::implicit_review_schema;
 mod stats;
 
 pub(crate) use contracts::CharacterSyncImplicitReviewInput;

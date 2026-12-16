@@ -251,7 +251,8 @@ pub struct AgentMessageSnapshot {
     pub payload_json: Option<Value>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentExecutionSnapshot {
     pub id: i64,
     pub run_id: i64,
@@ -305,31 +306,11 @@ pub struct AgentInboxSnapshot {
     pub claim_token: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-pub struct AgentExternalTaskWaitSnapshot {
-    pub run_id: i64,
-    pub owner_user_id: i64,
-    pub scope: AgentScope,
-    pub execution_id: i64,
-    pub tool_name: Option<String>,
-    pub arguments_json: Option<Value>,
-    pub duration_exhausted: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct AgentGenerationCancelSnapshot {
-    pub task_id: String,
-    pub attempt: u32,
-    pub requested_by_user_id: i64,
-    pub status: String,
-    pub owner_stopped: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct AgentWorkflowCancelSnapshot {
-    pub workflow_run_id: i64,
-    pub owner_stopped: bool,
-}
+pub use crate::wire::{
+    AgentWorkerExternalTaskWaitSnapshotWire as AgentExternalTaskWaitSnapshot,
+    AgentWorkerGenerationCancelSnapshotWire as AgentGenerationCancelSnapshot,
+    AgentWorkerWorkflowCancelSnapshotWire as AgentWorkflowCancelSnapshot,
+};
 
 impl From<AgentWorkerRunSnapshotWire> for AgentRunSnapshot {
     fn from(snapshot: AgentWorkerRunSnapshotWire) -> Self {
@@ -532,7 +513,7 @@ impl From<AgentWorkerDelegationSnapshotWire> for AgentDelegationSnapshot {
     }
 }
 
-impl From<AgentDelegationSnapshot> for a4n_worker_contract::AgentWorkerDelegationSnapshotWire {
+impl From<AgentDelegationSnapshot> for crate::wire::AgentWorkerDelegationSnapshotWire {
     fn from(snapshot: AgentDelegationSnapshot) -> Self {
         Self {
             id: snapshot.id,
@@ -628,6 +609,7 @@ impl AgentWorkerRun {
 
 #[derive(Debug, Clone)]
 pub struct AgentRunContext {
+    pub prompt_definitions: std::collections::HashMap<String, a4n_domain::prompt::PromptDefinition>,
     pub run: AgentRunSnapshot,
     pub thread: AgentThreadSnapshot,
     pub turn: AgentTurnSnapshot,
@@ -650,6 +632,7 @@ pub struct AgentRunContext {
 impl AgentRunContext {
     pub fn to_wire(&self) -> AgentWorkerRunContextWire {
         AgentWorkerRunContextWire {
+            prompt_definitions: self.prompt_definitions.clone(),
             run: self.run.clone().into(),
             thread: self.thread.clone().into(),
             turn: self.turn.clone().into(),
@@ -672,6 +655,7 @@ impl AgentRunContext {
 
     pub fn from_wire(wire: AgentWorkerRunContextWire) -> Self {
         Self {
+            prompt_definitions: wire.prompt_definitions,
             run: wire.run.into(),
             thread: wire.thread.into(),
             turn: wire.turn.into(),

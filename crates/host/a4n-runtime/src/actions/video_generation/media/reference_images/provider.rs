@@ -3,14 +3,14 @@ use crate::actions::video_generation::media::provider_images::{
     ProviderImageInputContext, image_file_to_provider_input, public_media_base_url,
 };
 use crate::actions::video_generation::media::types::ProviderImageInputTransport;
-use a4n_api_contract::video::VideoRecordReadApplicationPort;
+use a4n_api_contract::video::VideoMediaApplicationPort;
 use a4n_domain::image::validate_reference_image_id_list;
 use a4n_service_protocol::GenerationArtifactRef;
 use a4n_video::VideoMediaSource;
 use std::path::Path;
 
 pub(crate) struct ReferenceImageProviderContext<'a> {
-    pub(crate) video: &'a dyn VideoRecordReadApplicationPort,
+    pub(crate) video: &'a dyn VideoMediaApplicationPort,
     pub(crate) data_dir: &'a Path,
     pub(crate) jwt_secret: Option<&'a str>,
     pub(crate) user_id: i64,

@@ -1,30 +1,38 @@
 //! PostgreSQL-backed Canvas graph document worker.
 
-use std::{future::Future, net::SocketAddr, sync::Arc};
+use std::{future::Future, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use a4n_canvas_record_worker_contract::{
     CANVAS_GRAPH_EDIT_OPERATION, CANVAS_GRAPH_GET_OPERATION, CANVAS_GRAPH_MUTATION_CAPABILITY,
-    CANVAS_GRAPH_READ_CAPABILITY, CANVAS_GRAPH_READ_OPERATION, CANVAS_GRAPH_SAVE_OPERATION,
-    CANVAS_RECORD_WORKER_CONTRACT_VERSION, CANVAS_RECORD_WORKER_ID,
-    CANVAS_TEXT_ASSET_LIST_OPERATION, CANVAS_TEXT_ASSET_SAVE_OPERATION,
-    CANVAS_TEXT_ASSET_VERSIONS_OPERATION, CanvasGraphDocument, CanvasGraphEditResult,
-    CanvasGraphReadResult, CanvasGraphSaveResult, CanvasTextAssetSummary,
-    CanvasTextAssetVersionSummary, EditCanvasGraphInput, GetCanvasGraphInput,
-    ListCanvasTextAssetVersionsInput, ListCanvasTextAssetsInput, ReadCanvasGraphInput,
-    SaveCanvasGraphInput, SaveCanvasTextAssetInput,
+    CANVAS_GRAPH_PLAN_OPERATION, CANVAS_GRAPH_READ_CAPABILITY, CANVAS_GRAPH_READ_OPERATION,
+    CANVAS_GRAPH_SAVE_OPERATION, CANVAS_MEDIA_ARTIFACT_OPERATION,
+    CANVAS_MEDIA_PUBLICATION_CAPABILITY, CANVAS_MEDIA_REGISTER_IMPORT_OPERATION,
+    CANVAS_NODE_PREPARATION_CAPABILITY, CANVAS_NODE_PREPARE_OPERATION,
+    CANVAS_NODE_RESULT_OPERATION, CANVAS_RECORD_WORKER_CONTRACT_VERSION, CANVAS_RECORD_WORKER_ID,
+    CANVAS_TEXT_ARTIFACT_OPERATION, CANVAS_TEXT_EXECUTION_CAPABILITY,
+    CANVAS_TEXT_PREPARE_OPERATION, CANVAS_VIDEO_FILE_PUBLISH_OPERATION,
+    CANVAS_VIDEO_GENERATION_REGISTER_OPERATION, CanvasGraphDocument, CanvasGraphEditResult,
+    CanvasGraphPlanInput, CanvasGraphReadResult, CanvasGraphSaveResult, EditCanvasGraphInput,
+    GetCanvasGraphInput, ReadCanvasGraphInput, SaveCanvasGraphInput,
+    media_node::{
+        ApplyCanvasMediaArtifactInput, PrepareCanvasNodeInput, PublishCanvasVideoFileInput,
+        RegisterCanvasImportedMediaInput, RegisterCanvasVideoGenerationInput,
+    },
+    result_node::ApplyCanvasResultNodeInput,
+    text_node::{ApplyCanvasTextArtifactInput, PrepareCanvasTextNodeInput},
 };
 use a4n_db::DbHandle;
-use a4n_db::canvas::CanvasDbError;
-use a4n_domain::{canvas::CanvasTextAssetRecordInput, collaboration::ProjectAccessRole};
+use a4n_domain::collaboration::ProjectAccessRole;
 use a4n_worker_contract::WORKER_AUTH_HEADER;
 use a4n_worker_contract::{
     WORKER_CAPABILITIES_PATH, WORKER_HEALTH_PATH, WORKER_SCHEMA_VERSION, WorkerCapabilities,
     WorkerCapability, WorkerEnvelope, WorkerFailure, WorkerHealth, WorkerHealthStatus,
     WorkerResponse,
 };
+use a4n_worker_db_adapter::map_canvas_db_error as canvas_db_error;
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -32,9 +40,14 @@ use axum::{
 use chrono::Utc;
 use serde::Serialize;
 
+mod artifact_checkpoint;
 mod graph;
+mod graph_plan;
+mod media_node;
 mod mutations;
 mod reads;
+mod result_node;
+mod text_node;
 
 const WORKER_ADDR_ENV: &str = "A4N_CANVAS_RECORD_WORKER_ADDR";
 const DATABASE_URL_ENV: &str = "A4N_DATABASE_URL";
@@ -49,6 +62,7 @@ pub struct CanvasRecordWorker {
 #[derive(Clone)]
 struct WorkerState {
     database: DbHandle,
+    data_dir: Arc<PathBuf>,
     worker_id: Arc<str>,
     auth_token: Arc<str>,
 }
@@ -61,22 +75,16 @@ struct RequestMeta {
 }
 
 impl CanvasRecordWorker {
-    pub fn new(
-        database: a4n_db::DatabaseConnection,
-        worker_id: impl Into<String>,
-        auth_token: impl Into<String>,
-    ) -> Self {
-        Self::new_with_handle(DbHandle::new(Arc::new(database)), worker_id, auth_token)
-    }
-
     pub fn new_with_handle(
         database: DbHandle,
+        data_dir: PathBuf,
         worker_id: impl Into<String>,
         auth_token: impl Into<String>,
     ) -> Self {
         Self {
             state: WorkerState {
                 database,
+                data_dir: Arc::new(data_dir),
                 worker_id: Arc::<str>::from(worker_id.into()),
                 auth_token: Arc::<str>::from(auth_token.into()),
             },
@@ -91,15 +99,32 @@ impl CanvasRecordWorker {
             .route("/v1/commands/canvas.graph.read", post(read_graph))
             .route("/v1/commands/canvas.graph.save", post(save_graph))
             .route("/v1/commands/canvas.graph.edit", post(edit_graph))
+            .route("/v1/commands/canvas.graph.plan", post(plan_graph))
+            .route("/v1/commands/canvas.node.prepare", post(prepare_node))
+            .route("/v1/commands/canvas.node.result", post(apply_result_node))
             .route(
-                "/v1/commands/canvas.text_asset.list",
-                post(list_text_assets),
+                "/v1/commands/canvas.media.artifact",
+                post(apply_media_artifact),
             )
             .route(
-                "/v1/commands/canvas.text_asset.versions",
-                post(list_text_asset_versions),
+                "/v1/commands/canvas.video.generation.register",
+                post(register_video_generation).layer(DefaultBodyLimit::max(
+                    a4n_api_contract::video::VIDEO_GENERATION_BODY_LIMIT_BYTES + 4 * 1024,
+                )),
             )
-            .route("/v1/commands/canvas.text_asset.save", post(save_text_asset))
+            .route(
+                "/v1/commands/canvas.video.file.publish",
+                post(publish_video_file),
+            )
+            .route(
+                "/v1/commands/canvas.media.register_import",
+                post(register_imported_media),
+            )
+            .route("/v1/commands/canvas.text.prepare", post(prepare_text_node))
+            .route(
+                "/v1/commands/canvas.text.artifact",
+                post(apply_text_artifact),
+            )
             .with_state(self.state.clone())
     }
 
@@ -126,7 +151,8 @@ async fn async_main() -> anyhow::Result<()> {
     let auth_token = a4n_config::required_non_empty_env_string(WORKER_TOKEN_ENV)?;
     let address = a4n_config::worker_listen_addr(WORKER_ADDR_ENV, DEFAULT_ADDR)?;
     let database = DbHandle::connect_default(database_url).await?;
-    CanvasRecordWorker::new_with_handle(database, CANVAS_RECORD_WORKER_ID, auth_token)
+    let data_dir = a4n_config::app_config::AppConfig::default().data_dir;
+    CanvasRecordWorker::new_with_handle(database, data_dir, CANVAS_RECORD_WORKER_ID, auth_token)
         .serve(address)
         .await
 }
@@ -163,6 +189,21 @@ async fn capabilities(State(state): State<WorkerState>, headers: HeaderMap) -> R
             },
             WorkerCapability {
                 name: CANVAS_GRAPH_MUTATION_CAPABILITY.into(),
+                version: CANVAS_RECORD_WORKER_CONTRACT_VERSION.into(),
+                enabled: true,
+            },
+            WorkerCapability {
+                name: CANVAS_TEXT_EXECUTION_CAPABILITY.into(),
+                version: CANVAS_RECORD_WORKER_CONTRACT_VERSION.into(),
+                enabled: true,
+            },
+            WorkerCapability {
+                name: CANVAS_NODE_PREPARATION_CAPABILITY.into(),
+                version: CANVAS_RECORD_WORKER_CONTRACT_VERSION.into(),
+                enabled: true,
+            },
+            WorkerCapability {
+                name: CANVAS_MEDIA_PUBLICATION_CAPABILITY.into(),
                 version: CANVAS_RECORD_WORKER_CONTRACT_VERSION.into(),
                 enabled: true,
             },
@@ -231,47 +272,191 @@ async fn edit_graph(
     .await
 }
 
-async fn save_text_asset(
+async fn plan_graph(
     State(state): State<WorkerState>,
     headers: HeaderMap,
-    Json(request): Json<WorkerEnvelope<SaveCanvasTextAssetInput>>,
+    Json(request): Json<WorkerEnvelope<CanvasGraphPlanInput>>,
 ) -> Response {
     dispatch(
         state,
         headers,
         request,
-        CANVAS_TEXT_ASSET_SAVE_OPERATION,
-        |state, request| async move { state.save_text_asset(request).await },
+        CANVAS_GRAPH_PLAN_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.project_id())?;
+            CanvasRecordWorker { state }
+                .plan(user_id, request.payload)
+                .await
+        },
     )
     .await
 }
 
-async fn list_text_assets(
+async fn prepare_node(
     State(state): State<WorkerState>,
     headers: HeaderMap,
-    Json(request): Json<WorkerEnvelope<ListCanvasTextAssetsInput>>,
+    Json(request): Json<WorkerEnvelope<PrepareCanvasNodeInput>>,
 ) -> Response {
     dispatch(
         state,
         headers,
         request,
-        CANVAS_TEXT_ASSET_LIST_OPERATION,
-        |state, request| async move { state.list_text_assets(request).await },
+        CANVAS_NODE_PREPARE_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.target.project_id)?;
+            CanvasRecordWorker { state }
+                .prepare_node(user_id, request.payload)
+                .await
+        },
     )
     .await
 }
 
-async fn list_text_asset_versions(
+async fn prepare_text_node(
     State(state): State<WorkerState>,
     headers: HeaderMap,
-    Json(request): Json<WorkerEnvelope<ListCanvasTextAssetVersionsInput>>,
+    Json(request): Json<WorkerEnvelope<PrepareCanvasTextNodeInput>>,
 ) -> Response {
     dispatch(
         state,
         headers,
         request,
-        CANVAS_TEXT_ASSET_VERSIONS_OPERATION,
-        |state, request| async move { state.list_text_asset_versions(request).await },
+        CANVAS_TEXT_PREPARE_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.target.project_id)?;
+            CanvasRecordWorker { state }
+                .prepare_text_node(user_id, request.payload)
+                .await
+        },
+    )
+    .await
+}
+
+async fn apply_result_node(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<ApplyCanvasResultNodeInput>>,
+) -> Response {
+    dispatch(
+        state,
+        headers,
+        request,
+        CANVAS_NODE_RESULT_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.target.project_id)?;
+            CanvasRecordWorker { state }
+                .apply_result_node(user_id, request.payload)
+                .await
+        },
+    )
+    .await
+}
+
+async fn apply_media_artifact(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<ApplyCanvasMediaArtifactInput>>,
+) -> Response {
+    dispatch(
+        state,
+        headers,
+        request,
+        CANVAS_MEDIA_ARTIFACT_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.target.project_id)?;
+            CanvasRecordWorker { state }
+                .apply_media_artifact(user_id, request.payload)
+                .await
+        },
+    )
+    .await
+}
+
+async fn register_imported_media(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<RegisterCanvasImportedMediaInput>>,
+) -> Response {
+    dispatch(
+        state,
+        headers,
+        request,
+        CANVAS_MEDIA_REGISTER_IMPORT_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.project_id)?;
+            CanvasRecordWorker { state }
+                .register_imported_media(user_id, request.payload)
+                .await
+        },
+    )
+    .await
+}
+
+async fn register_video_generation(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<RegisterCanvasVideoGenerationInput>>,
+) -> Response {
+    dispatch(
+        state,
+        headers,
+        request,
+        CANVAS_VIDEO_GENERATION_REGISTER_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.target.project_id)?;
+            CanvasRecordWorker { state }
+                .register_video_generation(user_id, request.payload)
+                .await
+        },
+    )
+    .await
+}
+
+async fn publish_video_file(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<PublishCanvasVideoFileInput>>,
+) -> Response {
+    dispatch(
+        state,
+        headers,
+        request,
+        CANVAS_VIDEO_FILE_PUBLISH_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.target.project_id)?;
+            CanvasRecordWorker { state }
+                .publish_video_file(user_id, request.payload)
+                .await
+        },
+    )
+    .await
+}
+
+async fn apply_text_artifact(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<ApplyCanvasTextArtifactInput>>,
+) -> Response {
+    dispatch(
+        state,
+        headers,
+        request,
+        CANVAS_TEXT_ARTIFACT_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.target.project_id)?;
+            CanvasRecordWorker { state }
+                .apply_text_artifact(user_id, request.payload)
+                .await
+        },
     )
     .await
 }
@@ -339,29 +524,6 @@ fn validate_request<T: Serialize>(
         CANVAS_RECORD_WORKER_ID,
         "Canvas record worker",
     )
-}
-
-fn canvas_db_error(error: CanvasDbError) -> WorkerFailure {
-    match error {
-        CanvasDbError::InvalidArgument(message) => WorkerFailure::invalid_request(message),
-        CanvasDbError::NotFound(message) => WorkerFailure::not_found(message),
-        CanvasDbError::Forbidden(message) => WorkerFailure::unauthorized(message),
-        CanvasDbError::VersionConflict {
-            graph_id,
-            expected_version,
-            current_version,
-        } => WorkerFailure::conflict(format!(
-            "canvas_graph_version_conflict:graph_id={graph_id},expected={expected_version},current={current_version}"
-        )),
-        CanvasDbError::TextAssetVersionConflict {
-            canvas_text_asset_id,
-            expected_version,
-            current_version,
-        } => WorkerFailure::conflict(format!(
-            "canvas_text_asset_version_conflict:asset_id={canvas_text_asset_id},expected={expected_version},current={current_version}"
-        )),
-        CanvasDbError::Database(error) => a4n_worker_db_adapter::map_database_error(error),
-    }
 }
 
 fn completed<T: Serialize>(meta: RequestMeta, payload: T) -> WorkerResponse<T> {

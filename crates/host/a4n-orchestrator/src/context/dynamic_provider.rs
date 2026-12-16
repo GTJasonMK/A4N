@@ -12,7 +12,8 @@ use a4n_provider_contract::{
     EmbeddingProviderConfig, ImageProviderConfig, LlmProviderConfig, VideoProviderConfig,
 };
 use a4n_provider_runtime_contract::{
-    ModelUsageRecordHandle, ProviderRuntimePort, ProviderTaskPriority, TaskLease,
+    ModelUsageRecordHandle, ProviderRuntimePort, ProviderTaskContext, ProviderTaskPriority,
+    TaskLease,
 };
 use a4n_queue::{
     TaskWorkflowContext,
@@ -156,20 +157,23 @@ impl ProviderRuntimePort for ProviderRuntimeAdapter {
         &self,
         task_type: TaskKind,
         priority: ProviderTaskPriority,
-        project_id: Option<i64>,
-        workflow_run_id: Option<i64>,
+        context: ProviderTaskContext,
         cancel_token: CancellationToken,
         llm_limit: Option<a4n_domain::task_queue::LlmConcurrencyLimit>,
     ) -> Result<Box<dyn TaskLease>, AppError> {
-        let workflow = workflow_run_id.map(TaskWorkflowContext::new).transpose()?;
+        let workflow = context
+            .workflow_run_id
+            .map(TaskWorkflowContext::new)
+            .transpose()?;
         self.task_queue
             .start_task_with_limit(
                 task_type,
                 queue_task_priority(priority),
-                project_id,
+                context.project_id,
                 workflow,
                 cancel_token,
                 llm_limit,
+                context.task_scope,
             )
             .await
             .map(|task| Box::new(DurableTaskLease(task)) as Box<dyn TaskLease>)

@@ -1,6 +1,6 @@
 use a4n_api_contract::prompt::{
-    PromptAssemblyInput, RemoveOverrideInput, RenderInput, SavePromptAssemblyInput,
-    SetOverrideInput, UpdatePromptInput, ValidateVarsInput, VersionDiffInput,
+    RemoveOverrideInput, RenderInput, SetOverrideInput, UpdatePromptInput, ValidateVarsInput,
+    VersionDiffInput,
 };
 use serde_json::Value;
 
@@ -104,29 +104,53 @@ pub(in crate::routes::commands) async fn prompt_list_project_overrides(
     )
 }
 
-prompt_web_user_input_command!(
-    prompt_assembly_get,
-    PromptAssemblyInput,
-    prompt_records_actions::prompt_assembly_get,
-);
-prompt_web_no_input_command!(
-    prompt_assembly_list,
-    prompt_records_actions::prompt_assembly_list
-);
-prompt_web_user_input_unit_command!(
-    prompt_assembly_reset,
-    PromptAssemblyInput,
-    prompt_records_actions::prompt_assembly_reset,
-);
-prompt_web_user_input_unit_command!(
-    prompt_assembly_save,
-    SavePromptAssemblyInput,
-    prompt_records_actions::prompt_assembly_save,
-);
+pub(in crate::routes::commands) async fn prompt_trial_history(
+    state: &ServerState,
+    user_id: i64,
+    args: &Value,
+) -> Result<Value, ApiError> {
+    let name = string_arg(args, "name")?;
+    to_value(
+        prompt_records_actions::prompt_trial_history(state.runtime(), user_id, &name)
+            .await
+            .map_err(ApiError::bad_request)?,
+    )
+}
+
 prompt_web_user_input_command!(
     prompt_render,
     RenderInput,
     prompt_records_actions::prompt_render,
+);
+prompt_web_user_input_command!(
+    content_document_list,
+    a4n_api_contract::prompt::ListContentDocumentsInput,
+    prompt_records_actions::content_document_list
+);
+prompt_web_user_input_command!(
+    content_document_get,
+    a4n_api_contract::prompt::ReadContentDocumentInput,
+    prompt_records_actions::content_document_get
+);
+prompt_web_user_input_command!(
+    content_document_save,
+    a4n_api_contract::prompt::SaveContentDocumentInput,
+    prompt_records_actions::content_document_save
+);
+prompt_web_user_input_command!(
+    prompt_preview_request,
+    a4n_api_contract::prompt::PreviewPromptInput,
+    prompt_records_actions::prompt_preview_request,
+);
+prompt_web_user_input_command!(
+    prompt_run_trial,
+    a4n_api_contract::prompt::RunPromptTrialInput,
+    prompt_records_actions::prompt_run_trial,
+);
+prompt_web_user_input_command!(
+    prompt_project_history,
+    a4n_api_contract::prompt::ProjectPromptHistoryInput,
+    prompt_records_actions::prompt_project_history
 );
 prompt_web_no_input_command!(prompt_list, prompt_records_actions::prompt_list);
 prompt_web_no_input_command!(
@@ -138,7 +162,11 @@ prompt_web_user_input_command!(
     UpdatePromptInput,
     prompt_records_actions::prompt_update,
 );
-prompt_web_name_sync_command!(prompt_reset, prompt_records_actions::prompt_reset);
+prompt_web_user_input_command!(
+    prompt_reset,
+    a4n_api_contract::prompt::ResetPromptInput,
+    prompt_records_actions::prompt_reset
+);
 prompt_web_name_sync_command!(
     prompt_version_history,
     prompt_records_actions::prompt_version_history,

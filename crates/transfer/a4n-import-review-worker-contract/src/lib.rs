@@ -4,10 +4,12 @@ pub use a4n_api_contract::import_review::{
     CheckImportDedupInput, DedupResult, ImportProjectReviewsInput, ImportReviewIdInput,
     ImportReviewListItem, ImportReviewSummary,
 };
+pub use a4n_api_contract::project_transfer::ProjectFamilyPackage;
 pub use a4n_worker_contract::{WorkerEnvelope, WorkerResponse};
 
 pub const IMPORT_REVIEW_READ_WORKER_ID: &str = "import-review-read-worker";
-pub const IMPORT_REVIEW_READ_WORKER_CONTRACT_VERSION: &str = "import-review-read-v2";
+pub const IMPORT_REVIEW_READ_WORKER_CONTRACT_VERSION: &str = "import-review-read-v3";
+pub const IMPORT_VALIDATE_FAMILY_MANIFEST_OPERATION: &str = "import.validate_family_manifest";
 pub const IMPORT_REVIEW_LIST_OPERATION: &str = "import_review.read.list";
 pub const IMPORT_REVIEW_LIST_INDEX_OPERATION: &str = "import_review.read.list_index";
 pub const IMPORT_REVIEW_DETAIL_OPERATION: &str = "import_review.read.detail";

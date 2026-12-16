@@ -1,5 +1,4 @@
 use a4n_domain::media::{CreateGeneratedImageRecordDraftInput, GeneratedImageRecord};
-use a4n_domain::project::BlueprintRecord;
 use chrono::NaiveDateTime;
 use sea_orm::FromQueryResult;
 use serde_json::Value;
@@ -48,11 +47,11 @@ pub(crate) use records::{
 pub(crate) use references::validated_video_reference_image_records_batch;
 pub(crate) use references::video_project_record;
 pub use references::{
-    VideoProjectIdentity, ensure_image_chapter_belongs_to_project_record,
-    ensure_video_chapter_belongs_to_project_record, ensure_video_reference_images_available_record,
-    validated_video_reference_image_records, video_asset_project_ids_record,
-    video_chapter_domain_record, video_chapter_record, video_reference_candidate_image_records,
-    video_tail_frame_images,
+    VideoProjectIdentity, delete_video_tail_frame_assets,
+    ensure_image_chapter_belongs_to_project_record, ensure_video_chapter_belongs_to_project_record,
+    ensure_video_reference_images_available_record, validated_video_reference_image_records,
+    video_asset_project_ids_record, video_chapter_number_in_project, video_chapter_record,
+    video_reference_candidate_image_records,
 };
 use references::{
     normalize_optional_image_record_text, required_image_record_text,
@@ -100,9 +99,19 @@ pub struct VideoProfileMaterialReadModel {
 
 #[derive(Debug, Clone, Default)]
 pub struct VideoProjectContextReadModel {
-    pub blueprint: Option<BlueprintRecord>,
+    pub blueprint: Option<VideoPromptBlueprintRecord>,
     pub blueprint_characters: Vec<VideoPromptBlueprintCharacterRecord>,
     pub protagonist_profiles: Vec<VideoPromptProtagonistProfileRecord>,
+}
+
+#[derive(Debug, Clone, FromQueryResult)]
+pub struct VideoPromptBlueprintRecord {
+    pub title: String,
+    pub genre: String,
+    pub style: Option<String>,
+    pub tone: Option<String>,
+    pub one_sentence_summary: Option<String>,
+    pub world_setting: Option<Value>,
 }
 
 #[derive(Debug, Clone, FromQueryResult)]

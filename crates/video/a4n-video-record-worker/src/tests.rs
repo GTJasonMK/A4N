@@ -4,12 +4,15 @@ use a4n_db_models::models::{
     chapter::{chapter, chapter_video_prompt},
     user::user,
 };
-use a4n_domain::media::CreateGeneratedVideoRecordDraftInput;
+use a4n_domain::media::{CreateGeneratedVideoRecordDraftInput, UpdateGeneratedVideoRecordInput};
+use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use a4n_video_contract::{
     VIDEO_EXECUTION_CONTRACT_EPOCH, VideoSegmentPlanV2, VideoShootingScriptIdentityV1,
     default_video_segment_recipes, video_segment_content_fingerprint,
 };
-use a4n_worker_contract::{WorkerLease, WorkerPrincipal, WorkerPrincipalKind};
+use a4n_video_host_contract::preparation::PublishChapterVideoPromptsInput;
+use a4n_video_record_worker_contract::VIDEO_PROMPT_PUBLISH_OPERATION;
+use a4n_worker_contract::{WorkerLease, WorkerPrincipal, WorkerPrincipalKind, WorkerResponse};
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use serde_json::{Value, json};
@@ -27,6 +30,515 @@ fn required_project_scope_rejects_missing_and_mismatched_scope() {
     let error = validate_required_project_scope(&request, 9)
         .expect_err("resource scope mismatch should fail");
     assert_eq!(error.message(), ERROR);
+}
+
+#[tokio::test]
+async fn chapter_preparation_routes_require_a_user_and_matching_scope() {
+    use a4n_video_host_contract::VideoProviderValidationMode;
+    use a4n_video_host_contract::preparation::PreparedChapterVideo;
+    use a4n_worker_contract::{WorkerErrorCode, WorkerResponse};
+
+    let worker = VideoRecordWorker::new(
+        a4n_db::DatabaseConnection::Disconnected,
+        VIDEO_RECORD_WORKER_ID,
+        "test",
+    );
+    let input = PrepareChapterVideoInput {
+        project_id: 9,
+        chapter_id: 10,
+        prompt_id: 11,
+        mode: VideoProviderValidationMode::Preview,
+        preview_reference_images: None,
+    };
+    let request = user_request(7, 8, VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION, input);
+    let unauthorized = prepare_chapter_video(
+        State(worker.state.clone()),
+        HeaderMap::new(),
+        Json(request.clone()),
+    )
+    .await;
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(WORKER_AUTH_HEADER, "test".parse().unwrap());
+    let wrong_scope =
+        prepare_chapter_video(State(worker.state.clone()), headers.clone(), Json(request)).await;
+    let body = axum::body::to_bytes(wrong_scope.into_body(), 4096)
+        .await
+        .unwrap();
+    let envelope: WorkerResponse<PreparedChapterVideo> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        envelope.error.unwrap().code,
+        WorkerErrorCode::InvalidRequest
+    );
+
+    let mut batch = user_request(
+        7,
+        9,
+        VIDEO_PROMPT_VALIDATE_BATCH_OPERATION,
+        ValidateChapterVideosInput {
+            project_id: 9,
+            chapter_id: 10,
+            prompt_ids: vec![11],
+        },
+    );
+    batch.principal = WorkerPrincipal {
+        kind: WorkerPrincipalKind::Service,
+        subject: "runtime".into(),
+    };
+    let response = validate_chapter_videos(State(worker.state), headers, Json(batch)).await;
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let envelope: WorkerResponse<Vec<i64>> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(envelope.error.unwrap().code, WorkerErrorCode::Unauthorized);
+}
+
+#[tokio::test]
+async fn prompt_context_rpc_requires_runtime_identity_and_validates_input() {
+    use a4n_video_host_contract::prompt_context::PreparedVideoPromptContext;
+    use a4n_video_record_worker_contract::VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION;
+    use a4n_worker_contract::{WorkerErrorCode, WorkerResponse};
+    use axum::{body::Body, extract::Request, http::header::CONTENT_TYPE};
+
+    let worker = VideoRecordWorker::new(
+        a4n_db::DatabaseConnection::Disconnected,
+        VIDEO_RECORD_WORKER_ID,
+        "test",
+    );
+    let mut request = user_request(
+        7,
+        9,
+        VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION,
+        json!({
+            "project_id": 9,
+            "rendered_rules": json!({
+                "task_instruction_chapter_video_first_frame_prompts": "test"
+            }).to_string(),
+            "context": {"frame": {
+                "mode": "first_frame",
+                "input": {
+                    "chapter_summary": null, "chapter_analysis": null,
+                    "segment_plan": {"segments": [{"segment_number": 1}]},
+                    "available_assets": [],
+                    "style": "test", "prompt_output_language": "zh_cn", "aspect_ratio": "16:9",
+                    "reference_ids": [2, 2]
+                }
+            }}
+        }),
+    );
+    let state = &worker.state;
+    let invoke = async |request: &WorkerEnvelope<Value>| {
+        let request = Request::builder()
+            .header(CONTENT_TYPE, "application/json")
+            .header(WORKER_AUTH_HEADER, "test")
+            .body(Body::from(serde_json::to_vec(request).unwrap()))
+            .unwrap();
+        let response = crate::prompt_context::prepare(State(state.clone()), request).await;
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        serde_json::from_slice::<WorkerResponse<PreparedVideoPromptContext>>(&bytes)
+            .unwrap()
+            .error
+            .unwrap()
+    };
+
+    assert_eq!(invoke(&request).await.code, WorkerErrorCode::Unauthorized);
+    request.principal = WorkerPrincipal {
+        kind: WorkerPrincipalKind::Service,
+        subject: "runtime".into(),
+    };
+    request.project_id = Some(10);
+    assert_eq!(invoke(&request).await.code, WorkerErrorCode::InvalidRequest);
+    request.project_id = Some(9);
+    let error = invoke(&request).await;
+    assert_eq!(error.code, WorkerErrorCode::InvalidRequest);
+    assert!(error.message.contains("重复图片 ID：2"));
+    assert!(!error.retryable);
+}
+
+#[tokio::test]
+async fn prompt_materials_rpc_checks_scope_and_keeps_explicit_image_order() {
+    use a4n_db::project::{CreateProjectRecordInput, create_project_record};
+    use a4n_db_models::models::ai::generated_image;
+    use a4n_db_models::models::project::novel_blueprint;
+    use a4n_video_host_contract::preparation::PreparedVideoPromptMaterials;
+    use a4n_video_record_worker_contract::VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION;
+    use a4n_worker_contract::WorkerErrorCode;
+    use axum::{body::Body, extract::Request};
+
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = insert_user(&db).await;
+    let outsider = insert_named_user(&db, "video-material-outsider").await;
+    let create_project = |title: &str| {
+        create_project_record(
+            &db,
+            CreateProjectRecordInput {
+                user_id: owner.id,
+                title: title.into(),
+                description: String::new(),
+                project_type: "novel_long".into(),
+            },
+        )
+    };
+    let project = create_project("视频素材项目").await.unwrap();
+    let chapter = insert_chapter(&db, project.id).await;
+    let now = Utc::now().naive_utc();
+    novel_blueprint::ActiveModel {
+        project_id: Set(project.id),
+        title: Set("示例蓝图".into()),
+        genre: Set("悬疑".into()),
+        one_sentence_summary: Set(Some("示例摘要".into())),
+        full_synopsis: Set(Some("未纳入提示词的详细梗概".into())),
+        world_setting: Set(Some(json!({"place": "殿内"}))),
+        current_version: Set("1.0.0".into()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let other_project = create_project("其他素材项目").await.unwrap();
+    let other_chapter = insert_chapter(&db, other_project.id).await;
+    let image = |project_id| generated_image::ActiveModel {
+        project_id: Set(project_id),
+        image_type: Set("illustration".into()),
+        file_path: Set("images/material.png".into()),
+        prompt: Set("示例素材".into()),
+        model: Set("fixture-model".into()),
+        width: Set(512),
+        height: Set(512),
+        is_favorite: Set(false),
+        created_at: Set(Utc::now().naive_utc()),
+        ..Default::default()
+    };
+    let first = image(project.id).insert(&db).await.unwrap();
+    let second = image(project.id).insert(&db).await.unwrap();
+    let foreign = image(other_project.id).insert(&db).await.unwrap();
+    let worker = VideoRecordWorker::new(db, VIDEO_RECORD_WORKER_ID, "test");
+    let invoke = async |actor, scope_project, chapter_id, ids: Vec<i64>| {
+        let input = user_request(
+            actor,
+            scope_project,
+            VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION,
+            json!({
+                "project_id": project.id, "chapter_id": chapter_id,
+                "source": {"content": chapter.content, "summary": null, "analysis": null},
+                "reference_image_ids": ids, "video_library_image_ids": [first.id],
+                "scope": {"chapter": {"include_project_context": true}}
+            }),
+        );
+        let request = Request::builder()
+            .header(WORKER_AUTH_HEADER, "test")
+            .body(Body::from(serde_json::to_vec(&input).unwrap()))
+            .unwrap();
+        let response =
+            crate::prompt_context::prepare_materials(State(worker.state.clone()), request).await;
+        let body = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        serde_json::from_slice::<WorkerResponse<PreparedVideoPromptMaterials>>(&body).unwrap()
+    };
+
+    let wrong_scope = invoke(owner.id, other_project.id, chapter.id, vec![second.id]).await;
+    assert_eq!(
+        wrong_scope.error.unwrap().code,
+        WorkerErrorCode::InvalidRequest
+    );
+    let wrong_user = invoke(outsider.id, project.id, chapter.id, vec![second.id]).await;
+    assert_eq!(
+        wrong_user.error.unwrap().code,
+        WorkerErrorCode::Unauthorized
+    );
+    let wrong_chapter = invoke(owner.id, project.id, other_chapter.id, vec![second.id]).await;
+    assert_eq!(
+        wrong_chapter.error.unwrap().code,
+        WorkerErrorCode::InvalidRequest
+    );
+    let wrong_image = invoke(owner.id, project.id, chapter.id, vec![foreign.id]).await;
+    assert_eq!(
+        wrong_image.error.unwrap().code,
+        WorkerErrorCode::InvalidRequest
+    );
+
+    let prepared = invoke(owner.id, project.id, chapter.id, vec![second.id])
+        .await
+        .payload
+        .unwrap();
+    assert_eq!(prepared.chapter_number, chapter.chapter_number);
+    assert_eq!(
+        prepared.project_context.unwrap()["blueprint"],
+        json!({
+            "title": "示例蓝图", "genre": "悬疑", "one_sentence_summary": "示例摘要",
+            "world_setting": {"place": "殿内"},
+        })
+    );
+    let assets = prepared.available_assets.as_array().unwrap();
+    assert_eq!(assets.len(), 2);
+    assert_eq!(assets[0]["image_id"], second.id);
+    assert_eq!(assets[1]["image_id"], first.id);
+}
+
+#[tokio::test]
+async fn prompt_publication_requires_authentication_and_a_scoped_user() {
+    use a4n_worker_contract::WorkerErrorCode;
+
+    let worker = VideoRecordWorker::new(
+        a4n_db::DatabaseConnection::Disconnected,
+        VIDEO_RECORD_WORKER_ID,
+        "test",
+    );
+    let mut request = user_request(
+        7,
+        8,
+        VIDEO_PROMPT_PUBLISH_OPERATION,
+        PublishChapterVideoPromptsInput {
+            project_id: 9,
+            chapter_id: 10,
+            drafts: Vec::new(),
+            policy: Default::default(),
+        },
+    );
+    let response = publish_request(&worker, &request, "wrong-token").await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = publication_response(publish_request(&worker, &request, "test").await).await;
+    assert_eq!(
+        response.error.unwrap().code,
+        WorkerErrorCode::InvalidRequest
+    );
+
+    request.project_id = Some(9);
+    request.principal = WorkerPrincipal {
+        kind: WorkerPrincipalKind::Service,
+        subject: "runtime".into(),
+    };
+    let response = publication_response(publish_request(&worker, &request, "test").await).await;
+    assert_eq!(response.error.unwrap().code, WorkerErrorCode::Unauthorized);
+}
+
+#[tokio::test]
+async fn prompt_publication_checks_editor_and_workflow_scope_and_commits_trace_atomically() {
+    use a4n_db::workflow::{UpsertWorkflowRunInput, upsert_workflow_run_summary};
+    use a4n_db_models::models::{generation::generation_run, project::project_member};
+    use a4n_domain::video_prompt::{
+        ChapterVideoPromptRecordFields, ChapterVideoPromptSyncDraft,
+        PreparedVideoPromptGenerationTrace,
+    };
+    use a4n_worker_contract::WorkerErrorCode;
+    use sea_orm::{ConnectionTrait, PaginatorTrait};
+
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = insert_user(&db).await;
+    let create_project = |title: &str| {
+        a4n_db::project::create_project_record(
+            &db,
+            a4n_db::project::CreateProjectRecordInput {
+                user_id: owner.id,
+                title: title.into(),
+                description: String::new(),
+                project_type: "novel_long".into(),
+            },
+        )
+    };
+    let project = create_project("发布视频提示词").await.unwrap();
+    let chapter = insert_chapter(&db, project.id).await;
+    let viewer = insert_named_user(&db, "video-record-viewer").await;
+    let now = Utc::now().naive_utc();
+    project_member::ActiveModel {
+        project_id: Set(project.id),
+        user_id: Set(viewer.id),
+        role: Set("viewer".into()),
+        invited_by_user_id: Set(owner.id),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let other_project = create_project("另一项目").await.unwrap();
+    let other_chapter = insert_chapter(&db, other_project.id).await;
+    let create_run = |project_id, chapter_id| {
+        upsert_workflow_run_summary(
+            &db,
+            UpsertWorkflowRunInput {
+                business_key: format!("prompt-publication:{project_id}:{chapter_id:?}"),
+                workflow_kind: "video_segment_plan".into(),
+                project_id: Some(project_id),
+                chapter_id,
+                root_project_id: None,
+                source_snapshot_id: None,
+                scope_table: None,
+                scope_id: None,
+                mode: Some("shared_segment_plan".into()),
+                input_fingerprint_json: None,
+                status: "running".into(),
+                current_step_key: None,
+                active_task_id: None,
+                can_resume: false,
+                resume_block_reason: None,
+                error_message: None,
+            },
+        )
+    };
+    let run = create_run(project.id, Some(chapter.id)).await.unwrap();
+    let project_run = create_run(project.id, None).await.unwrap();
+    let other_run = create_run(other_project.id, Some(other_chapter.id))
+        .await
+        .unwrap();
+    let worker = VideoRecordWorker::new(db.clone(), VIDEO_RECORD_WORKER_ID, "test");
+    let publish = async |user_id, workflow_run_id| {
+        let request = user_request(
+            user_id,
+            project.id,
+            VIDEO_PROMPT_PUBLISH_OPERATION,
+            PublishChapterVideoPromptsInput {
+                project_id: project.id,
+                chapter_id: chapter.id,
+                drafts: vec![ChapterVideoPromptSyncDraft {
+                    fields: ChapterVideoPromptRecordFields {
+                        project_id: project.id,
+                        chapter_id: chapter.id,
+                        style: Some("cinematic".into()),
+                        prompt_type: "frame_segment_plan".into(),
+                        workflow_mode: "shared_segment_plan".into(),
+                        shot_number: 0,
+                        title: None,
+                        scene_summary: None,
+                        visual_prompt: "{}".into(),
+                        motion_prompt: None,
+                        negative_prompt: None,
+                        duration_secs: 6,
+                        aspect_ratio: Some("16:9".into()),
+                        reference_image_ids_json: None,
+                        metadata_json: None,
+                    },
+                    generation_trace: Some(PreparedVideoPromptGenerationTrace {
+                        prompt_name: "chapter_video_segment_plan".into(),
+                        request_json: json!({"messages": [{"role": "user", "content": "片段规划"}]}),
+                        response_text: "{}".into(),
+                        workflow_run_id: Some(workflow_run_id),
+                        usage_json: None,
+                    }),
+                }],
+                policy: Default::default(),
+            },
+        );
+        publication_response(publish_request(&worker, &request, "test").await).await
+    };
+
+    let forbidden = publish(viewer.id, run.id).await.error.unwrap();
+    assert_eq!(forbidden.code, WorkerErrorCode::Unauthorized);
+    for mismatched_run in [project_run.id, other_run.id] {
+        let mismatch = publish(owner.id, mismatched_run).await.error.unwrap();
+        assert_eq!(mismatch.code, WorkerErrorCode::InvalidRequest);
+        assert!(mismatch.message.contains("与当前项目或章节不一致"));
+    }
+
+    db.execute_unprepared(
+        "ALTER TABLE generation_run ADD CONSTRAINT publication_trace_failure \
+         CHECK (step_key <> 'chapter_video_segment_plan')",
+    )
+    .await
+    .unwrap();
+    let failure = publish(owner.id, run.id).await.error.unwrap();
+    assert!(failure.message.contains("publication_trace_failure"));
+    assert_eq!(
+        chapter_video_prompt::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(generation_run::Entity::find().count(&db).await.unwrap(), 0);
+    db.execute_unprepared("ALTER TABLE generation_run DROP CONSTRAINT publication_trace_failure")
+        .await
+        .unwrap();
+
+    let rows = publish(owner.id, run.id).await.payload.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "completed");
+    let persisted = generation_run::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.workflow_run_id, Some(run.id));
+    let request = persisted.request_json.unwrap();
+    assert_eq!(
+        persisted.rendered_messages_json.as_ref(),
+        request.get("messages")
+    );
+    let repeated = publish(owner.id, run.id).await.payload.unwrap();
+    assert_eq!(repeated, rows);
+    assert_eq!(generation_run::Entity::find().count(&db).await.unwrap(), 1);
+}
+
+async fn publish_request(
+    worker: &VideoRecordWorker,
+    request: &WorkerEnvelope<PublishChapterVideoPromptsInput>,
+    token: &str,
+) -> Response {
+    let request = axum::extract::Request::builder()
+        .header(WORKER_AUTH_HEADER, token)
+        .body(axum::body::Body::from(serde_json::to_vec(request).unwrap()))
+        .unwrap();
+    crate::prompt_context::publish(State(worker.state.clone()), request).await
+}
+
+async fn publication_response(response: Response) -> WorkerResponse<Vec<ChapterVideoPromptRecord>> {
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn stored_snapshot_does_not_create_a_timeline() {
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = insert_user(&db).await;
+    let project = a4n_db::project::create_project_record(
+        &db,
+        a4n_db::project::CreateProjectRecordInput {
+            user_id: owner.id,
+            title: "视频时间线快照".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let chapter = insert_chapter(&db, project.id).await;
+    let db = DbHandle::new(Arc::new(db));
+    let timeline = VideoRecordApplication::new(db.clone());
+    assert!(matches!(
+        timeline
+            .stored_video_timeline_snapshot(project.id, chapter.id)
+            .await,
+        Err(a4n_error::AppError::InvalidArgument(_))
+    ));
+    let persisted = a4n_db::video::chapter_video_timeline_by_scope(
+        db.connection(),
+        project.id,
+        chapter.id,
+        a4n_domain::video_prompt::WORKFLOW_MODE_SHARED_SEGMENT_PLAN,
+    )
+    .await
+    .unwrap();
+    assert!(persisted.is_none());
+    let reconciled =
+        crate::timeline::reconcile_video_timeline(db.executor(), project.id, chapter.id, None)
+            .await
+            .unwrap();
+    assert_eq!(
+        timeline
+            .stored_video_timeline_snapshot(project.id, chapter.id)
+            .await
+            .unwrap(),
+        reconciled
+    );
 }
 
 #[tokio::test]
@@ -117,6 +629,214 @@ async fn completed_segment_plan_draft_is_readable_but_cannot_be_edited() {
         .await
         .unwrap_err();
     assert!(failure.message().contains("completed:更新片段规划草稿"));
+}
+
+#[tokio::test]
+async fn shared_plan_publication_rolls_back_final_marker_and_preserves_shot_checkpoint() {
+    use std::borrow::Cow;
+
+    use crate::segment_plan::publication::{
+        PublishVideoSegmentPlanInput, VideoSegmentPlanPublication,
+    };
+    use a4n_db::workflow::{self, UpsertWorkflowCheckpointInput, UpsertWorkflowRunInput};
+    use a4n_domain::video_prompt::{
+        PreparedVideoPromptGenerationTrace, WORKFLOW_MODE_SHARED_SEGMENT_PLAN,
+    };
+    use a4n_video_host_contract::segment_plan::{
+        VIDEO_SEGMENT_PLAN_SHOT_PREFIX, VIDEO_SEGMENT_PLAN_WORKFLOW_KIND,
+    };
+    use sea_orm::ConnectionTrait;
+
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = insert_user(&db).await;
+    let project = a4n_db::project::create_project_record(
+        &db,
+        a4n_db::project::CreateProjectRecordInput {
+            user_id: owner.id,
+            title: "片段原子发布".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let chapter = insert_chapter(&db, project.id).await;
+    let handle = DbHandle::new(Arc::new(db.clone()));
+    let app = VideoRecordApplication::new(handle.clone());
+    let run = workflow::upsert_workflow_run_summary(
+        &db,
+        UpsertWorkflowRunInput {
+            business_key: "shared-plan-publication".into(),
+            workflow_kind: VIDEO_SEGMENT_PLAN_WORKFLOW_KIND.into(),
+            project_id: Some(project.id),
+            root_project_id: None,
+            source_snapshot_id: None,
+            chapter_id: Some(chapter.id),
+            scope_table: None,
+            scope_id: None,
+            mode: Some(WORKFLOW_MODE_SHARED_SEGMENT_PLAN.into()),
+            input_fingerprint_json: None,
+            status: "running".into(),
+            current_step_key: None,
+            active_task_id: None,
+            can_resume: true,
+            resume_block_reason: None,
+            error_message: None,
+        },
+    )
+    .await
+    .unwrap();
+    let mut planned = segment(1);
+    planned.shot_segment_count = 1;
+    let shot = planned.source_shot_id.clone();
+    let segments = vec![planned];
+    let recipes = default_video_segment_recipes(&segments, "cinematic", "zh_cn").unwrap();
+    let shot_step = format!("{VIDEO_SEGMENT_PLAN_SHOT_PREFIX}{shot}");
+    let saved = workflow::upsert_workflow_checkpoint(
+        &handle,
+        UpsertWorkflowCheckpointInput {
+            workflow_run_id: run.id,
+            step_key: shot_step.clone(),
+            step_order: 200,
+            status: "completed".into(),
+            input_fingerprint_sha256: None,
+            input_fingerprint_json: Some(json!({"extra": {"shot_index": 1, "total_shots": 1}})),
+            checkpoint_json: Some(json!({"parsed_output": segments})),
+            artifacts_json: Some(json!({"segment_recipes": recipes})),
+            generation_run_ids_json: None,
+            error_message: None,
+            completed: true,
+        },
+    )
+    .await
+    .unwrap();
+    let source_hash = a4n_domain::source_text_hash(&chapter.content);
+    let input = |publication| PublishVideoSegmentPlanInput {
+        project_id: project.id,
+        chapter_id: chapter.id,
+        workflow_run_id: run.id,
+        style: "cinematic".into(),
+        prompt_output_language: "zh_cn".into(),
+        duration_secs: 6,
+        aspect_ratio: "16:9".into(),
+        source_metadata: Cow::Owned(json!({"content_sha256": source_hash})),
+        shooting_script_identity: Cow::Owned(VideoShootingScriptIdentityV1 {
+            record_id: 1,
+            revision: 1,
+            source_revision_key: "fixture".into(),
+            source_content_sha256: source_hash.clone(),
+            script_sha256: "a".repeat(64),
+            shot_fingerprints: [(shot.clone(), "b".repeat(64))].into(),
+        }),
+        source_shot_order: Cow::Owned(vec![shot.clone()]),
+        source_complete: true,
+        merge_with_published: false,
+        stage_outputs: json!({"segment_plan_per_shot": []}),
+        publication,
+    };
+    let rows = app
+        .publish_shared_segment_plan(
+            owner.id,
+            input(VideoSegmentPlanPublication::Partial {
+                reused_source_shot_ids: Vec::new(),
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(rows.is_empty());
+    let partial = chapter_video_prompt::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        partial.metadata_json.as_ref().unwrap()["plan_complete"],
+        false
+    );
+
+    let complete = || {
+        input(VideoSegmentPlanPublication::Complete {
+            updated_segments: Cow::Borrowed(&segments),
+            scoped_segment_plan_sha256: "c".repeat(64),
+            scoped_segment_count: 1,
+            trace: Some(PreparedVideoPromptGenerationTrace {
+                prompt_name: "chapter_video_segment_plan".into(),
+                request_json: json!({"messages":[{"role":"user", "content":"片段规划"}]}),
+                response_text: "{}".into(),
+                workflow_run_id: Some(run.id),
+                usage_json: None,
+            }),
+        })
+    };
+    db.execute_unprepared("ALTER TABLE generation_run ADD CONSTRAINT reject_final_shared_plan_test CHECK (step_key <> 'chapter_video_segment_plan')")
+        .await.unwrap();
+    let failed = app
+        .publish_shared_segment_plan(owner.id, complete())
+        .await
+        .unwrap_err();
+    db.execute_unprepared(
+        "ALTER TABLE generation_run DROP CONSTRAINT reject_final_shared_plan_test",
+    )
+    .await
+    .unwrap();
+    assert!(failed.to_string().contains("reject_final_shared_plan_test"));
+    assert!(
+        workflow::workflow_checkpoint_summary_by_step_in(&db, run.id, "video_segment_plan.final")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        workflow::workflow_checkpoint_summary_by_step_in(&db, run.id, &shot_step)
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        saved.id
+    );
+    assert_eq!(
+        chapter_video_prompt::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap(),
+        partial
+    );
+
+    let rows = app
+        .publish_shared_segment_plan(owner.id, complete())
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, partial.id);
+    assert_eq!(
+        rows[0].metadata_json.as_ref().unwrap()["plan_complete"],
+        true
+    );
+    assert_eq!(
+        rows[0].metadata_json.as_ref().unwrap()["segment_recipes"],
+        json!(recipes)
+    );
+    let final_checkpoint =
+        workflow::workflow_checkpoint_summary_by_step_in(&db, run.id, "video_segment_plan.final")
+            .await
+            .unwrap()
+            .unwrap();
+    let cancellation = workflow::cancel_workflow_run_persistence(&db, run.id, "测试取消")
+        .await
+        .unwrap();
+    assert!(cancellation.cancelled);
+    for checkpoint in [saved, final_checkpoint] {
+        let current =
+            workflow::workflow_checkpoint_summary_by_step_in(&db, run.id, &checkpoint.step_key)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(current).unwrap(),
+            serde_json::to_value(checkpoint).unwrap()
+        );
+    }
 }
 
 fn draft_request<T>(
@@ -290,10 +1010,14 @@ async fn select_segment_rejects_stale_or_corrupt_plan_without_adopting_video() {
 }
 
 async fn insert_user(db: &sea_orm::DatabaseConnection) -> user::Model {
+    insert_named_user(db, "video-record-owner").await
+}
+
+async fn insert_named_user(db: &sea_orm::DatabaseConnection, username: &str) -> user::Model {
     let now = Utc::now().naive_utc();
     user::ActiveModel {
-        username: Set("video-record-owner".to_string()),
-        email: Set("video-record-owner@example.test".to_string()),
+        username: Set(username.into()),
+        email: Set(format!("{username}@example.test")),
         password_hash: Set("test-password-hash".to_string()),
         role: Set("user".to_string()),
         oauth_provider: Set(None),
@@ -401,6 +1125,309 @@ async fn insert_completed_video(
     active.update(db).await.unwrap()
 }
 
+#[tokio::test]
+async fn assembly_push_reservation_rejects_concurrency_and_holds_package_drain() {
+    use a4n_api_contract::video::{
+        CreateAssemblyPushRecordInput, VideoAssemblyPushApplicationPort,
+    };
+    use a4n_db::package::{
+        ensure_host_package_states, host_package_state, package_workload_snapshot,
+        start_package_lifecycle,
+    };
+    use a4n_error::AppError;
+
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = insert_user(&db).await;
+    let project = a4n_db::project::create_project_record(
+        &db,
+        a4n_db::project::CreateProjectRecordInput {
+            user_id: owner.id,
+            title: "成片推送排空".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let chapter = insert_chapter(&db, project.id).await;
+    let source = insert_completed_video(
+        &db,
+        project.id,
+        chapter.id,
+        json!({"shot_number": 1}),
+        "assembly-source",
+    )
+    .await;
+    ensure_host_package_states(&db, &["video".into()])
+        .await
+        .unwrap();
+    let handle = DbHandle::new(Arc::new(db.clone()));
+    let application = VideoRecordApplication::new(handle.clone());
+    let input = CreateAssemblyPushRecordInput {
+        project_id: project.id,
+        chapter_id: chapter.id,
+        workflow_mode: "chat_video".into(),
+        end_video_id: None,
+    };
+    let (first, second) = tokio::join!(
+        application.create_assembly_push_record(owner.id, input.clone()),
+        application.create_assembly_push_record(owner.id, input.clone()),
+    );
+    let (reserved, refused) = match (first, second) {
+        (Ok(reserved), Err(refused)) | (Err(refused), Ok(reserved)) => (reserved, refused),
+        outcomes => panic!("expected exactly one reservation: {outcomes:?}"),
+    };
+    assert_eq!(reserved.clips[0].video_id, source.id);
+    assert_eq!(reserved.push_index, 1);
+    assert!(
+        matches!(refused, AppError::InvalidState { current, .. } if current == "assembly_push_running")
+    );
+    let update_prompt = |expected_updated_at| {
+        a4n_db::video::update_generated_video_record(
+            &db,
+            source.id,
+            UpdateGeneratedVideoRecordInput {
+                prompt: Some("更新后的片段提示词".into()),
+                expected_updated_at: Some(expected_updated_at),
+                ..Default::default()
+            },
+        )
+    };
+    let error = update_prompt(source.updated_at.and_utc().to_rfc3339())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("已推送到成片后处理"));
+    let favorite = a4n_db::video::update_generated_video_record(
+        &db,
+        source.id,
+        UpdateGeneratedVideoRecordInput {
+            is_favorite: Some(true),
+            expected_updated_at: Some(source.updated_at.and_utc().to_rfc3339()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(favorite.is_favorite);
+    assert_eq!(favorite.prompt, source.prompt);
+    let snapshot = package_workload_snapshot(&db, "video").await.unwrap();
+    assert_eq!(snapshot.assembly_push_ids, [reserved.record_id]);
+    assert!(
+        package_workload_snapshot(&db, "canvas")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let version = host_package_state(&db, "video")
+        .await
+        .unwrap()
+        .unwrap()
+        .status_version;
+    start_package_lifecycle(
+        &db,
+        "test-disable-video",
+        "video",
+        "disable",
+        None,
+        owner.id,
+        version,
+    )
+    .await
+    .unwrap();
+    let blocked = application
+        .create_assembly_push_record(owner.id, input)
+        .await
+        .unwrap_err();
+    assert!(
+        blocked.to_string().contains("operation_in_progress"),
+        "{blocked}"
+    );
+    assert_eq!(
+        a4n_db::video::recover_stale_generated_videos_without_provider_job(&handle)
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(
+        package_workload_snapshot(&db, "video")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        update_prompt(favorite.updated_at.and_utc().to_rfc3339())
+            .await
+            .unwrap()
+            .prompt,
+        "更新后的片段提示词",
+    );
+}
+
+#[tokio::test]
+async fn postprocess_record_requires_the_prepared_base_version() {
+    use a4n_api_contract::video::{
+        AssemblyPostprocessEditRecordInput, AssemblyPostprocessOperation,
+        PrepareAssemblyPostprocessEditInput, VideoAssemblyPostprocessApplicationPort,
+    };
+    use a4n_domain::video_workflow::{VIDEO_STATUS_COMPLETED, VIDEO_TYPE_ASSEMBLY_PUSH};
+
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = insert_user(&db).await;
+    let project = a4n_db::project::create_project_record(
+        &db,
+        a4n_db::project::CreateProjectRecordInput {
+            user_id: owner.id,
+            title: "后处理版本链".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let chapter = insert_chapter(&db, project.id).await;
+    let source = insert_completed_video(&db, project.id, chapter.id, json!({}), "clip").await;
+    let push = insert_completed_video(
+        &db,
+        project.id,
+        chapter.id,
+        json!({
+            "assembly_push": {
+                "status": "pending", "push_index": 1, "source_video_ids": [source.id]
+            }
+        }),
+        "push",
+    )
+    .await;
+    let mut push_row: generated_video::ActiveModel = push.into();
+    push_row.video_type = Set(VIDEO_TYPE_ASSEMBLY_PUSH.into());
+    let push = push_row.update(&db).await.unwrap();
+    let app = VideoRecordApplication::new(DbHandle::new(Arc::new(db.clone())));
+    let plan = app
+        .prepare_assembly_postprocess_edit(
+            owner.id,
+            PrepareAssemblyPostprocessEditInput {
+                push_video_id: push.id,
+                operation: AssemblyPostprocessOperation::Delete,
+                source_video_id: None,
+                has_uploaded_source: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(plan.base.id, push.id);
+    let input = AssemblyPostprocessEditRecordInput {
+        project_id: project.id,
+        push_video_id: push.id,
+        expected_base_video_id: plan.base.id,
+        expected_base_updated_at: plan.base.updated_at,
+        operation: AssemblyPostprocessOperation::Delete,
+        at_secs: None,
+        start_secs: Some(1.0),
+        end_secs: Some(2.0),
+        source_video_id: None,
+        source_file_name: None,
+        source_duration_secs: None,
+    };
+    let first = app
+        .create_assembly_postprocess_edit_record(owner.id, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(first.video.source_video_id, Some(push.id));
+    assert_eq!(first.video.duration_secs, 5.0);
+    let mut first_row: generated_video::ActiveModel =
+        generated_video::Entity::find_by_id(first.video.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+    first_row.status = Set(VIDEO_STATUS_COMPLETED.into());
+    first_row.update(&db).await.unwrap();
+
+    let err = app
+        .create_assembly_postprocess_edit_record(owner.id, input)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, a4n_error::AppError::InvalidArgument(message) if message.contains("基底视频已变化"))
+    );
+    let rows =
+        a4n_db::video::read_models::generated_videos_for_chapter(&db, project.id, chapter.id)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 3);
+}
+
+#[tokio::test]
+async fn saved_recipe_edit_checks_scope_and_references_before_writing() {
+    use a4n_worker_contract::{WorkerError, WorkerErrorCode};
+
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = insert_user(&db).await;
+    let project = a4n_db::project::create_project_record(
+        &db,
+        a4n_db::project::CreateProjectRecordInput {
+            user_id: owner.id,
+            title: "修改片段执行方案".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let chapter = insert_chapter(&db, project.id).await;
+    let plan = insert_plan(&db, project.id, chapter.id, json!({})).await;
+    let recipes =
+        default_video_segment_recipes(&[segment(1), segment(2)], "cinematic", "zh_cn").unwrap();
+    let mut recipe = recipes[0].clone();
+    recipe.video_library_image_ids = vec![i64::MAX];
+    let state = VideoRecordWorker::new(db.clone(), VIDEO_RECORD_WORKER_ID, "test").state;
+    let request = |scope| {
+        user_request(
+            owner.id,
+            scope,
+            VIDEO_PROMPT_RECIPE_UPDATE_OPERATION,
+            UpdateChapterVideoSegmentRecipeInput {
+                prompt_id: plan.id,
+                recipe: recipe.clone(),
+            },
+        )
+    };
+
+    let wrong_scope: WorkerError = state
+        .update_chapter_video_segment_recipe(request(project.id + 1))
+        .await
+        .unwrap_err()
+        .into();
+    assert_eq!(wrong_scope.code, WorkerErrorCode::InvalidRequest);
+    let mut service_request = request(project.id);
+    service_request.principal = WorkerPrincipal {
+        kind: WorkerPrincipalKind::Service,
+        subject: "runtime".into(),
+    };
+    let not_user: WorkerError = state
+        .update_chapter_video_segment_recipe(service_request)
+        .await
+        .unwrap_err()
+        .into();
+    assert_eq!(not_user.code, WorkerErrorCode::Unauthorized);
+    let missing_image: WorkerError = state
+        .update_chapter_video_segment_recipe(request(project.id))
+        .await
+        .unwrap_err()
+        .into();
+    assert_eq!(missing_image.code, WorkerErrorCode::NotFound);
+    assert!(missing_image.message.contains("参考图片不存在"));
+    let stored = chapter_video_prompt::Entity::find_by_id(plan.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.metadata_json, plan.metadata_json);
+    assert_eq!(stored.updated_at, plan.updated_at);
+}
+
 fn selection_request(
     user_id: i64,
     project_id: i64,
@@ -408,27 +1435,11 @@ fn selection_request(
     plan_id: i64,
     video_id: i64,
 ) -> WorkerEnvelope<VideoSegmentSelectionInput> {
-    WorkerEnvelope {
-        schema_version: WORKER_SCHEMA_VERSION,
-        request_id: format!("select-segment-{video_id}"),
-        trace_id: "select-segment-test".to_string(),
-        principal: WorkerPrincipal {
-            kind: WorkerPrincipalKind::User,
-            subject: user_id.to_string(),
-        },
-        operation_id: VIDEO_RECORD_SELECT_SEGMENT_OPERATION.to_string(),
-        idempotency_key: format!("select-segment-{video_id}"),
-        project_id: Some(project_id),
-        root_project_id: None,
-        target_revision: None,
-        runtime_config_snapshot_ref: None,
-        lease: WorkerLease {
-            worker_id: VIDEO_RECORD_WORKER_ID.to_string(),
-            epoch: 1,
-            fence_token: "test-fence".to_string(),
-            expires_at: "9999-12-31T23:59:59Z".to_string(),
-        },
-        payload: VideoSegmentSelectionInput {
+    user_request(
+        user_id,
+        project_id,
+        VIDEO_RECORD_SELECT_SEGMENT_OPERATION,
+        VideoSegmentSelectionInput {
             project_id,
             chapter_id,
             video_id,
@@ -440,10 +1451,40 @@ fn selection_request(
                 },
             },
         },
+    )
+}
+
+fn user_request<T>(
+    user_id: i64,
+    project_id: i64,
+    operation: &str,
+    payload: T,
+) -> WorkerEnvelope<T> {
+    WorkerEnvelope {
+        schema_version: WORKER_SCHEMA_VERSION,
+        request_id: format!("{operation}-{project_id}"),
+        trace_id: "video-record-test".to_string(),
+        principal: WorkerPrincipal {
+            kind: WorkerPrincipalKind::User,
+            subject: user_id.to_string(),
+        },
+        operation_id: operation.to_string(),
+        idempotency_key: format!("{operation}-{project_id}"),
+        project_id: Some(project_id),
+        root_project_id: None,
+        target_revision: None,
+        runtime_config_snapshot_ref: None,
+        lease: WorkerLease {
+            worker_id: VIDEO_RECORD_WORKER_ID.to_string(),
+            epoch: 1,
+            fence_token: "test-fence".to_string(),
+            expires_at: "9999-12-31T23:59:59Z".to_string(),
+        },
+        payload,
     }
 }
 
-fn segment(segment_number: i32) -> VideoSegmentPlanV2 {
+pub(super) fn segment(segment_number: i32) -> VideoSegmentPlanV2 {
     let index = segment_number;
     serde_json::from_value(json!({
         "schema_version": "video_segment_plan_v2",

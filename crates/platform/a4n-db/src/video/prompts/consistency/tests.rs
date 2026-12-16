@@ -1129,7 +1129,6 @@ async fn prompt_sync_trace_failure_rolls_back_stale_delete_and_insert() {
     replacement.generation_trace = Some(PreparedVideoPromptGenerationTrace {
         prompt_name: " ".to_string(),
         request_json: json!({"messages": []}),
-        rendered_messages_json: json!([]),
         response_text: "trace failure".to_string(),
         workflow_run_id: None,
         usage_json: None,
@@ -1182,8 +1181,7 @@ async fn prompt_sync_trace_existing_output_remains_idempotent() {
     );
     draft.generation_trace = Some(PreparedVideoPromptGenerationTrace {
         prompt_name: "trace-step".to_string(),
-        request_json: json!({"input": "same"}),
-        rendered_messages_json: json!([]),
+        request_json: json!({"messages": [{"role": "user", "content": "same"}]}),
         response_text: "same output".to_string(),
         workflow_run_id: None,
         usage_json: None,
@@ -1283,42 +1281,45 @@ async fn segment_plan_metadata_update_uses_updated_at_cas() {
     let project_id = insert_project(&db).await;
     let chapter = insert_chapter(&db, project_id).await;
     let prompt = insert_prompt(&db, project_id, chapter.id).await;
+    let mut shared: chapter_video_prompt::ActiveModel = prompt.into();
+    shared.prompt_type = Set(chapter_video_prompt::PROMPT_TYPE_FRAME_SEGMENT_PLAN.into());
+    shared.workflow_mode = Set(chapter_video_prompt::WORKFLOW_MODE_SHARED_SEGMENT_PLAN.into());
+    shared.shot_number = Set(0);
+    let prompt = crate::video::read_models::chapter_video_prompt_from_model(
+        shared.update(&db).await.unwrap(),
+    );
     let mut metadata = prompt.metadata_json.clone().unwrap();
     metadata["segments"] = json!([{"title": "已编辑"}]);
 
-    let updated = update_chapter_video_segment_plan_metadata(
-        &db,
-        prompt.id,
-        prompt.updated_at,
-        metadata.clone(),
-    )
-    .await
-    .unwrap();
+    let tx = db.begin().await.unwrap();
+    let updated = update_chapter_video_segment_plan_in_transaction(&tx, &prompt, metadata.clone())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(updated.metadata_json, Some(metadata.clone()));
+    assert_eq!(
+        serde_json::from_str::<Value>(&updated.visual_prompt).unwrap(),
+        json!({"segments": [{"title": "已编辑"}]})
+    );
 
     metadata["segments"] = json!([{"title": "过期编辑"}]);
-    let error = update_chapter_video_segment_plan_metadata(
-        &db,
-        prompt.id,
-        prompt.updated_at - chrono::Duration::seconds(1),
-        metadata,
-    )
-    .await
-    .unwrap_err();
+    let tx = db.begin().await.unwrap();
+    let error = update_chapter_video_segment_plan_in_transaction(&tx, &prompt, metadata)
+        .await
+        .unwrap_err();
+    tx.rollback().await.unwrap();
     assert!(matches!(
         error,
         VideoDbError::InvalidArgument(message)
             if message == "片段规划已被其他操作修改，请刷新后重试"
     ));
-    assert_eq!(
-        chapter_video_prompt::Entity::find_by_id(prompt.id)
-            .one(&db)
-            .await
-            .unwrap()
-            .unwrap()
-            .metadata_json,
-        updated.metadata_json
-    );
+    let persisted = chapter_video_prompt::Entity::find_by_id(prompt.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.metadata_json, updated.metadata_json);
+    assert_eq!(persisted.visual_prompt, updated.visual_prompt);
 }
 
 #[tokio::test]

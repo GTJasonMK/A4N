@@ -173,6 +173,23 @@ def main():
             assert len(call("list_profiles", {"project_id": project["id"]})) == 2
             assert len(call("list_scene_profiles", {"project_id": project["id"]})) == 2
             report["checks"].append("valid integer IDs finish from checkpoints, preserve text and avoid duplicate profiles")
+            producer = "chapter_summary_synthesis"
+            def documents(chapter_id):
+                return call("content_document_list", {"project_id": project["id"], "producer": producer, "chapter_id": chapter_id, "before_id": None})
+            first = documents(chapter["id"])[0]
+            second_chapter = checked(cli, ["chapter", "import", "--number", "2", "--title", "窗边来信", "--content", chapter_body_response()], "second chapter")[0]["data"]
+            result = call("generate_chapter_analysis", {"chapter_id": second_chapter["id"]})
+            assert not result["warnings"], result["warnings"]
+            second = documents(second_chapter["id"])[0]
+            assert first["call_key"] == second["call_key"]
+            assert first["scope_key"] != second["scope_key"]
+            assert first["revision"] == second["revision"] == 1
+            old = call("content_document_get", {"project_id": project["id"], "document_id": first["id"]})
+            saved = call("content_document_save", {"project_id": project["id"], "document_id": first["id"], "expected_revision": first["revision"],
+                "document": {"producer": producer, "schema": old["document"]["schema"]["definition"]["schema"], "data": old["document"]["data"]}})
+            assert saved["chapter_id"] == chapter["id"] and saved["revision"] == 2
+            assert documents(second_chapter["id"]) == [second]
+            report["checks"].append("equal analysis call keys keep chapter document histories separate and editing chapter one preserves chapter two")
             report.update(resume_calls=resumed, correction_cases=[])
             for fault in ("string_ids", "missing_anchor", "unknown_anchor"):
                 configure("a4n-output-recover-" + fault)

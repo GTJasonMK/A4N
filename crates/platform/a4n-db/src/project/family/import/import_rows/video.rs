@@ -10,15 +10,12 @@ use sea_orm::{
     sea_query::{Alias, CaseStatement, Expr},
 };
 
-pub(super) async fn insert_video_generation_rows<Importer>(
+pub(super) async fn insert_video_generation_rows(
     txn: &DatabaseTransaction,
     package: &DatabaseProjectFamilyImportPackage,
     maps: &mut ImportIdMaps,
-    media_importer: &mut Importer,
-) -> Result<(), ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<(), ProjectFamilyImportError> {
     insert_video_prompts(txn, package, maps).await?;
     insert_generated_videos(txn, package, maps, media_importer).await?;
     for prompt in package.chapter_video_prompts.iter().filter(|prompt| {
@@ -89,15 +86,12 @@ async fn insert_video_prompts(
     Ok(())
 }
 
-async fn insert_generated_videos<Importer>(
+async fn insert_generated_videos(
     txn: &DatabaseTransaction,
     package: &DatabaseProjectFamilyImportPackage,
     maps: &mut ImportIdMaps,
-    media_importer: &mut Importer,
-) -> Result<(), ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
+) -> Result<(), ProjectFamilyImportError> {
     if package.generated_videos.is_empty() {
         return Ok(());
     }
@@ -173,17 +167,14 @@ where
     Ok(())
 }
 
-fn import_video_file_field<Importer>(
-    media_importer: &mut Importer,
+fn import_video_file_field(
+    media_importer: &mut dyn ProjectFamilyMediaFileImporter,
     project_id: i64,
     old_video_id: i64,
     new_video_id: i64,
     field: &str,
     original_path: Option<&str>,
-) -> Result<Option<String>, ProjectFamilyImportError>
-where
-    Importer: ProjectFamilyMediaFileImporter,
-{
+) -> Result<Option<String>, ProjectFamilyImportError> {
     let imported = media_importer.write_imported_media_field(
         project_id,
         CanvasNodeRefKind::GeneratedVideo.as_str(),
@@ -228,13 +219,8 @@ async fn update_video_prompt_refs(
         let metadata = remap_video_metadata(prompt.metadata_json.as_ref(), maps)?;
         let visual_prompt =
             if prompt.prompt_type == chapter_video_prompt::PROMPT_TYPE_FRAME_SEGMENT_PLAN {
-                let segments = metadata
-                    .as_ref()
-                    .and_then(|value| value.get("segments"))
-                    .ok_or_else(|| {
-                        ProjectFamilyImportError::invalid_package("视频分段规划缺少 segments")
-                    })?;
-                serde_json::json!({"segments": segments}).to_string()
+                a4n_video_contract::video_segment_plan_visual_prompt(metadata.as_ref())
+                    .map_err(ProjectFamilyImportError::invalid_package)?
             } else {
                 prompt.visual_prompt.clone()
             };

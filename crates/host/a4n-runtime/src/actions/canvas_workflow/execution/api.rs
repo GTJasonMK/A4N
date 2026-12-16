@@ -1,7 +1,4 @@
-use a4n_canvas_contract::{
-    CanvasGraphResumePreparationInput, CanvasGraphRunPreparationInput,
-    CanvasSingleNodeRunPreparationInput, PreparedCanvasGraphRun,
-};
+use a4n_canvas_contract::{CanvasGraphPlanInput, PreparedCanvasGraphRun};
 use a4n_domain::agent::AgentWorkflowOrigin;
 use a4n_domain::workflow::{
     WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_FAILED,
@@ -28,19 +25,8 @@ pub(crate) async fn run_canvas_graph_with_origin(
     input: RunCanvasGraphInput,
     origin: Option<&AgentWorkflowOrigin>,
 ) -> Result<CanvasRunSummary, String> {
-    let host_port = RuntimeCanvasGraphExecutionHostPort::new(state);
-    let prepared = state
-        .canvas_graph_preparation_application()
-        .prepare_graph(
-            CanvasGraphRunPreparationInput {
-                user_id,
-                project_id: input.project_id,
-                graph_id: input.graph_id,
-                target_node_id: input.target_node_id,
-            },
-            &host_port,
-        )
-        .await?;
+    let prepared =
+        prepare_canvas_run(state, user_id, CanvasGraphPlanInput::Graph(input), origin).await?;
     submit_prepared_canvas_graph_run(state, prepared, origin).await
 }
 
@@ -58,42 +44,63 @@ pub(crate) async fn run_canvas_node_with_origin(
     input: RunCanvasNodeInput,
     origin: Option<&AgentWorkflowOrigin>,
 ) -> Result<CanvasRunSummary, String> {
-    let host_port = RuntimeCanvasGraphExecutionHostPort::new(state);
-    let prepared = state
-        .canvas_graph_preparation_application()
-        .prepare_single_node(
-            CanvasSingleNodeRunPreparationInput {
-                user_id,
-                project_id: input.project_id,
-                graph_id: input.graph_id,
-                node_id: input.node_id,
-            },
-            &host_port,
-        )
-        .await?;
+    let prepared = prepare_canvas_run(
+        state,
+        user_id,
+        CanvasGraphPlanInput::SingleNode(input),
+        origin,
+    )
+    .await?;
     submit_prepared_canvas_graph_run(state, prepared, origin).await
 }
 
 pub(crate) async fn resume_canvas_graph_run(
     state: &AppState,
     user_id: i64,
+    project_id: i64,
     workflow_run_id: i64,
 ) -> Result<CanvasRunSummary, String> {
-    let host_port = RuntimeCanvasGraphExecutionHostPort::new(state);
-    let prepared = state
-        .canvas_graph_preparation_application()
-        .prepare_resume(
-            CanvasGraphResumePreparationInput {
-                user_id,
-                workflow_run_id,
-            },
-            &host_port,
-        )
-        .await?;
-    if prepared.runnable_node_ids.is_empty() {
+    state
+        .package_mutation_application()
+        .ensure_execution_enabled(a4n_api_contract::package::PackageId::Canvas)
+        .await
+        .map_err(|error| error.to_string())?;
+    let prepared = prepare_canvas_run(
+        state,
+        user_id,
+        CanvasGraphPlanInput::Resume {
+            project_id,
+            workflow_run_id,
+        },
+        None,
+    )
+    .await?;
+    if prepared.runnable_nodes.is_empty() {
         return Ok(prepared.summary(WORKFLOW_STATUS_COMPLETED, None));
     }
     submit_prepared_canvas_graph_run(state, prepared, None).await
+}
+
+async fn prepare_canvas_run(
+    state: &AppState,
+    user_id: i64,
+    input: CanvasGraphPlanInput,
+    origin: Option<&AgentWorkflowOrigin>,
+) -> Result<PreparedCanvasGraphRun, String> {
+    let plan = state
+        .canvas_graph_preparation_application()
+        .plan(user_id, input)
+        .await
+        .map_err(|error| error.to_string())?;
+    state
+        .canvas_graph_execution_application()
+        .commit_plan(
+            user_id,
+            plan,
+            origin.map(|_| a4n_api_contract::package::PackageId::Agent),
+        )
+        .await
+        .map_err(|error| error.to_string())
 }
 
 async fn submit_prepared_canvas_graph_run(

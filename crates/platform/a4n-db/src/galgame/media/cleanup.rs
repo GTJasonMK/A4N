@@ -1,4 +1,3 @@
-mod assets;
 mod lines;
 mod project;
 mod queries;
@@ -15,7 +14,6 @@ use crate::{
     generation::delete_generation_spec_records_by_ids, media::delete_unbound_project_media_assets,
 };
 
-pub use assets::delete_media_asset_with_provenance_records;
 pub(in crate::galgame) use lines::{
     delete_galgame_line_generation_media_graph_record,
     delete_galgame_line_visual_generation_media_graph_record,

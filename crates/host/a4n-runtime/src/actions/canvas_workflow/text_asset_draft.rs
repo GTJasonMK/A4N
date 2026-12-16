@@ -12,9 +12,6 @@ use crate::{
     dynamic_llm,
 };
 
-const SYSTEM_PROMPT: &str =
-    "你是 A4N 的媒体文本创作助手。遵守用户指令，参考提供的素材，只返回可直接编辑和使用的正文。";
-
 pub async fn preview_canvas_text_asset_draft_request(
     state: &AppState,
     user_id: i64,
@@ -33,8 +30,7 @@ pub async fn preview_canvas_text_asset_draft_request(
         step: ChatRequestStepInput {
             key: "text_asset_draft".to_string(),
             title: "项目文本素材草稿请求".to_string(),
-            prompt_name: None,
-            prompt_assembly: None,
+            prompt_name: Some("canvas_text_asset_draft".into()),
             state: "ready".to_string(),
             note: None,
             request,
@@ -102,6 +98,7 @@ async fn build_request(
     user_id: i64,
     input: &CanvasTextAssetDraftInput,
 ) -> Result<ChatRequest, AppError> {
+    crate::actions::access::verify_project_editor(state, user_id, input.project_id).await?;
     let instruction = input.instruction.trim();
     if instruction.is_empty() {
         return Err(AppError::InvalidArgument("AI 草稿指令不能为空".to_string()));
@@ -109,7 +106,7 @@ async fn build_request(
     let source = match (input.source_asset_id, input.source_version) {
         (Some(asset_id), Some(version)) => {
             let versions = state
-                .canvas_read_application()
+                .project_text_asset_application()
                 .list_text_asset_versions(
                     user_id,
                     a4n_api_contract::canvas::ListCanvasTextAssetVersionsInput {
@@ -133,11 +130,18 @@ async fn build_request(
             ));
         }
     };
-    let source_message = source.map_or_else(String::new, |text| format!("\n\n参考素材：\n{text}"));
-    let user_prompt = format!("指令：\n{instruction}{source_message}\n\n只返回正文。",);
+    let user_prompt = serde_json::json!({"task":{"name":"canvas_text_asset_draft"}, "instruction":instruction, "source":source}).to_string();
+    let definition = a4n_api_contract::prompt::PromptRenderPort::render_request_definition(
+        state,
+        "canvas.text_asset_draft",
+        "canvas_text_asset_draft",
+        &std::collections::HashMap::new(),
+        Some(input.project_id),
+    )
+    .await?;
     Ok(
-        ChatRequest::system_user(SYSTEM_PROMPT, user_prompt, None, None).with_trace_context(
-            LlmTraceContext {
+        ChatRequest::from_prompt_definition(definition, user_prompt, Vec::new(), None, None)?
+            .with_trace_context(LlmTraceContext {
                 project_id: Some(input.project_id),
                 root_project_id: None,
                 workflow: "canvas_text_asset_draft".to_string(),
@@ -148,7 +152,6 @@ async fn build_request(
                 input_fingerprint_sha256: None,
                 context_plan_json: None,
                 context_pack_refs_json: None,
-            },
-        ),
+            }),
     )
 }

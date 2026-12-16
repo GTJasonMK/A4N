@@ -1,6 +1,7 @@
 declare global {
   interface Window {
     readonly __A4N_API_BASE_URL__?: string;
+    readonly __A4N_DEVICE_EMBEDDING__?: boolean;
     readonly __A4N_WINDOW_LABEL__?: string;
   }
 }
@@ -105,5 +106,7 @@ export function usesLocalRuntimeSettings(): boolean {
 }
 
 export function canUseLocalDesktopEmbedding(): boolean {
-  return isDesktopTauriRuntime() && shouldUseHttpBackend();
+  return isDesktopTauriRuntime()
+    && shouldUseHttpBackend()
+    && window.__A4N_DEVICE_EMBEDDING__ === true;
 }

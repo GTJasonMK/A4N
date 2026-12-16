@@ -3,10 +3,10 @@ use std::collections::{HashMap, HashSet};
 use a4n_domain::rag::RagDataType;
 use a4n_embedding_provider_contract::EmbeddingModelIdentity;
 use a4n_error::AppError;
-use a4n_rag_contract::{RagIngestPort, RagIngestPreparation};
+use a4n_rag_contract::{RagIngestPort, RagIngestPreparation, RagProjectRevision};
 use a4n_rag_core::{
-    ChapterRagChunkingMode, DeleteRagRecordsInput, PreparedRagRecordSync, RagEmbeddedInput,
-    RagRecord, RagSyncError,
+    ChapterRagChunkingMode, PreparedRagRecordSync, RagEmbeddedInput, RagRecord, RagSyncError,
+    vector_store::DeleteFilter,
 };
 use serde_json::Value;
 
@@ -323,6 +323,21 @@ pub(crate) fn map_sync_error(error: RagSyncError) -> AppError {
 
 #[async_trait::async_trait]
 impl RagIngestPort for OrchestratorContext {
+    async fn project_revision(&self, project_id: i64) -> Result<RagProjectRevision, AppError> {
+        self.rag_project_revision(project_id).await
+    }
+
+    async fn project_index_requires_rebuild(&self, project_id: i64) -> Result<bool, AppError> {
+        self.project_rag_index_requires_rebuild(project_id).await
+    }
+
+    async fn begin_project_index_sync(
+        &self,
+        project_id: i64,
+    ) -> Result<Box<dyn a4n_rag_contract::ProjectRagIndexSync>, AppError> {
+        self.begin_project_rag_index_sync(project_id).await
+    }
+
     async fn delete_character_timeline_rag_records(
         &self,
         project_id: i64,
@@ -345,6 +360,7 @@ impl RagIngestPort for OrchestratorContext {
         project_id: i64,
         event_id: i64,
     ) -> Result<(), AppError> {
+        let revision = self.rag_project_revision(project_id).await?;
         let event = self
             .attribute_events_by_ids(&[event_id])
             .await?
@@ -360,7 +376,7 @@ impl RagIngestPort for OrchestratorContext {
                 "项目 {project_id} 不存在属性事件 {event_id}"
             )));
         }
-        self.sync_character_attribute_event_rag(project_id, &event, &profile.name)
+        self.sync_character_attribute_event_rag(revision, &event, &profile.name)
             .await
             .map_err(AppError::VectorStoreError)
     }
@@ -370,6 +386,7 @@ impl RagIngestPort for OrchestratorContext {
         project_id: i64,
         foreshadowing_id: i64,
     ) -> Result<(), AppError> {
+        let revision = self.rag_project_revision(project_id).await?;
         let record = self
             .foreshadowing_items_by_ids(project_id, &[foreshadowing_id])
             .await?
@@ -378,7 +395,7 @@ impl RagIngestPort for OrchestratorContext {
             .ok_or_else(|| {
                 AppError::NotFound(format!("项目 {project_id} 不存在伏笔 {foreshadowing_id}"))
             })?;
-        self.sync_foreshadowing_rag(project_id, &record)
+        self.sync_foreshadowing_rag(revision, &record)
             .await
             .map_err(AppError::VectorStoreError)
     }
@@ -400,6 +417,7 @@ impl RagIngestPort for OrchestratorContext {
         chapter_id: i64,
         chapter_mode: ChapterRagChunkingMode,
     ) -> Result<u32, AppError> {
+        let revision = self.rag_project_revision(project_id).await?;
         let chapter = self
             .chapter_for_rag_ingest(project_id, chapter_id)
             .await?
@@ -409,7 +427,7 @@ impl RagIngestPort for OrchestratorContext {
                 "项目 {project_id} 不存在章节 {chapter_id}"
             )));
         }
-        self.sync_chapter_rag_records(&chapter, chapter_mode)
+        self.sync_chapter_rag_records(revision, &chapter, chapter_mode)
             .await
             .map_err(AppError::VectorStoreError)
             .and_then(|count| {
@@ -472,14 +490,14 @@ impl RagIngestPort for OrchestratorContext {
 
     async fn prepare_rag_sync(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         data_types: Option<Vec<RagDataType>>,
     ) -> Result<RagIngestPreparation, AppError> {
         let sync = match data_types {
             Some(data_types) => {
-                crate::rag::RagSyncContext::for_data_types(self, project_id, &data_types).await
+                crate::rag::RagSyncContext::for_data_types(self, revision, &data_types).await
             }
-            None => crate::rag::RagSyncContext::for_project(self, project_id).await,
+            None => crate::rag::RagSyncContext::for_project(self, revision).await,
         }
         .map_err(map_sync_error)?;
         let (embedding_identity, stored_metadata, stale_ids) = sync.into_port_snapshot();
@@ -501,84 +519,96 @@ impl RagIngestPort for OrchestratorContext {
 
     async fn commit_embedded_rag_records(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         rebuild: bool,
         inputs: Vec<RagEmbeddedInput>,
         embedding_identity: EmbeddingModelIdentity,
         stale_ids: Vec<String>,
     ) -> Result<u32, AppError> {
-        if rebuild {
-            OrchestratorContext::clear_project_rag(self, project_id)
-                .await
-                .map_err(map_sync_error)?;
-        }
-        OrchestratorContext::store_embedded_rag_records(
-            self,
-            project_id,
-            inputs,
-            embedding_identity,
-        )
-        .await?;
-        if stale_ids.is_empty() {
-            return Ok(0);
-        }
-        let deleted = OrchestratorContext::delete_rag_records(
-            self,
-            DeleteRagRecordsInput {
-                project_id,
-                ids: stale_ids,
-                id_prefixes: Vec::new(),
-            },
-        )
-        .await
-        .map_err(map_sync_error)?;
-        u32::try_from(deleted).map_err(|_| AppError::InvalidState {
-            current: format!("清理过期 RAG 记录数量超出 u32: {deleted}"),
-            operation: "清理过期 RAG 记录".into(),
+        self.with_rag_project_write(revision, async {
+            if rebuild {
+                self.rag_drop_project_collection(revision.project_id)
+                    .await?;
+            }
+            crate::rag::store_embedded_rag_records_in_store(
+                self.rag_store.as_ref(),
+                revision.project_id,
+                inputs,
+                embedding_identity,
+            )
+            .await?;
+            if stale_ids.is_empty() {
+                return Ok(0);
+            }
+            let deleted = self
+                .rag_delete_project_records(
+                    revision.project_id,
+                    DeleteFilter {
+                        ids: stale_ids,
+                        id_prefixes: Vec::new(),
+                    },
+                )
+                .await?;
+            count_deleted_rag_records(deleted)
         })
+        .await
     }
 
-    async fn clear_project_rag(&self, project_id: i64) -> Result<(), AppError> {
+    async fn clear_deleted_project_rag(&self, project_id: i64) -> Result<(), AppError> {
         OrchestratorContext::clear_project_rag(self, project_id)
             .await
             .map_err(map_sync_error)
     }
 
+    async fn clear_project_rag_for_rebuild(
+        &self,
+        revision: RagProjectRevision,
+    ) -> Result<(), AppError> {
+        self.with_rag_project_write(
+            revision,
+            self.rag_drop_project_collection(revision.project_id),
+        )
+        .await
+    }
+
     async fn store_prepared_rag_records(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         records: Vec<PreparedRagRecordSync>,
     ) -> Result<(), AppError> {
-        OrchestratorContext::store_prepared_rag_records(self, project_id, records)
+        OrchestratorContext::store_prepared_rag_records(self, revision, records)
             .await
             .map_err(map_sync_error)
     }
 
     async fn cleanup_stale_rag_records(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         stale_ids: Vec<String>,
     ) -> Result<u32, AppError> {
         if stale_ids.is_empty() {
             return Ok(0);
         }
-        let deleted = OrchestratorContext::delete_rag_records(
-            self,
-            DeleteRagRecordsInput {
-                project_id,
-                ids: stale_ids,
-                id_prefixes: Vec::new(),
-            },
-        )
-        .await
-        .map_err(map_sync_error)?;
-        u32::try_from(deleted).map_err(|_| AppError::InvalidState {
-            current: format!("清理过期 RAG 记录数量超出 u32: {deleted}"),
-            operation: "清理过期 RAG 记录".into(),
-        })
+        let deleted = self
+            .rag_delete_project_records_at_revision(
+                revision,
+                DeleteFilter {
+                    ids: stale_ids,
+                    id_prefixes: Vec::new(),
+                },
+            )
+            .await?;
+        count_deleted_rag_records(deleted)
     }
 
     fn embedding_batch_size(&self) -> usize {
         OrchestratorContext::embedding_batch_size(self)
     }
+}
+
+fn count_deleted_rag_records(deleted: usize) -> Result<u32, AppError> {
+    u32::try_from(deleted).map_err(|_| AppError::InvalidState {
+        current: format!("清理过期 RAG 记录数量超出 u32: {deleted}"),
+        operation: "清理过期 RAG 记录".into(),
+    })
 }

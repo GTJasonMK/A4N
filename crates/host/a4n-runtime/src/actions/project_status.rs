@@ -41,7 +41,7 @@ pub async fn forward_project_status(
         .forward_status(user_id, project_id, target)
         .await
         .map_err(|error| error.to_string())?;
-    finish_status_mutation(state, result).await
+    Ok(finish_status_mutation(state, result))
 }
 
 pub async fn rollback_project_status(
@@ -56,13 +56,13 @@ pub async fn rollback_project_status(
         .rollback_status(user_id, project_id, expected_from, target)
         .await
         .map_err(|error| error.to_string())?;
-    finish_status_mutation(state, result).await
+    Ok(finish_status_mutation(state, result))
 }
 
-async fn finish_status_mutation(
+fn finish_status_mutation(
     state: &AppState,
     mut result: ProjectStatusMutationResult,
-) -> Result<ProjectStatusMutationResult, String> {
+) -> ProjectStatusMutationResult {
     if let Err(error) = state
         .event_bus()
         .publish(InternalEvent::ProjectStatusChanged {
@@ -74,14 +74,5 @@ async fn finish_status_mutation(
     {
         result.post_commit_errors.push(error.to_string());
     }
-    if result.needs_rag_clear {
-        if let Err(error) = state
-            .rag_ingest()
-            .clear_project_rag(result.project_id)
-            .await
-        {
-            result.post_commit_errors.push(error.to_string());
-        }
-    }
-    Ok(result)
+    result
 }

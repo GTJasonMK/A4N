@@ -76,6 +76,12 @@ pub struct StartImageGenerationInput {
     pub operation: ImageGenerationOperation,
 }
 
+impl StartImageGenerationInput {
+    pub fn input_fingerprint_json(&self) -> serde_json::Value {
+        serde_json::json!({"version": 1, "task_kind": "image_generation", "project_id": self.project_id, "operation": &self.operation})
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ImageGenerationOperation {

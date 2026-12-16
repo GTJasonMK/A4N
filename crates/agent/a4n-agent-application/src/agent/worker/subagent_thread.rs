@@ -2,11 +2,11 @@ use super::super::{
     AgentApplication, AgentThreadSnapshot, EnsureCanonicalSubagentThreadInput, thread_snapshot,
 };
 use a4n_agent_runtime_contract::AgentWorkerSubagentThreadApplicationPort;
-use a4n_error::AppError;
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentWorkerDelegationThreadRequest, AgentWorkerDelegationThreadSnapshotWire,
     AgentWorkerRunLeaseRequest,
 };
+use a4n_error::AppError;
 
 impl AgentApplication {
     pub(crate) async fn ensure_canonical_subagent_thread_request(

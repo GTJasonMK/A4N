@@ -123,21 +123,20 @@ mod media;
 pub(crate) use media::delete_galgame_target_generation_media_graph_record;
 pub use media::{
     bind_galgame_media_records, completed_galgame_visual_binding_records,
-    delete_media_asset_with_provenance_records, galgame_generated_image_by_id,
-    galgame_media_target_context, unbind_galgame_media_records,
+    galgame_generated_image_by_id, galgame_media_target_context, unbind_galgame_media_records,
     validate_galgame_portrait_position_samples,
 };
 pub(in crate::galgame) use media::{
     delete_galgame_line_generation_media_graph_record,
     delete_galgame_line_visual_generation_media_graph_record,
     delete_galgame_scene_visual_generation_media_graph_record, galgame_media_binding_read_model,
-    validate_galgame_media_asset_id, validate_galgame_media_target_ids,
-    validate_galgame_portrait_spec_family_context, validate_galgame_portrait_spec_source_chapter,
-    validate_galgame_portrait_spec_source_lines,
+    validate_galgame_media_target_ids, validate_galgame_portrait_spec_family_context,
+    validate_galgame_portrait_spec_source_chapter, validate_galgame_portrait_spec_source_lines,
 };
 #[cfg(test)]
 pub(in crate::galgame) use media::{
-    validate_completed_visual_asset, validate_galgame_media_asset_source_context,
+    validate_completed_visual_asset, validate_galgame_media_asset_id,
+    validate_galgame_media_asset_source_context,
 };
 
 mod script_records;
@@ -148,7 +147,7 @@ pub(crate) use script_records::{
 pub use script_records::{
     delete_galgame_line_with_generation_media_graph_record, insert_galgame_line_record_transaction,
     reorder_galgame_line_records_transaction, replace_galgame_choice_records_transaction,
-    replace_galgame_script_for_project_record, update_galgame_line_with_generation_cleanup_record,
+    replace_galgame_script_in_transaction, update_galgame_line_with_generation_cleanup_record,
     update_galgame_scene_with_generation_cleanup_record,
 };
 

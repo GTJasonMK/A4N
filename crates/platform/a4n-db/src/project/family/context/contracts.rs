@@ -32,6 +32,16 @@ pub enum ProjectFamilyDbError {
     Database(#[from] DbErr),
 }
 
+impl From<ProjectFamilyDbError> for a4n_error::AppError {
+    fn from(error: ProjectFamilyDbError) -> Self {
+        match error {
+            ProjectFamilyDbError::InvalidArgument(message) => Self::InvalidArgument(message),
+            ProjectFamilyDbError::NotFound(message) => Self::NotFound(message),
+            ProjectFamilyDbError::Database(error) => Self::database(error),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MangaCharacterPortraitRefSummary {
     pub profile_id: i64,

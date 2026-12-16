@@ -162,7 +162,7 @@ impl OrchestratorContext {
             &attribute_events,
         );
         let system_prompt = prompt_renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 "character::conflict::request::build_character_conflict_request",
                 CHARACTER_CONFLICT_KIND,
                 &HashMap::new(),

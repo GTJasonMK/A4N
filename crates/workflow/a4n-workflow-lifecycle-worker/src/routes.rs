@@ -5,7 +5,7 @@ use a4n_worker_contract::{
 };
 use a4n_workflow_lifecycle_worker_contract::{
     ResumeWorkflowInput, WORKFLOW_LIFECYCLE_CAPABILITY, WORKFLOW_LIFECYCLE_WORKER_CONTRACT_VERSION,
-    WorkflowCancellationInput, WorkflowRunIdInput,
+    WorkflowCancellationInput,
 };
 use axum::{
     Json, Router,
@@ -19,10 +19,6 @@ pub(super) fn router(state: WorkerState) -> Router {
     Router::new()
         .route(WORKER_HEALTH_PATH, get(health))
         .route(WORKER_CAPABILITIES_PATH, get(capabilities))
-        .route(
-            "/v1/commands/workflow.lifecycle.mark_running",
-            post(mark_running),
-        )
         .route("/v1/commands/workflow.lifecycle.cancel", post(cancel))
         .route("/v1/commands/workflow.lifecycle.resume", post(resume))
         .with_state(state)
@@ -62,17 +58,6 @@ async fn capabilities(State(state): State<WorkerState>, headers: HeaderMap) -> R
             .collect(),
     })
     .into_response()
-}
-
-async fn mark_running(
-    State(state): State<WorkerState>,
-    headers: HeaderMap,
-    Json(request): Json<WorkerEnvelope<WorkflowRunIdInput>>,
-) -> Response {
-    command_response(&state, &headers, request, |request| {
-        state.mark_running(request)
-    })
-    .await
 }
 
 async fn cancel(

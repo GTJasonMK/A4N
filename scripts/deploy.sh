@@ -7,7 +7,10 @@
 #   ./scripts/deploy.sh --target linux-x86_64  # 指定目标平台
 #   ./scripts/deploy.sh --no-build      # 跳过构建（使用已有二进制）
 #   ./scripts/deploy.sh --services export,video # 只分发选定 sidecar
+#   ./scripts/deploy.sh --package-set core # 只分发能力集合闭包
 #   ./scripts/deploy.sh --dry-run       # 预演（仅显示将打包的文件）
+#   ./scripts/deploy.sh --offline-capabilities DIR  # 在 Core 中附带签名能力归档
+#   ./scripts/deploy.sh --offline-capabilities DIR --offline-package-set video  # 附带视频及依赖
 #   ./scripts/deploy.sh --help          # 显示帮助
 #
 # 产物: deploy/a4n-{version}-{platform}.tar.gz
@@ -31,16 +34,19 @@ SKIP_BUILD=false
 DRY_RUN=false
 TARGET_PLATFORM=""
 SERVICES_FILTER=""
+PACKAGE_SET=""
+OFFLINE_CAPABILITIES=""
+OFFLINE_SELECTION=()
 
 load_release_inventory() {
     local lines package binary service
-    lines="$(release_tool_rows)"
+    lines="$(release_tool_rows "$PACKAGE_SET")"
     while IFS=$'\t' read -r package binary; do
         TOOL_SPECS+=("$package:$binary")
     done <<<"$lines"
     while IFS=$'\t' read -r service _; do
         SELECTED_SERVICES+=("$service")
-    done <<<"$(sidecar_catalog_rows)"
+    done <<<"$(sidecar_catalog_rows "$PACKAGE_SET")"
 }
 
 select_sidecar_inventory() {
@@ -106,6 +112,22 @@ while [[ $# -gt 0 ]]; do
             SERVICES_FILTER="$2"
             shift 2
             ;;
+        --package-set)
+            [[ $# -ge 2 ]] || die "--package-set 缺少值"
+            [[ -z "$SERVICES_FILTER" ]] || die "--package-set 不能与 --services 同时使用"
+            PACKAGE_SET="$2"
+            shift 2
+            ;;
+        --offline-capabilities)
+            [[ $# -ge 2 && -n "$2" ]] || die "--offline-capabilities 缺少目录"
+            OFFLINE_CAPABILITIES="$2"
+            shift 2
+            ;;
+        --offline-package-set)
+            [[ $# -ge 2 && -n "$2" ]] || die "--offline-package-set 缺少能力包集合"
+            OFFLINE_SELECTION=(--package-set "$2")
+            shift 2
+            ;;
         --dry-run)
             DRY_RUN=true
             shift
@@ -119,6 +141,11 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# 默认交付只包含 Core；按 service 手工选择时保留旧的服务筛选语义。
+if [[ -z "$PACKAGE_SET" && -z "$SERVICES_FILTER" ]]; then
+    PACKAGE_SET="core"
+fi
 
 # 确定目标平台
 if [[ -z "$TARGET_PLATFORM" ]]; then
@@ -140,12 +167,23 @@ case "$TARGET_PLATFORM" in
     windows-x86_64) RUST_TARGET_TRIPLE="x86_64-pc-windows-msvc" ;;
 esac
 
+if [[ -n "$OFFLINE_CAPABILITIES" ]]; then
+    [[ "$PACKAGE_SET" == core && -z "$SERVICES_FILTER" ]] || die "离线能力归档须附带到 Core"
+    [[ -n "$RUST_TARGET_TRIPLE" ]] || die "离线能力归档缺少目标平台"
+elif [[ ${#OFFLINE_SELECTION[@]} -ne 0 ]]; then
+    die "--offline-package-set 需要 --offline-capabilities"
+fi
+
 # 输出目录
 DEPLOY_DIR="$PROJECT_ROOT/deploy"
 RELEASE_BINARY="$CARGO_TARGET_DIR/release/${PACKAGE_NAME}${BINARY_EXT}"
 FRONTEND_DIST="$FRONTEND_DIR/dist"
 PACKAGE_DIR="$DEPLOY_DIR/${PACKAGE_NAME}-${VERSION}-${TARGET_PLATFORM}"
 ARCHIVE_NAME="${PACKAGE_NAME}-${VERSION}-${TARGET_PLATFORM}.tar.gz"
+if [[ -n "$OFFLINE_CAPABILITIES" ]]; then
+    PACKAGE_DIR="$PACKAGE_DIR-offline"
+    ARCHIVE_NAME="${ARCHIVE_NAME%.tar.gz}-offline.tar.gz"
+fi
 
 release_binary_path() {
     local binary="$1"
@@ -176,24 +214,27 @@ copy_shared_rust_runtime() {
             db_library_name="a4n_db.dll"
             for source in "$rust_std_dir/std-"*.dll "$rust_std_dir/libstd-"*.dll; do
                 [[ -f "$source" ]] || continue
-                cp -L "$source" "$output_dir/$(basename "$source")"
+                copy_release_runtime_library "$source" "$output_dir/$(basename "$source")" "$TARGET_PLATFORM"
             done
             ;;
         *darwin*|macos-*)
             db_library_name="liba4n_db.dylib"
             for source in "$rust_std_dir/libstd-"*.dylib; do
                 [[ -f "$source" ]] || continue
-                cp -L "$source" "$output_dir/$(basename "$source")"
+                copy_release_runtime_library "$source" "$output_dir/$(basename "$source")" "$TARGET_PLATFORM"
             done
             ;;
         *)
             db_library_name="liba4n_db.so"
-            cp -L "$rust_std_dir"/libstd-*.so "$output_dir/"
+            for source in "$rust_std_dir"/libstd-*.so; do
+                [[ -f "$source" ]] || continue
+                copy_release_runtime_library "$source" "$output_dir/$(basename "$source")" "$TARGET_PLATFORM"
+            done
             ;;
     esac
     source="$CARGO_TARGET_DIR/release/deps/$db_library_name"
     [[ -f "$source" ]] || die "未找到共享数据库运行库: $source"
-    cp -L "$source" "$output_dir/$db_library_name"
+    copy_release_runtime_library "$source" "$output_dir/$db_library_name" "$TARGET_PLATFORM"
 }
 
 echo -e "${BOLD}${CYAN}╔══════════════════════════════════╗${NC}"
@@ -214,8 +255,12 @@ check_prerequisites() {
         echo -e "${GREEN}✓ cargo $(cargo --version | cut -d' ' -f2)${NC}"
         echo -e "${GREEN}✓ node $(node --version)${NC}"
         echo -e "${GREEN}✓ npm $(npm --version)${NC}"
-        require_onnxruntime
-        echo -e "${GREEN}✓ ONNX Runtime $(onnxruntime_version) ($A4N_ONNXRUNTIME_ROOT)${NC}"
+        if package_set_requires_onnx "$PACKAGE_SET"; then
+            require_onnxruntime
+            echo -e "${GREEN}✓ ONNX Runtime $(onnxruntime_version) ($A4N_ONNXRUNTIME_ROOT)${NC}"
+        else
+            echo -e "${GREEN}✓ Core package set does not require ONNX Runtime${NC}"
+        fi
     else
         echo -e "${YELLOW}⚠ 跳过构建，前置检查不要求 cargo/node/npm${NC}"
     fi
@@ -253,7 +298,11 @@ do_build() {
     # 构建前端
     echo -e "${CYAN}━━━ 构建前端 ━━━${NC}"
     cd "$FRONTEND_DIR"
-    npm run build 2>&1
+    if [[ -n "$PACKAGE_SET" ]]; then
+        VITE_A4N_PACKAGE_SET="$PACKAGE_SET" npm run build 2>&1
+    else
+        npm run build 2>&1
+    fi
     cd "$PROJECT_ROOT"
     echo -e "${GREEN}✓ 前端构建完成${NC}"
     echo ""
@@ -261,34 +310,37 @@ do_build() {
     # 构建后端
     echo -e "${CYAN}━━━ 构建 Release ━━━${NC}"
     cd "$PROJECT_ROOT"
-    local base_rustflags="${RUSTFLAGS:-}" is_component component_package
-    local -a component_packages=()
-    while IFS= read -r component_package; do
-        [[ -n "$component_package" ]] && component_packages+=("$component_package")
-    done < <(runtime_component_packages)
-    export RUSTFLAGS="$base_rustflags"
-    cargo build --release -p "$PACKAGE_NAME" 2>&1
+    local spec package groups group
+    local -a packages=("$PACKAGE_NAME") host_args=() worker_args=() core_service_args=() service_args=() import_args=()
     for spec in "${TOOL_SPECS[@]}"; do
-        local package="${spec%%:*}"
-        is_component=false
-        for component_package in "${component_packages[@]}"; do
-            [[ "$package" == "$component_package" ]] && is_component=true
-        done
-        $is_component && continue
-        echo -e "${CYAN}→ 构建工具: ${package}${NC}"
-        cargo build --release -p "$package" 2>&1
+        package="${spec%%:*}"
+        [[ "$package" == "$PACKAGE_NAME" ]] || packages+=("$package")
     done
-    export RUSTFLAGS="$(runtime_component_rustflags "$base_rustflags" "$TARGET_PLATFORM" portable)"
-    for spec in "${TOOL_SPECS[@]}"; do
-        local package="${spec%%:*}"
-        is_component=false
-        for component_package in "${component_packages[@]}"; do
-            [[ "$package" == "$component_package" ]] && is_component=true
-        done
-        $is_component || continue
-        echo -e "${CYAN}→ 构建独立组件: ${package}${NC}"
-        cargo build --release --config 'profile.release.lto="off"' -p "$package" 2>&1
-    done
+    groups="$(release_build_group_rows false "${packages[@]}")"
+    while IFS=$'\t' read -r group package; do
+        case "$group" in
+            host) host_args+=(-p "$package") ;;
+            worker) worker_args+=(-p "$package") ;;
+            core-service) core_service_args+=(-p "$package") ;;
+            service) service_args+=(-p "$package") ;;
+            import) import_args+=(-p "$package") ;;
+        esac
+    done <<<"$groups"
+    cargo build --release --locked "${host_args[@]}" 2>&1
+    (
+        export CARGO_ENCODED_RUSTFLAGS="$(runtime_component_encoded_rustflags "$TARGET_PLATFORM" portable)"
+        local -a dynamic_build=(cargo build --release --locked --config 'profile.release.lto="off"')
+        if (( ${#import_args[@]} )); then
+            "${dynamic_build[@]}" "${import_args[@]}"
+        fi
+        if (( ${#core_service_args[@]} )); then
+            "${dynamic_build[@]}" "${core_service_args[@]}"
+        fi
+        if (( ${#service_args[@]} )); then
+            "${dynamic_build[@]}" "${service_args[@]}"
+        fi
+        "${dynamic_build[@]}" "${worker_args[@]}"
+    ) 2>&1
     echo ""
 
     if [[ ! -f "$RELEASE_BINARY" ]]; then
@@ -314,7 +366,6 @@ prepare_package() {
     mkdir -p "$PACKAGE_DIR/bin/services"
     mkdir -p "$PACKAGE_DIR/static"    # 前端静态文件
     mkdir -p "$PACKAGE_DIR/data"
-    mkdir -p "$PACKAGE_DIR/prompts"
 
     # 复制二进制
     cp "$RELEASE_BINARY" "$PACKAGE_DIR/bin/"
@@ -328,13 +379,26 @@ prepare_package() {
         echo -e "  ${GREEN}✓${NC} 工具: bin/$(basename "$tool_binary")"
     done
 
-    require_onnxruntime
     local runtime_source runtime_name
-    runtime_name="$(onnxruntime_release_name)"
-    runtime_source="$(onnxruntime_release_source)"
-    [[ -r "$runtime_source" ]] || die "缺少 ONNX Runtime 发布文件: $runtime_source"
-    cp -L "$runtime_source" "$PACKAGE_DIR/bin/services/$runtime_name"
-    echo -e "  ${GREEN}✓${NC} runtime: bin/services/${runtime_name}"
+    if package_set_requires_onnx "$PACKAGE_SET"; then
+        require_onnxruntime
+        runtime_name="$(onnxruntime_release_name)"
+        runtime_source="$(onnxruntime_release_source)"
+        [[ -r "$runtime_source" ]] || die "缺少 ONNX Runtime 发布文件: $runtime_source"
+        cp -L "$runtime_source" "$PACKAGE_DIR/bin/services/$runtime_name"
+        echo -e "  ${GREEN}✓${NC} runtime: bin/services/${runtime_name}"
+    else
+        rm -f "$PACKAGE_DIR/bin/services/libonnxruntime.dylib" "$PACKAGE_DIR/bin/services/libonnxruntime.so.1" "$PACKAGE_DIR/bin/services/onnxruntime.dll"
+        echo -e "  ${GREEN}✓${NC} runtime: Core package set does not include ONNX Runtime"
+    fi
+    local external_binary_names name
+    external_binary_names="$(release_external_binary_names "$PACKAGE_SET" "$TARGET_PLATFORM")"
+    while IFS= read -r name; do
+        [[ -n "$name" ]] || continue
+        "$SCRIPT_DIR/dev/setup-${name%.exe}.sh" --target "$TARGET_PLATFORM" --output "$PACKAGE_DIR/bin/services/$name" --release
+        mkdir -p "$PACKAGE_DIR/licenses"
+        cp "$PROJECT_ROOT/tools/${name%.exe}/LICENSE" "$PACKAGE_DIR/licenses/${name%.exe}.txt"
+    done <<<"$external_binary_names"
     copy_shared_rust_runtime
     local db_library_name pattern
     local -a std_patterns=()
@@ -366,10 +430,17 @@ prepare_package() {
     manifest_args+=(--runtime-files "$runtime_files")
     if [[ -n "$SERVICES_FILTER" ]]; then
         manifest_args+=(--services "$SERVICES_FILTER")
+    elif [[ -n "$PACKAGE_SET" ]]; then
+        manifest_args+=(--package-set "$PACKAGE_SET")
     fi
     ruby "$PROJECT_ROOT/scripts/release_manifest.rb" "${manifest_args[@]}"
+    local -a verify_selection=()
+    if [[ -n "$PACKAGE_SET" ]]; then
+        verify_selection+=(--package-set "$PACKAGE_SET")
+    fi
     ruby "$PROJECT_ROOT/scripts/release_manifest.rb" verify \
         --package-root "$PACKAGE_DIR" \
+        "${verify_selection[@]}" \
         --manifest "$PACKAGE_DIR/release-manifest.json"
     expected_checksum_entries="$(wc -l < "$PACKAGE_DIR/release-manifest.sha256")"
     echo -e "  ${GREEN}✓${NC} release-manifest.json（host + ${#SELECTED_SERVICES[@]} 个 service + ${#TOOL_SPECS[@]} 个工具）"
@@ -385,7 +456,9 @@ prepare_package() {
     fi
 
     # 复制提示词模板
-    if [[ -d "$PROJECT_ROOT/prompts" ]]; then
+    if package_set_requires_prompts "$PACKAGE_SET"; then
+        [[ -f "$PROJECT_ROOT/prompts/_registry.yaml" ]] || die "提示词能力缺少 prompts/_registry.yaml"
+        mkdir -p "$PACKAGE_DIR/prompts"
         cp -R "$PROJECT_ROOT/prompts/." "$PACKAGE_DIR/prompts/"
         local prompt_count
         prompt_count=$(find "$PACKAGE_DIR/prompts" -type f | wc -l)
@@ -623,6 +696,13 @@ SHEOF
     fi
 
     # 生成 README
+    local runtime_note="共享 Rust 运行库" prompt_note=""
+    if package_set_requires_prompts "$PACKAGE_SET"; then
+        prompt_note="  prompts/     提示词模板"
+    fi
+    if package_set_requires_onnx "$PACKAGE_SET"; then
+        runtime_note="共享 Rust 运行库和 ONNX Runtime"
+    fi
     cat > "$PACKAGE_DIR/README.txt" << EOF
 A4N - AI 辅助小说创作工具
 ━━━━━━━━━━━━━━━━━━━━━━━━
@@ -635,7 +715,7 @@ A4N - AI 辅助小说创作工具
 
 默认运行模式:
   启动脚本启用 managed sidecars，由桌面 Host 使用 bin/ 下各自的独立组件二进制
-  为每个 service 启动独立进程。bin/services/ 保存共享 Rust 运行库和 ONNX Runtime。
+  为每个 service 启动独立进程。bin/services/ 保存 ${runtime_note}。
 
 首次启动前必须在 data/config.toml 填写 database_url，并配置 JWT secret：
   database_url = "postgres://user:password@host:5432/database"
@@ -643,16 +723,16 @@ A4N - AI 辅助小说创作工具
   jwt_secret = "replace-with-a-long-random-secret"
 
 目录结构:
-  bin/         worker/service 独立二进制，bin/services/ 保存共享运行库和 ONNX Runtime
+  bin/         worker/service 独立二进制，bin/services/ 保存 ${runtime_note}
   static/      前端页面（React SPA）
-  prompts/     提示词模板
+${prompt_note}
   data/        数据目录、配置、数据库、日志、缓存、生成素材
 
 系统要求:
   - Linux: webkit2gtk-4.1, gtk3
   - macOS: 无额外依赖
   - Windows: WebView2 运行时（通常已预装）
-  - ONNX Runtime 由发布包携带，不依赖开发机安装目录
+  - ${runtime_note} 由发布包携带，不依赖开发机安装目录
 EOF
     echo -e "  ${GREEN}✓${NC} README"
 
@@ -703,17 +783,24 @@ if $DRY_RUN; then
     for spec in "${TOOL_SPECS[@]}"; do
         echo "  - bin/${spec#*:}${BINARY_EXT}"
     done
-    echo "  - bin/services/ (共享 Rust 运行库和 ONNX Runtime)"
+    if package_set_requires_onnx "$PACKAGE_SET"; then
+        echo "  - bin/services/ (共享 Rust 运行库和 ONNX Runtime)"
+    else
+        echo "  - bin/services/ (共享 Rust 运行库，无 ONNX Runtime)"
+    fi
     echo "  - start.sh / start.bat / Windows start.ps1 (默认 sidecar profile，启动包内 sidecar)"
     if [[ -d "$FRONTEND_DIST" ]]; then
         static_count=0
         static_count=$(find "$FRONTEND_DIST" -type f | wc -l)
         echo "  - static/ (${static_count} 个前端文件)"
     fi
-    if [[ -d "$PROJECT_ROOT/prompts" ]]; then
+    if package_set_requires_prompts "$PACKAGE_SET"; then
         count=0
         count=$(find "$PROJECT_ROOT/prompts" -type f | wc -l)
         echo "  - prompts/ (${count} 个文件)"
+    fi
+    if [[ -n "$OFFLINE_CAPABILITIES" ]]; then
+        echo "  - capabilities/ (签名离线索引与能力归档，集合 ${OFFLINE_SELECTION[1]:-索引全部})"
     fi
     echo "  - data/config.toml"
     echo "  - README.txt"
@@ -724,4 +811,8 @@ fi
 
 do_build
 prepare_package
+if [[ -n "$OFFLINE_CAPABILITIES" ]]; then
+    python3 "$PROJECT_ROOT/scripts/release_capabilities.py" --target "$RUST_TARGET_TRIPLE" \
+        embed-offline --assets "$OFFLINE_CAPABILITIES" --core "$PACKAGE_DIR" "${OFFLINE_SELECTION[@]}"
+fi
 create_archive

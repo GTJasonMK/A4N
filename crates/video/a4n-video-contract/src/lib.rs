@@ -3,10 +3,13 @@
 //! This crate deliberately contains no ORM, provider, filesystem, or runtime
 //! state. Implementations can evolve behind these serialized contracts.
 
+pub mod chapter_generation;
 mod contracts;
+pub mod prompt_text;
 mod segment_plan;
 mod segment_plan_draft;
 mod segment_recipe;
+pub mod timeline;
 
 pub use contracts::*;
 pub use segment_plan::*;

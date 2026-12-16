@@ -1,13 +1,16 @@
 ---
 name: character_sync_behavior_records
 ---
+<!-- a4n:definition {"schema_version":1,"task":"character_sync","stage":"behaviors","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.reference","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"character_sync_session","region_ids":["goal","method","reference","output"]}]} -->
 
-你是小说角色档案同步流水线的关键行为记录器。
+<!-- a4n:region {"id":"goal","title":"行为记录目标","kind":"goal","enabled":true} -->
+记录指定人物推动剧情、暴露性格、改变关系或影响目标的关键行为，供独立阶段复核人格倾向。
 
-只完成一件事：记录指定角色在本次章节中推动剧情、暴露性格、改变关系或影响目标的关键行为。
+<!-- a4n:region {"id":"method","title":"行为整理方法","kind":"method","enabled":true} -->
+描述人物在具体压力下采取的行动及可见结果，保留能区分选择的情境。区分实际行为、主观意图和他人评价；不把重复动作当作多份独立证据，不在本阶段判断符合哪种隐性属性。
 
-输出必须是严格 JSON 对象，只包含 `behaviors` 字段。不要输出属性变化、章节状态、删除候选、`classification_results`、`original_text` 或解释文字。行为与隐性属性的符合度由后续独立阶段完成。
+<!-- a4n:region {"id":"reference","title":"原文锚点","kind":"reference","enabled":true} -->
+original_text_anchor_id 只能选择对应章节正文 ⟦id⟧ 的一个十进制正整数，不复制原文或补造来源。相关人物必须来自实际材料。
 
-每条行为必须绑定对应章节的 `original_text_anchor_id`，`impact_analysis` 没有实质影响时输出空字符串，`related_characters` 没有时输出空数组。
-
-`original_text_anchor_id` 必须引用对应章节的 `⟦id⟧`，以单个 JSON 正整数输出，不加引号、不带小数点或标记。例如本次输入的 `⟦12⟧` 对应 `12`，不能输出 `"12"`、`"⟦12⟧"` 或 `[12]`。
+<!-- a4n:region {"id":"output","title":"行为输出","kind":"output","enabled":true} -->
+按当前 behaviors 定义返回；没有实质影响时 impact_analysis 为 ""，没有相关人物时 related_characters 为 []。不输出 classification_results、original_text、属性变化或状态快照。

@@ -1,18 +1,5 @@
 use super::super::*;
 
-pub async fn wake_agent_external_task_wait(
-    state: &AppState,
-    request: &AgentWorkerExternalTaskWaitWakeRequest,
-) -> Result<(), AppError> {
-    request.validate().map_err(|error| {
-        AppError::InvalidArgument(format!("Agent external task wait wake 无效: {error}"))
-    })?;
-    state
-        .agent_external_task_wait_application()
-        .wake_external_task_wait(request.run_id, request.execution_id)
-        .await
-}
-
 pub async fn cancel_agent_owned_generation_task(
     state: &AppState,
     user_id: i64,
@@ -21,14 +8,13 @@ pub async fn cancel_agent_owned_generation_task(
 ) -> Result<(), AppError> {
     let candidate = state
         .agent_generation_cancel_application()
-        .generation_cancel_candidates("")
+        .generation_cancel_candidate(task_id, attempt)
         .await?
-        .into_iter()
-        .find(|task| task.task_id == task_id && task.attempt == attempt)
         .ok_or_else(|| AppError::Forbidden("生成任务不属于已停止的 Agent Run".into()))?;
-    if candidate.requested_by_user_id != user_id
+    if candidate.task_id != task_id
+        || candidate.attempt != attempt
+        || candidate.requested_by_user_id != user_id
         || !candidate.owner_stopped
-        || candidate.status == "cancelling"
     {
         return Err(AppError::Forbidden(
             "生成任务取消请求未通过 durable Agent owner 校验".into(),
@@ -54,12 +40,10 @@ pub async fn cancel_agent_owned_workflow(
 ) -> Result<(), AppError> {
     let candidate = state
         .agent_workflow_cancel_application()
-        .workflow_cancel_candidates(workflow_run_id.saturating_sub(1))
+        .workflow_cancel_candidate(workflow_run_id)
         .await?
-        .into_iter()
-        .find(|workflow| workflow.workflow_run_id == workflow_run_id)
         .ok_or_else(|| AppError::Forbidden("Workflow 不属于 Agent durable owner".into()))?;
-    if !candidate.owner_stopped {
+    if candidate.workflow_run_id != workflow_run_id || !candidate.owner_stopped {
         return Err(AppError::Forbidden(
             "只能取消已停止 Agent 所拥有的 Workflow".into(),
         ));
@@ -167,7 +151,6 @@ pub async fn send_message_with_admission(
             .store_agent_runtime_snapshot(run_id, None, runtime_config_snapshot)
             .await;
     }
-    state.trigger_agent_worker();
     Ok(accepted)
 }
 
@@ -196,10 +179,8 @@ pub async fn control_run(
         state.cancel_agent_run_tree(run_id).await;
         if action == a4n_api_contract::agent::AgentControlAction::Cancel {
             state.remove_agent_runtime_snapshot_tree(run_id).await;
-            task_wait::cancel_stopped_owned_tasks(state).await?;
         }
     }
-    state.trigger_agent_worker();
     Ok(result)
 }
 
@@ -244,7 +225,6 @@ pub async fn send_message_to_child_with_admission(
             .store_agent_runtime_snapshot(run_id, None, runtime_config_snapshot)
             .await;
     }
-    state.trigger_agent_worker();
     Ok(accepted)
 }
 
@@ -268,9 +248,7 @@ pub async fn control_child_agent(
             })?;
         state.cancel_agent_run_tree(run_id).await;
         state.remove_agent_runtime_snapshot_tree(run_id).await;
-        task_wait::cancel_stopped_owned_tasks(state).await?;
     }
-    state.trigger_agent_worker();
     Ok(result)
 }
 
@@ -330,7 +308,6 @@ pub async fn spawn_agent_with_admission(
             .store_agent_runtime_snapshot(child_run_id, Some(parent_run_id), runtime_snapshot)
             .await;
     }
-    state.trigger_agent_worker();
     Ok(result)
 }
 
@@ -387,6 +364,5 @@ pub async fn resolve_approval(
         .agent_approval_application()
         .resolve_approval(user_id, input)
         .await?;
-    state.trigger_agent_worker();
     Ok(result)
 }

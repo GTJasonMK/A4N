@@ -55,6 +55,7 @@ async fn create_assembly_insert_video(
     let record = state
         .video_assembly_import_application()
         .create_imported_assembly_insert_video_record(
+            user_id,
             project_id,
             chapter_id,
             &workflow_mode,

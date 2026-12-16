@@ -16,6 +16,7 @@ pub mod character;
 pub mod cleanup_outbox;
 pub mod collaboration;
 pub mod config;
+pub mod content;
 pub mod export;
 pub mod fact_feedback;
 pub mod galgame;
@@ -35,6 +36,7 @@ pub mod package;
 pub mod profile_material;
 pub mod project;
 pub mod prompt_override;
+pub mod prompt_trial;
 pub mod queue;
 pub mod rag;
 pub mod scene_profile;
@@ -49,4 +51,4 @@ pub type DatabaseConnection = sea_orm::DatabaseConnection;
 pub use a4n_db_session::{
     DbExecutor, DbHandle, DbTransaction, DbTransactionExecutor, SharedDatabaseConnection,
 };
-pub use sea_orm::{ConnectionTrait, DbErr, TransactionTrait};
+pub use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, TransactionTrait};

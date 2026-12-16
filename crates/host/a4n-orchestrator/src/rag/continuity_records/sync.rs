@@ -1,5 +1,6 @@
 use a4n_db::rag::RagForeshadowingRow;
 use a4n_domain::character::CharacterAttributeEventRecord;
+use a4n_rag_contract::RagProjectRevision;
 use a4n_rag_core::RagRecord;
 
 use super::{
@@ -11,21 +12,22 @@ use crate::{OrchestratorContext, rag::RagSyncContext};
 impl OrchestratorContext {
     pub(crate) async fn sync_character_attribute_event_rag(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         event: &CharacterAttributeEventRecord,
         character_name: &str,
     ) -> Result<(), String> {
-        let record = character_attribute_event_rag_record(project_id, event, character_name)?;
-        self.sync_single_rag_record(project_id, record).await
+        let record =
+            character_attribute_event_rag_record(revision.project_id, event, character_name)?;
+        self.sync_single_rag_record(revision, record).await
     }
 
-    pub async fn sync_foreshadowing_rag(
+    pub(crate) async fn sync_foreshadowing_rag(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         item: &RagForeshadowingRow,
     ) -> Result<(), String> {
-        let record = foreshadowing_rag_record_from_row(project_id, item)?;
-        self.sync_single_rag_record(project_id, record).await
+        let record = foreshadowing_rag_record_from_row(revision.project_id, item)?;
+        self.sync_single_rag_record(revision, record).await
     }
 
     pub(crate) async fn reingest_foreshadowing_rag_by_ids(
@@ -36,6 +38,10 @@ impl OrchestratorContext {
         if foreshadowing_ids.is_empty() {
             return Ok(());
         }
+        let revision = self
+            .rag_project_revision(project_id)
+            .await
+            .map_err(|error| error.to_string())?;
         let items = self
             .foreshadowing_items_by_ids(project_id, foreshadowing_ids)
             .await
@@ -59,7 +65,7 @@ impl OrchestratorContext {
             .iter()
             .map(|record| record.chunk_id.clone())
             .collect::<Vec<_>>();
-        let mut sync = RagSyncContext::for_ids(self, project_id, &ids)
+        let mut sync = RagSyncContext::for_ids(self, revision, &ids)
             .await
             .map_err(|error| error.to_string())?;
         let prepared = records
@@ -67,7 +73,7 @@ impl OrchestratorContext {
             .map(|record| sync.prepare_record(record))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?;
-        self.store_prepared_rag_records(project_id, prepared)
+        self.store_prepared_rag_records(revision, prepared)
             .await
             .map_err(|error| error.to_string())?;
         Ok(())
@@ -75,11 +81,11 @@ impl OrchestratorContext {
 
     async fn sync_single_rag_record(
         &self,
-        project_id: i64,
+        revision: RagProjectRevision,
         record: RagRecord,
     ) -> Result<(), String> {
         let mut sync =
-            RagSyncContext::for_ids(self, project_id, std::slice::from_ref(&record.chunk_id))
+            RagSyncContext::for_ids(self, revision, std::slice::from_ref(&record.chunk_id))
                 .await
                 .map_err(|error| error.to_string())?;
         sync.sync_record(self, record)

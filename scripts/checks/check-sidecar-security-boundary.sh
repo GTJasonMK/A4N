@@ -9,7 +9,7 @@ cd "$PROJECT_ROOT"
 ROUTERS=(
     crates/prompt/a4n-prompt-service/src/app.rs
     crates/llm/a4n-llm-gateway/src/app.rs
-    crates/embedding/a4n-embedding-service/src/app.rs
+    crates/embedding/a4n-embedding-sidecar/src/lib.rs
     crates/rag/a4n-rag-service/src/app.rs
     crates/image/a4n-image-service/src/app.rs
     crates/video/a4n-video-service/src/lib.rs
@@ -41,16 +41,7 @@ for router in "${ROUTERS[@]}"; do
     fi
 done
 
-if rg -n 'const [A-Z0-9_]*(BODY_LIMIT|MAX_CONCURRENT)' \
-    crates/prompt/a4n-prompt-service/src/app.rs \
-    crates/llm/a4n-llm-gateway/src/app.rs \
-    crates/embedding/a4n-embedding-service/src/app.rs \
-    crates/rag/a4n-rag-service/src/app.rs \
-    crates/image/a4n-image-service/src/app.rs \
-    crates/video/a4n-video-service/src/lib.rs \
-    crates/transfer/a4n-import-service/src/lib.rs \
-    crates/transfer/a4n-export-service/src/lib.rs \
-    crates/media/a4n-media-service/src/lib.rs; then
+if rg -n 'const [A-Z0-9_]*(BODY_LIMIT|MAX_CONCURRENT)' "${ROUTERS[@]}"; then
     printf 'sidecar resource limits must have one service-protocol owner\n' >&2
     exit 1
 fi
@@ -121,14 +112,6 @@ rg -q --fixed-strings 'validate_egress_scope' crates/process/a4n-service-protoco
 }
 rg -q --fixed-strings 'a4n_sidecar_egress_audit' crates/host/a4n-runtime/src/sidecar_clients/request_context/requests.rs || {
     printf 'trusted-remote content egress must emit a metadata-only audit event\n' >&2
-    exit 1
-}
-rg -q --fixed-strings 'matches!(config.mode, ServiceMode::Sidecar)' crates/process/a4n-service-manager/src/health.rs || {
-    printf 'local sidecar build parity must be scoped to managed sidecars\n' >&2
-    exit 1
-}
-rg -q --fixed-strings 'health.version.service_version != env!("CARGO_PKG_VERSION")' crates/process/a4n-service-manager/src/health.rs || {
-    printf 'local sidecar build parity enforcement is missing\n' >&2
     exit 1
 }
 rg -q --fixed-strings 'auth_token_configured' crates/process/a4n-service-client/src/transport.rs || {

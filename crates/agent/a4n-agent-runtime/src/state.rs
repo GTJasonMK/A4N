@@ -6,13 +6,7 @@ use a4n_agent_runtime_contract::{
     AgentWorkerFailureApplicationPort, AgentWorkerMessageApplicationPort, AgentWorkerRun,
     WorkerExecutionInput, WorkerExecutionUpdate,
 };
-use a4n_api_contract::agent::{
-    AgentScope, AgentSkillContent, AgentSkillSearchResult, LoadAgentSkillInput,
-    SearchAgentSkillsInput,
-};
-use a4n_api_contract::runtime_config::RuntimeConfigSnapshot;
-use a4n_error::AppError;
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentHostCommandPayload, AgentRunPayload, AgentWorkerApprovalCheckRequest,
     AgentWorkerApprovalCheckSnapshotWire, AgentWorkerApprovalRequest, AgentWorkerBudgetRequest,
     AgentWorkerCompletionRequest, AgentWorkerCompletionSnapshotWire,
@@ -28,22 +22,24 @@ use a4n_worker_contract::{
     AgentWorkerMessageOperation, AgentWorkerMessageRequest, AgentWorkerRecoveryRequest,
     AgentWorkerResultRefsRequest, AgentWorkerResultRefsSnapshotWire, AgentWorkerRunLeaseRequest,
     AgentWorkerRunWaitRequest, AgentWorkerSkillLoadRequest, AgentWorkerSkillSearchRequest,
-    AgentWorkerUsageRequest, WorkerEnvelope, WorkerLease,
+    AgentWorkerUsageRequest,
 };
+use a4n_api_contract::agent::{
+    AgentScope, AgentSkillContent, AgentSkillSearchResult, LoadAgentSkillInput,
+    SearchAgentSkillsInput,
+};
+use a4n_api_contract::runtime_config::RuntimeConfigSnapshot;
+use a4n_error::AppError;
+use a4n_worker_contract::{WorkerEnvelope, WorkerLease};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tokio::sync::{Mutex, Notify, RwLock};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-mod cancellation;
 mod ports;
-mod shared;
-mod snapshot;
 
-pub(super) use cancellation::is_descendant;
+pub use a4n_agent_runtime_core::AgentRuntimeShared;
 pub(crate) use ports::worker_delegation_result_from_wire;
-pub use shared::AgentRuntimeShared;
 
 #[derive(Clone)]
 pub struct AgentRuntimeState {
@@ -878,7 +874,7 @@ impl AgentRuntimeState {
             request_id: format!("{}:host:{host_key}", worker_request.request_id),
             trace_id: worker_request.trace_id.clone(),
             principal: worker_request.principal.clone(),
-            operation_id: a4n_worker_contract::AGENT_HOST_COMMAND_OPERATION.into(),
+            operation_id: a4n_agent_runtime_contract::AGENT_HOST_COMMAND_OPERATION.into(),
             idempotency_key: format!("{}:host:{host_key}", worker_request.idempotency_key),
             project_id: worker_request.project_id,
             root_project_id: worker_request.root_project_id,
@@ -940,7 +936,7 @@ impl AgentRuntimeState {
     pub async fn shutdown(&self) {
         self.agent_worker_cancel.cancel();
         self.agent_worker_notify.notify_waiters();
-        self.shared.runs.write().await.clear();
+        self.shared.clear().await;
     }
 
     pub(crate) fn worker_approval_application<'a>(
@@ -987,32 +983,5 @@ impl AgentRuntimeState {
             state: self,
             claimed,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::AgentRuntimeShared;
-
-    #[tokio::test]
-    async fn cancelling_run_tree_only_cancels_descendants() {
-        let shared = AgentRuntimeShared::new();
-        let root = shared.register_agent_run_cancellation(10, None).await;
-        let child = shared.register_agent_run_cancellation(11, Some(10)).await;
-        let grandchild = shared.register_agent_run_cancellation(12, Some(11)).await;
-        let sibling = shared.register_agent_run_cancellation(20, None).await;
-
-        shared.unregister_agent_run_cancellation(11).await;
-
-        shared.cancel_agent_run_tree(10).await;
-
-        assert!(root.is_cancelled());
-        assert!(!child.is_cancelled());
-        assert!(grandchild.is_cancelled());
-        assert!(!sibling.is_cancelled());
-        shared.remove_agent_runtime_snapshot_tree(10).await;
-        shared.unregister_agent_run_cancellation(10).await;
-        shared.unregister_agent_run_cancellation(12).await;
-        assert_eq!(shared.runs.read().await.len(), 1);
     }
 }

@@ -31,6 +31,7 @@ async fn sync_chapter_prompts_scopes_deletion_to_generated_prompt_types() {
 
     service
         .sync_chapter_prompts(
+            1,
             chapter_id,
             vec![
                 new_prompt_draft(NewChapterVideoPromptInput {
@@ -156,6 +157,7 @@ async fn sync_chapter_prompts_keeps_video_prompt_workflows_separate() {
 
     let rows = service
         .sync_chapter_prompts(
+            1,
             chapter_id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id,
@@ -227,6 +229,7 @@ async fn sync_chapter_prompts_rejects_metadata_workflow_that_conflicts_with_expl
 
     let err = service
         .sync_chapter_prompts(
+            1,
             chapter.id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: project.id,

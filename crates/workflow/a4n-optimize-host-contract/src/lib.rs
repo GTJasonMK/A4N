@@ -171,7 +171,6 @@ pub trait OptimizeChatGenerationApplicationPort: Send + Sync {
     async fn run_chat_generation(
         &self,
         prompt_renderer: &dyn PromptRenderer,
-        agent_max_output_tokens: Option<usize>,
         user_id: i64,
         input: StartOptimizeChatGenerationInput,
         handle: GenerationTaskHandle,

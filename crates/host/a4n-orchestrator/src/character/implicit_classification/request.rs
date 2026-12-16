@@ -39,7 +39,7 @@ pub(super) async fn prepare_implicit_classification_call(
     implicit_attributes: &Value,
 ) -> Result<PreparedImplicitClassificationCall, AppError> {
     let system_prompt = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "character::implicit_classification::request::prepare_implicit_classification_call",
             IMPLICIT_CLASSIFICATION_KIND,
             &HashMap::new(),
@@ -108,7 +108,7 @@ pub(super) async fn prepare_implicit_classification_call(
     })
 }
 
-fn classification_schema(attributes: &Value) -> Result<Value, AppError> {
+pub(in crate::character) fn classification_schema(attributes: &Value) -> Result<Value, AppError> {
     let attributes = attributes
         .as_object()
         .ok_or_else(|| AppError::InvalidArgument("当前隐性属性必须是对象".into()))?;

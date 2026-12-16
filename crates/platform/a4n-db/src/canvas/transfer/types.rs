@@ -68,7 +68,7 @@ pub struct VideoStudioProjectImportRows {
     pub assembly_clips: Vec<AssemblyClipRecord>,
 }
 
-pub trait VideoStudioProjectImportMediaFileWriter {
+pub trait VideoStudioProjectImportMediaFileWriter: Send {
     fn write_imported_media_file(
         &mut self,
         project_id: i64,

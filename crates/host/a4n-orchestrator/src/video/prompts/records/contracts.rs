@@ -23,16 +23,4 @@ pub(super) struct PromptWorkflowRowsQuery<'a> {
     pub exclude_running: bool,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct PromptGenerationContextForWorkflow<'a> {
-    pub expected_workflow_mode: &'a str,
-    pub prompt_type: &'a str,
-    pub source_metadata: &'a Value,
-    pub style: &'a str,
-    pub aspect_ratio: &'a str,
-    pub reference_ids: &'a Value,
-    pub generation_asset_fingerprint: Option<&'a Value>,
-    pub source_prompt_type: Option<&'a str>,
-    pub video_execution_identity: &'a Value,
-    pub prompt_output_language: PromptOutputLanguage,
-}
+pub(super) use a4n_video_host_contract::prompt_context::PromptGenerationContextForWorkflow;

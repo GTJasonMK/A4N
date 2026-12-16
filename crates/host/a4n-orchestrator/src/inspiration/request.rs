@@ -7,7 +7,7 @@ use a4n_error::AppError;
 use a4n_inspiration_core::inspiration_messages_llm_context;
 use a4n_llm_context::{
     COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, LlmContextLedgerPackInput,
-    context_aware_system_user_request,
+    context_aware_prompt_request_with_history,
 };
 use a4n_llm_provider_contract::provider::{ChatMessage, ChatRequest, LlmTraceContext};
 use a4n_prompt::rendering::PromptRenderer;
@@ -26,7 +26,7 @@ pub(super) async fn build_inspiration_request_from_context(
     let user_input = required_message_content(user_input)?;
     let variables = HashMap::new();
     let system_content = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             "OrchestratorContext.prepare_inspiration_request_validated",
             "inspiration",
             &variables,
@@ -89,27 +89,33 @@ pub(super) async fn build_inspiration_request_from_context(
         ),
     );
 
-    let mut request = context_aware_system_user_request(system_content, manifest, Some(0.8), None)?
-        .with_json_schema_response_format(
-            "inspiration",
-            a4n_domain::inspiration::inspiration_output_schema(),
-            false,
-        )?
-        .with_prompt_assembly_key("OrchestratorContext.prepare_inspiration_request_validated")
-        .with_stream_usage()
-        .with_trace_context(LlmTraceContext {
-            project_id: Some(project_id),
-            root_project_id: None,
-            workflow: "inspiration_conversation".to_string(),
-            step_key: "conversation_turn".to_string(),
-            generation_run_id: None,
-            workflow_run_id: None,
-            call_key: Some(format!("project_{project_id}_conversation_turn")),
-            input_fingerprint_sha256: Some(fingerprint),
-            context_plan_json: None,
-            context_pack_refs_json: None,
-        });
-    request.messages.extend(conversation);
+    let mut request = context_aware_prompt_request_with_history(
+        system_content,
+        manifest,
+        conversation,
+        Some(0.8),
+        None,
+    )?
+    // Conditional business rules remain in the prompt and local validator, outside native schema subsets.
+    .with_json_response_format()
+    .with_prompt_output_contract(
+        "inspiration",
+        a4n_domain::inspiration::inspiration_output_schema(),
+    )?
+    .with_prompt_assembly_key("OrchestratorContext.prepare_inspiration_request_validated")
+    .with_stream_usage()
+    .with_trace_context(LlmTraceContext {
+        project_id: Some(project_id),
+        root_project_id: None,
+        workflow: "inspiration_conversation".to_string(),
+        step_key: "conversation_turn".to_string(),
+        generation_run_id: None,
+        workflow_run_id: None,
+        call_key: Some(format!("project_{project_id}_conversation_turn")),
+        input_fingerprint_sha256: Some(fingerprint),
+        context_plan_json: None,
+        context_pack_refs_json: None,
+    });
     let last = request.messages.len() - 1;
     request.add_cache_breakpoint(last, request.messages[last].content.len())?;
     Ok(request)

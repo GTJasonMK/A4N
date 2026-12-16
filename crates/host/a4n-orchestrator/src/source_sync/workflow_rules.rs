@@ -1,6 +1,6 @@
 //! 源文本同步 apply 工作流指纹与 business key 纯规则（无 DB）。
 
-use a4n_domain::source_sync::SourceSyncRunMode;
+use a4n_domain::source_sync::{SOURCE_SYNC_APPLY_WORKFLOW_KIND, SourceSyncRunMode};
 use serde_json::{Value, json};
 
 use crate::workflow::{UpsertWorkflowRunInput, WORKFLOW_STATUS_RUNNING};
@@ -24,7 +24,7 @@ fn source_sync_apply_workflow_fingerprint(
 ) -> Value {
     json!({
         "schema_version": 1,
-        "workflow": "source_sync_apply",
+        "workflow": SOURCE_SYNC_APPLY_WORKFLOW_KIND,
         "sync_run_id": sync_run_id,
         "derived_project_id": derived_project_id,
         "root_project_id": root_project_id,
@@ -51,7 +51,7 @@ pub(crate) fn source_sync_apply_workflow_run_input(
     }
     Ok(UpsertWorkflowRunInput {
         business_key: source_sync_apply_business_key(sync_run_id)?,
-        workflow_kind: "source_sync_apply".to_string(),
+        workflow_kind: SOURCE_SYNC_APPLY_WORKFLOW_KIND.to_string(),
         project_id: Some(derived_project_id),
         root_project_id: Some(root_project_id),
         source_snapshot_id: Some(to_snapshot_id),

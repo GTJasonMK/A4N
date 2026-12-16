@@ -4,21 +4,19 @@ use std::path::PathBuf;
 use a4n_config::app_config::AppConfig;
 use a4n_export_contract::EXPORT_SERVICE_NAME;
 use a4n_process_catalog::{RELEASE_MANIFEST_SCHEMA_VERSION, ReleaseManifest, service_catalog};
-use a4n_service_manager::{ManagedServiceConfig, ServiceMode};
+use a4n_service_manager::ServiceMode;
 use a4n_service_protocol::PROTOCOL_VERSION;
 
 use crate::state::RuntimeProfile;
 
 use super::configs::{
     managed_sidecar_service, reserve_managed_loopback_addr, runtime_service_configs,
-    runtime_sidecar_service_configs, selected_service_names,
 };
 use super::specs::{SIDECAR_BIN_DIR_ENV, parse_sidecar_addr_env};
 
 #[test]
 fn full_profile_keeps_all_capabilities_embedded() {
-    let configs = runtime_service_configs(RuntimeProfile::Full, &AppConfig::default())
-        .expect("full profile configs");
+    let configs = runtime_service_configs(RuntimeProfile::Full);
     let catalog = service_catalog().expect("embedded sidecar service catalog");
 
     assert_eq!(
@@ -40,8 +38,7 @@ fn full_profile_keeps_all_capabilities_embedded() {
 
 #[test]
 fn minimal_profile_only_embeds_lightweight_capabilities() {
-    let configs = runtime_service_configs(RuntimeProfile::Minimal, &AppConfig::default())
-        .expect("minimal profile configs");
+    let configs = runtime_service_configs(RuntimeProfile::Minimal);
 
     for config in configs {
         let expected = if matches!(config.name.as_str(), "prompt" | "import" | "export") {
@@ -54,66 +51,48 @@ fn minimal_profile_only_embeds_lightweight_capabilities() {
 }
 
 #[test]
-fn release_manifest_enables_only_the_selected_export_service() {
-    let (_manifest_dir, manifest_path) = write_release_manifest(&[EXPORT_SERVICE_NAME]);
-    let selected_services =
-        selected_service_names(Some(&manifest_path)).expect("release manifest services");
-    let configs = runtime_sidecar_service_configs(&selected_services, |spec| {
-        Ok(ManagedServiceConfig::sidecar(
-            spec.name,
-            PathBuf::from("unused-sidecar"),
-            "http://127.0.0.1:47648",
-        ))
-    })
-    .expect("selected sidecar configs");
-
-    let enabled_services = configs
-        .iter()
-        .filter(|config| config.mode != ServiceMode::Disabled)
-        .map(|config| config.name.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(enabled_services, vec![EXPORT_SERVICE_NAME]);
+fn sidecar_startup_defers_endpoint_configuration_until_package_enablement() {
+    let configs = runtime_service_configs(RuntimeProfile::Sidecar);
+    assert_eq!(configs.len(), service_catalog().unwrap().len());
+    assert!(!configs.is_empty());
+    assert!(
+        configs
+            .iter()
+            .all(|config| config.mode == ServiceMode::Disabled
+                && config.binary.is_none()
+                && config.url.is_none())
+    );
 }
 
 #[test]
-fn release_manifest_rejects_empty_missing_and_stale_service_selection() {
+fn release_manifest_accepts_empty_and_rejects_missing_or_stale_service_selection() {
     let (_directory, path) = write_release_manifest(&[]);
-    assert!(
-        selected_service_names(Some(&path))
-            .unwrap_err()
-            .contains("non-empty")
-    );
+    let selected = || {
+        a4n_process_catalog::load_release_manifest(&path)
+            .and_then(|manifest| manifest.selected_service_names())
+    };
+    assert!(selected().unwrap().is_empty());
 
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     manifest.as_object_mut().unwrap().remove("services");
     std::fs::write(&path, manifest.to_string()).unwrap();
-    assert!(
-        selected_service_names(Some(&path))
-            .unwrap_err()
-            .contains("services")
-    );
+    assert!(selected().unwrap_err().contains("services"));
 
     manifest["services"] = serde_json::json!([EXPORT_SERVICE_NAME]);
     manifest["schema_version"] = serde_json::json!(RELEASE_MANIFEST_SCHEMA_VERSION - 1);
     std::fs::write(&path, manifest.to_string()).unwrap();
-    assert!(
-        selected_service_names(Some(&path))
-            .unwrap_err()
-            .contains("schema version")
-    );
+    assert!(selected().unwrap_err().contains("schema version"));
 }
 
 #[test]
 fn selected_export_without_binary_fails_sidecar_configuration() {
-    let (_manifest_dir, manifest_path) = write_release_manifest(&[EXPORT_SERVICE_NAME]);
-    let selected_services =
-        selected_service_names(Some(&manifest_path)).expect("release manifest services");
+    let spec = a4n_process_catalog::service_catalog_entry_ref(EXPORT_SERVICE_NAME)
+        .unwrap()
+        .clone();
     let mut reserved_addrs = HashSet::new();
-    let error = runtime_sidecar_service_configs(&selected_services, |spec| {
-        managed_sidecar_service(spec, &AppConfig::default(), &mut reserved_addrs, None)
-    })
-    .expect_err("a selected sidecar without its binary must fail");
+    let error = managed_sidecar_service(spec, &AppConfig::default(), &mut reserved_addrs, None)
+        .expect_err("a selected sidecar without its binary must fail");
 
     assert!(error.contains("需要可执行 sidecar launcher"));
     assert!(error.contains("a4n-export-service"));
@@ -158,6 +137,8 @@ fn write_release_manifest(services: &[&str]) -> (tempfile::TempDir, PathBuf) {
         version: "test".to_string(),
         target: "test-target".to_string(),
         protocol_version: PROTOCOL_VERSION,
+        capability_packages: vec!["platform".into()],
+        frontend: Vec::new(),
         workers: a4n_process_catalog::stateful_worker_catalog()
             .unwrap()
             .into_iter()

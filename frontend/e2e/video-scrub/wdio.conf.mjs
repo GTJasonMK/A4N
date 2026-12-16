@@ -13,7 +13,7 @@ const framesFixturePath = fileURLToPath(
   new URL("./scrub-fixture.mjpg", import.meta.url),
 );
 const sourceFixturePath = process.env.A4N_VIDEO_SCRUB_FIXTURE_PATH;
-const appBinary = process.env.A4N_WDIO_APP_BINARY;
+const appBinary = process.env.A4N_VIDEO_SCRUB_APP_BINARY;
 const useTauri = Boolean(appBinary);
 const host = "127.0.0.1";
 const port = useTauri ? 5173 : 4175;

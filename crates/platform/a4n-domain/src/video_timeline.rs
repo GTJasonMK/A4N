@@ -11,8 +11,9 @@ pub use algorithm::{
     move_inserted_timeline_item, remove_inserted_timeline_item, timeline_gap_index,
 };
 pub use contracts::{
-    NativeVideoTimelineKey, TimelineError, VideoTimelineGap, VideoTimelineItemRecord,
-    VideoTimelineRecord, VideoTimelineSnapshotRecord,
+    NativeVideoTimelineKey, TIMELINE_ACTIVE_STATUS, TIMELINE_DELETED_STATUS,
+    TIMELINE_INSERTED_KIND, TIMELINE_NATIVE_KIND, TIMELINE_NEEDS_REANCHOR_STATUS, TimelineError,
+    VideoTimelineGap, VideoTimelineItemRecord, VideoTimelineRecord, VideoTimelineSnapshotRecord,
 };
 
 #[cfg(test)]

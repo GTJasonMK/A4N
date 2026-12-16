@@ -92,9 +92,3 @@ impl From<project_db::ProjectMutationError> for ProjectResetDbError {
         Self::ProjectMutation { source }
     }
 }
-
-#[derive(Debug, Clone)]
-pub struct ProjectStatusRollbackOutcome {
-    pub project: a4n_domain::project::ProjectRecord,
-    pub needs_rag_clear: bool,
-}

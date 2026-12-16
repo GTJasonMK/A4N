@@ -7,14 +7,7 @@ use super::super::json_ids::{json_object, remap_object_id, remap_required_object
 use crate::project::family::import::{
     ImportIdMaps, ProjectFamilyImportError, hash_json, remap_profile_id,
 };
-
-pub fn snapshot_profile_key(kind: &str, id: i64) -> String {
-    let snapshot_kind = match kind {
-        "character_profile" => "character",
-        value => value,
-    };
-    format!("{snapshot_kind}/{id}")
-}
+use crate::project::snapshot_profile_key;
 
 pub(in crate::project::family::import) fn remap_profile_hashes_json(
     value: &Value,

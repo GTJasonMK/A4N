@@ -1,5 +1,9 @@
 //! Typed project creation and update commands owned by the project mutation worker.
 
+pub use a4n_api_contract::canvas::{
+    CanvasTextAssetSummary, CanvasTextAssetVersionSummary, ListCanvasTextAssetVersionsInput,
+    ListCanvasTextAssetsInput, SaveCanvasTextAssetInput,
+};
 pub use a4n_api_contract::project::ProjectSummary;
 pub use a4n_worker_contract::{WorkerEnvelope, WorkerResponse};
 
@@ -7,7 +11,7 @@ use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
 pub const PROJECT_MUTATION_WORKER_ID: &str = "project-mutation-worker";
-pub const PROJECT_MUTATION_WORKER_CONTRACT_VERSION: &str = "project-mutation-v1";
+pub const PROJECT_MUTATION_WORKER_CONTRACT_VERSION: &str = "project-mutation-v2";
 pub const PROJECT_MUTATION_CREATE_OPERATION: &str = "project.mutation.create";
 pub const PROJECT_MUTATION_CREATE_DERIVED_OPERATION: &str = "project.mutation.create_derived";
 pub const PROJECT_MUTATION_CREATE_CANVAS_OPERATION: &str = "project.mutation.create_canvas";
@@ -15,6 +19,9 @@ pub const PROJECT_MUTATION_CREATE_STANDALONE_COMIC_OPERATION: &str =
     "project.mutation.create_standalone_comic";
 pub const PROJECT_MUTATION_UPDATE_OPERATION: &str = "project.mutation.update";
 pub const PROJECT_MUTATION_CAPABILITY: &str = "project.mutation";
+pub const PROJECT_TEXT_ASSET_LIST_OPERATION: &str = "project.text_asset.list";
+pub const PROJECT_TEXT_ASSET_VERSIONS_OPERATION: &str = "project.text_asset.versions";
+pub const PROJECT_TEXT_ASSET_SAVE_OPERATION: &str = "project.text_asset.save";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

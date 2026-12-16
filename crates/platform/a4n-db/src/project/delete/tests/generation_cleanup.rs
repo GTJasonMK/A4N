@@ -207,7 +207,7 @@ async fn freeform_reset_rediscovers_targets_and_preserves_imported_media() {
 }
 
 #[tokio::test]
-async fn freeform_reset_keeps_gate_closed_and_reclaims_pending_image_uploads() {
+async fn freeform_reset_reopens_project_and_reclaims_pending_image_uploads() {
     let db = setup_db().await;
     let user = insert_test_user(&db).await;
     let project = canvas_project(&db, "重置图片发布事务测试").await;
@@ -261,7 +261,11 @@ async fn freeform_reset_keeps_gate_closed_and_reclaims_pending_image_uploads() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(stored_project.lifecycle_gate, "resetting");
+    assert_eq!(stored_project.lifecycle_gate, "active");
+    assert_eq!(
+        stored_project.content_revision,
+        project.content_revision + 1
+    );
     assert!(reset.media_paths.contains(&staging_path));
     assert!(reset.media_paths.contains(&final_path));
     let publication = image_publication::Entity::find_by_id(&publication_id)
@@ -274,13 +278,13 @@ async fn freeform_reset_keeps_gate_closed_and_reclaims_pending_image_uploads() {
         a4n_domain::media::IMAGE_PUBLICATION_STATUS_RECLAIMING
     );
 
-    let queued_image_write = crate::video::create_generated_image_record(
+    crate::video::create_generated_image_record(
         &db,
         a4n_domain::media::CreateGeneratedImageRecordDraftInput {
             project_id: project.id,
             image_type: IMAGE_TYPE_CANVAS.to_string(),
             file_path: format!("projects/{}/images/queued-after-reset.png", project.id),
-            prompt: "second-window write".to_string(),
+            prompt: "post-reset write".to_string(),
             model: "test".to_string(),
             width: 32,
             height: 32,
@@ -292,15 +296,7 @@ async fn freeform_reset_keeps_gate_closed_and_reclaims_pending_image_uploads() {
         },
     )
     .await
-    .expect_err("writes must remain blocked until the Host finishes reset cleanup");
-    assert!(matches!(
-        queued_image_write,
-        crate::video::VideoDbError::InvalidState { .. }
-    ));
-
-    crate::generation::complete_project_reset_gate(&db, project.id)
-        .await
-        .unwrap();
+    .expect("new project writes are allowed after the local reset commits");
     let error = crate::video::publish_image_publication(
         &db,
         &publication_id,

@@ -4,6 +4,9 @@ use a4n_api_contract::import_review::{DedupResult, ImportReviewSummary};
 use a4n_domain::import_review::{ImportReviewCreateInput, ImportReviewStatus};
 use a4n_error::AppError;
 mod dedup;
+mod family_manifest;
+
+pub use family_manifest::validate_package_manifest as validate_family_package_manifest;
 
 const SIMHASH_NGRAM: usize = 3;
 const DUPLICATE_HAMMING_THRESHOLD: u32 = 3;

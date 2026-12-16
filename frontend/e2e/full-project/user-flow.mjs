@@ -221,8 +221,13 @@ async function fieldByLabel(label, tag = "input", scope = null) {
 async function setField(label, value, tag = "input", scope = null) {
   const field = await fieldByLabel(label, tag, scope);
   await field.waitForDisplayed({ timeout: 30_000 });
-  await field.clearValue();
-  await field.setValue(String(value));
+  await field.scrollIntoView({ block: "center" });
+  await field.click();
+  // Controlled numeric inputs restore their minimum when cleared before typing.
+  await browser.keys(["Control", "a"]);
+  if (String(value) === "") await browser.keys("Backspace");
+  else await field.addValue(String(value));
+  assert.equal(await field.getValue(), String(value), `字段 ${label} 未接受预期值`);
   return field;
 }
 
@@ -269,6 +274,16 @@ async function closeDialog() {
   if (!dialog) return;
   await clickButton("关闭", dialog);
   await waitForNoDialog();
+}
+
+export async function expandProgressDetails(scope) {
+  const summary = await scope.$("summary*=最近进展");
+  await summary.waitForDisplayed({ timeout: 20000 });
+  const details = await summary.parentElement();
+  if (await details.getAttribute("open") === null) {
+    await summary.scrollIntoView({ block: "center" });
+    await summary.click();
+  }
 }
 
 async function waitAndCloseProgress(successText, timeout = 480_000) {

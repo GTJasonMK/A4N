@@ -1,4 +1,6 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { promptEntryFixture } from "../prompt-sections/fixtures.mjs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { providerModelFixtures } from "./provider-fixtures.mjs";
@@ -86,6 +88,7 @@ export const uiFixtures = {
     workflow_run_id: null, workflow_status: null, can_resume: false, error: null, changes: [],
   },
   list_projects: { items: projects, page: 1, page_size: 20, total: projects.length },
+  list_all_projects: projects,
   get_project: project,
   list_chapters: chapters,
   list_chapter_outline_index: [],
@@ -112,7 +115,7 @@ export const uiFixtures = {
       content: "保持画面构图稳定。", dependencies: [], is_modified: false,
       path: "prompts/media/image.md", tags: [], used_by: [], version: "1",
     },
-  ],
+  ].map(promptEntryFixture),
   prompt_list_categories: [
     { key: "writing", label: "写作", description: "写作相关提示词", order: 1 },
     { key: "media", label: "素材", description: "素材相关提示词", order: 2 },
@@ -135,12 +138,20 @@ let fixtureSessionId;
 const fixturePath = process.env.A4N_UI_FIXTURE_PATH
   ?? fileURLToPath(new URL("../../../.dev-runtime/ui-pages/ui-audit-fixtures.json", import.meta.url));
 
+const capabilityModules = JSON.parse(readFileSync(new URL(
+  "../../../crates/process/a4n-capability-catalog/capability-package-catalog.json", import.meta.url,
+), "utf8")).frontend_modules.map(({ id, package_id, routes, settings_tab }) => ({
+  module_id: id, package_id, routes, settings_tab, manifest_sha256: "a".repeat(64),
+}));
+
 export async function installUiFixtures(browser, overrides = {}) {
   if (fixtureScript && fixtureSessionId === browser.sessionId) await fixtureScript.remove();
   fixtureScript = undefined;
   fixtureSessionId = undefined;
   await mkdir(dirname(fixturePath), { recursive: true });
-  const data = { ...uiFixtures, ...overrides, accountModelsKey: `a4n:ui-models:${randomUUID()}` };
+  const data = {
+    ...uiFixtures, capabilityModules, ...overrides, accountModelsKey: `a4n:ui-models:${randomUUID()}`,
+  };
   await writeFile(fixturePath, JSON.stringify({ ...data, ...providerModelFixtures(data) }));
 
   const installFixtures = () => {
@@ -218,6 +229,7 @@ export async function installUiFixtures(browser, overrides = {}) {
         errors: [],
         modelRequests: [],
         agentMessages: [],
+        moduleRequests: [],
         emitPageSessionNavigate: null,
         draws: { attached: 0, detached: 0 },
       };
@@ -226,6 +238,22 @@ export async function installUiFixtures(browser, overrides = {}) {
       const handleApiRequest = async (input, options) => {
         const url = new URL(typeof input === "string" ? input : input.url, location.href);
         if (!url.pathname.startsWith("/api/")) return nativeFetch(input, options);
+        if (url.pathname === "/api/meta/frontend-modules") {
+          const modules = window.__TAURI_INTERNALS__ ? [] : fixtures.capabilityModules;
+          return Response.json({ schema_version: 3, modules });
+        }
+        const moduleMatch = url.pathname.match(/^\/api\/capability-modules\/([a-z0-9-]+)$/);
+        if (moduleMatch) {
+          const moduleId = moduleMatch[1];
+          const manifestSha256 = url.searchParams.get("manifest_sha256");
+          const active = fixtures.capabilityModules.some((module) =>
+            module.module_id === moduleId && module.manifest_sha256 === manifestSha256);
+          if (!active || window.__TAURI_INTERNALS__) return new Response("not found", { status: 404 });
+          window.__uiAudit.moduleRequests.push({ moduleId, manifestSha256 });
+          const response = await nativeFetch("/__ui-audit-capabilities/" + moduleId + ".js");
+          if (!response.ok) return response;
+          return Response.json({ source: await response.text() });
+        }
         const method = options?.method ?? "GET";
         const agentPath = url.pathname.match(/^\/api\/agent-threads\/([^/]+)(?:\/(messages|events))?$/);
       const command = fixtures.commandByPath?.[url.pathname] ?? (

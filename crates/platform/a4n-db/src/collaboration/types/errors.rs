@@ -15,3 +15,19 @@ pub enum CollaborationDbError {
     #[error("协作记录数据库操作失败: {0}")]
     Database(#[source] DbErr),
 }
+
+impl From<CollaborationDbError> for a4n_error::AppError {
+    fn from(error: CollaborationDbError) -> Self {
+        match error {
+            CollaborationDbError::InvalidArgument(message) => Self::InvalidArgument(message),
+            CollaborationDbError::NotFound(message) => Self::NotFound(message),
+            CollaborationDbError::Forbidden(message) => Self::Forbidden(message),
+            CollaborationDbError::InvalidState(current) => Self::InvalidState {
+                current,
+                operation: "执行项目协作操作".to_string(),
+            },
+            CollaborationDbError::Internal(message) => Self::Internal(anyhow::anyhow!(message)),
+            CollaborationDbError::Database(error) => Self::database(error),
+        }
+    }
+}

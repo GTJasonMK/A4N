@@ -9,7 +9,10 @@ use crate::galgame::{
     GalgameGenerationSpecRefsRecordInput, GalgameGenerationSpecTextAnchorRefRecordInput,
     GalgameGenerationSpecUpsert, GalgameGenerationSpecUpsertOutcome,
 };
-use a4n_db_models::models::{generation::generation_spec, project::project_source_snapshot};
+use a4n_db_models::models::{
+    generation::generation_spec,
+    project::{novel_project, project_source_snapshot},
+};
 use a4n_domain::galgame::GalgameAssetPlanSpecRecordInput;
 use chrono::Utc;
 use sea_orm::sea_query::{CaseStatement, Expr};
@@ -22,6 +25,19 @@ pub async fn upsert_galgame_asset_plan_spec_records_transaction(
     inputs: Vec<GalgameAssetPlanSpecRecordInput>,
 ) -> Result<Vec<GalgameGenerationSpecUpsert>, GalgameAssetPlanSpecRecordError> {
     let tx = db.begin().await?;
+    // Manual planning and the pipeline can write the same canonical specs concurrently.
+    novel_project::Entity::find_by_id(project_id)
+        .select_only()
+        .column(novel_project::Column::Id)
+        .lock_exclusive()
+        .into_tuple::<i64>()
+        .one(&tx)
+        .await?
+        .ok_or_else(|| {
+            GalgameAssetPlanSpecRecordError::InvalidArgument(format!(
+                "Galgame 项目不存在: {project_id}"
+            ))
+        })?;
     let mut existing_specs_by_canonical_key =
         galgame_generation_specs_by_canonical_key(&tx, project_id).await?;
     let mut upserts = Vec::with_capacity(inputs.len());

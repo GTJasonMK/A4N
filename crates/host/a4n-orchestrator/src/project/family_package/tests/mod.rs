@@ -1,12 +1,11 @@
 //! 项目族包纯校验单测（无 Host/DB）。
 
-use super::validation::{validate_media_bytes, validate_media_manifest, validate_package_manifest};
+use super::validation::{validate_media_bytes, validate_media_manifest};
 use super::*;
 use crate::media::{
-    MEDIA_BINDING_ROLES, MEDIA_BINDING_TARGET_KINDS, MEDIA_KIND_AUDIO, MEDIA_KIND_IMAGE,
-    MEDIA_KIND_VIDEO, MEDIA_ORIGIN_ASSEMBLED_PREVIEW, MEDIA_ORIGIN_EXTRACTED_FRAME,
-    MEDIA_ORIGIN_GENERATED, MEDIA_ORIGIN_IMPORTED, MEDIA_STATUS_CANCELLED, MEDIA_STATUS_FAILED,
-    MEDIA_STATUS_RUNNING,
+    MEDIA_BINDING_ROLES, MEDIA_BINDING_TARGET_KINDS, MEDIA_KIND_AUDIO, MEDIA_KIND_VIDEO,
+    MEDIA_ORIGIN_ASSEMBLED_PREVIEW, MEDIA_ORIGIN_EXTRACTED_FRAME, MEDIA_ORIGIN_IMPORTED,
+    MEDIA_STATUS_CANCELLED, MEDIA_STATUS_FAILED, MEDIA_STATUS_RUNNING,
 };
 use crate::project::{PROJECT_KIND_TEXT, PROJECT_KIND_VIDEO, SOURCE_SYNC_CURRENT};
 use a4n_db::generation::{
@@ -14,11 +13,13 @@ use a4n_db::generation::{
     GENERATION_SPEC_STATUSES, GENERATION_SPEC_TARGET_ENTITY_KINDS, GENERATION_SPEC_TARGET_KINDS,
     GENERATION_TEXT_ANCHOR_ROLES,
 };
+use a4n_domain::media::{MEDIA_KIND_IMAGE, MEDIA_ORIGIN_GENERATED};
 use a4n_domain::source_sync::{
     SourceSyncChangeKind, SourceSyncConflictSeverity, SourceSyncConflictStatus,
     SourceSyncDecisionActor, SourceSyncLocalStateKind, SourceSyncResolutionStrategy,
     SourceSyncRunMode, SourceSyncRunStatus,
 };
+use a4n_import_review_core::validate_family_package_manifest as validate_package_manifest;
 use chrono::NaiveDate;
 
 mod fixtures {

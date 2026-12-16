@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke an unsigned macOS Tauri .app with its bundled sidecars and ONNX Runtime.
+# Smoke an unsigned macOS Tauri .app with its selected sidecars and runtimes.
 # Usage: A4N_QDRANT_URL=... A4N_DATABASE_URL=... A4N_JWT_SECRET=... \
 #   ./scripts/checks/smoke-macos-tauri-bundle.sh target/.../bundle/macos/A4N.app
 
@@ -10,12 +10,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/common.sh"
 
 source_app="${1:-}"
-[[ -n "$source_app" && -d "$source_app" ]] || {
-    printf 'usage: %s <A4N.app>\n' "$0" >&2
+package_set="${2:-full}"
+[[ "$#" -le 2 && -n "$source_app" && -d "$source_app" ]] || {
+    printf 'usage: %s <A4N.app> [package set, default: full]\n' "$0" >&2
     exit 2
 }
 
-for name in A4N_QDRANT_URL A4N_DATABASE_URL A4N_JWT_SECRET; do
+for name in A4N_DATABASE_URL A4N_JWT_SECRET; do
     [[ -n "${!name:-}" ]] || {
         printf '%s is required for macOS Tauri smoke\n' "$name" >&2
         exit 2
@@ -25,9 +26,16 @@ for command_name in curl ditto grep otool pgrep sort wc; do
     require_command "$command_name"
 done
 
-catalog_rows="$(sidecar_catalog_rows)"
-worker_rows="$(ruby "$PROJECT_ROOT/scripts/release_manifest.rb" worker-rows)"
-tool_binaries="$(release_tool_binaries)"
+catalog_rows="$(sidecar_catalog_rows "$package_set")"
+worker_rows="$(ruby "$PROJECT_ROOT/scripts/release_manifest.rb" worker-rows --package-set "$package_set")"
+tool_binaries="$(release_tool_binaries "$package_set")"
+requires_onnx=false
+if package_set_requires_onnx "$package_set"; then
+    requires_onnx=true
+fi
+if package_set_requires_service rag "$package_set"; then
+    [[ -n "${A4N_QDRANT_URL:-}" ]] || die "A4N_QDRANT_URL is required for RAG smoke"
+fi
 cli_binary="$(release_tool_binary_for_package a4n-cli)"
 packages=()
 modules=()
@@ -145,10 +153,25 @@ ruby -rjson -e '
   commands = data.fetch("commands")
   abort "capability manifest is inconsistent" unless data.fetch("total_commands") == data.fetch("matched_commands") && data.fetch("total_commands") == commands.length
 ' <<<"$capabilities"
-[[ -f "$resources_dir/libonnxruntime.dylib" ]] || {
-    printf 'Tauri bundle is missing libonnxruntime.dylib\n' >&2
+if $requires_onnx && [[ ! -f "$resources_dir/libonnxruntime.dylib" ]]; then
+    printf 'Tauri bundle is missing libonnxruntime.dylib required by embedding\n' >&2
     exit 1
-}
+fi
+if ! $requires_onnx && [[ -e "$resources_dir/libonnxruntime.dylib" ]]; then
+    printf 'Tauri bundle contains ONNX Runtime without embedding\n' >&2
+    exit 1
+fi
+external="$(release_external_binary_names "$package_set" macos-aarch64)"
+while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    binary="$resources_dir/$name"
+    license="$resources_dir/licenses/$name.txt"
+    if rg -Fxq -- "$name" <<<"$external"; then
+        [[ -x "$binary" && -f "$license" ]] || die "Tauri bundle is missing external executable or license: $name"
+    elif [[ -e "$binary" || -e "$license" ]]; then
+        die "Tauri bundle contains an unselected external executable or license: $name"
+    fi
+done < <(release_external_binary_names full macos-aarch64)
 [[ -f "$resources_dir/liba4n_db.dylib" ]] || {
     printf 'Tauri bundle is missing liba4n_db.dylib\n' >&2
     exit 1
@@ -157,10 +180,12 @@ find "$resources_dir" -maxdepth 1 -type f -name 'libstd-*.dylib' -print -quit | 
     printf 'Tauri bundle is missing the Rust shared standard library\n' >&2
     exit 1
 }
-[[ -f "$resources_dir/prompts/_registry.yaml" ]] || {
-    printf 'Tauri bundle is missing prompts/_registry.yaml\n' >&2
+if package_set_requires_prompts "$package_set"; then
+    [[ -f "$resources_dir/prompts/_registry.yaml" ]] || { printf 'Tauri bundle is missing prompts/_registry.yaml\n' >&2; exit 1; }
+elif [[ -e "$resources_dir/prompts" ]]; then
+    printf 'Tauri bundle contains prompts without the prompt capability\n' >&2
     exit 1
-}
+fi
 
 urls=()
 for index in "${!modules[@]}"; do
@@ -316,4 +341,4 @@ if curl -sS --max-time 1 "$local_server/api/health" >/dev/null 2>&1; then
     exit 1
 fi
 
-printf 'macOS Tauri smoke passed: .app Host + CLI tools + local Server + %s sidecars, bundled ONNX Runtime, logs, cleanup, non-ASCII path\n' "${#packages[@]}"
+printf 'macOS Tauri smoke passed: .app Host + CLI tools + local Server + %s sidecars, selected runtimes, logs, cleanup, non-ASCII path\n' "${#packages[@]}"

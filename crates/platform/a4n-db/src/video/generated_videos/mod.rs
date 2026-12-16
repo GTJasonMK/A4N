@@ -7,7 +7,7 @@ mod records;
 
 pub use create::{
     create_generated_video_record, create_generated_video_record_with_generation_run,
-    create_prompt_generated_video_record_with_generation_run,
+    create_prompt_generated_video_record_with_generation_run, started_video_generation_run_input,
 };
 pub(crate) use deletion::clear_generated_video_references_by_ids;
 pub use deletion::{
@@ -24,10 +24,10 @@ pub use lifecycle::{
     update_generated_video_waiting_status_and_prompt_record,
 };
 pub use records::{
-    generated_video_by_id, generated_videos_by_ids, generated_videos_by_provider_job_id,
-    generated_videos_for_chapter, merge_video_provider_response_metadata,
-    missing_video_reference_project_ids, update_generated_video_record,
-    validate_video_metadata_update_preserves_system_fields,
+    generated_video_by_id, generated_video_is_pushed_source, generated_videos_by_ids,
+    generated_videos_by_provider_job_id, generated_videos_for_chapter,
+    merge_video_provider_response_metadata, missing_video_reference_project_ids,
+    update_generated_video_record, validate_video_metadata_update_preserves_system_fields,
 };
 
 #[derive(Debug, Clone)]

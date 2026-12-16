@@ -39,6 +39,26 @@ pub struct WorkerEnvelope<T> {
 }
 
 impl<T> WorkerEnvelope<T> {
+    pub fn replace_payload<P>(self, payload: P) -> (WorkerEnvelope<P>, T) {
+        (
+            WorkerEnvelope {
+                schema_version: self.schema_version,
+                request_id: self.request_id,
+                trace_id: self.trace_id,
+                principal: self.principal,
+                operation_id: self.operation_id,
+                idempotency_key: self.idempotency_key,
+                project_id: self.project_id,
+                root_project_id: self.root_project_id,
+                target_revision: self.target_revision,
+                runtime_config_snapshot_ref: self.runtime_config_snapshot_ref,
+                lease: self.lease,
+                payload,
+            },
+            self.payload,
+        )
+    }
+
     pub fn validate(&self) -> Result<(), WorkerContractError> {
         validate_worker_schema_version(self.schema_version)?;
         validate_non_blank("request_id", &self.request_id)?;
@@ -449,6 +469,10 @@ impl WorkerFailure {
         Self::new(WorkerErrorCode::Conflict, message, false)
     }
 
+    pub fn cancelled(message: impl Into<String>) -> Self {
+        Self::new(WorkerErrorCode::Cancelled, message, false)
+    }
+
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::new(WorkerErrorCode::Unavailable, message, true)
     }
@@ -520,6 +544,23 @@ where
 }
 
 impl<T> WorkerResponse<T> {
+    pub fn with_payload<P>(self, payload: Option<P>) -> WorkerResponse<P> {
+        WorkerResponse {
+            schema_version: self.schema_version,
+            request_id: self.request_id,
+            trace_id: self.trace_id,
+            operation: self.operation,
+            status: self.status,
+            payload,
+            resource_refs: self.resource_refs,
+            committed_revision: self.committed_revision,
+            provider_job_id: self.provider_job_id,
+            result_summary: self.result_summary,
+            pagination: self.pagination,
+            error: self.error,
+        }
+    }
+
     pub fn completed_for<P>(request: &WorkerEnvelope<P>, payload: T) -> Self {
         Self::completed_for_parts(
             request.request_id.clone(),
@@ -644,10 +685,7 @@ pub fn validate_worker_schema_version(actual: u32) -> Result<(), WorkerContractE
     Ok(())
 }
 
-pub(crate) fn validate_non_blank(
-    field: &'static str,
-    value: &str,
-) -> Result<(), WorkerContractError> {
+pub fn validate_non_blank(field: &'static str, value: &str) -> Result<(), WorkerContractError> {
     if trimmed_non_blank(value).is_none() {
         return Err(WorkerContractError::BlankField { field });
     }
@@ -659,7 +697,7 @@ fn trimmed_non_blank(value: &str) -> Option<&str> {
     (!value.is_empty()).then_some(value)
 }
 
-pub(crate) fn validate_positive_optional_id(
+pub fn validate_positive_optional_id(
     field: &'static str,
     value: Option<i64>,
 ) -> Result<(), WorkerContractError> {
@@ -672,10 +710,7 @@ pub(crate) fn validate_positive_optional_id(
     Ok(())
 }
 
-pub(crate) fn validate_positive_id(
-    field: &'static str,
-    value: i64,
-) -> Result<(), WorkerContractError> {
+pub fn validate_positive_id(field: &'static str, value: i64) -> Result<(), WorkerContractError> {
     if value <= 0 {
         return Err(WorkerContractError::InvalidValue {
             field,

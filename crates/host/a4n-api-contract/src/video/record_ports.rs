@@ -1,20 +1,13 @@
 use super::*;
 
-/// Host-facing read boundary for persisted video records and validated media.
+/// Video and reference media access shared by multiple capabilities.
 #[async_trait::async_trait]
-pub trait VideoRecordReadApplicationPort: Send + Sync {
+pub trait VideoMediaApplicationPort: Send + Sync {
     async fn playback_source(
         &self,
         user_id: i64,
         video_id: i64,
     ) -> Result<GeneratedVideoSummary, a4n_error::AppError>;
-
-    async fn list_by_chapter(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<Vec<GeneratedVideoSummary>, a4n_error::AppError>;
 
     async fn validated_reference_images(
         &self,
@@ -23,17 +16,24 @@ pub trait VideoRecordReadApplicationPort: Send + Sync {
         chapter_id: Option<i64>,
         reference_image_ids_json: Option<&Value>,
     ) -> Result<Vec<crate::image::GeneratedImageSummary>, a4n_error::AppError>;
-}
 
-/// Host-facing mutation boundary for ordinary video-record commands.
-#[async_trait::async_trait]
-pub trait VideoRecordMutationApplicationPort: Send + Sync {
     async fn update(
         &self,
         user_id: i64,
         video_id: i64,
         input: UpdateGeneratedVideoInput,
     ) -> Result<GeneratedVideoSummary, a4n_error::AppError>;
+}
+
+/// Chapter records and segment adoption owned by the Video capability.
+#[async_trait::async_trait]
+pub trait VideoChapterRecordApplicationPort: Send + Sync {
+    async fn list_by_chapter(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_id: i64,
+    ) -> Result<Vec<GeneratedVideoSummary>, a4n_error::AppError>;
 
     async fn select_segment(
         &self,
@@ -43,12 +43,6 @@ pub trait VideoRecordMutationApplicationPort: Send + Sync {
         video_id: i64,
         input: SelectSegmentVideoInput,
     ) -> Result<GeneratedVideoSummary, a4n_error::AppError>;
-
-    async fn delete(
-        &self,
-        user_id: i64,
-        video_id: i64,
-    ) -> Result<VideoRecordDeleteResult, a4n_error::AppError>;
 }
 
 /// Host-facing chapter-video import boundary.
@@ -71,13 +65,10 @@ pub trait ChapterVideoImportApplicationPort: Send + Sync {
 pub trait ReferenceMediaVideoImportApplicationPort: Send + Sync {
     async fn create_imported_reference_media_video_record(
         &self,
-        project_id: i64,
-        chapter_id: i64,
+        user_id: i64,
+        target: a4n_video_host_contract::preparation::ReferenceMediaVideoTarget<'_>,
         facts: a4n_video_host_contract::ImportedVideoRecordFacts<'_>,
-        segment_plan_prompt_id: i64,
-        target_source_shot_id: &str,
-        target_segment_index: i32,
-    ) -> Result<VideoImportRecordSummary, a4n_error::AppError>;
+    ) -> Result<i64, a4n_error::AppError>;
 }
 
 /// Host-facing Assembly insert-video import boundary.
@@ -85,6 +76,7 @@ pub trait ReferenceMediaVideoImportApplicationPort: Send + Sync {
 pub trait AssemblyVideoImportApplicationPort: Send + Sync {
     async fn create_imported_assembly_insert_video_record(
         &self,
+        user_id: i64,
         project_id: i64,
         chapter_id: i64,
         workflow_mode: &str,
@@ -125,20 +117,13 @@ pub trait VideoTrimApplicationPort: Send + Sync {
 pub trait VideoAssemblyPostprocessApplicationPort: Send + Sync {
     async fn prepare_assembly_postprocess_edit(
         &self,
-        push_video_id: i64,
-        operation: AssemblyPostprocessOperation,
+        user_id: i64,
+        input: PrepareAssemblyPostprocessEditInput,
     ) -> Result<AssemblyPostprocessPlan, a4n_error::AppError>;
-
-    async fn prepare_assembly_postprocess_source(
-        &self,
-        plan: &AssemblyPostprocessPlan,
-        source_video_id: Option<i64>,
-        has_uploaded_source: bool,
-    ) -> Result<AssemblyPostprocessSourcePlan, a4n_error::AppError>;
 
     async fn create_assembly_postprocess_edit_record(
         &self,
-        plan: AssemblyPostprocessPlan,
+        user_id: i64,
         input: AssemblyPostprocessEditRecordInput,
     ) -> Result<PreparedAssemblyPostprocessEditRecord, a4n_error::AppError>;
 }
@@ -148,10 +133,8 @@ pub trait VideoAssemblyPostprocessApplicationPort: Send + Sync {
 pub trait VideoAssemblyPlanningApplicationPort: Send + Sync {
     async fn assembly_records(
         &self,
-        project_id: i64,
-        chapter_id: i64,
-        workflow_mode: &str,
-        operation: &str,
+        user_id: i64,
+        input: AssemblyRecordsInput,
     ) -> Result<AssemblyVideoRecords, a4n_error::AppError>;
 }
 
@@ -160,11 +143,8 @@ pub trait VideoAssemblyPlanningApplicationPort: Send + Sync {
 pub trait VideoAssemblyPushApplicationPort: Send + Sync {
     async fn create_assembly_push_record(
         &self,
-        project_id: i64,
-        chapter_id: i64,
-        workflow_mode: &str,
-        clips: Vec<AssemblyPushClipInput>,
-        end_video_id: Option<i64>,
+        user_id: i64,
+        input: CreateAssemblyPushRecordInput,
     ) -> Result<PreparedAssemblyPushRecord, a4n_error::AppError>;
 
     async fn update_assembly_push_status(
@@ -213,6 +193,12 @@ pub trait VideoRecordFailureApplicationPort: Send + Sync {
 /// Host-facing media-cleanup lifecycle boundary.
 #[async_trait::async_trait]
 pub trait VideoRecordLifecycleApplicationPort: Send + Sync {
+    async fn delete_for_user(
+        &self,
+        user_id: i64,
+        video_id: i64,
+    ) -> Result<VideoRecordDeleteResult, a4n_error::AppError>;
+
     async fn delete_record_with_cleanup(&self, video_id: i64) -> Result<(), a4n_error::AppError>;
 }
 

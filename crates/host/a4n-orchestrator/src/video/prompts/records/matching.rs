@@ -1,7 +1,5 @@
-mod assets;
 mod context;
 
-#[cfg(test)]
 #[cfg(test)]
 use serde_json::Value;
 
@@ -16,13 +14,14 @@ use a4n_domain::prompt_language::PromptOutputLanguage;
 #[cfg(test)]
 use super::contracts::PromptGenerationContextForWorkflow;
 
-pub(in crate::video) use assets::video_generation_asset_fingerprint;
-pub(super) use context::prompt_matches_generation_context_for_workflow;
 #[cfg(test)]
-use context::reference_ids_match;
+use a4n_video_contract::video_execution_segment_lineage_matches;
+#[cfg(test)]
+pub(super) use a4n_video_host_contract::prompt_context::prompt_matches_generation_context_for_workflow;
+#[cfg(test)]
+use a4n_video_host_contract::prompt_context::reference_ids_match;
+pub(in crate::video) use context::expected_contract_version;
 pub(in crate::video) use context::video_execution_segment_identity_matches;
-pub(in crate::video) use context::video_execution_segment_lineage_matches;
-pub(in crate::video) use context::{expected_contract_version, reusable_rows_are_complete};
 
 #[cfg(test)]
 include!("tests.rs");

@@ -1,11 +1,10 @@
+use a4n_api_contract::video::{AssemblyRecordsInput, VideoAssemblyPlanningApplicationPort};
 use a4n_domain::media::GeneratedVideoRecord;
 use a4n_domain::video_workflow::WORKFLOW_MODE_MIXED;
 use sea_orm::ActiveModelTrait;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
 
 use super::*;
-use crate::video::test_video_orchestrator;
 
 fn assembly_video(id: i64, shot_number: i32, file_path: Option<&str>) -> GeneratedVideoRecord {
     let now = chrono::Utc::now().naive_utc();
@@ -89,96 +88,6 @@ fn generated_video_projection_preserves_wire_fields() {
             "updated_at": "2026-08-21T13:14:15+00:00",
         })
     );
-}
-
-#[test]
-fn assembly_uses_available_videos_without_requiring_every_segment() {
-    let rows = [
-        assembly_video(3, 3, Some("three.mp4")),
-        assembly_video(2, 2, None),
-        assembly_video(1, 1, Some("one.mp4")),
-    ];
-
-    let clips = assembly_clip_records_from_rows(&rows, 1, 2, "first_frame_chain", None, None, None)
-        .expect("已有有效视频应可直接组装");
-
-    assert_eq!(
-        clips.iter().map(|clip| clip.video_id).collect::<Vec<_>>(),
-        [1, 3]
-    );
-}
-
-#[test]
-fn mixed_assembly_combines_timeline_videos_with_external_assembly_insert() {
-    let mut native = assembly_video(1, 1, Some("native.mp4"));
-    native.workflow_mode = Some(WORKFLOW_MODE_MIXED.to_string());
-    native.metadata_json = Some(json!({
-        "video_execution_identity": {
-            "source_shot_id": "shot-a",
-            "segment_index_in_shot": 1,
-        },
-    }));
-
-    let mut inserted = assembly_video(2, 2, Some("timeline-insert.mp4"));
-    inserted.workflow_mode = Some(WORKFLOW_MODE_MIXED.to_string());
-    inserted.timeline_item_id = Some(102);
-    inserted.metadata_json = Some(json!({}));
-
-    let mut external_insert = assembly_video(3, 1, Some("external-insert.mp4"));
-    external_insert.video_type = a4n_domain::video_workflow::VIDEO_TYPE_ASSEMBLY_INSERT.to_string();
-    external_insert.workflow_mode = Some(WORKFLOW_MODE_MIXED.to_string());
-    external_insert.metadata_json = Some(json!({
-        "assembly_insert": {
-            "sort_order": 1500.0,
-            "insert_after_video_id": 1,
-            "insert_after_shot_number": 1,
-        },
-    }));
-
-    let timeline_order = super::super::timeline::VideoTimelineAssemblyOrder {
-        display_index_by_item_id: HashMap::from([(101, 1), (102, 2)]),
-        native_item_id_by_identity: HashMap::from([(("shot-a".to_string(), 1), 101)]),
-    };
-    let adopted_video_ids = HashSet::from([1, 2]);
-
-    let clips = assembly_clip_records_from_rows(
-        &[inserted, external_insert, native],
-        1,
-        2,
-        WORKFLOW_MODE_MIXED,
-        None,
-        Some(&adopted_video_ids),
-        Some(&timeline_order),
-    )
-    .expect("时间线视频与外部 assembly_insert 应能共同组装");
-
-    assert_eq!(
-        clips
-            .iter()
-            .map(|clip| (clip.video_id, clip.shot_number, clip.sort_order))
-            .collect::<Vec<_>>(),
-        [(1, 1, 1000.0), (3, 1, 1500.0), (2, 2, 2000.0)]
-    );
-}
-
-#[test]
-fn mixed_assembly_does_not_fall_back_when_timeline_exists_but_is_empty() {
-    let mut native = assembly_video(1, 1, Some("native.mp4"));
-    native.workflow_mode = Some(WORKFLOW_MODE_MIXED.to_string());
-    let adopted_video_ids = HashSet::from([1]);
-
-    let error = assembly_clip_records_from_rows(
-        &[native],
-        1,
-        2,
-        WORKFLOW_MODE_MIXED,
-        None,
-        Some(&adopted_video_ids),
-        Some(&super::super::timeline::VideoTimelineAssemblyOrder::default()),
-    )
-    .unwrap_err();
-
-    assert!(error.to_string().contains("不属于当前章节视频时间线"));
 }
 
 #[tokio::test]
@@ -300,13 +209,18 @@ async fn mixed_assembly_initializes_timeline_without_opening_the_video_page() {
         .is_none()
     );
 
-    let service = test_video_orchestrator(std::sync::Arc::new(db.clone())).await;
+    let service = a4n_video_record_worker::VideoRecordApplication::new(a4n_db::DbHandle::new(
+        std::sync::Arc::new(db.clone()),
+    ));
     let records = service
-        .assembly_video_records_validated(
-            project.id,
-            chapter.id,
-            WORKFLOW_MODE_MIXED,
-            "测试混合成片",
+        .assembly_records(
+            1,
+            AssemblyRecordsInput {
+                project_id: project.id,
+                chapter_id: chapter.id,
+                workflow_mode: WORKFLOW_MODE_MIXED.to_string(),
+                operation: "测试混合成片".to_string(),
+            },
         )
         .await
         .unwrap();
@@ -330,23 +244,6 @@ async fn mixed_assembly_initializes_timeline_without_opening_the_video_page() {
         .unwrap()
         .len(),
         1
-    );
-}
-
-#[test]
-fn assembly_push_status_transition_has_one_owner() {
-    assert_eq!(
-        next_assembly_push_status(AssemblyPushAction::Accept, ASSEMBLY_PUSH_STATUS_PENDING)
-            .unwrap(),
-        ASSEMBLY_PUSH_STATUS_ACCEPTED
-    );
-    assert_eq!(
-        next_assembly_push_status(AssemblyPushAction::Undo, ASSEMBLY_PUSH_STATUS_ACCEPTED).unwrap(),
-        ASSEMBLY_PUSH_STATUS_PENDING
-    );
-    assert!(
-        next_assembly_push_status(AssemblyPushAction::Reject, ASSEMBLY_PUSH_STATUS_ACCEPTED)
-            .is_err()
     );
 }
 

@@ -32,6 +32,19 @@ struct TestPromptRenderer;
 
 #[async_trait]
 impl PromptRenderer for TestPromptRenderer {
+    async fn render_request_definition(
+        &self,
+        call_key: &str,
+        name: &str,
+        variables: &std::collections::HashMap<String, serde_json::Value>,
+        project_id: Option<i64>,
+    ) -> Result<a4n_domain::prompt::PromptDefinition, a4n_error::AppError> {
+        Ok(a4n_domain::prompt::PromptDefinition::text(
+            self.render_prompt_for_call(call_key, name, variables, project_id)
+                .await?,
+        ))
+    }
+
     async fn render_prompt(
         &self,
         template_name: &str,

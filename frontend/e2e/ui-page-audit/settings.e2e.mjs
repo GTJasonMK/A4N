@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 import { installUiFixtures } from "../ui-presentation/fixtures.mjs";
 import { visualFixtures } from "../ui-presentation/visual-fixtures.mjs";
 import { accountModelFixtures } from "../ui-presentation/provider-fixtures.mjs";
+import { promptEntryFixture } from "../prompt-sections/fixtures.mjs";
 
 const seed = JSON.parse(await readFile(new URL("./settings-fixtures.json", import.meta.url)));
+seed.invoke.prompt_list = seed.invoke.prompt_list.map(promptEntryFixture);
 const output = fileURLToPath(new URL("../../../.dev-runtime/ui-pages/settings/", import.meta.url));
 const phase = process.env.A4N_UI_PAGE_PHASE ?? "current";
 const report = [];

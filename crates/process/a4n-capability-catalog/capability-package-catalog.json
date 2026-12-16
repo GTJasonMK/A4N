@@ -1,0 +1,478 @@
+{
+  "schema_version": 3,
+  "packages": [
+    {
+      "id": "platform",
+      "kind": "user",
+      "required": true,
+      "dependencies": [],
+      "workers": [
+        "admin-worker",
+        "artifact-media-worker",
+        "theme-read-worker",
+        "project-access-worker",
+        "project-collaboration-worker",
+        "workflow-read-worker",
+        "workflow-lifecycle-worker",
+        "config-read-worker"
+      ],
+      "services": [],
+      "tools": [
+        "a4n",
+        "a4n-server",
+        "a4n-control",
+        "a4n-edge",
+        "a4n-migration"
+      ],
+      "frontend": []
+    },
+    {
+      "id": "novel-management",
+      "kind": "user",
+      "required": true,
+      "dependencies": [
+        "platform"
+      ],
+      "workers": [
+        "novel-planning-worker",
+        "outline-worker",
+        "blueprint-worker",
+        "asset-graph-worker",
+        "foreshadowing-worker",
+        "object-profile-worker",
+        "scene-profile-worker",
+        "profile-material-worker",
+        "project-status-worker",
+        "portrait-worker",
+        "project-read-worker",
+        "inspiration-history-worker",
+        "project-mutation-worker",
+        "chapter-scene-worker",
+        "chapter-content-worker",
+        "character-mutation-worker"
+      ],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "novel"
+      ]
+    },
+    {
+      "id": "export",
+      "kind": "user",
+      "required": true,
+      "dependencies": [
+        "novel-management",
+        "export-render"
+      ],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "export"
+      ]
+    },
+    {
+      "id": "ai-workflow",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "novel-management",
+        "prompt-llm-provider"
+      ],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "ai-workflow",
+        "prompt-settings"
+      ]
+    },
+    {
+      "id": "image-generation",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "novel-management",
+        "image-provider"
+      ],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "image-generation"
+      ]
+    },
+    {
+      "id": "qdrant-local",
+      "kind": "user",
+      "required": false,
+      "dependencies": ["platform"],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "external_binaries": ["qdrant"],
+      "frontend": []
+    },
+    {
+      "id": "vector-rag",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "novel-management",
+        "rag-provider"
+      ],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "vector-rag"
+      ]
+    },
+    {
+      "id": "embedding-api",
+      "kind": "user",
+      "required": false,
+      "dependencies": ["platform", "embedding-api-provider"],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "embedding-local",
+      "kind": "user",
+      "required": false,
+      "dependencies": ["platform", "embedding-local-provider"],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "lineage-view",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "novel-management",
+        "source-snapshot-reader"
+      ],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "lineage"
+      ]
+    },
+    {
+      "id": "agent",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "ai-workflow"
+      ],
+      "workers": [
+        "agent-worker"
+      ],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "agent",
+        "agent-settings"
+      ]
+    },
+    {
+      "id": "manga",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "ai-workflow",
+        "image-generation",
+        "source-snapshot-reader"
+      ],
+      "workers": [
+        "manga-record-worker"
+      ],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "manga"
+      ]
+    },
+    {
+      "id": "video",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "ai-workflow",
+        "image-generation",
+        "video-provider",
+        "source-snapshot-reader",
+        "media-runtime"
+      ],
+      "workers": ["video-record-worker"],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "video"
+      ]
+    },
+    {
+      "id": "galgame",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "ai-workflow",
+        "image-generation",
+        "source-snapshot-reader",
+        "media-runtime"
+      ],
+      "workers": ["galgame-record-worker"],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "galgame"
+      ]
+    },
+    {
+      "id": "canvas",
+      "kind": "user",
+      "required": false,
+      "workflow_kinds": ["video_canvas_graph"],
+      "dependencies": [
+        "ai-workflow",
+        "image-generation",
+        "video-provider",
+        "media-runtime"
+      ],
+      "workers": [
+        "canvas-record-worker"
+      ],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "canvas"
+      ]
+    },
+    {
+      "id": "external-import",
+      "kind": "user",
+      "required": false,
+      "dependencies": [
+        "novel-management",
+        "import-transform"
+      ],
+      "workers": [],
+      "services": [],
+      "tools": [],
+      "frontend": [
+        "external-import"
+      ]
+    },
+    {
+      "id": "prompt-llm-provider",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [],
+      "services": [
+        "prompt",
+        "llm"
+      ],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "image-provider",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [],
+      "services": [
+        "image"
+      ],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "video-provider",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [],
+      "services": [
+        "video"
+      ],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "source-snapshot-reader",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": ["source-snapshot-worker"],
+      "services": [],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "embedding-api-provider",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [],
+      "services": [
+        "embedding"
+      ],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "embedding-local-provider",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [],
+      "services": ["embedding-local"],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "rag-provider",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [],
+      "services": [
+        "rag"
+      ],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "import-transform",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [
+        "import-review-read-worker"
+      ],
+      "services": [
+        "import"
+      ],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "export-render",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [],
+      "services": [
+        "export"
+      ],
+      "tools": [],
+      "frontend": []
+    },
+    {
+      "id": "media-runtime",
+      "kind": "runtime",
+      "required": false,
+      "dependencies": [],
+      "workers": [],
+      "services": [
+        "media"
+      ],
+      "tools": [],
+      "frontend": []
+    }
+  ],
+  "workload_owners": [
+    {"task_kind": "embedding_call", "task_scope": "embedding-api", "package_id": "embedding-api"},
+    {"task_kind": "embedding_call", "task_scope": "embedding-local", "package_id": "embedding-local"},
+    {"task_kind": "embedding_call", "package_id": "vector-rag"},
+    {"task_kind": "embedding_download", "task_scope": "embedding-api", "package_id": "embedding-api"},
+    {"task_kind": "embedding_download", "task_scope": "embedding-local", "package_id": "embedding-local"},
+    {"task_kind": "embedding_download", "package_id": "vector-rag"},
+    {"task_kind": "llm_call", "task_scope": "video_prompt_generation", "package_id": "video"},
+    {"task_kind": "llm_call", "task_scope": "video_prompt", "package_id": "video"},
+    {"task_kind": "llm_call", "task_scope": "canvas", "package_id": "canvas"},
+    {"task_kind": "llm_call", "target_kind": "video_prompt_segment_plan", "package_id": "video"},
+    {"task_kind": "llm_call", "target_kind": "video_prompt_inserted_segment", "package_id": "video"},
+    {"task_kind": "llm_call", "target_kind": "video_prompt_frames", "package_id": "video"},
+    {"task_kind": "llm_call", "target_kind": "video_prompt_videos", "package_id": "video"},
+    {"task_kind": "llm_call", "package_id": "ai-workflow"},
+    {"task_kind": "text_generation", "package_id": "ai-workflow"},
+    {"task_kind": "video_generation", "package_id": "video"},
+    {"task_kind": "video_generation", "task_scope": "canvas", "package_id": "canvas"},
+    {"task_kind": "video_poll", "package_id": "video"},
+    {"task_kind": "video_poll", "task_scope": "canvas", "package_id": "canvas"},
+    {"task_kind": "assembly", "package_id": "video"},
+    {"task_kind": "assembly", "task_scope": "canvas", "package_id": "canvas"},
+    {"task_kind": "manga_generation", "package_id": "manga"},
+    {"task_kind": "galgame_generation", "package_id": "galgame"},
+    {"task_kind": "export_generation", "package_id": "export"},
+    {"task_kind": "import_analysis", "package_id": "external-import"},
+    {"task_kind": "rag_ingestion", "package_id": "vector-rag"},
+    {"task_kind": "image_generation", "task_scope": "manga", "package_id": "manga"},
+    {"task_kind": "image_generation", "task_scope": "canvas", "package_id": "canvas"},
+    {"task_kind": "image_generation", "target_kind": "image_manga_reference", "package_id": "manga"},
+    {"task_kind": "image_generation", "package_id": "image-generation"},
+    {"task_kind": "source_sync", "package_id": "novel-management"}
+  ],
+  "frontend_modules": [
+    {
+      "id": "agent",
+      "package_id": "agent",
+      "source": "src/pages/AgentMonitor.tsx",
+      "export_name": "AgentMonitor",
+      "routes": ["/agents"]
+    },
+    {
+      "id": "agent-settings",
+      "package_id": "agent",
+      "source": "src/pages/settings/AgentTab.tsx",
+      "export_name": "AgentTab",
+      "routes": [],
+      "settings_tab": "agent"
+    },
+    {
+      "id": "prompt-settings",
+      "package_id": "ai-workflow",
+      "source": "src/pages/settings/PromptTab.tsx",
+      "export_name": "PromptTab",
+      "routes": [],
+      "settings_tab": "prompt"
+    },
+    {
+      "id": "manga",
+      "package_id": "manga",
+      "source": "src/pages/ComicProjectWorkspace.tsx",
+      "export_name": "ComicProjectWorkspace",
+      "routes": ["/comic-project/:id"]
+    },
+    {
+      "id": "video",
+      "package_id": "video",
+      "source": "src/pages/VideoProjectWorkspace.tsx",
+      "export_name": "VideoProjectWorkspace",
+      "routes": ["/video-project/:id"]
+    },
+    {
+      "id": "galgame",
+      "package_id": "galgame",
+      "source": "src/pages/GalgameProjectWorkspace.tsx",
+      "export_name": "GalgameProjectWorkspace",
+      "routes": ["/galgame-project/:id"]
+    },
+    {
+      "id": "canvas",
+      "package_id": "canvas",
+      "source": "src/pages/VideoStudioCanvas.tsx",
+      "export_name": "VideoStudioCanvas",
+      "routes": ["/canvas-project/:id"]
+    }
+  ]
+}

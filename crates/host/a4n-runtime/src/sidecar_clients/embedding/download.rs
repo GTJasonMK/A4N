@@ -1,3 +1,4 @@
+use a4n_api_contract::package::PackageId;
 use a4n_embedding_client::EmbeddingClient;
 use a4n_embedding_contract::{
     EmbedTextsPayload, EmbeddingModelDownloadInfoSummary, LocalEmbeddingModelSummary,
@@ -6,28 +7,28 @@ use a4n_embedding_provider_contract::DownloadProgress;
 use a4n_error::AppError;
 use a4n_provider_contract::EmbeddingProviderConfig;
 use a4n_service_protocol::{
-    CapabilityTaskEvent, CapabilityTaskEventKind, EMBEDDING_CAPABILITY_VERSION,
+    CapabilityTaskEvent, CapabilityTaskEventKind, EMBEDDING_LOCAL_CAPABILITY_VERSION,
 };
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 use super::super::{
-    global_typed_provider_service_request, global_typed_service_request_without_secrets,
-    missing_sidecar_capability_message, service_app_error, service_error_app_error,
-    typed_response_payload,
+    global_typed_service_request_without_secrets, missing_sidecar_capability_message,
+    service_app_error, service_error_app_error, typed_response_payload,
 };
 use super::contracts::{
     EmbedTextsOutput, embedding_connectivity_test_payload, embedding_model_payload,
-    validate_embedding_connectivity_output,
+    embedding_package, embedding_request, validate_embedding_connectivity_output,
 };
 
 pub(crate) async fn list_embedding_models(
     client: Option<Arc<dyn EmbeddingClient>>,
 ) -> Result<Vec<LocalEmbeddingModelSummary>, AppError> {
     let client = required_embedding_client(client)?;
-    let request = global_typed_service_request_without_secrets(EMBEDDING_CAPABILITY_VERSION, ())
-        .map_err(service_app_error)?;
+    let request =
+        global_typed_service_request_without_secrets(EMBEDDING_LOCAL_CAPABILITY_VERSION, ())
+            .map_err(service_app_error)?;
     let response = client
         .list_models(request)
         .await
@@ -41,7 +42,7 @@ pub(crate) async fn embedding_model_download_info(
 ) -> Result<EmbeddingModelDownloadInfoSummary, AppError> {
     let client = required_embedding_client(client)?;
     let request = global_typed_service_request_without_secrets(
-        EMBEDDING_CAPABILITY_VERSION,
+        EMBEDDING_LOCAL_CAPABILITY_VERSION,
         embedding_model_payload(model),
     )
     .map_err(service_app_error)?;
@@ -58,7 +59,7 @@ pub(crate) async fn delete_embedding_model(
 ) -> Result<(), AppError> {
     let client = required_embedding_client(client)?;
     let request = global_typed_service_request_without_secrets(
-        EMBEDDING_CAPABILITY_VERSION,
+        EMBEDDING_LOCAL_CAPABILITY_VERSION,
         embedding_model_payload(model),
     )
     .map_err(service_app_error)?;
@@ -70,12 +71,18 @@ pub(crate) async fn delete_embedding_model(
 }
 
 pub(crate) fn prepare_embedding_connectivity_test(
-    client: Option<Arc<dyn EmbeddingClient>>,
+    api: Option<Arc<dyn EmbeddingClient>>,
+    local: Option<Arc<dyn EmbeddingClient>>,
     model: &EmbeddingProviderConfig,
-) -> Result<(Arc<dyn EmbeddingClient>, EmbedTextsPayload), AppError> {
-    let client = required_embedding_client(client)?;
+) -> Result<(Arc<dyn EmbeddingClient>, EmbedTextsPayload, PackageId), AppError> {
     let payload = embedding_connectivity_test_payload(model)?;
-    Ok((client, payload))
+    let package = embedding_package(payload.identity.adapter);
+    let client = if package == PackageId::EmbeddingLocal {
+        local
+    } else {
+        api
+    };
+    Ok((required_embedding_client(client)?, payload, package))
 }
 
 pub(crate) async fn test_embedding_config_via_sidecar(
@@ -83,8 +90,7 @@ pub(crate) async fn test_embedding_config_via_sidecar(
     payload: EmbedTextsPayload,
 ) -> Result<(), AppError> {
     let expected_dimension = payload.dimension;
-    let request = global_typed_provider_service_request(EMBEDDING_CAPABILITY_VERSION, payload)
-        .map_err(service_app_error)?;
+    let request = embedding_request(payload)?;
     let response = client
         .embed(request)
         .await
@@ -103,7 +109,7 @@ pub(crate) async fn download_embedding_model_events(
     let client = required_embedding_client(client)?;
     let payload = embedding_model_payload(model);
     let request =
-        global_typed_service_request_without_secrets(EMBEDDING_CAPABILITY_VERSION, payload)
+        global_typed_service_request_without_secrets(EMBEDDING_LOCAL_CAPABILITY_VERSION, payload)
             .map_err(service_app_error)?;
     let (event_tx, mut event_rx) =
         tokio::sync::mpsc::channel(a4n_service_protocol::SIDECAR_EVENT_QUEUE_CAPACITY);

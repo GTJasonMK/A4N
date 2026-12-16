@@ -1,3 +1,5 @@
+pub mod assembly_push;
+
 pub const VIDEO_TYPE_CHAPTER: &str = "chapter_video";
 pub const VIDEO_TYPE_REFERENCE_MEDIA: &str = "reference_media_video";
 pub const VIDEO_TYPE_TRIMMED_CLIP: &str = "trimmed_clip";
@@ -53,6 +55,13 @@ const ASSEMBLY_WORKFLOW_MODES: &[&str] = &[
 
 pub fn is_assembly_video_workflow_mode(mode: &str) -> bool {
     ASSEMBLY_WORKFLOW_MODES.contains(&mode)
+}
+
+pub fn is_assembly_clip_video_type(video_type: &str) -> bool {
+    matches!(
+        video_type,
+        VIDEO_TYPE_CHAPTER | VIDEO_TYPE_REFERENCE_MEDIA | VIDEO_TYPE_ASSEMBLY_INSERT
+    )
 }
 
 pub fn is_generated_video_workflow_mode(mode: &str) -> bool {

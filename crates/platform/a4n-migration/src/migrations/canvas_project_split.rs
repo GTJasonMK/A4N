@@ -11,13 +11,17 @@ use std::{
 };
 
 use a4n_db::canvas::VideoStudioProjectImportMediaError;
+use a4n_db::generation::{PROJECT_GATE_ACTIVE, active_generation_tasks_for_project};
+use a4n_db::project::delete::delete_project_cascade_record;
+use a4n_domain::generation::ProjectLifecycleOperation;
+use a4n_migration_contract::{CANVAS_PROJECT_SPLIT, UpdateDataMigrationPreflight};
 use a4n_storage::{
     canonicalize_data_file_path, remove_data_dir_in_data_dir, remove_data_file_in_data_dir,
     write_new_data_file,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, QueryFilter, Statement,
-    TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
+    QueryFilter, Statement, TransactionTrait,
 };
 use sea_orm_migration::prelude::*;
 
@@ -41,14 +45,6 @@ impl Preflight {
 pub struct ApplyReport {
     pub converted_freeform_projects: usize,
     pub created_canvas_projects: Vec<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DataMigrationPreflight {
-    pub name: String,
-    pub affected_projects: usize,
-    pub media_files_to_copy: usize,
 }
 
 #[sea_orm_migration::async_trait::async_trait]
@@ -80,9 +76,7 @@ impl MigrationTrait for Migration {
             .await?;
         manager
             .get_connection()
-            .execute_unprepared(
-                crate::migrations::video_canvas_workflow::NOVEL_PROJECT_FAMILY_FUNCTION_SQL,
-            )
+            .execute_unprepared(super::standalone_comic_project::VALIDATE_FAMILY_SQL)
             .await
             .map(|_| ())
     }
@@ -160,7 +154,7 @@ ORDER BY p.id
 pub async fn data_migration_preflight(
     db: &DatabaseConnection,
     data_dir: &Path,
-) -> Result<DataMigrationPreflight, DbErr> {
+) -> Result<UpdateDataMigrationPreflight, DbErr> {
     let report = preflight(db).await?;
     let mut media_files_to_copy = 0;
     for project_id in &report.derived_projects_with_canvas_ids {
@@ -188,8 +182,8 @@ pub async fn data_migration_preflight(
             media_files_to_copy += 1;
         }
     }
-    Ok(DataMigrationPreflight {
-        name: "canvas_project_split".to_string(),
+    Ok(UpdateDataMigrationPreflight {
+        name: CANVAS_PROJECT_SPLIT.to_string(),
         affected_projects: report.legacy_freeform_project_ids.len()
             + report.derived_projects_with_canvas_ids.len(),
         media_files_to_copy,
@@ -278,39 +272,44 @@ pub async fn apply(db: &DatabaseConnection, data_dir: &Path) -> Result<ApplyRepo
             .await
             .map_err(|error| DbErr::Custom(error.to_string()))?;
         let mut writer = MigrationMediaWriter::new(data_dir.to_path_buf(), &rows);
-        let result = a4n_db::canvas::migrate_derived_video_canvas_project_record(
-            db,
-            &source,
-            format!("{} - Canvas", source.title),
-            rows,
-            &mut writer,
-        )
-        .await;
-        match result {
-            Ok(Some(project_id)) => {
-                if let Err(error) = copy_project_history(db, source.id, project_id).await {
-                    let mut cleanup_errors = Vec::new();
-                    if let Err(cleanup) = writer.rollback() {
-                        cleanup_errors.push(cleanup);
-                    }
-                    if let Err(cleanup) = rollback_created_projects(db, &[project_id]).await {
-                        cleanup_errors.push(cleanup.to_string());
-                    }
-                    return Err(with_cleanup_errors(error, cleanup_errors));
-                }
-                copied_paths.extend(writer.copied_paths.iter().cloned());
-                created_canvas_projects.push(project_id);
-                writer.commit();
-                db.execute(Statement::from_sql_and_values(
+        let txn = db.begin().await?;
+        let result = async {
+            let project_id = a4n_db::canvas::migrate_derived_video_canvas_project_record(
+                &txn,
+                &source,
+                format!("{} - Canvas", source.title),
+                rows,
+                &mut writer,
+            )
+            .await
+            .map_err(|error| DbErr::Custom(error.to_string()))?;
+            if let Some(project_id) = project_id {
+                copy_project_history(&txn, source.id, project_id).await?;
+                txn.execute(Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "INSERT INTO canvas_project_split_mapping(old_project_id, new_project_id, action) VALUES ($1, $2, 'derived_copy') ON CONFLICT (old_project_id) DO UPDATE SET new_project_id = EXCLUDED.new_project_id, action = EXCLUDED.action",
+                    "INSERT INTO canvas_project_split_mapping(old_project_id, new_project_id, action) VALUES ($1, $2, 'derived_copy')",
                     [source.id.into(), project_id.into()],
                 ))
                 .await?;
             }
-            Ok(None) => writer.commit(),
+            Ok::<_, DbErr>(project_id)
+        }
+        .await;
+        match result {
+            Ok(project_id) => {
+                // 连接中断后可能已经提交。保留数据库可能引用的媒体。
+                writer.commit();
+                txn.commit().await?;
+                if let Some(project_id) = project_id {
+                    copied_paths.extend(writer.copied_paths.iter().cloned());
+                    created_canvas_projects.push(project_id);
+                }
+            }
             Err(error) => {
-                let error = DbErr::Custom(error.to_string());
+                if let Err(cleanup) = txn.rollback().await {
+                    writer.commit();
+                    return Err(with_cleanup_errors(error, vec![cleanup.to_string()]));
+                }
                 return Err(with_cleanup_errors(
                     error,
                     writer.rollback().err().into_iter().collect(),
@@ -342,15 +341,17 @@ pub async fn apply(db: &DatabaseConnection, data_dir: &Path) -> Result<ApplyRepo
         Ok(report) => Ok(report),
         Err(error) => {
             let mut cleanup_errors = Vec::new();
-            if let Err(cleanup) = rollback_created_projects(db, &created_canvas_projects).await {
-                cleanup_errors.push(cleanup.to_string());
-            }
-            for path in copied_paths {
-                if let Err(cleanup) =
-                    remove_data_file_in_data_dir(data_dir, &path, "Canvas 拆分补偿回滚媒体")
-                {
-                    cleanup_errors.push(cleanup.to_string());
+            match rollback_created_projects(db, &created_canvas_projects).await {
+                Ok(()) => {
+                    for path in copied_paths {
+                        if let Err(cleanup) =
+                            remove_data_file_in_data_dir(data_dir, &path, "Canvas 拆分补偿回滚媒体")
+                        {
+                            cleanup_errors.push(cleanup.to_string());
+                        }
+                    }
                 }
+                Err(cleanup) => cleanup_errors.push(cleanup.to_string()),
             }
             Err(with_cleanup_errors(error, cleanup_errors))
         }
@@ -366,10 +367,8 @@ pub async fn rollback(db: &DatabaseConnection, data_dir: &Path) -> Result<usize,
         .await?;
     let mut new_project_ids = Vec::new();
     let txn = db.begin().await?;
-    txn.execute_unprepared(
-        crate::migrations::video_canvas_workflow::NOVEL_PROJECT_FAMILY_FUNCTION_SQL,
-    )
-    .await?;
+    txn.execute_unprepared(super::standalone_comic_project::VALIDATE_FAMILY_SQL)
+        .await?;
     for row in &rows {
         let old_project_id: i64 = row.try_get_by_index(0)?;
         let new_project_id: Option<i64> = row.try_get_by_index(1)?;
@@ -377,12 +376,7 @@ pub async fn rollback(db: &DatabaseConnection, data_dir: &Path) -> Result<usize,
         if action == "derived_copy" {
             if let Some(new_project_id) = new_project_id {
                 new_project_ids.push(new_project_id);
-                txn.execute(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "DELETE FROM novel_project WHERE id = $1",
-                    [new_project_id.into()],
-                ))
-                .await?;
+                delete_migrated_canvas_project(&txn, new_project_id).await?;
             }
         } else {
             txn.execute(Statement::from_sql_and_values(
@@ -418,7 +412,7 @@ pub async fn rollback(db: &DatabaseConnection, data_dir: &Path) -> Result<usize,
     Ok(rows.len())
 }
 
-const FINAL_NOVEL_PROJECT_FAMILY_FUNCTION_SQL: &str = r#"
+pub(super) const FINAL_NOVEL_PROJECT_FAMILY_FUNCTION_SQL: &str = r#"
 CREATE OR REPLACE FUNCTION a4n_validate_novel_project_family()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -454,7 +448,7 @@ $$
 "#;
 
 async fn copy_project_history(
-    db: &DatabaseConnection,
+    txn: &DatabaseTransaction,
     source_project_id: i64,
     target_project_id: i64,
 ) -> Result<(), DbErr> {
@@ -464,42 +458,41 @@ async fn copy_project_history(
     };
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
-    let txn = db.begin().await?;
     let conversations = conversation::Entity::find()
         .filter(conversation::Column::ProjectId.eq(source_project_id))
-        .all(&txn)
+        .all(txn)
         .await?;
     for row in conversations {
         let old_id = row.id;
         let mut active: conversation::ActiveModel = row.into();
         active.id = sea_orm::NotSet;
         active.project_id = Set(target_project_id);
-        let inserted = active.insert(&txn).await?;
+        let inserted = active.insert(txn).await?;
         let messages = message::Entity::find()
             .filter(message::Column::ConversationId.eq(old_id))
-            .all(&txn)
+            .all(txn)
             .await?;
         for message_row in messages {
             let mut message: message::ActiveModel = message_row.into();
             message.id = sea_orm::NotSet;
             message.conversation_id = Set(inserted.id);
-            message.insert(&txn).await?;
+            message.insert(txn).await?;
         }
     }
 
     let threads = agent_thread::Entity::find()
         .filter(agent_thread::Column::ProjectId.eq(Some(source_project_id)))
-        .all(&txn)
+        .all(txn)
         .await?;
     for row in threads {
         let old_id = row.id;
         let mut active: agent_thread::ActiveModel = row.into();
         active.id = sea_orm::NotSet;
         active.project_id = Set(Some(target_project_id));
-        let inserted = active.insert(&txn).await?;
+        let inserted = active.insert(txn).await?;
         let messages = agent_message::Entity::find()
             .filter(agent_message::Column::ThreadId.eq(old_id))
-            .all(&txn)
+            .all(txn)
             .await?;
         for message_row in messages {
             let mut message: agent_message::ActiveModel = message_row.into();
@@ -508,10 +501,10 @@ async fn copy_project_history(
             message.turn_id = Set(None);
             message.run_id = Set(None);
             message.sender_thread_id = Set(None);
-            message.insert(&txn).await?;
+            message.insert(txn).await?;
         }
     }
-    txn.commit().await
+    Ok(())
 }
 
 async fn mark_complete<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
@@ -527,15 +520,59 @@ async fn rollback_created_projects(db: &DatabaseConnection, ids: &[i64]) -> Resu
         return Ok(());
     }
     let txn = db.begin().await?;
-    for id in ids {
+    for &id in ids {
+        delete_migrated_canvas_project(&txn, id).await?;
         txn.execute(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "DELETE FROM novel_project WHERE id = $1",
-            [(*id).into()],
+            "DELETE FROM canvas_project_split_mapping WHERE new_project_id = $1",
+            [id.into()],
         ))
         .await?;
     }
     txn.commit().await
+}
+
+async fn delete_migrated_canvas_project(
+    txn: &DatabaseTransaction,
+    project_id: i64,
+) -> Result<(), DbErr> {
+    let deleting = ProjectLifecycleOperation::Delete.gate();
+    let claimed = txn
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE novel_project SET lifecycle_gate = $2, updated_at = NOW() WHERE id = $1 AND project_kind = 'canvas' AND lifecycle_gate IN ($2, $3)",
+            [project_id.into(), deleting.into(), PROJECT_GATE_ACTIVE.into()],
+        ))
+        .await?;
+    if claimed.rows_affected() == 0 {
+        let project_exists = txn
+            .query_one(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM novel_project WHERE id = $1",
+                [project_id.into()],
+            ))
+            .await?
+            .is_some();
+        return if project_exists {
+            Err(DbErr::Custom(format!(
+                "待回滚项目 {project_id} 的类型或状态无效"
+            )))
+        } else {
+            Ok(())
+        };
+    }
+    if !active_generation_tasks_for_project(txn, project_id)
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))?
+        .is_empty()
+    {
+        return Err(DbErr::Custom(format!(
+            "待回滚项目 {project_id} 仍有生成任务在运行"
+        )));
+    }
+    delete_project_cascade_record(txn, project_id)
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))
 }
 
 struct MigrationMediaWriter {

@@ -12,6 +12,16 @@ mod generation;
 mod messages;
 mod patch;
 
+pub(crate) fn prompt_output_schema(name: &str) -> Option<serde_json::Value> {
+    match name {
+        "content_optimization" | "content_optimization_chat" => {
+            Some(agent_loop::decision_output_schema())
+        }
+        "content_optimization_patch" => Some(patch::output_schema()),
+        _ => None,
+    }
+}
+
 mod permissions;
 pub(crate) mod runtime_tools;
 mod service;
@@ -27,7 +37,6 @@ mod workflow_rules;
 pub(in crate::optimize) use agent_loop::executor::{
     AgentLoopExecutionError, AgentLoopGenerationContext,
 };
-pub(crate) use chat::OptimizeChatGenerationApplicationContext;
 pub(in crate::optimize) use contracts::{
     OptimizeChatTurnExecution, OptimizeProposePatchesInput, OptimizeSendUserMessageInput,
 };

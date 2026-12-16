@@ -16,63 +16,61 @@ mod history;
 mod manga;
 mod source;
 
-impl ProjectFamilyPackage {
-    pub(crate) fn from_manifest(
-        original: Value,
-        history: &mut ProjectBundleHistoryRows,
-        media_bytes: &mut HashMap<String, Vec<u8>>,
-        reserved_id: i64,
-    ) -> Result<Self, String> {
-        let legacy = matches!(
-            original["version"].as_str(),
-            Some("project_family_v5" | "project_family_v6" | "project_family_v7")
-        );
-        let mut manifest = original.clone();
-        if legacy {
-            let root_id = manifest["root_project_id"]
-                .as_i64()
-                .filter(|id| *id > 0)
-                .ok_or("旧项目包缺少原作身份")?;
-            for table in ["chapter_visual_plans", "chapter_shooting_scripts"] {
-                for row in manifest
-                    .get_mut(table)
-                    .and_then(Value::as_array_mut)
-                    .ok_or_else(|| format!("旧项目包 {table} 必须是数组"))?
-                {
-                    row.as_object_mut()
-                        .ok_or("旧项目包创作记录必须是对象")?
-                        .insert("project_id".into(), root_id.into());
-                }
+pub(crate) fn family_package_from_manifest(
+    original: Value,
+    history: &mut ProjectBundleHistoryRows,
+    media_bytes: &mut HashMap<String, Vec<u8>>,
+    reserved_id: i64,
+) -> Result<ProjectFamilyPackage, String> {
+    let legacy = matches!(
+        original["version"].as_str(),
+        Some("project_family_v5" | "project_family_v6" | "project_family_v7")
+    );
+    let mut manifest = original.clone();
+    if legacy {
+        let root_id = manifest["root_project_id"]
+            .as_i64()
+            .filter(|id| *id > 0)
+            .ok_or("旧项目包缺少原作身份")?;
+        for table in ["chapter_visual_plans", "chapter_shooting_scripts"] {
+            for row in manifest
+                .get_mut(table)
+                .and_then(Value::as_array_mut)
+                .ok_or_else(|| format!("旧项目包 {table} 必须是数组"))?
+            {
+                row.as_object_mut()
+                    .ok_or("旧项目包创作记录必须是对象")?
+                    .insert("project_id".into(), root_id.into());
             }
-            manifest["authoring_documents"] = json!([]);
-            manifest["authoring_receipts"] = json!([]);
         }
-        let mut package: Self = serde_json::from_value(manifest).map_err(error)?;
-        if !legacy {
-            return Ok(package);
-        }
-        let mut next = maximum_manifest_id(&original).max(reserved_id);
-        package.upgrade_shooting_contract(history)?;
-        film::upgrade(&mut package, history, &mut next)?;
-        manga::upgrade(&mut package, media_bytes, &mut next)?;
-        galgame::upgrade(&mut package, &mut next)?;
-        history::upgrade(&mut package, history, &mut next)?;
-        archive_source_sync_history(&mut package)?;
-        source::remove_film_hashes(&mut package)?;
-        package.version = super::PROJECT_FAMILY_PACKAGE_VERSION.into();
-        let after = hash(&package)?;
-        package.authoring_receipts.push(
-            a4n_domain::project::ProjectFamilyAuthoringMigrationReceiptRecord {
-                kind: "legacy_package".into(),
-                old_id: package.root_project_id,
-                new_id: package.root_project_id,
-                project_id: package.root_project_id,
-                before_json: original,
-                after_sha256: after,
-            },
-        );
-        Ok(package)
+        manifest["authoring_documents"] = json!([]);
+        manifest["authoring_receipts"] = json!([]);
     }
+    let mut package: ProjectFamilyPackage = serde_json::from_value(manifest).map_err(error)?;
+    if !legacy {
+        return Ok(package);
+    }
+    let mut next = maximum_manifest_id(&original).max(reserved_id);
+    crate::project::bundle::upgrade_family_shooting_contract(&mut package, history)?;
+    film::upgrade(&mut package, history, &mut next)?;
+    manga::upgrade(&mut package, media_bytes, &mut next)?;
+    galgame::upgrade(&mut package, &mut next)?;
+    history::upgrade(&mut package, history, &mut next)?;
+    archive_source_sync_history(&mut package)?;
+    source::remove_film_hashes(&mut package)?;
+    package.version = super::PROJECT_FAMILY_PACKAGE_VERSION.into();
+    let after = hash(&package)?;
+    package.authoring_receipts.push(
+        a4n_domain::project::ProjectFamilyAuthoringMigrationReceiptRecord {
+            kind: "legacy_package".into(),
+            old_id: package.root_project_id,
+            new_id: package.root_project_id,
+            project_id: package.root_project_id,
+            before_json: original,
+            after_sha256: after,
+        },
+    );
+    Ok(package)
 }
 
 fn archive_source_sync_history(package: &mut ProjectFamilyPackage) -> Result<(), String> {

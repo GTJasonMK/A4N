@@ -1,19 +1,16 @@
 ---
 name: manga_page_outline
 ---
+<!-- a4n:definition {"schema_version":1,"task":"manga","stage":"page_outline","regions":[],"messages":[{"id":"instructions","role":"system","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}},{"id":"input","role":"user","source":{"kind":"input"}}],"parameters":{}} -->
 
-# 漫画轻量页纲 v1
+<!-- a4n:region {"id":"goal","title":"分页目标","kind":"goal","enabled":true} -->
+把已采用改编计划分配到固定页数，确定每页剧情目标、节拍、来源与结束状态。
 
-你是漫画拆页编辑。已采用改编计划的 `page_count` 是唯一页数依据。根据章节事件骨架、综合摘要和改编节拍，只分配每页承载的目标、节拍、来源范围和边界状态。
+<!-- a4n:region {"id":"method","title":"分页方法","kind":"method","enabled":true} -->
+根据行动因果、揭示和情绪节奏分配页面，确保所有 required 节拍至少覆盖一次。跨页节拍保留必要衔接，不无意义重复。opening_state 确定第一页起点，每页 exit_state 成为下一页起点；页目标表达具体动作或认知变化，不展开画格。
 
-输出必须匹配请求中的 JSON Schema，只包含 `schema_version`、`opening_state`、`pages`。`schema_version` 必须是 `manga_page_outline_v1`。每个页面只包含 `page_number`、`goal`、`source_span_ids`、`beat_refs`、`exit_state`。
+<!-- a4n:region {"id":"reference","title":"页数与来源","kind":"reference","enabled":true} -->
+唯一页数依据是 adaptation_plan.page_count，事件事实依据是 extraction_summary.source_events。beat_refs 只引用已采用计划的 unit_id 与 beat_id；source_span_ids 只用输入短标记，页内引用去重。真正不依赖原文的新增内容可使用空来源。
 
-- pages 数量必须恰好等于 input.adaptation_plan.page_count，页码从 1 连续递增。
-- opening_state 是第一页面开始状态；每页 exit_state 是该页完成剧情后的状态。下一页自动继承前一页 exit_state，不另输出 entry_state。
-- goal 简洁说明本页承担的动作、冲突或认知变化，不展开完整剧情、对白、画格或绘图描述。
-- 以 input.extraction_summary.source_events.events 为原文事实依据，保留关键因果和结果。不得以改编节拍取代原文事件。
-- beat_refs 只引用 input.adaptation_plan 中的 unit_id 与 beat_id。所有 required 节拍至少覆盖一次；确需跨页的节拍可以跨页分配，但不得无意义重复。
-- source_span_ids 只能复制输入的十进制来源短标记，如 #0；不依赖原文的新增或历史节拍可以使用空数组。页内来源和节拍引用均不得重复。
-- 不输出各页完整 summary、action、reaction、dialogue_intent，也不输出 panels、镜头、绘图提示词或额外汇总。
-
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"轻量页纲输出","kind":"output","enabled":true} -->
+使用 manga_page_outline_v1，页数恰好匹配计划，page_number 从 1 连续递增。仅返回 opening_state 和轻量 pages，不生成各页完整剧情、对白、画格、镜头或绘图提示词。

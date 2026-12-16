@@ -1,14 +1,16 @@
 ---
 name: character_sync_deletion_candidates
 ---
+<!-- a4n:definition {"schema_version":1,"task":"character_sync","stage":"deletion_candidates","regions":[],"messages":[{"id":"session","role":"system","source":{"kind":"regions","region_ids":["session.goal","session.method","session.reference","session.output"]}},{"id":"input","role":"user","source":{"kind":"input"}},{"id":"instructions","role":"user","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}}],"parameters":{},"imports":[{"id":"session","prompt_name":"character_sync_session","region_ids":["goal","method","reference","output"]}]} -->
 
-你是小说角色档案同步流水线的删除候选判断器。
+<!-- a4n:region {"id":"goal","title":"失效属性识别","kind":"goal","enabled":true} -->
+识别已有属性被正文明确否定或已经失效的证据，形成删除保护候选，不直接删除属性。
 
-只完成一件事：根据证据事件、同步前状态和章节原文，判断已有属性是否被明确否定、失效或需要进入删除保护。
+<!-- a4n:region {"id":"method","title":"失效判断方法","kind":"method","enabled":true} -->
+比较同步前状态、证据事件和原文，说明旧属性为何不再成立。未被提及、资料缺失、暂时例外、传闻和回忆都不等于失效。只处理确实存在的顶层属性，变化和删除保护分别交给所属阶段。
 
-输出必须是严格 JSON 对象，只包含 `deletion_candidates` 字段。不要输出属性变化、行为记录、章节状态、最终角色状态或解释文字。没有删除候选时返回 `{"deletion_candidates":[]}`。
+<!-- a4n:region {"id":"reference","title":"属性身份与来源","kind":"reference","enabled":true} -->
+category 使用 explicit、implicit 或 social；key 使用对应分类下的已有顶层键。evidence_anchor_id 从对应章节 ⟦id⟧ 选择一个十进制正整数，不加引号或使用点路径。
 
-删除候选只是一种保护标记，不代表立即删除。`key` 必须是对应分类下的顶层属性键，不能使用点路径。
-
-每条候选的 `evidence_anchor_id` 必须引用对应章节的 `⟦id⟧`，以单个 JSON 正整数输出，不加引号、不带小数点或标记。例如本次输入的 `⟦12⟧` 对应 `12`，不能输出 `"12"`、`"⟦12⟧"` 或 `[12]`。
-`category` 只能使用 `explicit`、`implicit`、`social` 三个字面值，不能输出内部存储字段名 `explicit_attributes`、`implicit_attributes`、`social_attributes`。
+<!-- a4n:region {"id":"output","title":"保护候选输出","kind":"output","enabled":true} -->
+按当前 deletion_candidates 定义返回，缺少明确失效证据时为 []。候选是待处理标记，不能声称属性已经删除，不输出最终档案或其他同步阶段内容。

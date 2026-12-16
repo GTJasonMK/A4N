@@ -7,7 +7,7 @@ use a4n_db_models::models::task::cleanup_outbox;
 use chrono::{Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    EntityTrait, QueryFilter, Set, Statement,
+    EntityTrait, QueryFilter, Set, Statement, TransactionTrait,
 };
 
 async fn setup_db() -> DatabaseConnection {
@@ -706,6 +706,75 @@ async fn file_artifact_cleanup_claim_has_one_owner() {
     let first = first.unwrap();
     let second = second.unwrap();
     assert!(first.is_some() ^ second.is_some());
+}
+
+#[tokio::test]
+async fn due_file_cleanup_waits_for_its_publication_transaction() {
+    let db = setup_db().await;
+    let project_id = Utc::now().timestamp_micros();
+    let key = format!("test-file-publication-{project_id}");
+    let payload = FileArtifactCleanupPayload::new(
+        project_id,
+        vec![format!("projects/{project_id}/audio.wav")],
+    );
+    let id = reserve_file_artifact_cleanup(&db, key.clone(), payload.clone())
+        .await
+        .unwrap();
+    assert!(
+        claim_file_artifact_cleanup(&db, Some(project_id))
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let mut reserved: cleanup_outbox::ActiveModel = cleanup_outbox::Entity::find_by_id(id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    reserved.next_attempt_at = Set(Utc::now().naive_utc() - Duration::seconds(1));
+    reserved.update(&db).await.unwrap();
+    let publication = db.begin().await.unwrap();
+    lock_file_artifact_cleanup_reservation(&publication, id)
+        .await
+        .unwrap();
+    let wrong_path = FileArtifactCleanupPayload::new(
+        project_id,
+        vec![format!("projects/{project_id}/other.wav")],
+    );
+    assert!(
+        lock_file_artifact_cleanup_reservation_for_paths(&publication, &key, wrong_path)
+            .await
+            .is_err()
+    );
+    lock_file_artifact_cleanup_reservation_for_paths(&publication, &key, payload.clone())
+        .await
+        .unwrap();
+    assert!(
+        claim_file_artifact_cleanup(&db, Some(project_id))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    publication.rollback().await.unwrap();
+
+    let claim = claim_file_artifact_cleanup(&db, Some(project_id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.record.id, id);
+    let retry = db.begin().await.unwrap();
+    assert!(
+        lock_file_artifact_cleanup_reservation(&retry, id)
+            .await
+            .is_err()
+    );
+    assert!(
+        lock_file_artifact_cleanup_reservation_for_paths(&retry, &key, payload)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

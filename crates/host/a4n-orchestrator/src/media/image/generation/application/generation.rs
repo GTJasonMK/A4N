@@ -457,12 +457,6 @@ impl OrchestratorContext {
         prepared: PreparedDirectImage,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<super::ImageGenerationExecutionOutcome, AppError> {
-        let workflow = prepared
-            .plan
-            .workflow_run_id
-            .map_or(ImageGenerationWorkflowBinding::Owned, |workflow_run_id| {
-                ImageGenerationWorkflowBinding::Attached { workflow_run_id }
-            });
         self.run_image_generation_validated(
             host,
             ImageGenerationExecutionInput {
@@ -480,7 +474,7 @@ impl OrchestratorContext {
                 panel_id: prepared.plan.panel_id,
                 metadata_json: prepared.metadata_json,
                 runtime_config_snapshot: host.runtime_config_snapshot(),
-                workflow,
+                workflow: prepared.plan.workflow,
                 post_commit: ImageGenerationPostCommitAction::None,
             },
             progress,

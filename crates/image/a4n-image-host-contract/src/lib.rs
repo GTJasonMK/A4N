@@ -150,6 +150,7 @@ pub trait ImageGenerationTaskApplicationPort: Send + Sync {
         &self,
         user_id: i64,
         input: &a4n_api_contract::image_generation::StartImageGenerationInput,
+        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
     ) -> Result<GenerationTaskStart, GenerationTaskStartError>;
 
     async fn run_task(
@@ -158,6 +159,7 @@ pub trait ImageGenerationTaskApplicationPort: Send + Sync {
         input: a4n_api_contract::image_generation::StartImageGenerationInput,
         handle: GenerationTaskHandle,
         host_port: &dyn ImageGenerationHostPort,
+        manga_records: &dyn a4n_api_contract::manga::MangaRecordApplicationPort,
     ) -> Result<(), String>;
 
     async fn generate_attached_page_image(

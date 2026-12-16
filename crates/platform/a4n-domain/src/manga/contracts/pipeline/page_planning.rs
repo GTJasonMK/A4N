@@ -1,24 +1,26 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{MangaPageContentV1, MangaPageSlotV1, MangaPageSlotsV1};
+use super::{MANGA_PAGE_SLOT_LIMIT, MangaPageContentV1, MangaPageSlotV1, MangaPageSlotsV1};
 use crate::media_authoring::AdaptationBeatRef;
+
+const OUTLINE_VERSION: &str = "manga_page_outline_v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct MangaPageOutlineV1 {
-    #[schemars(extend("const" = "manga_page_outline_v1"))]
+    #[schemars(extend("const" = OUTLINE_VERSION))]
     pub schema_version: String,
     #[schemars(length(min = 1), regex(pattern = r"\S"))]
     pub opening_state: String,
-    #[schemars(length(min = 1, max = 100))]
+    #[schemars(length(min = 1, max = MANGA_PAGE_SLOT_LIMIT))]
     pub pages: Vec<MangaPageOutlineItemV1>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct MangaPageOutlineItemV1 {
-    #[schemars(range(min = 1, max = 100))]
+    #[schemars(range(min = 1, max = MANGA_PAGE_SLOT_LIMIT))]
     pub page_number: u32,
     #[schemars(length(min = 1), regex(pattern = r"\S"))]
     pub goal: String,
@@ -52,11 +54,21 @@ fn nullable_nonempty_text(_: &mut schemars::SchemaGenerator) -> schemars::Schema
 
 impl MangaPageOutlineV1 {
     pub fn validate(&self) -> Result<(), String> {
-        crate::json_contract::OutputSchemaValidator::new(
-            &crate::json_contract::typed_output_schema::<Self>(),
-        )?
-        .validate(&serde_json::to_value(self).map_err(|error| error.to_string())?)?;
+        if self.schema_version != OUTLINE_VERSION {
+            return Err(format!("schema_version 必须是 {OUTLINE_VERSION}"));
+        }
+        if self.opening_state.trim().is_empty() {
+            return Err("opening_state 必须是非空字符串".into());
+        }
+        if !(1..=MANGA_PAGE_SLOT_LIMIT).contains(&self.pages.len()) {
+            return Err(format!("pages 必须包含 1–{MANGA_PAGE_SLOT_LIMIT} 个页面"));
+        }
         for (index, page) in self.pages.iter().enumerate() {
+            if page.goal.trim().is_empty() || page.exit_state.trim().is_empty() {
+                return Err(format!(
+                    "pages[{index}].goal 和 exit_state 必须是非空字符串"
+                ));
+            }
             super::validate_page_content_references(&page.source_span_ids, &page.beat_refs)
                 .map_err(|error| format!("pages[{index}]: {error}"))?;
             if page.page_number as usize != index + 1 {

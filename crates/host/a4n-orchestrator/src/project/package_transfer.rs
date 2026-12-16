@@ -1,12 +1,30 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::project::ImportMediaPayload;
+use crate::project::{imported_project_family_media_path, required_package_extension};
 use a4n_api_contract::project_transfer::{
     MediaFileEntry, ProjectPackageExportInput, ProjectPackageTransferError,
     ProjectPackageTransferHostPort,
 };
+use a4n_db::canvas::{VideoStudioProjectImportMediaError, VideoStudioProjectImportMediaFileWriter};
+use a4n_db::project::family::import::{
+    ProjectFamilyMediaFileImporter, ProjectFamilyMediaImportError,
+};
 use a4n_error::AppError;
 use serde::Serialize;
+
+#[derive(Debug)]
+pub(crate) struct ImportMediaPayload {
+    pub entries: HashMap<(String, i64, String), MediaFileEntry>,
+    pub bytes: HashMap<String, Vec<u8>>,
+}
+
+pub(crate) fn media_file_key(
+    owner_kind: &str,
+    owner_id: i64,
+    field: &str,
+) -> (String, i64, String) {
+    (owner_kind.to_string(), owner_id, field.to_string())
+}
 
 pub(crate) fn project_package_export_input<T: Serialize>(
     package: &T,
@@ -29,10 +47,10 @@ pub(crate) fn index_import_media_payload(
     media_files: &[MediaFileEntry],
     bytes: HashMap<String, Vec<u8>>,
 ) -> Result<ImportMediaPayload, String> {
-    let mut entries = std::collections::HashMap::with_capacity(media_files.len());
+    let mut entries = HashMap::with_capacity(media_files.len());
     let mut package_paths = HashSet::with_capacity(media_files.len());
     for entry in media_files {
-        let key = crate::project::media_file_key(&entry.owner_kind, entry.owner_id, &entry.field);
+        let key = media_file_key(&entry.owner_kind, entry.owner_id, &entry.field);
         if entries.insert(key, entry.clone()).is_some() {
             return Err(format!(
                 "媒体文件清单重复: owner_kind={}, owner_id={}, field={}",
@@ -57,6 +75,106 @@ pub(crate) fn index_import_media_payload(
         return Err("媒体文件 payload 包含清单外字节".to_string());
     }
     Ok(ImportMediaPayload { entries, bytes })
+}
+
+impl ImportMediaPayload {
+    fn file(
+        &self,
+        owner_kind: &str,
+        owner_id: i64,
+        field: &str,
+    ) -> Result<Option<(&str, &[u8])>, String> {
+        let Some(entry) = self
+            .entries
+            .get(&media_file_key(owner_kind, owner_id, field))
+        else {
+            return Ok(None);
+        };
+        let bytes = self
+            .bytes
+            .get(&entry.package_path)
+            .ok_or_else(|| format!("媒体文件字节缺失: {}", entry.package_path))?;
+        Ok(Some((&entry.package_path, bytes)))
+    }
+}
+
+pub(crate) struct ProjectPackageMediaWriter<'a> {
+    host_port: &'a mut dyn ProjectPackageTransferHostPort,
+    media_payload: &'a ImportMediaPayload,
+    label: &'static str,
+}
+
+impl<'a> ProjectPackageMediaWriter<'a> {
+    pub(crate) fn new(
+        host_port: &'a mut dyn ProjectPackageTransferHostPort,
+        media_payload: &'a ImportMediaPayload,
+        label: &'static str,
+    ) -> Self {
+        Self {
+            host_port,
+            media_payload,
+            label,
+        }
+    }
+}
+
+impl ProjectFamilyMediaFileImporter for ProjectPackageMediaWriter<'_> {
+    fn write_imported_media_field(
+        &mut self,
+        project_id: i64,
+        owner_kind: &str,
+        old_owner_id: i64,
+        new_owner_id: i64,
+        field: &str,
+    ) -> Result<Option<String>, ProjectFamilyMediaImportError> {
+        let Some((package_path, bytes)) = self
+            .media_payload
+            .file(owner_kind, old_owner_id, field)
+            .map_err(ProjectFamilyMediaImportError::Write)?
+        else {
+            return Ok(None);
+        };
+        let relative_path = imported_project_family_media_path(
+            project_id,
+            owner_kind,
+            new_owner_id,
+            field,
+            package_path,
+        )
+        .map_err(ProjectFamilyMediaImportError::Write)?;
+        self.host_port
+            .write_imported_media_file(&relative_path, bytes, self.label)
+            .map_err(ProjectFamilyMediaImportError::Write)?;
+        Ok(Some(relative_path))
+    }
+}
+
+impl VideoStudioProjectImportMediaFileWriter for ProjectPackageMediaWriter<'_> {
+    fn write_imported_media_file(
+        &mut self,
+        project_id: i64,
+        owner_kind: &str,
+        owner_id: i64,
+        field: &str,
+        folder: &str,
+        stem: &str,
+    ) -> Result<Option<String>, VideoStudioProjectImportMediaError> {
+        let Some((package_path, bytes)) = self
+            .media_payload
+            .file(owner_kind, owner_id, field)
+            .map_err(VideoStudioProjectImportMediaError::Write)?
+        else {
+            return Ok(None);
+        };
+        let extension = required_package_extension(package_path)
+            .map_err(VideoStudioProjectImportMediaError::Write)?;
+        let relative_path =
+            format!("projects/{project_id}/{folder}/{stem}_{owner_id}_{field}.{extension}");
+        self.host_port
+            .write_imported_media_file(&relative_path, bytes, self.label)
+            .map_err(VideoStudioProjectImportMediaError::Write)?;
+        Ok(Some(relative_path))
+    }
 }
 
 pub(crate) async fn import_result_with_file_rollback<
@@ -92,6 +210,15 @@ mod tests {
 
     #[async_trait]
     impl ProjectPackageTransferHostPort for TestFileHost {
+        async fn validate_family_manifest(
+            &self,
+            _user_id: i64,
+            package: &a4n_api_contract::project_transfer::ProjectFamilyPackage,
+        ) -> Result<(), a4n_error::AppError> {
+            a4n_import_review_core::validate_family_package_manifest(package)
+                .map_err(a4n_error::AppError::InvalidArgument)
+        }
+
         async fn rollback_imported_project(
             &self,
             _user_id: i64,

@@ -20,6 +20,11 @@ pub(crate) async fn sync_character_continuity_rag_records(
     state: &AppState,
     project_id: i64,
 ) -> Result<(), String> {
+    let revision = state
+        .rag_ingest()
+        .project_revision(project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     // ponytail: scan the current project and reuse hash-based embedding skips; scope by chapter if scans become costly.
     let expected = super::super::expected_records::expected_for_set(
         state,
@@ -29,7 +34,7 @@ pub(crate) async fn sync_character_continuity_rag_records(
     .await?;
     sync_data_type_records(
         state,
-        project_id,
+        revision,
         &[
             RagDataType::Character,
             RagDataType::Protagonist,
@@ -48,10 +53,15 @@ pub(crate) async fn sync_outline_rag_records(
     state: &AppState,
     project_id: i64,
 ) -> Result<(), String> {
+    let revision = state
+        .rag_ingest()
+        .project_revision(project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     let expected = expected_outline_rag_records(state, project_id).await?;
     sync_data_type_records(
         state,
-        project_id,
+        revision,
         OUTLINE_RAG_DATA_TYPES,
         expected.into_records(),
     )
@@ -63,10 +73,15 @@ pub(crate) async fn sync_blueprint_material_rag_records(
     state: &AppState,
     project_id: i64,
 ) -> Result<(), String> {
+    let revision = state
+        .rag_ingest()
+        .project_revision(project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     let expected = expected_blueprint_material_rag_records(state, project_id).await?;
     sync_data_type_records(
         state,
-        project_id,
+        revision,
         BLUEPRINT_RAG_DATA_TYPES,
         expected.into_records(),
     )
@@ -78,10 +93,15 @@ pub(crate) async fn sync_protagonist_rag_records(
     state: &AppState,
     project_id: i64,
 ) -> Result<(), String> {
+    let revision = state
+        .rag_ingest()
+        .project_revision(project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     let expected = expected_protagonist_rag_records(state, project_id).await?;
     sync_data_type_records(
         state,
-        project_id,
+        revision,
         &[RagDataType::Protagonist],
         expected.into_records(),
     )

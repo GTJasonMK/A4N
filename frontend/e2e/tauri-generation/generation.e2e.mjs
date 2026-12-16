@@ -1,4 +1,7 @@
+import { access, writeFile } from "node:fs/promises";
+
 const composerSelector = ".chat-composer textarea";
+const sendingText = "等待回复";
 
 const pageContains = async (text) => browser.execute(
   (value) => document.body.innerText.includes(value),
@@ -82,16 +85,29 @@ const send = async (message) => {
   }, composerSelector));
   await fill(composerSelector, message);
   await clickButton("发送");
-  await browser.waitUntil(() => pageContains("发送中"));
+  await waitForPageText(sendingText);
 };
 
 describe("Tauri generation user flow", () => {
+  afterEach(async function () {
+    if (this.currentTest.state !== "failed") return;
+    const directory = process.env.A4N_BROWSER_E2E_ARTIFACT_DIR;
+    await browser.saveScreenshot(`${directory}/failure.png`);
+    const state = await browser.execute(() => ({
+      url: location.href, readyState: document.readyState, text: document.body.innerText,
+      inputs: [...document.querySelectorAll("input")].map((input) => ({
+        type: input.type, autocomplete: input.autocomplete, filled: input.value.length > 0,
+      })),
+    }));
+    await writeFile(`${directory}/failure-state.json`, JSON.stringify(state, null, 2));
+  });
   it("creates a project and completes mock generation across route remount", async () => {
-    const { username, password } = process.env;
+    const username = process.env.A4N_WDIO_USERNAME;
+    const password = process.env.A4N_WDIO_PASSWORD;
     if (!username || !password) throw new Error("A4N_WDIO_USERNAME and A4N_WDIO_PASSWORD are required");
     const suffix = Date.now();
     const userPrompt = `A4N_TAURI_GENERATION_INPUT:${suffix}`;
-    const remountReply = `A4N_TAURI_GENERATION_REPLY:${suffix}`;
+    const remountReply = `A4N-TAURI-GENERATION-REPLY:${suffix}`;
 
     const usernameSelector = 'input[placeholder="输入用户名"]';
     await browser.waitUntil(() => elementExists(usernameSelector));
@@ -111,19 +127,61 @@ describe("Tauri generation user flow", () => {
     await browser.waitUntil(() => elementExists(composerSelector));
     await observeFirstText(remountReply, "__a4nRemountFirstTextAt");
     await send(userPrompt);
-    await waitForPageText(remountReply);
-    const remountFirstTextAt = await browser.execute(() => window.__a4nRemountFirstTextAt);
+    const releaseFile = process.env.A4N_WDIO_STREAM_RELEASE_FILE;
+    if (!releaseFile) throw new Error("A4N_WDIO_STREAM_RELEASE_FILE is required");
+    await browser.waitUntil(async () => {
+      try {
+        await access(`${releaseFile}.started`);
+        return true;
+      } catch (error) {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      }
+    });
+    if (!(await pageContains(sendingText))) throw new Error("页面离开前生成已结束，未覆盖流式恢复");
+    const firstFrame = await browser.executeAsync(async (projectId, done) => {
+      try {
+        const invoke = window.__TAURI_INTERNALS__.invoke;
+        const state = await invoke("get_all_frontend_state");
+        const userId = Number(state["a4n:current_user_id"]);
+        const tasks = await invoke("list_active_generation_tasks", { userId, projectId });
+        const snapshots = await Promise.all(tasks.map((task) => invoke("get_generation_task_snapshot", {
+          userId, taskId: task.handle.task_id, attempt: task.handle.attempt,
+        })));
+        done({ text: document.body.innerText, snapshots: snapshots.map((snapshot) => ({
+          status: snapshot.status,
+          streams: snapshot.streams.map((stream) => ({ id: stream.stream_id, text: stream.text.slice(0, 80), bytes: stream.next_offset })),
+        })) });
+      } catch (error) {
+        done({ error: String(error), text: document.body.innerText });
+      }
+    }, projectId);
+    await writeFile(`${process.env.A4N_BROWSER_E2E_ARTIFACT_DIR}/streaming-first-frame.json`, JSON.stringify(firstFrame, null, 2));
+    await waitForPageText("A4N-TAURI");
+    const previewBeforeCompletion = true;
+    await browser.saveScreenshot(`${process.env.A4N_BROWSER_E2E_ARTIFACT_DIR}/streaming-preview-wide.png`);
 
     await navigate("/");
     await browser.waitUntil(async () => !(await elementExists(composerSelector)));
     await navigate(route);
     await browser.waitUntil(() => elementExists(composerSelector));
-    await browser.waitUntil(async () => await pageContains(remountReply) && !(await pageContains("发送中")));
+    await waitForPageText(sendingText);
+    await waitForPageText("A4N-TAURI");
+    const previewAfterRemount = true;
+    await browser.setWindowSize(390, 844);
+    const overflow = await browser.execute(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (overflow !== 0) throw new Error(`窄屏流式预览横向溢出 ${overflow}px`);
+    await browser.saveScreenshot(`${process.env.A4N_BROWSER_E2E_ARTIFACT_DIR}/streaming-preview-narrow.png`);
+    await browser.setWindowSize(1440, 1000);
+    const remountStreaming = true;
+    await writeFile(releaseFile, "release");
+    await browser.waitUntil(async () => await pageContains(remountReply) && !(await pageContains(sendingText)));
+    const remountFirstTextAt = await browser.execute(() => window.__a4nRemountFirstTextAt);
     const remountOccurrences = await browser.execute(
       (text) => document.body.innerText.split(text).length - 1,
       remountReply,
     );
-    const remountCompleted = !(await pageContains("发送中"));
+    const remountCompleted = !(await pageContains(sendingText));
     if (!remountCompleted || remountOccurrences !== 1) {
       throw new Error("Tauri 页面重挂载后没有唯一且完成的 mock 回复");
     }
@@ -132,6 +190,9 @@ describe("Tauri generation user flow", () => {
       remountFirstTextAt,
       remountOccurrences,
       remountCompleted,
+      remountStreaming,
+      previewBeforeCompletion,
+      previewAfterRemount,
     })}\n`);
   });
 });

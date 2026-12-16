@@ -49,7 +49,7 @@ pub(super) fn build_scene_generation_manifest_user_prompt(
 }
 
 pub(super) struct BuildChapterSceneRequestInput<'a> {
-    pub(super) system_prompt: String,
+    pub(super) system_prompt: a4n_domain::prompt::PromptDefinition,
     pub(super) project_id: i64,
     pub(super) chapter_number: i32,
     pub(super) title: &'a str,

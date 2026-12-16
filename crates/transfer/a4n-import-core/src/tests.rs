@@ -1,6 +1,8 @@
 use std::io::{Cursor, Write};
 
-use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use a4n_import_contract::{ImportReadThemePackageZipInput, MAX_THEME_RESOURCE_BYTES};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
     ImportReadMediaPackageZipInput,
@@ -9,7 +11,7 @@ use crate::{
         validate_zip_declared_files, validate_zip_manifest_declared_files,
     },
     json::parse_json_manifest,
-    read_media_package_zip,
+    read_media_package_zip, read_theme_package_zip,
 };
 
 #[test]
@@ -21,24 +23,74 @@ fn read_media_package_zip_reads_manifest_and_declared_entries() {
         ]
     });
     let manifest_bytes = serde_json::to_vec(&manifest).expect("serialize manifest");
-    let zip_bytes = zip_with_entries(&[
+    let entries = [
         ("manifest.json", manifest_bytes.as_slice()),
-        ("media/file.txt", b"payload"),
-    ]);
+        ("media/file.txt", b"payload".as_slice()),
+    ];
+    for compression in [
+        CompressionMethod::Deflated,
+        CompressionMethod::Bzip2,
+        CompressionMethod::Xz,
+        CompressionMethod::Zstd,
+    ] {
+        let zip_bytes = zip_with_compressed_entries(&entries, compression);
+        let output = read_media_package_zip(ImportReadMediaPackageZipInput::from_zip_bytes(
+            zip_bytes,
+            "manifest.json",
+            "测试导入包",
+            "测试清单",
+        ))
+        .unwrap_or_else(|error| panic!("read {compression:?} media package ZIP: {error}"));
+        let (manifest_value, entries) = output
+            .into_manifest_and_entries_bytes()
+            .expect("decode returned entries");
 
-    let output = read_media_package_zip(ImportReadMediaPackageZipInput::from_zip_bytes(
-        zip_bytes,
-        "manifest.json",
-        "测试导入包",
-        "测试清单",
-    ))
-    .expect("read media package zip");
-    let (manifest_value, entries) = output
-        .into_manifest_and_entries_bytes()
-        .expect("decode returned entries");
+        assert_eq!(manifest_value["version"], "test");
+        assert_eq!(entries.get("media/file.txt").unwrap(), b"payload");
+    }
+}
 
-    assert_eq!(manifest_value["version"], "test");
-    assert_eq!(entries.get("media/file.txt").unwrap(), b"payload");
+#[test]
+fn theme_package_preserves_manifest_and_decodes_declared_resources() {
+    let manifest = "{\n  \"resources\": [{\"path\":\"assets/global\"}]\n}";
+    let entries = [
+        ("theme.json", manifest.as_bytes()),
+        ("assets/global", b"theme image".as_slice()),
+        ("notes.txt", b"notes are outside the manifest".as_slice()),
+    ];
+    for method in [
+        CompressionMethod::Stored,
+        CompressionMethod::Deflated,
+        CompressionMethod::Bzip2,
+        CompressionMethod::Xz,
+        CompressionMethod::Zstd,
+    ] {
+        let output = read_theme_package_zip(ImportReadThemePackageZipInput {
+            zip_bytes_base64: BASE64.encode(zip_with_compressed_entries(&entries, method)),
+        })
+        .unwrap_or_else(|error| panic!("read {method:?} theme ZIP: {error}"));
+        let (actual, resources) = output.into_manifest_and_entries_bytes().unwrap();
+        assert_eq!(actual, manifest);
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources["assets/global"], b"theme image");
+    }
+}
+
+#[test]
+fn theme_package_rejects_a_resource_above_the_upload_limit() {
+    let bytes = vec![0; MAX_THEME_RESOURCE_BYTES + 1];
+    let entries = [
+        (
+            "theme.json",
+            br#"{"resources":[{"path":"assets/global"}]}"#.as_slice(),
+        ),
+        ("assets/global", bytes.as_slice()),
+    ];
+    let error = read_theme_package_zip(ImportReadThemePackageZipInput {
+        zip_bytes_base64: BASE64.encode(zip_with_entries(&entries)),
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("大小超出限制"), "{error}");
 }
 
 #[test]
@@ -106,9 +158,16 @@ fn parse_json_manifest_reports_labelled_json_errors() {
 }
 
 fn zip_with_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    zip_with_compressed_entries(entries, CompressionMethod::Deflated)
+}
+
+fn zip_with_compressed_entries(
+    entries: &[(&str, &[u8])],
+    compression: CompressionMethod,
+) -> Vec<u8> {
     let cursor = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(cursor);
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(compression);
     for (name, bytes) in entries {
         if name.ends_with('/') {
             zip.add_directory(*name, options)
@@ -126,7 +185,7 @@ fn read_zip_entry_bytes_reads_named_entry() {
     let bytes = zip_with_entries(&[("manifest.json", br#"{"ok":true}"#)]);
     let mut zip = ZipArchive::new(Cursor::new(bytes)).expect("zip archive");
 
-    let entry = read_zip_entry_bytes(&mut zip, "manifest.json", "测试包").unwrap();
+    let entry = read_zip_entry_bytes(&mut zip, "manifest.json", "测试包", u64::MAX).unwrap();
 
     assert_eq!(entry, br#"{"ok":true}"#);
 }

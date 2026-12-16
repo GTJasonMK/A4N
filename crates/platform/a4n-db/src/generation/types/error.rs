@@ -9,3 +9,13 @@ pub enum GenerationDbError {
     #[error(transparent)]
     Database(#[from] DbErr),
 }
+
+impl From<GenerationDbError> for a4n_error::AppError {
+    fn from(error: GenerationDbError) -> Self {
+        match error {
+            GenerationDbError::InvalidArgument(message) => Self::InvalidArgument(message),
+            GenerationDbError::NotFound(message) => Self::NotFound(message),
+            GenerationDbError::Database(error) => Self::database(error),
+        }
+    }
+}

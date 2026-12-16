@@ -4,8 +4,7 @@ use a4n_api_contract::{
     generation_tasks::GenerationTaskSummary,
     optimize::{
         ApplyOptimizationPatchesInput, ApplyOptimizationPatchesResponse,
-        OptimizationPatchSetSummary, OptimizationSessionSummary, OptimizationTurnSummary,
-        OptimizeSessionInput,
+        OptimizationSessionSummary, OptimizeSessionInput,
     },
 };
 use a4n_error::AppError;
@@ -16,39 +15,6 @@ use serde::Deserialize;
 pub(crate) struct GenerationTaskSummaryInput {
     pub task_id: String,
     pub attempt: u32,
-}
-
-pub(crate) async fn get_session(
-    state: &AppState,
-    user_id: i64,
-    scope: &AgentScope,
-    input: OptimizeSessionInput,
-) -> Result<OptimizationSessionSummary, AppError> {
-    scoped_session(state, user_id, scope, input.session_id).await
-}
-
-pub(crate) async fn list_turns(
-    state: &AppState,
-    user_id: i64,
-    scope: &AgentScope,
-    input: OptimizeSessionInput,
-) -> Result<Vec<OptimizationTurnSummary>, AppError> {
-    scoped_session(state, user_id, scope, input.session_id).await?;
-    crate::actions::optimize::list_optimize_turns(state, user_id, input)
-        .await
-        .map_err(AppError::InvalidArgument)
-}
-
-pub(crate) async fn list_patch_sets(
-    state: &AppState,
-    user_id: i64,
-    scope: &AgentScope,
-    input: OptimizeSessionInput,
-) -> Result<Vec<OptimizationPatchSetSummary>, AppError> {
-    scoped_session(state, user_id, scope, input.session_id).await?;
-    crate::actions::optimize::list_optimize_patch_sets(state, user_id, input)
-        .await
-        .map_err(AppError::InvalidArgument)
 }
 
 pub(crate) async fn apply_patches(

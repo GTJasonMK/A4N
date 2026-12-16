@@ -7,6 +7,49 @@ use crate::generation::{events::GenerationTaskSession, generation_public_error};
 
 use super::AgentLoopExecutionError;
 
+impl crate::OrchestratorContext {
+    pub(crate) async fn acquire_optimization_task_execution(
+        &self,
+        handle: &a4n_api_contract::generation_tasks::GenerationTaskHandle,
+    ) -> Result<Option<crate::context::GenerationTaskExecution>, String> {
+        let Some(execution) = self
+            .acquire_generation_task_execution(handle)
+            .await
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok(None);
+        };
+        let error = match self
+            .generation_task_initiator_package_id(&handle.task_id, handle.attempt)
+            .await
+        {
+            Ok(None) => return Ok(Some(execution)),
+            Ok(Some(package)) => AppError::InvalidArgument(format!(
+                "内容优化任务不支持功能包调用来源 {package}；请重新发起优化，已保存内容保持不变"
+            )),
+            Err(error) => error,
+        };
+        let workflow_run_id = execution.session.snapshot().started.workflow_run_id;
+        let generation_message = error.to_string();
+        let generation_error = app_error_to_generation_error(error, "optimization_source");
+        let workflow_error = if let Some(workflow_run_id) = workflow_run_id {
+            self.fail_workflow_run_validated(workflow_run_id, &generation_message)
+                .await
+                .err()
+                .map(|error| (workflow_run_id, error))
+        } else {
+            None
+        };
+        let mut message = execution.fail(generation_error).await;
+        if let Some((workflow_run_id, workflow_error)) = workflow_error {
+            message.push_str(&format!(
+                "; generation workflow {workflow_run_id} 终态写入失败: {workflow_error}"
+            ));
+        }
+        Err(message)
+    }
+}
+
 pub(in crate::optimize) use crate::generation::generation_progress as optimize_progress;
 
 pub(in crate::optimize) struct GenerationStreamCompletion {

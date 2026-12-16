@@ -1,5 +1,6 @@
 use a4n_api_contract::project_transfer::{
-    ProjectPackageExportInput, ProjectPackageImportPayload, ProjectPackageTransferHostPort,
+    ProjectFamilyPackage, ProjectPackageExportInput, ProjectPackageImportPayload,
+    ProjectPackageTransferHostPort,
 };
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
@@ -27,6 +28,17 @@ impl<'a> RuntimeProjectPackageTransferHostPort<'a> {
 
 #[async_trait]
 impl ProjectPackageTransferHostPort for RuntimeProjectPackageTransferHostPort<'_> {
+    async fn validate_family_manifest(
+        &self,
+        user_id: i64,
+        package: &ProjectFamilyPackage,
+    ) -> Result<(), a4n_error::AppError> {
+        self.state
+            .import_review_read_application()
+            .validate_family_manifest(user_id, package)
+            .await
+    }
+
     async fn rollback_imported_project(&self, user_id: i64, project_id: i64) -> Result<(), String> {
         crate::actions::project_records::delete_project(self.state, user_id, project_id).await
     }

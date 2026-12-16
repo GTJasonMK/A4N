@@ -8,6 +8,7 @@ use a4n_domain::cost::{
 };
 use a4n_error::AppError;
 use a4n_provider_contract::VideoProviderConfig;
+use a4n_provider_runtime_contract::ProviderTaskContext;
 use a4n_queue::priority::{TaskKind as QueueTaskKind, TaskPriority};
 use a4n_video::{ProviderImageInputTransport, VideoGenerationResult};
 use a4n_video_host_contract::{
@@ -54,7 +55,14 @@ impl<'state> RuntimeVideoProviderHostPort<'state> {
     ) -> Result<VideoProviderRequestBody, AppError> {
         self.assemble_video_prompt(input.project_id, &mut input.request)
             .await?;
-        super::preview::provider_request_body(self.state, input).await
+        let root_project_id = video_sidecar_root_project_id(
+            self.state.runtime_profile(),
+            self.state.project_access_application(),
+            input.project_id,
+        )
+        .await
+        .map_err(host_error)?;
+        super::preview::provider_request_body(self.state, input, root_project_id).await
     }
 
     async fn assemble_video_prompt(
@@ -76,7 +84,8 @@ impl<'state> RuntimeVideoProviderHostPort<'state> {
     async fn submit_video(
         &self,
         mut input: VideoProviderRequestInput,
-        progress: &mut dyn VideoGenerationProgressPort,
+        workflow_run_id: Option<i64>,
+        progress: Option<&mut dyn VideoGenerationProgressPort>,
     ) -> Result<VideoGenerationResult, AppError> {
         let root_project_id = video_sidecar_root_project_id(
             self.state.runtime_profile(),
@@ -85,17 +94,22 @@ impl<'state> RuntimeVideoProviderHostPort<'state> {
         )
         .await
         .map_err(host_error)?;
-        let cost_config = input.config.clone();
+        self.assemble_video_prompt(input.project_id, &mut input.request)
+            .await?;
         let duration_seconds = input.request.duration_secs.to_string();
-        let request_json = match self.provider_request_body(input.clone()).await {
+        let request_json = match super::preview::provider_request_body(
+            self.state,
+            input.clone(),
+            root_project_id,
+        )
+        .await
+        {
             Ok(body) => Some(body.request),
             Err(error) => {
-                tracing::warn!(backend = %cost_config.backend, %error, "Could not capture video request snapshot");
+                tracing::warn!(backend = %input.config.backend, %error, "Could not capture video request snapshot");
                 None
             }
         };
-        self.assemble_video_prompt(input.project_id, &mut input.request)
-            .await?;
         let cost_record = self
             .state
             .provider_runtime()
@@ -104,62 +118,77 @@ impl<'state> RuntimeVideoProviderHostPort<'state> {
                 user_id: Some(input.user_id),
                 project_id: Some(input.project_id),
                 root_project_id,
-                workflow_run_id: None,
+                workflow_run_id,
                 generation_run_id: None,
-                workflow: "video_generation".to_string(),
+                workflow: if workflow_run_id.is_some() {
+                    "canvas_video_generation"
+                } else {
+                    "video_generation"
+                }
+                .to_string(),
                 step_key: "provider_submit".to_string(),
                 call_key: None,
                 source: Some("video_generation".to_string()),
                 capability: ModelCapability::Video,
-                provider_config_id: Some(cost_config.id),
-                provider: Some(cost_config.backend.clone()),
-                model: Some(cost_config.model.clone()),
-                pricing: cost_config.pricing.clone(),
+                provider_config_id: Some(input.config.id),
+                provider: Some(input.config.backend.clone()),
+                model: Some(input.config.model.clone()),
+                pricing: input.config.pricing.clone(),
                 request_json,
             })
             .await
             .map_err(|error| host_error(error.to_string()))?;
-        let (sidecar_progress_tx, sidecar_progress_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (sidecar_progress_tx, sidecar_progress_rx) = progress
+            .is_some()
+            .then(tokio::sync::mpsc::unbounded_channel)
+            .unzip();
         let provider_cancel = CancellationToken::new();
-        let cancellation = progress.cancellation_handle();
-        let request_future = async move {
-            let request = self.state.provider_runtime().queue_run_tracked_with_cancel(
+        let request = self
+            .state
+            .provider_runtime()
+            .queue_run_tracked_with_context(
                 QueueTaskKind::VideoGeneration,
                 TaskPriority::Medium,
-                Some(input.project_id),
+                ProviderTaskContext {
+                    project_id: Some(input.project_id),
+                    workflow_run_id,
+                    task_scope: None,
+                },
                 provider_cancel.clone(),
-                {
-                    let state = self.state;
-                    move || async move {
-                        crate::sidecar_clients::generate_video(
-                            state.runtime_profile(),
-                            state.capabilities().video.clone(),
-                            state.data_dir(),
-                            &input.config,
-                            input.request,
-                            input.provider_idempotency_key_sha256,
-                            crate::sidecar_clients::SidecarWorkflowScope {
-                                project_id: Some(input.project_id),
-                                root_project_id,
-                                workflow_run_id: None,
-                            },
-                            Some(sidecar_progress_tx),
-                        )
-                        .await
-                    }
+                || async move {
+                    crate::sidecar_clients::generate_video(
+                        self.state.runtime_profile(),
+                        self.state.capabilities().video.clone(),
+                        self.state.data_dir(),
+                        &input.config,
+                        input.request,
+                        input.provider_idempotency_key_sha256,
+                        crate::sidecar_clients::SidecarWorkflowScope {
+                            project_id: Some(input.project_id),
+                            root_project_id,
+                            workflow_run_id,
+                        },
+                        sidecar_progress_tx,
+                    )
+                    .await
                 },
             );
-            tokio::pin!(request);
-            tokio::select! {
-                result = &mut request => result,
-                _ = cancellation.cancelled() => {
-                    provider_cancel.cancel();
-                    (&mut request).await
+        let result = if let Some((progress, receiver)) = progress.zip(sidecar_progress_rx) {
+            let cancellation = progress.cancellation_handle();
+            relay_video_sidecar_progress(progress, receiver, async {
+                tokio::pin!(request);
+                tokio::select! {
+                    result = &mut request => result,
+                    _ = cancellation.cancelled() => {
+                        provider_cancel.cancel();
+                        (&mut request).await
+                    }
                 }
-            }
+            })
+            .await
+        } else {
+            request.await
         };
-        let result =
-            relay_video_sidecar_progress(progress, sidecar_progress_rx, request_future).await;
         let status = if result.is_ok() {
             "completed"
         } else {

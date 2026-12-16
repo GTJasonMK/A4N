@@ -8,6 +8,7 @@ mod execution;
 mod output;
 mod persistence;
 mod request;
+pub(crate) use request::object_discovery_output_schema;
 mod rules;
 
 pub(crate) const OBJECT_DISCOVERY_KIND: &str = "object_discovery";

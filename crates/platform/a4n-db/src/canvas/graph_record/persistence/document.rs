@@ -1,6 +1,7 @@
 use a4n_db_models::models::canvas::{canvas_edge, canvas_graph, canvas_node, canvas_text_asset};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
 
 use super::super::records::{
@@ -11,6 +12,23 @@ use super::context::{
 };
 use super::media_inputs::populate_media_input_metadata;
 use crate::canvas::{CanvasDbError, CanvasGraphRecordDocument};
+
+pub async fn canvas_graph_version(
+    db: &impl ConnectionTrait,
+    project_id: i64,
+    graph_id: i64,
+) -> Result<i32, CanvasDbError> {
+    canvas_graph::Entity::find_by_id(graph_id)
+        .filter(canvas_graph::Column::ProjectId.eq(project_id))
+        .select_only()
+        .column(canvas_graph::Column::Version)
+        .into_tuple::<i32>()
+        .one(db)
+        .await?
+        .ok_or_else(|| {
+            CanvasDbError::NotFound(format!("项目 {project_id} 中的画布不存在: {graph_id}"))
+        })
+}
 
 pub async fn get_or_create_canvas_graph_record<C>(
     db: &C,

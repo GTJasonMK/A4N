@@ -90,8 +90,13 @@ pub async fn reserve_generation_task(
     .await?
     {
         ensure_start_request_fingerprint(&mapping, &prepared.input_fingerprint_sha256)?;
-        touch_start_request_mapping(&tx, mapping.clone()).await?;
         let task = super::checkpoint::load_persisted_generation_task(&tx, &mapping.task_id).await?;
+        if task.checkpoint.initiator_package_id != prepared.input.initiator_package_id {
+            return Err(GenerationTaskPersistenceError::InvalidArgument(
+                "start request 的调用来源不匹配".into(),
+            ));
+        }
+        touch_start_request_mapping(&tx, mapping.clone()).await?;
         let queue_task =
             super::checkpoint::load_generation_queue_task(&tx, &mapping.task_id).await?;
         tx.commit().await?;
@@ -153,6 +158,15 @@ pub(super) fn prepare_reservation(
     mut input: ReserveGenerationTaskInput,
 ) -> Result<PreparedReservation, GenerationTaskPersistenceError> {
     validate_safe_id(input.requested_by_user_id, "requested_by_user_id")?;
+    if input
+        .initiator_package_id
+        .as_deref()
+        .is_some_and(|package| package != "agent")
+    {
+        return Err(GenerationTaskPersistenceError::InvalidArgument(
+            "不支持的生成任务调用来源".into(),
+        ));
+    }
     let start_request_id = parse_uuid_v4(&input.start_request_id, "start_request_id")?;
     let business_key_object = input.business_key_json.as_object().ok_or_else(|| {
         GenerationTaskPersistenceError::InvalidArgument(
@@ -333,6 +347,7 @@ fn ensure_active_task_matches(
         }
     };
     if active.requested_by_user_id == prepared.input.requested_by_user_id
+        && active.initiator_package_id == prepared.input.initiator_package_id
         && active.input_fingerprint_sha256 == prepared.input_fingerprint_sha256
         && active.task_kind == prepared.input.task_kind.as_str()
         && active.delivery_mode == delivery_mode
@@ -408,6 +423,7 @@ async fn generation_task_lineage_row(
             .column(generation_task_checkpoint::Column::BusinessKey)
             .column(generation_task_checkpoint::Column::Attempt)
             .column(generation_task_checkpoint::Column::RequestedByUserId)
+            .column(generation_task_checkpoint::Column::InitiatorPackageId)
             .column(generation_task_checkpoint::Column::ProjectId)
             .column(generation_task_checkpoint::Column::RootProjectId)
             .column(generation_task_checkpoint::Column::RootTaskId)
@@ -448,6 +464,7 @@ async fn validate_retry_lineage(
             && prepared.input.item_key.as_deref() == retry_of.item_key.as_deref()
     };
     if retry_of.business_key != prepared.business_key
+        || retry_of.initiator_package_id != prepared.input.initiator_package_id
         || retry_of.requested_by_user_id != prepared.input.requested_by_user_id
         || retry_of.project_id != prepared.input.project_id
         || retry_of.root_project_id != prepared.input.root_project_id
@@ -485,6 +502,8 @@ async fn validate_task_tree_lineage(
             ))
         })?;
     if root.root_task_id != root.task_id
+        || root.initiator_package_id != prepared.input.initiator_package_id
+        || parent.initiator_package_id != prepared.input.initiator_package_id
         || parent.root_task_id != root.task_id
         || root.requested_by_user_id != prepared.input.requested_by_user_id
         || parent.requested_by_user_id != prepared.input.requested_by_user_id
@@ -613,6 +632,7 @@ pub(super) fn build_reserved_checkpoint(
         business_key: prepared.business_key.clone(),
         attempt,
         requested_by_user_id: prepared.input.requested_by_user_id,
+        initiator_package_id: prepared.input.initiator_package_id.clone(),
         task_kind: prepared.input.task_kind.as_str().to_string(),
         delivery_mode: enum_storage(prepared.input.delivery_mode, "delivery_mode")?,
         batch_policy: prepared

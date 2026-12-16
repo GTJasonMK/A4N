@@ -1,12 +1,16 @@
 use a4n_db::{DbHandle, generation::canonical_json_sha256};
-use a4n_domain::media::GeneratedVideoRecord;
+use a4n_domain::{
+    media::GeneratedVideoRecord,
+    video_workflow::{VIDEO_STATUS_PENDING, VIDEO_STATUS_RUNNING},
+    workflow::WORKFLOW_STATUS_RUNNING,
+};
 use a4n_error::AppError;
 use a4n_provider_contract::VideoProviderConfig;
 use a4n_service_protocol::GenerationArtifactRef;
 use a4n_video::{VideoGenerationResult, VideoJobState};
 use a4n_video_host_contract::{
     VideoCancellationHandle, VideoGenerationProgressPort, VideoProviderHostPort,
-    VideoProviderResultTarget,
+    VideoProviderPollingPort, VideoProviderResultTarget,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -287,6 +291,23 @@ pub struct VideoProviderExecutionInput {
     pub cancel_token: CancellationToken,
 }
 
+pub(crate) enum VideoProviderPollScope<'a> {
+    Task {
+        workflow_run_id: i64,
+        cancellation: &'a CancellationToken,
+    },
+    Canvas {
+        workflow_run_id: i64,
+    },
+}
+
+pub(crate) enum VideoProviderPollOutcome {
+    Completed(VideoGenerationResult),
+    Failed(String),
+    Cancelled { result_arrived: bool },
+    Interrupted(String),
+}
+
 impl crate::OrchestratorContext {
     pub async fn apply_video_provider_result_validated(
         &self,
@@ -366,8 +387,8 @@ impl crate::OrchestratorContext {
         }
     }
 
-    /// 显式恢复一次 provider job 轮询；状态推进与 Canvas 父 workflow 同步都归这里。
-    pub async fn poll_video_provider_once_validated(
+    /// 显式推进一次独立视频 provider job。
+    pub(in crate::video) async fn poll_video_provider_once_validated(
         &self,
         video: GeneratedVideoRecord,
         config: &VideoProviderConfig,
@@ -381,15 +402,6 @@ impl crate::OrchestratorContext {
         else {
             return Ok(video);
         };
-        let business_key = crate::video::video_provider_workflow_business_key(video.id)
-            .map_err(AppError::InvalidArgument)?;
-        if let Some(run) = self
-            .latest_workflow_run_status_record_by_business_key(&business_key)
-            .await?
-            .filter(|run| run.status == crate::workflow::WORKFLOW_STATUS_INTERRUPTED)
-        {
-            self.mark_workflow_running_validated(run.id).await?;
-        }
         let workflow_run_id = self
             .record_video_provider_progress_validated(&video, 1, 2, "正在恢复视频 provider 轮询")
             .await?;
@@ -398,6 +410,7 @@ impl crate::OrchestratorContext {
             .poll_video_job(
                 video.project_id,
                 workflow_run_id,
+                false,
                 config,
                 &job_id,
                 &cancellation,
@@ -406,15 +419,13 @@ impl crate::OrchestratorContext {
         match state {
             VideoJobState::Completed(result) => {
                 if cancel_token.is_cancelled() {
-                    let updated = self
+                    return self
                         .interrupt_video_provider_job(
                             &video,
                             prompt_id,
                             "视频生成已停止，供应商任务结果不再写入",
                         )
-                        .await?;
-                    self.sync_canvas_video_workflow(&updated, None).await?;
-                    return Ok(updated);
+                        .await;
                 }
                 let video = self
                     .update_generated_video_waiting_status_validated(
@@ -432,62 +443,20 @@ impl crate::OrchestratorContext {
                         &cancel_token,
                     )
                     .await?;
-                let (status, error_message) =
-                    if updated.status == a4n_domain::video_workflow::VIDEO_STATUS_COMPLETED {
-                        (crate::workflow::WORKFLOW_STATUS_COMPLETED, None)
-                    } else {
-                        (
-                            crate::workflow::WORKFLOW_STATUS_FAILED,
-                            updated.error_message.as_deref(),
-                        )
-                    };
-                self.mark_video_provider_workflow_validated(&updated, status, false, error_message)
-                    .await?;
-                self.sync_canvas_video_workflow(&updated, error_message)
-                    .await?;
+                self.finalize_polled_video_workflow(&updated).await?;
                 Ok(updated)
             }
             VideoJobState::Failed(message) => {
-                let updated = self
-                    .mark_video_provider_failed(video, prompt_id, &message)
-                    .await?;
-                self.sync_canvas_video_workflow(&updated, Some(&message))
-                    .await?;
-                Ok(updated)
+                self.mark_video_provider_failed(video, prompt_id, &message)
+                    .await
             }
             VideoJobState::Pending => {
-                let updated = self
-                    .update_generated_video_waiting_status_validated(
-                        video.id,
-                        prompt_id,
-                        a4n_domain::video_workflow::VIDEO_STATUS_PENDING,
-                    )
-                    .await?;
-                self.mark_video_provider_workflow_validated(
-                    &updated,
-                    crate::workflow::WORKFLOW_STATUS_RUNNING,
-                    true,
-                    None,
-                )
-                .await?;
-                Ok(updated)
+                self.update_video_provider_waiting(&video, prompt_id, VIDEO_STATUS_PENDING)
+                    .await
             }
             VideoJobState::Running => {
-                let updated = self
-                    .update_generated_video_waiting_status_validated(
-                        video.id,
-                        prompt_id,
-                        a4n_domain::video_workflow::VIDEO_STATUS_RUNNING,
-                    )
-                    .await?;
-                self.mark_video_provider_workflow_validated(
-                    &updated,
-                    crate::workflow::WORKFLOW_STATUS_RUNNING,
-                    true,
-                    None,
-                )
-                .await?;
-                Ok(updated)
+                self.update_video_provider_waiting(&video, prompt_id, VIDEO_STATUS_RUNNING)
+                    .await
             }
         }
     }
@@ -504,6 +473,75 @@ impl crate::OrchestratorContext {
         let workflow_run_id = self
             .begin_video_provider_progress_workflow_validated(&video, job_id)
             .await?;
+        let scope = VideoProviderPollScope::Task {
+            workflow_run_id,
+            cancellation: &cancel_token,
+        };
+        match self
+            .wait_for_video_provider_result(host_port, &mut video, config, prompt_id, job_id, scope)
+            .await?
+        {
+            VideoProviderPollOutcome::Completed(result) => {
+                let updated = self
+                    .complete_video_provider_result(
+                        host_port,
+                        video,
+                        prompt_id,
+                        result,
+                        &cancel_token,
+                    )
+                    .await?;
+                self.finalize_polled_video_workflow(&updated).await?;
+                Ok(updated)
+            }
+            VideoProviderPollOutcome::Failed(message) => {
+                self.mark_video_provider_failed(video, prompt_id, &message)
+                    .await
+            }
+            VideoProviderPollOutcome::Cancelled { result_arrived } => {
+                let message = if result_arrived {
+                    "视频生成已停止，供应商任务结果不再写入"
+                } else {
+                    "视频生成已停止，供应商任务仍在处理中，可稍后恢复轮询"
+                };
+                self.interrupt_video_provider_job(&video, prompt_id, message)
+                    .await
+            }
+            VideoProviderPollOutcome::Interrupted(message) => {
+                self.interrupt_video_provider_job(&video, prompt_id, &message)
+                    .await
+            }
+        }
+    }
+
+    pub(crate) async fn wait_for_video_provider_result(
+        &self,
+        host_port: &dyn VideoProviderPollingPort,
+        video: &mut GeneratedVideoRecord,
+        config: &VideoProviderConfig,
+        prompt_id: Option<i64>,
+        job_id: &str,
+        scope: VideoProviderPollScope<'_>,
+    ) -> Result<VideoProviderPollOutcome, AppError> {
+        let (workflow_run_id, canvas_job, cancel_token) = match scope {
+            VideoProviderPollScope::Task {
+                workflow_run_id,
+                cancellation,
+            } => (workflow_run_id, false, cancellation.clone()),
+            VideoProviderPollScope::Canvas { workflow_run_id } => {
+                (workflow_run_id, true, CancellationToken::new())
+            }
+        };
+        let cancelled = async || {
+            Ok::<_, AppError>(
+                cancel_token.is_cancelled()
+                    || (canvas_job
+                        && self
+                            .canvas_workflow_cancellation_reason(workflow_run_id)
+                            .await?
+                            .is_some()),
+            )
+        };
         let started = Instant::now();
         let timeout = Duration::from_secs(VIDEO_JOB_MAX_WAIT_SECS);
         let interval = Duration::from_secs(VIDEO_JOB_POLL_INTERVAL_SECS);
@@ -511,31 +549,25 @@ impl crate::OrchestratorContext {
         let cancellation = video_cancellation_handle(&cancel_token);
 
         loop {
-            if cancel_token.is_cancelled() {
-                return self
-                    .interrupt_video_provider_job(
-                        &video,
-                        prompt_id,
-                        "视频生成已停止，供应商任务仍在处理中，可稍后恢复轮询",
-                    )
-                    .await;
+            if cancelled().await? {
+                return Ok(VideoProviderPollOutcome::Cancelled {
+                    result_arrived: false,
+                });
             }
             if started.elapsed() >= timeout {
-                let message = format!(
+                return Ok(VideoProviderPollOutcome::Interrupted(format!(
                     "视频任务 #{} 等待超过 {} 分钟仍未完成，已保留 provider_job_id={}，可稍后恢复轮询",
                     video.id,
                     VIDEO_JOB_MAX_WAIT_SECS / 60,
                     job_id
-                );
-                return self
-                    .interrupt_video_provider_job(&video, prompt_id, &message)
-                    .await;
+                )));
             }
 
             match host_port
                 .poll_video_job(
                     video.project_id,
                     workflow_run_id,
+                    canvas_job,
                     config,
                     job_id,
                     &cancellation,
@@ -543,97 +575,34 @@ impl crate::OrchestratorContext {
                 .await
             {
                 Ok(VideoJobState::Completed(result)) => {
-                    if cancel_token.is_cancelled() {
-                        return self
-                            .interrupt_video_provider_job(
-                                &video,
-                                prompt_id,
-                                "视频生成已停止，供应商任务结果不再写入",
-                            )
-                            .await;
+                    if cancelled().await? {
+                        return Ok(VideoProviderPollOutcome::Cancelled {
+                            result_arrived: true,
+                        });
                     }
-                    let updated = self
-                        .complete_video_provider_result(
-                            host_port,
-                            video,
-                            prompt_id,
-                            result,
-                            &cancel_token,
-                        )
-                        .await?;
-                    let (status, can_resume, error_message) =
-                        if updated.status == a4n_domain::video_workflow::VIDEO_STATUS_COMPLETED {
-                            (crate::workflow::WORKFLOW_STATUS_COMPLETED, false, None)
-                        } else {
-                            (
-                                crate::workflow::WORKFLOW_STATUS_FAILED,
-                                false,
-                                updated.error_message.as_deref(),
-                            )
-                        };
-                    self.mark_video_provider_workflow_validated(
-                        &updated,
-                        status,
-                        can_resume,
-                        error_message,
-                    )
-                    .await?;
-                    return Ok(updated);
+                    return Ok(VideoProviderPollOutcome::Completed(result));
                 }
                 Ok(VideoJobState::Failed(message)) => {
-                    return self
-                        .mark_video_provider_failed(video, prompt_id, &message)
-                        .await;
+                    return Ok(VideoProviderPollOutcome::Failed(message));
                 }
-                Ok(VideoJobState::Pending) => {
+                Ok(state @ (VideoJobState::Pending | VideoJobState::Running)) => {
                     consecutive_errors = 0;
-                    video = self
-                        .update_generated_video_waiting_status_validated(
-                            video.id,
-                            prompt_id,
-                            a4n_domain::video_workflow::VIDEO_STATUS_PENDING,
-                        )
+                    let status = if matches!(state, VideoJobState::Pending) {
+                        VIDEO_STATUS_PENDING
+                    } else {
+                        VIDEO_STATUS_RUNNING
+                    };
+                    *video = self
+                        .update_video_provider_waiting(video, prompt_id, status)
                         .await?;
-                    self.mark_video_provider_workflow_validated(
-                        &video,
-                        crate::workflow::WORKFLOW_STATUS_RUNNING,
-                        true,
-                        None,
-                    )
-                    .await?;
-                }
-                Ok(VideoJobState::Running) => {
-                    consecutive_errors = 0;
-                    video = self
-                        .update_generated_video_waiting_status_validated(
-                            video.id,
-                            prompt_id,
-                            a4n_domain::video_workflow::VIDEO_STATUS_RUNNING,
-                        )
-                        .await?;
-                    self.mark_video_provider_workflow_validated(
-                        &video,
-                        crate::workflow::WORKFLOW_STATUS_RUNNING,
-                        true,
-                        None,
-                    )
-                    .await?;
                 }
                 Err(error) => {
-                    consecutive_errors = consecutive_errors.checked_add(1).ok_or_else(|| {
-                        AppError::InvalidState {
-                            current: format!("generated_video_id={}", video.id),
-                            operation: "视频 provider 连续轮询错误次数超过 u32 上限".to_string(),
-                        }
-                    })?;
+                    consecutive_errors += 1;
                     if consecutive_errors >= VIDEO_JOB_MAX_CONSECUTIVE_POLL_ERRORS {
-                        let message = format!(
+                        return Ok(VideoProviderPollOutcome::Interrupted(format!(
                             "视频任务 #{} 连续 {} 次查询失败，已保留 provider_job_id={}，可稍后恢复轮询。最后一次错误：{}",
                             video.id, consecutive_errors, job_id, error
-                        );
-                        return self
-                            .interrupt_video_provider_job(&video, prompt_id, &message)
-                            .await;
+                        )));
                     }
                 }
             }
@@ -641,15 +610,42 @@ impl crate::OrchestratorContext {
             let sleep_for = timeout.saturating_sub(started.elapsed()).min(interval);
             tokio::select! {
                 _ = cancel_token.cancelled() => {
-                    return self.interrupt_video_provider_job(
-                        &video,
-                        prompt_id,
-                        "视频生成已停止，供应商任务仍在处理中，可稍后恢复轮询",
-                    ).await;
+                    return Ok(VideoProviderPollOutcome::Cancelled { result_arrived: false });
                 }
                 _ = tokio::time::sleep(sleep_for) => {}
             }
         }
+    }
+
+    async fn finalize_polled_video_workflow(
+        &self,
+        video: &GeneratedVideoRecord,
+    ) -> Result<(), AppError> {
+        let (status, error_message) =
+            if video.status == a4n_domain::video_workflow::VIDEO_STATUS_COMPLETED {
+                (crate::workflow::WORKFLOW_STATUS_COMPLETED, None)
+            } else {
+                (
+                    crate::workflow::WORKFLOW_STATUS_FAILED,
+                    video.error_message.as_deref(),
+                )
+            };
+        self.mark_video_provider_workflow_validated(video, status, false, error_message)
+            .await
+    }
+
+    async fn update_video_provider_waiting(
+        &self,
+        video: &GeneratedVideoRecord,
+        prompt_id: Option<i64>,
+        status: &str,
+    ) -> Result<GeneratedVideoRecord, AppError> {
+        let updated = self
+            .update_generated_video_waiting_status_validated(video.id, prompt_id, status)
+            .await?;
+        self.mark_video_provider_workflow_validated(&updated, WORKFLOW_STATUS_RUNNING, true, None)
+            .await?;
+        Ok(updated)
     }
 
     async fn complete_video_provider_result(
@@ -834,7 +830,7 @@ impl crate::OrchestratorContext {
         Ok(updated)
     }
 
-    async fn interrupt_video_provider_job(
+    pub(crate) async fn interrupt_video_provider_job(
         &self,
         video: &GeneratedVideoRecord,
         prompt_id: Option<i64>,
@@ -851,211 +847,5 @@ impl crate::OrchestratorContext {
         )
         .await?;
         Ok(updated)
-    }
-
-    async fn sync_canvas_video_workflow(
-        &self,
-        video: &GeneratedVideoRecord,
-        error_message: Option<&str>,
-    ) -> Result<(), AppError> {
-        let Some(canvas) = crate::video::canvas_video_workflow_context(video)
-            .map_err(AppError::InvalidArgument)?
-        else {
-            return Ok(());
-        };
-        let checkpoint_completed = match video.status.as_str() {
-            a4n_domain::video_workflow::VIDEO_STATUS_COMPLETED
-            | a4n_domain::video_workflow::VIDEO_STATUS_FAILED => true,
-            a4n_domain::video_workflow::VIDEO_STATUS_INTERRUPTED => false,
-            other => {
-                return Err(AppError::InvalidState {
-                    current: format!("generated_video_status={other}"),
-                    operation: "同步画布视频 workflow".to_string(),
-                });
-            }
-        };
-        let step_key = crate::canvas::canvas_node_step_key(canvas.node_id)
-            .map_err(AppError::InvalidArgument)?;
-        self.upsert_workflow_checkpoint(a4n_db::workflow::UpsertWorkflowCheckpointInput {
-            workflow_run_id: canvas.workflow_run_id,
-            step_key,
-            step_order: 0,
-            status: video.status.clone(),
-            input_fingerprint_sha256: None,
-            input_fingerprint_json: Some(json!({
-                "generated_video_id": video.id,
-                "provider_job_id": video.provider_job_id,
-                "graph_id": canvas.graph_id,
-                "node_id": canvas.node_id,
-            })),
-            checkpoint_json: None,
-            artifacts_json: Some(json!({
-                "generated_video_id": video.id,
-                "status": video.status,
-                "file_path": video.file_path,
-                "thumbnail_path": video.thumbnail_path,
-                "provider_job_id": video.provider_job_id,
-            })),
-            generation_run_ids_json: None,
-            error_message: error_message.map(str::to_string),
-            completed: checkpoint_completed,
-        })
-        .await?;
-        if video.status == a4n_domain::video_workflow::VIDEO_STATUS_COMPLETED {
-            self.complete_workflow_run_validated(canvas.workflow_run_id)
-                .await?;
-        } else if video.status == a4n_domain::video_workflow::VIDEO_STATUS_FAILED {
-            let error_message = error_message.ok_or_else(|| AppError::InvalidState {
-                current: "failed_video_without_error".to_string(),
-                operation: "同步画布视频失败终态".to_string(),
-            })?;
-            self.fail_workflow_run_validated(canvas.workflow_run_id, error_message)
-                .await?;
-        } else {
-            let error_message = error_message.ok_or_else(|| AppError::InvalidState {
-                current: "interrupted_video_without_error".to_string(),
-                operation: "同步画布视频中断终态".to_string(),
-            })?;
-            self.mark_workflow_status(
-                canvas.workflow_run_id,
-                crate::workflow::WORKFLOW_STATUS_INTERRUPTED,
-                true,
-                Some(error_message),
-            )
-            .await?;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use a4n_db::workflow::UpsertWorkflowRunInput;
-    use a4n_domain::media::GeneratedVideoRecord;
-    use a4n_domain::workflow::{
-        WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_FAILED, WORKFLOW_STATUS_INTERRUPTED,
-        WORKFLOW_STATUS_RUNNING,
-    };
-    use serde_json::json;
-
-    use super::AppError;
-    use crate::test_support::TestOrchestratorBuilder;
-
-    #[tokio::test]
-    async fn canvas_video_sync_only_accepts_produced_terminal_or_interrupted_statuses() {
-        let database = Arc::new(a4n_migration::test_support::connect_test_database().await);
-        let context = TestOrchestratorBuilder::new(Arc::clone(&database))
-            .build()
-            .await;
-
-        for (status, error_message, expected_can_resume) in [
-            (WORKFLOW_STATUS_COMPLETED, None, false),
-            (WORKFLOW_STATUS_FAILED, Some("provider failed"), true),
-            (
-                WORKFLOW_STATUS_INTERRUPTED,
-                Some("provider interrupted"),
-                true,
-            ),
-        ] {
-            let run = context
-                .begin_workflow_run_validated(canvas_workflow_input(status))
-                .await
-                .expect("应可创建画布 workflow");
-            context
-                .sync_canvas_video_workflow(
-                    &canvas_video(run.id, status, error_message),
-                    error_message,
-                )
-                .await
-                .expect("生产路径状态应可同步");
-            let stored = context
-                .workflow_run_model_by_id(run.id)
-                .await
-                .expect("应可读取同步后的 workflow");
-            assert_eq!(stored.status, status);
-            assert_eq!(stored.can_resume, expected_can_resume);
-        }
-
-        let run = context
-            .begin_workflow_run_validated(canvas_workflow_input("running-rejected"))
-            .await
-            .expect("应可创建待拒绝状态的画布 workflow");
-        let error = context
-            .sync_canvas_video_workflow(&canvas_video(run.id, WORKFLOW_STATUS_RUNNING, None), None)
-            .await
-            .expect_err("provider 同步入口不会产出 running，必须显式拒绝");
-        assert!(matches!(error, AppError::InvalidState { .. }));
-        assert!(
-            context
-                .workflow_checkpoint_summaries(run.id)
-                .await
-                .expect("应可读取 workflow checkpoints")
-                .is_empty()
-        );
-    }
-
-    fn canvas_workflow_input(key: &str) -> UpsertWorkflowRunInput {
-        UpsertWorkflowRunInput {
-            business_key: format!("canvas-video-sync-test:{key}"),
-            workflow_kind: "video_canvas_graph".to_string(),
-            project_id: None,
-            root_project_id: None,
-            source_snapshot_id: None,
-            scope_table: None,
-            scope_id: None,
-            chapter_id: None,
-            mode: Some("single_node".to_string()),
-            input_fingerprint_json: None,
-            status: WORKFLOW_STATUS_RUNNING.to_string(),
-            current_step_key: None,
-            active_task_id: None,
-            can_resume: true,
-            resume_block_reason: None,
-            error_message: None,
-        }
-    }
-
-    fn canvas_video(
-        workflow_run_id: i64,
-        status: &str,
-        error_message: Option<&str>,
-    ) -> GeneratedVideoRecord {
-        let now = chrono::Utc::now().naive_utc();
-        GeneratedVideoRecord {
-            id: workflow_run_id,
-            project_id: 1,
-            chapter_id: None,
-            video_type: a4n_domain::video_workflow::VIDEO_TYPE_CANVAS.to_string(),
-            workflow_mode: Some(a4n_domain::video_workflow::WORKFLOW_MODE_CANVAS_VIDEO.to_string()),
-            file_path: None,
-            thumbnail_path: None,
-            prompt: "test prompt".to_string(),
-            negative_prompt: None,
-            model: "test-model".to_string(),
-            width: 1280,
-            height: 720,
-            duration_secs: 5.0,
-            fps: 24,
-            file_size: None,
-            source_video_id: None,
-            source_image_id: None,
-            status: status.to_string(),
-            provider_job_id: Some("provider-job".to_string()),
-            error_message: error_message.map(str::to_string),
-            timeline_item_id: None,
-            metadata_json: Some(json!({
-                "config_id": 1,
-                "canvas": {
-                    "workflow_run_id": workflow_run_id,
-                    "graph_id": 1,
-                    "node_id": 1,
-                }
-            })),
-            is_favorite: false,
-            created_at: now,
-            updated_at: now,
-        }
     }
 }

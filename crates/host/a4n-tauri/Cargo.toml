@@ -20,6 +20,7 @@ embedded-capabilities = [
     "migration",
     "a4n-runtime/embedded-capabilities",
 ]
+local-embedding = ["a4n-runtime/local-embedding"]
 embedded-media-providers = [
     "migration",
     "a4n-runtime/embedded-media-providers",
@@ -46,12 +47,12 @@ a4n-domain = { workspace = true }
 a4n-error = { workspace = true, features = ["database"], default-features = true }
 a4n-host-assembly = { workspace = true }
 a4n-media = { workspace = true }
+a4n-migration-contract = { workspace = true }
 a4n-process-catalog = { workspace = true }
 a4n-worker-runtime = { workspace = true }
 a4n-worker-client = { workspace = true }
 a4n-worker-contract = { workspace = true }
-# Desktop commands always expose on-device embedding, including HTTP-only shells.
-a4n-runtime = { workspace = true, default-features = false, features = ["local-embedding"] }
+a4n-runtime = { workspace = true, default-features = false }
 a4n-service-protocol = { workspace = true }
 a4n-storage = { workspace = true }
 a4n-task-runtime = { workspace = true }
@@ -84,8 +85,14 @@ fs2 = "0.4"
 tauri-build = { workspace = true }
 
 [dev-dependencies]
+a4n-config-read-worker = { workspace = true }
+a4n-config-read-worker-client = { workspace = true }
+a4n-config-read-worker-contract = { workspace = true }
 a4n-db = { workspace = true }
 a4n-migration = { workspace = true }
+a4n-project-access-worker = { workspace = true }
+a4n-project-access-worker-client = { workspace = true }
+a4n-project-access-worker-contract = { workspace = true }
 a4n-test-support = { workspace = true }
 sea-orm = { workspace = true }
 sha2 = { workspace = true }

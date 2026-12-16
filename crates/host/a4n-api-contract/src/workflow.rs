@@ -281,8 +281,6 @@ pub trait WorkflowTaskLookupApplicationPort: Send + Sync {
 /// interruption, and resume state transitions.
 #[async_trait::async_trait]
 pub trait WorkflowCancellationPort: Send + Sync {
-    async fn mark_running(&self, workflow_run_id: i64) -> Result<(), a4n_error::AppError>;
-
     /// Returns whether the workflow transitioned to cancelled.
     async fn cancel(&self, workflow_run_id: i64, reason: &str)
     -> Result<bool, a4n_error::AppError>;
@@ -301,8 +299,6 @@ pub trait WorkflowCancellationPort: Send + Sync {
 /// through their existing owners.
 #[async_trait::async_trait]
 pub trait WorkflowLifecycleApplicationPort: Send + Sync {
-    async fn mark_running(&self, workflow_run_id: i64) -> Result<(), a4n_error::AppError>;
-
     async fn cancel(
         &self,
         workflow_run_id: i64,

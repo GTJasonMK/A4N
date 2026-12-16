@@ -3,28 +3,37 @@ use a4n_domain::video_prompt::{
     ChapterVideoPromptRecordFields, ChapterVideoPromptSyncDraft, ChapterVideoPromptSyncPolicy,
 };
 use a4n_error::AppError;
+use a4n_video_host_contract::preparation::PublishChapterVideoPromptsInput;
 
 use super::contracts::NewChapterVideoPrompt;
 use super::trace::prepare_generation_trace;
 use crate::OrchestratorContext;
-use crate::video::video_db_error;
 
 impl OrchestratorContext {
     pub(in crate::video) async fn sync_chapter_prompts(
         &self,
-        chapter_id: i64,
-        drafts: Vec<NewChapterVideoPrompt>,
-    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        self.write_chapter_prompts(chapter_id, drafts, ChapterVideoPromptSyncPolicy::default())
-            .await
-    }
-
-    pub(in crate::video) async fn sync_chapter_prompts_preserving_generated_video_prompts(
-        &self,
+        user_id: i64,
         chapter_id: i64,
         drafts: Vec<NewChapterVideoPrompt>,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
         self.write_chapter_prompts(
+            user_id,
+            chapter_id,
+            drafts,
+            ChapterVideoPromptSyncPolicy::default(),
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(in crate::video) async fn sync_chapter_prompts_preserving_generated_video_prompts(
+        &self,
+        user_id: i64,
+        chapter_id: i64,
+        drafts: Vec<NewChapterVideoPrompt>,
+    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+        self.write_chapter_prompts(
+            user_id,
             chapter_id,
             drafts,
             ChapterVideoPromptSyncPolicy {
@@ -35,12 +44,15 @@ impl OrchestratorContext {
         .await
     }
 
+    #[cfg(test)]
     pub(in crate::video) async fn sync_chapter_prompts_preserving_generated_frame_prompts(
         &self,
+        user_id: i64,
         chapter_id: i64,
         drafts: Vec<NewChapterVideoPrompt>,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
         self.write_chapter_prompts(
+            user_id,
             chapter_id,
             drafts,
             ChapterVideoPromptSyncPolicy {
@@ -53,25 +65,30 @@ impl OrchestratorContext {
 
     async fn write_chapter_prompts(
         &self,
+        user_id: i64,
         chapter_id: i64,
         drafts: Vec<NewChapterVideoPrompt>,
         policy: ChapterVideoPromptSyncPolicy,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        if drafts.is_empty() {
+        let Some(first) = drafts.first() else {
             return Ok(Vec::new());
-        }
+        };
+        let project_id = first.project_id;
         let drafts = drafts
             .into_iter()
             .map(prepare_prompt_sync_draft)
             .collect::<Result<Vec<_>, _>>()?;
-        a4n_db::video::read_models::sync_chapter_video_prompts_with_generation_runs(
-            self.database.executor(),
-            chapter_id,
-            drafts,
-            policy,
-        )
-        .await
-        .map_err(video_db_error)
+        self.video_preparation
+            .publish_chapter_prompts(
+                user_id,
+                PublishChapterVideoPromptsInput {
+                    project_id,
+                    chapter_id,
+                    drafts,
+                    policy,
+                },
+            )
+            .await
     }
 }
 

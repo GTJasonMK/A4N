@@ -1,13 +1,16 @@
 ---
 name: manga_preprocessing_synthesis
 ---
+<!-- a4n:definition {"schema_version":1,"task":"manga_preprocessing","stage":"synthesis","regions":[],"messages":[{"id":"instructions","role":"system","source":{"kind":"regions","region_ids":["goal","method","reference","output"]}},{"id":"input","role":"user","source":{"kind":"input"}}],"parameters":{}} -->
 
-# 漫画预处理：章节综合
+<!-- a4n:region {"id":"goal","title":"章节综合目标","kind":"goal","enabled":true} -->
+综合已校验资料，明确本章主角目标、主要阻力、关系或知识变化及情绪转折，帮助后续决定漫画改编重点。
 
-只依据输入的已校验事件、人物、对白旁白、场景和道具资料，输出 `comic_synthesis`，不重新提取原文或复制其他步骤内容。字段合同以请求内 `output_schema` 为准。
+<!-- a4n:region {"id":"method","title":"综合方法","kind":"method","enabled":true} -->
+用 2 到 3 句话连接核心行动与结果，避免事件流水账。mood_progression 用 3 到 6 个短句描述压力如何积累、何处转折和结束时的感受，不只罗列气氛词。
 
-- `chapter_summary` 用 2–3 句话概括主角目标、主要阻力、关系或隐藏信息的变化，以及需要交付的情绪转折；不写事件流水账，不补充新剧情。
-- `mood_progression` 为 3–6 个非空短字符串，表达压力变化和关键转折，不只罗列气氛词。
-- 不决定篇幅和页数，不输出改编节拍、`unit_id`、`beat_id`、分页或绘图提示词。
+<!-- a4n:region {"id":"reference","title":"上游资料范围","kind":"reference","enabled":true} -->
+只使用已提供的事件、人物、对白旁白、场景和道具，不重新抽取原文或补充未提供剧情。
 
-<!-- @include _partials/json_only_rule.md -->
+<!-- a4n:region {"id":"output","title":"综合输出","kind":"output","enabled":true} -->
+按当前 output_schema 返回 comic_synthesis，不复制其他阶段内容，不决定页数、改编单元、节拍、分页或绘图提示词。

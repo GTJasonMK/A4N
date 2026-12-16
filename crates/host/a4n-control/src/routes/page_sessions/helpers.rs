@@ -88,10 +88,7 @@ fn validate_page_command(
     is_admin: bool,
     allow_destructive: bool,
 ) -> Result<(), ApiError> {
-    let descriptor = command_manifest(None, None, None)
-        .commands
-        .into_iter()
-        .find(|descriptor| descriptor.name == command)
+    let descriptor = command_descriptor(command)
         .ok_or_else(|| ApiError::bad_request(format!("当前页面未暴露 Host API 命令: {command}")))?;
     if !descriptor
         .page_scopes

@@ -62,6 +62,16 @@ class ModelMockBoundaryTests(unittest.TestCase):
         output = json.loads(self.post(body)["choices"][0]["message"]["content"])
         self.assertNotIn("genre", output["conversation_state"])
 
+    def test_named_inspiration_contract_routes_after_the_prompt_is_rewritten(self):
+        body = self.body()
+        body["messages"][0]["content"] = body["messages"][0]["content"].replace("小说概念大师·文思", "按作者当前目标整理构思")
+        output = json.loads(self.post(body)["choices"][0]["message"]["content"])
+        self.assertEqual(output["conversation_state"]["genre"], "都市时间悬疑")
+        body["model"] = "a4n-prompt-trial"
+        body["messages"][0]["role"] = "assistant"
+        body["messages"].insert(0, {"role": "system", "content": body["messages"][0]["content"].split("\n", 1)[1]})
+        self.assertIn("ai_message", json.loads(self.post(body)["choices"][0]["message"]["content"]))
+
     def test_json_agent_http_fixture_uses_json_decisions_and_preserves_contract(self):
         contract={"name":"agent_json_compat","schema":{"type":"object","required":["action","arguments"],"properties":{"action":{"enum":["think","run_tool","final"]},"arguments":{"type":"object"}},"additionalProperties":False}}
         body={"model":"a4n-virtual-text","response_format":{"type":"json_object"},"messages":[
@@ -86,7 +96,7 @@ class ModelMockBoundaryTests(unittest.TestCase):
         contract={"name":"chapter_video_segment_plan","schema":{"type":"object","required":["segments"],"properties":{"segments":{"type":"array"}}}}
         payload={"current_shot":{"source_shot_id":"shot-2"},"constraints":{"selected_duration_secs":6}}
         body={"model":"a4n-checkpoint-fail-video-json","response_format":{"type":"json_schema","json_schema":contract},"messages":[
-            {"role":"system","content":"你是影视分段导演；遵守 constraints.selected_duration_secs"},
+            {"role":"system","content":"按当前动作组织可拍片段，保留连续性。"},
             {"role":"user","content":"执行任务\n\n输入：\n"+json.dumps(payload)},
             {"role":"system","content":"[A4N_OUTPUT_CONTRACT]\n"+json.dumps(contract)+"\n[/A4N_OUTPUT_CONTRACT]"},
         ]}
@@ -95,6 +105,14 @@ class ModelMockBoundaryTests(unittest.TestCase):
         body["model"]="a4n-virtual-text"
         output=json.loads(self.post(body)["choices"][0]["message"]["content"])
         self.assertEqual(output["segments"][0]["source_shot_id"],"shot-2")
+
+    def test_director_text_uses_its_context_pack_after_instructions_are_edited(self):
+        body={"model":"a4n-virtual-text","messages":[
+            {"role":"system","content":"按用户要求编写可编辑的镜头描述。"},
+            {"role":"user","content":"[可变上下文]\n\n## director_segment_prompt / full_raw\n"+json.dumps({"duration_ms":3000,"user_description":"缓缓推进"})},
+        ]}
+        output=self.post(body)["choices"][0]["message"]["content"]
+        self.assertIn("镜头缓缓推进",output)
 
     def test_schema_and_unrelated_target_objects_are_not_adaptation_task_inputs(self):
         contract={"name":"chapter_media_adaptation_plan","schema":{"type":"object","required":["target","units"],"properties":{"target":{"enum":["manga","galgame"]},"units":{"type":"array","minItems":1}}}}
@@ -119,6 +137,14 @@ class ModelMockBoundaryTests(unittest.TestCase):
         self.assertEqual(output["page_number"],3)
         self.assertEqual(output["requirements"],[])
         self.assertEqual(output["references"],[])
+
+    def test_regular_fact_consolidation_routes_without_task_name_in_the_input(self):
+        contract={"name":"project_fact_consolidation","schema":{"type":"object","required":["changes"],"properties":{"changes":{"type":"array"}}}}
+        body={"model":"a4n-virtual-text","messages":[
+            {"role":"system","content":"按当前正文证据归纳资料变化。\n[A4N_OUTPUT_CONTRACT]\n"+json.dumps(contract)+"\n[/A4N_OUTPUT_CONTRACT]"},
+            {"role":"user","content":json.dumps({"blueprint":None,"part_outlines":[],"chapters":[]})},
+        ],"response_format":{"type":"json_schema","json_schema":contract}}
+        self.assertEqual(json.loads(self.post(body)["choices"][0]["message"]["content"]),{"changes":[]})
 
     def test_fact_fault_keeps_its_calendar_context_for_normal_contract_validation(self):
         contract={"name":"object_discovery","schema":{"type":"object","required":["objects"],"properties":{"objects":{"type":"array"}}}}

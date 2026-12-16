@@ -5,6 +5,8 @@
 //! runtime can drive queued runs without introducing a second workflow owner.
 
 mod budget;
+mod generation_binding;
+mod task_reconciliation;
 mod workflow;
 
 pub use a4n_agent_runtime_contract::{
@@ -32,6 +34,7 @@ pub use a4n_agent_runtime_contract::{
     child_budget_for_delegation, child_budget_within_parent, enforce_delegation_limits,
     parse_agent_context_summary, validate_agent_budget,
 };
+use a4n_agent_runtime_contract::{AgentWorkerMessageOperation, AgentWorkerRunLeaseRequest};
 use a4n_api_contract::agent::{
     AGENT_API_PROTOCOL_VERSION, AGENT_EVENTS_DEFAULT_LIMIT, AGENT_EVENTS_MAX_LIMIT,
     AGENT_THREADS_DEFAULT_LIMIT, AGENT_THREADS_MAX_LIMIT, AGENT_TOOLS_DEFAULT_LIMIT,
@@ -58,7 +61,7 @@ use a4n_domain::agent::{
     AgentThreadCreateInput, AgentTurnInput,
 };
 use a4n_error::AppError;
-use a4n_worker_contract::{AgentWorkerMessageOperation, AgentWorkerRunLeaseRequest, WorkerLease};
+use a4n_worker_contract::WorkerLease;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -89,6 +92,7 @@ struct UserEventFields {
 
 mod external_task_wait;
 mod generation;
+mod workflow_accounting;
 
 mod skills;
 

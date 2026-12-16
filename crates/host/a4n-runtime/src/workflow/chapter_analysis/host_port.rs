@@ -67,6 +67,22 @@ impl CharacterProfileTimelineMutationHostPort for RuntimeChapterAnalysisHostPort
 
 #[async_trait]
 impl ChapterDerivedCleanupHostPort for RuntimeChapterAnalysisHostPort {
+    async fn chapter_embedding_available(&self) -> Result<bool, AppError> {
+        let model = self
+            .state
+            .provider_runtime()
+            .default_embedding_config_optional()
+            .await?;
+        let Some(model) = model else {
+            return Ok(false);
+        };
+        if !self.state.runtime_profile().uses_sidecars() {
+            return Ok(true);
+        }
+        let package = crate::sidecar_clients::embedding_package(model.identity.adapter);
+        crate::actions::package::package_execution_enabled(&self.state, package).await
+    }
+
     async fn finish_chapter_derived_cleanup(
         &self,
         project_id: i64,

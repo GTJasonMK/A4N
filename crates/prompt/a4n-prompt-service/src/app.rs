@@ -1,9 +1,9 @@
 use crate::handlers::{
-    categories, get_prompt, healthz, hydrate_overrides, list_prompts, load_defaults,
-    remove_project_override, render_prompt, render_prompt_ab, reset_prompt, set_project_override,
-    update_many_prompts, update_prompt, validate_prompt, version_diff, version_history,
+    categories, describe_prompts, get_prompt, healthz, list_prompts, load_defaults, render_prompt,
+    render_prompt_ab, render_resolved, update_many_prompts, update_prompt, validate_prompt,
+    validate_sources, version_diff, version_history,
 };
-use a4n_prompt::tera_engine::TeraPromptEngine;
+use a4n_prompt_engine::TeraPromptEngine;
 use a4n_service_protocol::PROMPT_SERVICE_PROMPTS_DIR_ENV;
 use axum::{
     Router,
@@ -16,11 +16,6 @@ const PROMPT_GIT_OWNER: &str = "prompt-git";
 const PROMPT_GIT_CLASSIFICATION: &str = "persistent_business_data";
 const PROMPT_GIT_RECOVERY: &str = "restore_from_backup_or_refuse_startup";
 
-#[derive(Clone)]
-pub(crate) struct PromptServiceState {
-    pub(crate) engine: Arc<TeraPromptEngine>,
-}
-
 pub(crate) async fn run() -> anyhow::Result<()> {
     a4n_sidecar_bootstrap::init_tracing(
         "A4N_PROMPT_SERVICE_LOG",
@@ -30,12 +25,15 @@ pub(crate) async fn run() -> anyhow::Result<()> {
     let prompts_dir = prompts_dir()?;
     let git_dir = git_dir()?;
     ensure_prompt_git_manifest(&git_dir)?;
-    let engine = TeraPromptEngine::from_directory(&prompts_dir)?.with_git_store(Arc::new(
-        a4n_prompt_git::GitPromptStore::open_or_init(git_dir.clone())?,
+    let base = TeraPromptEngine::from_directory(&prompts_dir)?;
+    let defaults = base
+        .list_all()
+        .into_iter()
+        .map(|entry| (entry.name, entry.content))
+        .collect::<Vec<_>>();
+    let engine = base.with_git_store(Arc::new(
+        a4n_prompt_git::GitPromptStore::open_with_definition_defaults(git_dir.clone(), &defaults)?,
     ))?;
-    let state = PromptServiceState {
-        engine: Arc::new(engine),
-    };
     let addr = a4n_sidecar_bootstrap::socket_addr(
         a4n_prompt_contract::PROMPT_SERVICE_ADDR_ENV,
         a4n_prompt_contract::PROMPT_SERVICE_DEFAULT_ADDR,
@@ -43,7 +41,7 @@ pub(crate) async fn run() -> anyhow::Result<()> {
 
     tracing::info!(%addr, prompts_dir = ?prompts_dir, git_dir = ?git_dir, "starting prompt sidecar");
     a4n_sidecar_bootstrap::serve_sidecar(
-        router(state),
+        router(Arc::new(engine)),
         addr,
         a4n_service_protocol::PROMPT_SERVICE_NAME,
     )
@@ -130,24 +128,23 @@ fn prompt_git_manifest_details() -> serde_json::Value {
     serde_json::json!({"contents": "prompt templates and version history"})
 }
 
-fn router(state: PromptServiceState) -> Router {
+fn router(engine: Arc<TeraPromptEngine>) -> Router {
     let policy =
         a4n_service_protocol::sidecar_resource_policy(a4n_service_protocol::PROMPT_SERVICE_NAME)
             .expect("prompt sidecar must have a resource policy");
     Router::new()
         .route(a4n_service_protocol::SIDECAR_HEALTH_PATH, get(healthz))
         .route("/prompt/list", post(list_prompts))
+        .route("/prompt/describe", post(describe_prompts))
         .route("/prompt/get", post(get_prompt))
         .route("/prompt/render", post(render_prompt))
+        .route("/prompt/render_resolved", post(render_resolved))
         .route("/prompt/validate", post(validate_prompt))
+        .route("/prompt/validate_sources", post(validate_sources))
         .route("/prompt/render_ab", post(render_prompt_ab))
-        .route("/prompt/override/hydrate", post(hydrate_overrides))
-        .route("/prompt/override/set", post(set_project_override))
-        .route("/prompt/override/remove", post(remove_project_override))
         .route("/prompt/load_defaults", post(load_defaults))
         .route("/prompt/update", post(update_prompt))
         .route("/prompt/update_many", post(update_many_prompts))
-        .route("/prompt/reset", post(reset_prompt))
         .route("/prompt/version_history", post(version_history))
         .route("/prompt/version_diff", post(version_diff))
         .route("/prompt/categories", post(categories))
@@ -157,5 +154,5 @@ fn router(state: PromptServiceState) -> Router {
         .layer(a4n_sidecar_bootstrap::concurrency_limit(
             policy.max_concurrent_requests,
         ))
-        .with_state(state)
+        .with_state(engine)
 }

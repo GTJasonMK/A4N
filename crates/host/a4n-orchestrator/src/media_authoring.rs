@@ -8,7 +8,7 @@ use a4n_domain::{
     chapter::ResolvedChapterSource,
     media_authoring::{
         AdaptationPlanV1, AdaptationTarget, AuthoringDocumentInputs, AuthoringDocumentKind,
-        AuthoringDocumentRecord, AuthoringDocumentStatus, AuthoringSourceRef,
+        AuthoringDocumentStatus,
     },
     source_spans::source_spans_for_content,
 };
@@ -26,11 +26,9 @@ mod artifacts;
 mod ports;
 mod references;
 
-#[derive(Clone)]
-pub(crate) struct PreparedAdaptation {
-    pub record: AuthoringDocumentRecord,
-    pub plan: AdaptationPlanV1,
-}
+pub(crate) use a4n_domain::media_authoring::{
+    PreparedAdaptation, authoring_source, parse_adaptation,
+};
 
 pub(crate) struct GenerateAdaptation<'a> {
     pub source: &'a ResolvedChapterSource,
@@ -42,6 +40,7 @@ pub(crate) struct GenerateAdaptation<'a> {
     pub instruction: &'a str,
     pub workflow_run_id: i64,
     pub workflow: &'a str,
+    pub source_sync: bool,
     pub renderer: &'a dyn PromptRenderer,
     pub stream_reporter: Option<&'a MediaAuthoringStreamReporter<'a>>,
     pub cancel_token: Option<&'a CancellationToken>,
@@ -66,7 +65,7 @@ impl OrchestratorContext {
             )
             .await?;
         let system = renderer
-            .render_prompt_for_call(
+            .render_request_definition(
                 "OrchestratorContext.generate_adaptation_plan",
                 "chapter_media_adaptation_plan",
                 &Default::default(),
@@ -104,67 +103,6 @@ impl OrchestratorContext {
         .await
     }
 
-    pub(crate) async fn load_current_adaptation(
-        &self,
-        source: &ResolvedChapterSource,
-        target: AdaptationTarget,
-    ) -> Result<Option<PreparedAdaptation>, AppError> {
-        for status in [
-            AuthoringDocumentStatus::Draft,
-            AuthoringDocumentStatus::Adopted,
-        ] {
-            if let Some(record) = records::current_authoring_document(
-                self.database.executor(),
-                source.requested_project_id,
-                authoring_source(source)?.source_snapshot_id,
-                Some(source.source_chapter_id),
-                AuthoringDocumentKind::AdaptationPlan,
-                status,
-            )
-            .await
-            .map_err(authoring_error)?
-            {
-                return parse_adaptation(record, source, target).map(Some);
-            }
-        }
-        Ok(None)
-    }
-
-    pub(crate) async fn require_adopted_manga_adaptation(
-        &self,
-        source: &ResolvedChapterSource,
-        preprocessing_fingerprint: &str,
-    ) -> Result<PreparedAdaptation, AppError> {
-        let adaptation = self
-            .load_current_adaptation(source, AdaptationTarget::Manga)
-            .await?
-            .filter(|prepared| prepared.record.status == AuthoringDocumentStatus::Adopted)
-            .ok_or_else(|| AppError::InvalidState {
-                current: "manga_adaptation_plan_not_adopted".into(),
-                operation: "请先保存并采用漫画改编计划".into(),
-            })?;
-        if adaptation
-            .record
-            .inputs
-            .preprocessing_fingerprint
-            .as_deref()
-            != Some(preprocessing_fingerprint)
-        {
-            return Err(AppError::InvalidState {
-                current: "manga_adaptation_preprocessing_changed".into(),
-                operation: "请先重新生成并采用漫画改编计划".into(),
-            });
-        }
-        adaptation
-            .plan
-            .validate_manga_page_count()
-            .map_err(|error| AppError::InvalidState {
-                current: "manga_adaptation_page_count_missing".into(),
-                operation: format!("请先在漫画改编计划中设置页数：{error}"),
-            })?;
-        Ok(adaptation)
-    }
-
     /// One-click execution adopts the saved draft, or creates a plan if none
     /// exists. A mismatched source is an explicit update decision, not a retry.
     pub(crate) async fn ensure_adaptation_plan(
@@ -178,22 +116,8 @@ impl OrchestratorContext {
         cancel_token: Option<&CancellationToken>,
     ) -> Result<PreparedAdaptation, AppError> {
         let db = self.database.executor();
-        if let Some(prepared) = self.load_current_adaptation(source, target).await? {
-            if prepared.record.status == AuthoringDocumentStatus::Adopted {
-                return Ok(prepared);
-            }
-            let adopted = records::adopt_authoring_document(
-                db,
-                source.requested_project_id,
-                prepared.record.id,
-                prepared.record.revision,
-            )
-            .await
-            .map_err(authoring_error)?;
-            return Ok(PreparedAdaptation {
-                record: adopted,
-                plan: prepared.plan,
-            });
+        if let Some(prepared) = records::adopt_current_adaptation(db, source, target).await? {
+            return Ok(prepared);
         }
         let prepared = self
             .generate_adaptation_plan(GenerateAdaptation {
@@ -223,6 +147,7 @@ impl OrchestratorContext {
                 instruction: DEFAULT_INSTRUCTION,
                 workflow_run_id,
                 workflow,
+                source_sync: false,
                 renderer,
                 stream_reporter,
                 cancel_token,
@@ -289,7 +214,7 @@ impl OrchestratorContext {
             )
             .await?;
         let (_, plan) = self
-            .run_workflow_llm_once_with_stream_reporter(
+            .run_workflow_llm_once(
                 WorkflowLlmOnceInput {
                     stage_key: "adaptation_plan",
                     prompt_renderer: input.renderer,
@@ -306,19 +231,23 @@ impl OrchestratorContext {
                 },
                 input.stream_reporter,
                 |value| {
-                    let value = source_markers.decode_output(&value)?;
-                    let mut plan: AdaptationPlanV1 = serde_json::from_value(value)?;
-                    if plan.target != input.target {
-                        return Err(AppError::InvalidArgument("改编计划的目标媒介不一致".into()));
-                    }
-                    plan.complete_unit_source_span_ids_from_beats();
-                    plan.validate(&span_ids)
-                        .map_err(AppError::InvalidArgument)?;
-                    if input.target == AdaptationTarget::Manga {
-                        plan.validate_manga_page_count()
+                    std::future::ready((|| {
+                        let value = source_markers.decode_output(&value)?;
+                        let mut plan: AdaptationPlanV1 = serde_json::from_value(value)?;
+                        if plan.target != input.target {
+                            return Err(AppError::InvalidArgument(
+                                "改编计划的目标媒介不一致".into(),
+                            ));
+                        }
+                        plan.complete_unit_source_span_ids_from_beats();
+                        plan.validate(&span_ids)
                             .map_err(AppError::InvalidArgument)?;
-                    }
-                    Ok(plan)
+                        if input.target == AdaptationTarget::Manga {
+                            plan.validate_manga_page_count()
+                                .map_err(AppError::InvalidArgument)?;
+                        }
+                        Ok(plan)
+                    })())
                 },
             )
             .await?;
@@ -328,20 +257,22 @@ impl OrchestratorContext {
         if run.status == crate::workflow::WORKFLOW_STATUS_CANCELLED {
             return Err(AppError::Cancelled);
         }
-        let record = records::save_authoring_document(
-            self.database.executor(),
-            SaveAuthoringDocument {
-                project_id: source.requested_project_id,
-                source_snapshot_id: authoring_source(source)?.source_snapshot_id,
-                source_chapter_id: Some(source.source_chapter_id),
-                kind: AuthoringDocumentKind::AdaptationPlan,
-                record_id: input.record_id,
-                expected_revision: input.expected_revision,
-                inputs: input.inputs,
-                document: serde_json::to_value(&plan)?,
-            },
-        )
-        .await
+        let document = SaveAuthoringDocument {
+            project_id: source.requested_project_id,
+            source_snapshot_id: authoring_source(source)?.source_snapshot_id,
+            source_chapter_id: Some(source.source_chapter_id),
+            kind: AuthoringDocumentKind::AdaptationPlan,
+            record_id: input.record_id,
+            expected_revision: input.expected_revision,
+            inputs: input.inputs,
+            document: serde_json::to_value(&plan)?,
+        };
+        let db = self.database.executor();
+        let record = if input.source_sync {
+            records::save_source_sync_adaptation(db, document, input.workflow_run_id).await
+        } else {
+            records::save_authoring_document(db, document).await
+        }
         .map_err(authoring_error)?;
         Ok(PreparedAdaptation { record, plan })
     }
@@ -424,57 +355,8 @@ impl OrchestratorContext {
     }
 }
 
-pub(crate) fn authoring_source(
-    source: &ResolvedChapterSource,
-) -> Result<AuthoringSourceRef, AppError> {
-    let (Some(snapshot_id), Some(chapter_id)) =
-        (source.source_snapshot_id, source.source_snapshot_chapter_id)
-    else {
-        return Err(AppError::InvalidArgument(
-            "媒体改编必须使用派生项目的原文快照".into(),
-        ));
-    };
-    Ok(AuthoringSourceRef {
-        root_project_id: source.root_project_id,
-        source_chapter_id: source.source_chapter_id,
-        source_snapshot_id: snapshot_id,
-        source_snapshot_chapter_id: chapter_id,
-        content_sha256: source.content_sha256.clone(),
-    })
-}
-
-pub(crate) fn parse_adaptation(
-    record: AuthoringDocumentRecord,
-    source: &ResolvedChapterSource,
-    target: AdaptationTarget,
-) -> Result<PreparedAdaptation, AppError> {
-    if record.project_id != source.requested_project_id
-        || Some(record.source_snapshot_id) != source.source_snapshot_id
-        || record.source_chapter_id != Some(source.source_chapter_id)
-        || record.kind != AuthoringDocumentKind::AdaptationPlan
-        || record.inputs.sources != vec![authoring_source(source)?]
-    {
-        return Err(AppError::InvalidState {
-            current: "adaptation_source_changed".into(),
-            operation: "来源已变化，请先更新并采用本项目的改编计划".into(),
-        });
-    }
-    let plan: AdaptationPlanV1 = serde_json::from_value(record.document.clone())?;
-    if plan.target != target {
-        return Err(AppError::InvalidArgument("改编计划目标媒介不一致".into()));
-    }
-    let spans = source_spans_for_content(
-        source.source_chapter_id,
-        source.chapter_number,
-        &source.content,
-    );
-    plan.validate(&spans.into_iter().map(|span| span.id).collect())
-        .map_err(AppError::InvalidArgument)?;
-    Ok(PreparedAdaptation { record, plan })
-}
-
 pub(crate) fn authoring_error(error: AuthoringDocumentError) -> AppError {
-    authoring_error_with_operation(error, "更新媒体创作文档")
+    error.into()
 }
 
 pub(crate) fn authoring_delete_error(error: AuthoringDocumentError) -> AppError {

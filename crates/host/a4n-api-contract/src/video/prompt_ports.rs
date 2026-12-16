@@ -1,16 +1,5 @@
 use super::*;
 
-/// Host-provided cleanup for media that becomes unreachable after a prompt
-/// mutation. The video owner decides which IDs are safe to remove.
-#[async_trait::async_trait]
-pub trait VideoPromptDownstreamCleanupPort: Send + Sync {
-    async fn delete_downstream_media(
-        &self,
-        image_ids: &[i64],
-        video_ids: &[i64],
-    ) -> Result<(), a4n_error::AppError>;
-}
-
 /// Host-facing read boundary for persisted chapter video prompts.
 ///
 /// Chapter ownership, authorization and ORM projection stay in the video
@@ -64,12 +53,16 @@ pub trait VideoPromptTimelineApplicationPort: Send + Sync {
     ) -> Result<VideoTimelineSummary, a4n_error::AppError>;
 }
 
-/// Host-facing boundary for loading and updating a segment-plan draft.
-///
-/// Workflow/checkpoint validation and the summary projection stay in the video
-/// owner; Runtime only routes the contract.
+/// Video owner for segment-plan drafts and persisted execution recipes.
 #[async_trait::async_trait]
-pub trait VideoPromptDraftApplicationPort: Send + Sync {
+pub trait VideoSegmentPlanApplicationPort: Send + Sync {
+    async fn update_chapter_video_segment_plan(
+        &self,
+        user_id: i64,
+        prompt_id: i64,
+        input: UpdateChapterVideoSegmentPlanInput,
+    ) -> Result<ChapterVideoPromptSummary, a4n_error::AppError>;
+
     async fn load_video_segment_plan_draft(
         &self,
         user_id: i64,
@@ -81,20 +74,6 @@ pub trait VideoPromptDraftApplicationPort: Send + Sync {
         user_id: i64,
         input: UpdateVideoSegmentPlanDraftRecipeInput,
     ) -> Result<(), a4n_error::AppError>;
-}
-
-/// Host-facing mutation boundary for chapter video prompts and segment recipes.
-///
-/// Video ownership keeps authorization, dependency planning, persistence and
-/// projection. Runtime supplies only cleanup and prompt rendering capabilities.
-#[async_trait::async_trait]
-pub trait VideoPromptMutationApplicationPort: Send + Sync {
-    async fn update_chapter_video_segment_plan(
-        &self,
-        user_id: i64,
-        prompt_id: i64,
-        input: UpdateChapterVideoSegmentPlanInput,
-    ) -> Result<ChapterVideoPromptSummary, a4n_error::AppError>;
 
     async fn update_chapter_video_segment_recipe(
         &self,
@@ -102,13 +81,16 @@ pub trait VideoPromptMutationApplicationPort: Send + Sync {
         prompt_id: i64,
         recipe: VideoSegmentExecutionRecipeV1,
     ) -> Result<Vec<VideoSegmentExecutionRecipeV1>, a4n_error::AppError>;
+}
 
+/// Commands exposed to the Host. Model execution supplies the prompt renderer.
+#[async_trait::async_trait]
+pub trait VideoPromptMutationApplicationPort: Send + Sync {
     async fn update_chapter_video_prompt(
         &self,
         user_id: i64,
         prompt_id: i64,
         input: UpdateChapterVideoPromptInput,
-        cleanup: &dyn VideoPromptDownstreamCleanupPort,
     ) -> Result<VideoPromptUpdateResult, a4n_error::AppError>;
 
     async fn delete_chapter_video_prompt(
@@ -116,7 +98,6 @@ pub trait VideoPromptMutationApplicationPort: Send + Sync {
         user_id: i64,
         prompt_id: i64,
         downstream_strategy: DownstreamConflictStrategy,
-        cleanup: &dyn VideoPromptDownstreamCleanupPort,
     ) -> Result<VideoPromptDeleteResult, a4n_error::AppError>;
 
     async fn optimize_chapter_video_prompt(
@@ -125,6 +106,43 @@ pub trait VideoPromptMutationApplicationPort: Send + Sync {
         prompt_id: i64,
         input: OptimizeChapterVideoPromptInput,
         prompt_renderer: &dyn crate::prompt::PromptRenderPort,
-        cleanup: &dyn VideoPromptDownstreamCleanupPort,
     ) -> Result<VideoPromptUpdateResult, a4n_error::AppError>;
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VideoPromptMutation {
+    Update {
+        input: UpdateChapterVideoPromptInput,
+    },
+    Delete {
+        downstream_strategy: DownstreamConflictStrategy,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct VideoPromptMutationOutcome {
+    pub prompt: Option<ChapterVideoPromptSummary>,
+    pub deletion: VideoPromptDeletionEffects,
+    pub cancelled_workflows: Vec<crate::workflow::WorkflowCancellationResult>,
+}
+
+pub const VIDEO_PROMPT_DEPENDENCY_VIDEO_DELETION_REASON: &str = "关联视频已删除";
+
+#[async_trait::async_trait]
+pub trait VideoPromptWritePort: Send + Sync {
+    async fn optimize_video_prompt(
+        &self,
+        user_id: i64,
+        prompt_id: i64,
+        input: OptimizeChapterVideoPromptInput,
+        host: &mut dyn a4n_video_host_contract::prompt_optimization::VideoPromptOptimizationHost,
+    ) -> Result<VideoPromptMutationOutcome, a4n_error::AppError>;
+
+    async fn mutate_video_prompt(
+        &self,
+        user_id: i64,
+        prompt_id: i64,
+        mutation: VideoPromptMutation,
+    ) -> Result<VideoPromptMutationOutcome, a4n_error::AppError>;
 }

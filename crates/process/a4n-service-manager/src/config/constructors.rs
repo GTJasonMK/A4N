@@ -11,6 +11,7 @@ impl ManagedServiceConfig {
             binary: None,
             url: None,
             env: HashMap::new(),
+            required_external_binary: None,
             startup_timeout_ms: 5_000,
             restart_policy: Default::default(),
             remote_security: Default::default(),

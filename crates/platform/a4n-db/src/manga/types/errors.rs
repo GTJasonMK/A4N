@@ -19,6 +19,29 @@ pub enum MangaPromptRecordError {
     Generation(#[from] GenerationDbError),
 }
 
+impl From<MangaPromptRecordError> for a4n_error::AppError {
+    fn from(error: MangaPromptRecordError) -> Self {
+        match error {
+            MangaPromptRecordError::InvalidArgument(message) => Self::InvalidArgument(message),
+            MangaPromptRecordError::NotFound(message) => Self::NotFound(message),
+            MangaPromptRecordError::Conflict(message) => Self::InvalidState {
+                current: message,
+                operation: "生成漫画阶段产物".into(),
+            },
+            MangaPromptRecordError::Generation(GenerationDbError::InvalidArgument(message)) => {
+                Self::InvalidArgument(message)
+            }
+            MangaPromptRecordError::Generation(GenerationDbError::NotFound(message)) => {
+                Self::NotFound(message)
+            }
+            MangaPromptRecordError::Database { source, .. }
+            | MangaPromptRecordError::Generation(GenerationDbError::Database(source)) => {
+                Self::database(source)
+            }
+        }
+    }
+}
+
 pub(in crate::manga) fn manga_record_database(
     operation: &'static str,
 ) -> impl FnOnce(DbErr) -> MangaPromptRecordError {
@@ -46,4 +69,22 @@ pub enum MangaPipelineDbError {
     InvalidArgument(String),
     #[error(transparent)]
     Generation(#[from] GenerationDbError),
+}
+
+impl From<MangaPipelineDbError> for a4n_error::AppError {
+    fn from(error: MangaPipelineDbError) -> Self {
+        match error {
+            MangaPipelineDbError::InvalidArgument(message)
+            | MangaPipelineDbError::Generation(GenerationDbError::InvalidArgument(message)) => {
+                Self::InvalidArgument(message)
+            }
+            MangaPipelineDbError::Generation(GenerationDbError::NotFound(message)) => {
+                Self::NotFound(message)
+            }
+            MangaPipelineDbError::Database(error)
+            | MangaPipelineDbError::Generation(GenerationDbError::Database(error)) => {
+                Self::database(error)
+            }
+        }
+    }
 }

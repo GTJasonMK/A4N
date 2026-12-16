@@ -91,9 +91,6 @@ async fn project_and_chapter(db: &impl crate::DbExecutor, title: &str) -> (i64, 
 async fn standalone_comic_project_and_chapter(db: &DatabaseConnection, title: &str) -> (i64, i64) {
     use a4n_db_models::models::canvas::{canvas_text_asset, canvas_text_asset_version};
 
-    a4n_migration::migrations::canvas_project_split::ensure_complete(db)
-        .await
-        .expect("测试库应完成 Canvas 项目拆分迁移");
     let project = crate::project::create_standalone_comic_project_record(
         db,
         1,
@@ -416,12 +413,13 @@ async fn sync_page_prompts_preserves_images_and_unmentioned_pages() {
     );
     let mut changed_drafts = drafts.clone();
     changed_drafts[0].image_prompt = "已修改绘图提示词".to_string();
+    let update_time = fixed_time(2) + chrono::Duration::nanoseconds(123_456_789);
     let rows = sync_manga_page_prompts_by_chapter(
         &db,
         project_id,
         chapter_id,
         changed_drafts,
-        fixed_time(2),
+        update_time,
     )
     .await
     .unwrap();
@@ -434,6 +432,10 @@ async fn sync_page_prompts_preserves_images_and_unmentioned_pages() {
         .await
         .unwrap();
     assert_eq!(stored.len(), 3);
+    for (returned, persisted) in rows.iter().zip(&stored) {
+        assert_eq!(returned.id, persisted.id);
+        assert_eq!(returned.updated_at, persisted.updated_at);
+    }
     assert_eq!(stored[0].id, kept.id);
     assert_eq!(stored[0].generated_image_id, Some(9901));
     assert_eq!(stored[0].status, "completed");
@@ -963,7 +965,7 @@ async fn deleting_manga_pages_removes_their_images_and_queues_file_cleanup() {
             image_prompt: Set(format!("第 {page_number} 页")),
             dialogue_text: Set(None),
             characters_in_frame: Set(Some(json!([]))),
-            layout: Set(Some(if page_number == 2 {
+            layout: Set(Some(if page_number == 1 {
                 // Bulk recovery must not depend on parsing a damaged page projection.
                 json!({"schema_version":"manga_page_generation_v4", "pipeline":{"stage":"slots","status":"pending"}})
             } else {
@@ -1010,14 +1012,49 @@ async fn deleting_manga_pages_removes_their_images_and_queues_file_cleanup() {
     .await
     .unwrap();
 
-    delete_manga_page_by_number(&db, project_id, chapter_id, 1)
+    let planned_page = json!({
+        "page_number": 1,
+        "content": {
+            "summary": "角色对峙", "source_span_ids": [],
+            "beat_refs": [{"unit_id": "unit-1", "beat_id": "beat-1"}],
+            "action": "抬头", "reaction": null, "dialogue_intent": null,
+            "entry_state": "平静", "exit_state": "紧张"
+        }
+    });
+    upsert_manga_pipeline_artifact(
+        &db,
+        MangaPipelineArtifactDraft {
+            project_id,
+            chapter_id,
+            stage: MangaPipelineArtifactStage::PageSlots,
+            page_number: None,
+            input_fingerprint: "shorter-pagination".into(),
+            payload: json!({"schema_version": "manga_page_slots_v1", "pages": [planned_page]}),
+            stale: false,
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        delete_manga_page_by_number(&db, project_id, chapter_id, 1).await,
+        Err(MangaPromptRecordError::InvalidArgument(message)) if message.contains("仍包含该页面")
+    ));
+    delete_manga_page_by_number(&db, project_id, chapter_id, 2)
         .await
         .unwrap();
     assert!(
         chapter_manga_prompt::Entity::find()
             .filter(chapter_manga_prompt::Column::ProjectId.eq(project_id))
             .filter(chapter_manga_prompt::Column::ChapterId.eq(chapter_id))
-            .filter(chapter_manga_prompt::Column::PageNumber.eq(1))
+            .filter(chapter_manga_prompt::Column::PageNumber.eq(2))
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        generated_image::Entity::find_by_id(image_ids[1])
             .one(&db)
             .await
             .unwrap()
@@ -1028,13 +1065,6 @@ async fn deleting_manga_pages_removes_their_images_and_queues_file_cleanup() {
             .one(&db)
             .await
             .unwrap()
-            .is_none()
-    );
-    assert!(
-        generated_image::Entity::find_by_id(image_ids[1])
-            .one(&db)
-            .await
-            .unwrap()
             .is_some()
     );
     assert_eq!(
@@ -1042,7 +1072,7 @@ async fn deleting_manga_pages_removes_their_images_and_queues_file_cleanup() {
             .await
             .unwrap()
             .iter()
-            .filter(|artifact| artifact.page_number == Some(1))
+            .filter(|artifact| artifact.page_number == Some(2))
             .count(),
         0
     );
@@ -1051,7 +1081,7 @@ async fn deleting_manga_pages_removes_their_images_and_queues_file_cleanup() {
     assert_eq!(
         cleanup_after_page[0].payload_json["paths"],
         json!([format!(
-            "projects/{project_id}/images/manga-delete-page-1.png"
+            "projects/{project_id}/images/manga-delete-page-2.png"
         )])
     );
 
@@ -1062,7 +1092,7 @@ async fn deleting_manga_pages_removes_their_images_and_queues_file_cleanup() {
         1
     );
     assert!(
-        generated_image::Entity::find_by_id(image_ids[1])
+        generated_image::Entity::find_by_id(image_ids[0])
             .one(&db)
             .await
             .unwrap()

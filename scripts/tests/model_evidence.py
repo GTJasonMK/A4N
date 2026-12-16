@@ -11,6 +11,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 INPUT_ROOTS = ("crates/", "prompts/", "scripts/", "frontend/src/", "frontend/e2e/", "frontend/public/", ".github/", ".githooks/", ".cargo/", "tools/onnxruntime/")
 INPUT_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", ".gitignore", "AGENTS.md"}
+CREATION_BUILD_FEATURE = "a4n-control/embedded-capabilities"
 
 
 class EvidenceError(ValueError):
@@ -66,6 +67,8 @@ def verify_report(path: Path, *, root: Path = ROOT, require_full: bool = True) -
         raise EvidenceError("报告没有成功完成")
     if require_full and report.get("profile") != "model-full":
         raise EvidenceError("合并必须使用 model-full 报告")
+    if require_full and report.get("worktree_only"):
+        raise EvidenceError("工作区验证报告不能用于发布验收")
     current = input_snapshot(root)
     if report.get("inputs") != current or report.get("finished_inputs_sha256") != current["sha256"]:
         raise EvidenceError("源码、提示词、测试、素材、配置、锁文件或构建选项已改变，旧报告失效")
@@ -109,7 +112,7 @@ def verify_report(path: Path, *, root: Path = ROOT, require_full: bool = True) -
     suites = report.get("suites")
     if not isinstance(suites, dict) or not suites or any(row.get("status") != "passed" or row.get("executed", 0) <= 0 for row in suites.values()):
         raise EvidenceError("测试套件未执行、跳过、超时或失败")
-    if require_full:
+    if report.get("profile") == "model-full":
         creation = report.get("creation")
         if not isinstance(creation, dict):
             raise EvidenceError("缺少完整 CLI/浏览器流程验证")
@@ -117,8 +120,10 @@ def verify_report(path: Path, *, root: Path = ROOT, require_full: bool = True) -
         creation_report = json.loads(creation_path.read_text())
         if creation_report.get("success") is not True or not creation_report.get("source", {}).get("matches_current_worktree"):
             raise EvidenceError("完整创作流程没有在相同版本通过")
-        if report.get("build_features")!={"rust_tests":"default","creation":"a4n-server/embedded-capabilities"}:raise EvidenceError("完整验收构建 feature 记录不一致")
+        if report.get("build_features") != {"rust_tests": "default", "creation": CREATION_BUILD_FEATURE}:
+            raise EvidenceError("完整验收构建 feature 记录不一致")
         if not report.get("native_artifacts"):raise EvidenceError("完整验收缺少实际媒体工具/运行库指纹")
+    if require_full:
         tree=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],cwd=root,text=True).strip()
         if report.get("tested_tree")!=tree:raise EvidenceError("完整验收内容树已变化")
         if subprocess.check_output(["git","status","--porcelain"],cwd=root).strip():raise EvidenceError("完整验收的最终工作区必须干净")

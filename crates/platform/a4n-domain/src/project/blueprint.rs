@@ -104,11 +104,25 @@ pub const BLUEPRINT_GENERATION_KIND: &str = "blueprint_generation";
 pub const BLUEPRINT_BASE_PROMPT: &str = "blueprint";
 pub const BLUEPRINT_STAGE_SYSTEM_PROMPT: &str = "blueprint_stage_system";
 pub const BLUEPRINT_STAGE_USER_PROMPT: &str = "blueprint_stage_user";
-pub const BLUEPRINT_GENERATION_PROMPTS: [&str; 3] = [
+pub const BLUEPRINT_GENERATION_PROMPTS: [&str; 7] = [
     BLUEPRINT_BASE_PROMPT,
     BLUEPRINT_STAGE_SYSTEM_PROMPT,
     BLUEPRINT_STAGE_USER_PROMPT,
+    "blueprint_story_core",
+    "blueprint_world",
+    "blueprint_characters",
+    "blueprint_relationships",
 ];
+
+pub fn blueprint_stage_prompt_name(stage: &str) -> Result<&'static str, String> {
+    match stage {
+        "story_core" => Ok("blueprint_story_core"),
+        "world" => Ok("blueprint_world"),
+        "characters" => Ok("blueprint_characters"),
+        "relationships" => Ok("blueprint_relationships"),
+        _ => Err(format!("未知蓝图阶段：{stage}")),
+    }
+}
 pub const BLUEPRINT_REFINEMENT_TASK_KIND: &str = "blueprint_refinement";
 pub const BLUEPRINT_REFINEMENT_WORKFLOW_KIND: &str = "blueprint_refine";
 pub const BLUEPRINT_REFINEMENT_MODE: &str = "refine";

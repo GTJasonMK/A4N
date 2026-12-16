@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import signal
 import shutil
 import subprocess
@@ -17,19 +18,23 @@ import sys
 import tempfile
 import time
 import uuid
+import urllib.error
+import urllib.request
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from run_browser_full_project_e2e import (
     RunnerError, configure_onnxruntime, ensure_executable, free_port,
     provider_audit, secure_mkdir, start_process, stop_process, wait_http, write_report,
     tail,
 )
-from run_cli_contract_e2e import Cli, checked, secure_json
+from run_cli_contract_e2e import Cli, checked, secure_json, wait_package_startup
 from run_all_workflows_e2e import FIXTURE_PATHS
+from model_evidence import CREATION_BUILD_FEATURE
 from runner_support import raise_interrupted
 
 ROOT = Path(__file__).resolve().parents[2]
+CAPABILITY_PUBLIC_KEY = Path("crates/process/a4n-process-catalog/capability-package.pub")
 STAGES = ("inspiration", "blueprint", "outline", "chapter", "analysis", "director", "shooting", "segments", "media")
 SUITES = {
     "provider_access": ("run_provider_access_cli_e2e.py", set(STAGES)),
@@ -62,11 +67,300 @@ BROWSER_FEATURE_SPECS = (
     "./e2e/full-project/full-project.e2e.mjs",
     "./e2e/package-lifecycle/package-lifecycle.e2e.mjs",
 )
-BINARIES = ("a4n", "a4n-server", "a4n-migration", "a4n-novel-planning-worker")
 EMBEDDING_DIMENSION = 384
 
 
-def source_fingerprint(root: Path = ROOT) -> str:
+REMOVED_AGENT_HOST_CALLBACKS = (
+    "/agent/lease/renew",
+    "/agent/activation",
+    "/agent/usage",
+    "/agent/wait-run",
+    "/agent/context-summary",
+    "/agent/execution/lookup",
+    "/agent/execution/prepare",
+    "/agent/execution/update",
+    "/agent/execution/result",
+    "/agent/memory",
+    "/agent/tools/search",
+    "/agent/tools/describe",
+    "/agent/skills/search",
+    "/agent/skills/load",
+    "/agent/scope/chapters",
+    "/agent/history",
+    "/agent/editor/wait",
+    "/agent/editor/expire",
+    "/agent/approval/expire",
+    "/agent/recovery/expired",
+    "/agent/wait/scan",
+    "/agent/wait/wake",
+    "/agent/inbox/claim",
+    "/agent/inbox/consume",
+    "/agent/inbox/persist",
+    "/agent/inbox/message",
+    "/agent/message",
+    "/agent/budget",
+    "/agent/result-refs",
+    "/agent/approval/check",
+    "/agent/approval/request",
+    "/agent/delegation/review",
+    "/agent/delegation/scope",
+    "/agent/delegation/thread",
+    "/agent/event",
+    "/agent/delegation/start",
+    "/agent/generation/cancel/scan",
+    "/agent/workflow/cancel/scan",
+)
+
+
+def verify_agent_host_boundary(control_url: str) -> dict:
+    statuses = {}
+    for method, path, expected in [
+        *(("POST", path, 404) for path in REMOVED_AGENT_HOST_CALLBACKS),
+        ("GET", "/agent/package", 401),
+    ]:
+        request = urllib.request.Request(control_url + "/internal" + path, method=method,
+                                         data=b"{}" if method == "POST" else None,
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                status = response.status
+        except urllib.error.HTTPError as error:
+            status = error.code
+            error.close()
+        if status != expected:
+            raise RunnerError(f"Agent Host callback {path} returned {status}, expected {expected}")
+        statuses[path] = status
+    return {"success": True, "removed_callbacks": len(REMOVED_AGENT_HOST_CALLBACKS), "statuses": statuses}
+
+
+def process_tools(root: Path = ROOT) -> list[dict]:
+    catalog = root / "crates/process/a4n-process-catalog"
+    workers = json.loads((catalog / "worker-catalog.json").read_text())
+    selected = {"a4n", "a4n-server", "a4n-control", "a4n-edge", "a4n-migration"}
+    selected.update(worker["launcher"] for worker in workers)
+    release_rows = subprocess.check_output(["ruby", root / "scripts/release_manifest.rb", "tool-rows"], text=True)
+    tools = [{"package": package, "binary": binary} for package, binary in
+             (row.split("\t", 1) for row in release_rows.splitlines()) if binary in selected]
+    if {tool["binary"] for tool in tools} != selected:
+        raise RunnerError("进程 catalog 缺少独立 Worker 的发布工具")
+    return tools
+
+
+BINARIES = tuple(tool["binary"] for tool in process_tools())
+
+
+def install_prebundled_fixture(source: Path, data: Path) -> None:
+    # Development fixture only; production signature/install acceptance uses real signed bundles.
+    catalog = source / "crates/process/a4n-capability-catalog/capability-package-catalog.json"
+    packages = json.loads(catalog.read_text())["packages"]
+    secure_json(secure_mkdir(data / "packages") / "installed-packages.json", {
+        "schema_version": 1,
+        "packages": [{"id": package["id"], "version": "0.1.0", "root": "builtin",
+                      "manifest_sha256": hashlib.sha256(catalog.read_bytes()).hexdigest()} for package in packages],
+    })
+
+
+def build_signed_frontend_fixture(source: Path, binaries: Path, secret: Path, fixture: Path) -> None:
+    target = subprocess.check_output(["rustc", "-vV"], text=True).split("host: ", 1)[1].splitlines()[0]
+    release = ["ruby", str(source / "scripts/release_manifest.rb")]
+    selection = ["--target", target, "--package-set", "full"]
+    plan = json.loads(subprocess.check_output([*release, "bundle-plan", *selection]))
+    subprocess.run(["node", source / "scripts/dev/build-capability-frontend-modules.mjs",
+                    "--package-set", "full", "--output", fixture], cwd=source, check=True)
+    for package, owner in plan["packages"].items():
+        if not owner["frontend"]:
+            continue
+        bundle = fixture / "bundles" / package
+        for module in owner["frontend"]:
+            relative = Path("frontend") / module / "module.js"
+            (bundle / relative).parent.mkdir(parents=True, exist_ok=True)
+            os.link(fixture / relative, bundle / relative)
+        for program in owner["binaries"]:
+            (bundle / "bin").mkdir(exist_ok=True)
+            os.link(binaries / program, bundle / "bin" / program)
+        manifest = bundle / "package-manifest.json"
+        subprocess.run([*release, "bundle-manifest", *selection, "--package-root", bundle,
+                        "--capability-only", "--owned-package", package, "--require-frontend-modules",
+                        "--version", plan["version"], "--output", manifest], check=True)
+        signature = manifest.with_suffix(".json.sig")
+        subprocess.run(["minisign", "-S", "-s", secret, "-m", manifest, "-x", signature],
+                       check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["minisign", "-V", "-H", "-q", "-p", source / CAPABILITY_PUBLIC_KEY,
+                        "-m", manifest, "-x", signature], check=True)
+    shutil.copyfile(source / CAPABILITY_PUBLIC_KEY, fixture / "key.pub")
+    (fixture / "frontend-sha256").write_text(frontend_fingerprint(source))
+
+
+def install_signed_frontend_fixture(data: Path, fixture: Path) -> None:
+    packages = data / "packages"
+    installed = packages / "installed-packages.json"
+    lock = json.loads(installed.read_text())
+    for entry in lock["packages"]:
+        bundle = fixture / "bundles" / entry["id"]
+        if not bundle.is_dir():
+            continue
+        relative = Path("bundles") / entry["id"]
+        shutil.copytree(bundle, packages / relative, copy_function=os.link)
+        manifest = (bundle / "package-manifest.json").read_bytes()
+        entry.update(root=relative.as_posix(), version=json.loads(manifest)["version"],
+                     manifest_sha256=hashlib.sha256(manifest).hexdigest())
+    staged = installed.with_suffix(".new")
+    secure_json(staged, lock)
+    staged.replace(installed)
+
+
+def build_creation_fixture(report_dir: Path, source: Path, supplied: Path | None) -> Path:
+    if supplied:
+        fixture = supplied.resolve() / "frontend-fixture"
+        if (fixture / "frontend-sha256").read_text() != frontend_fingerprint(source):
+            raise RunnerError("指定能力前端模块与本次被测源码不同")
+        shutil.copyfile(fixture / "key.pub", source / CAPABILITY_PUBLIC_KEY)
+        binaries = build_binaries(report_dir, supplied, source)
+        shutil.copytree(fixture, binaries / "frontend-fixture")
+        return binaries
+    with tempfile.TemporaryDirectory(dir=report_dir, prefix=".fixture-signing-") as directory:
+        key = Path(directory) / "private.key"
+        public = Path(directory) / "public.key"
+        subprocess.run(["minisign", "-G", "-W", "-p", public, "-s", key], check=True, stdout=subprocess.DEVNULL)
+        shutil.copyfile(public, source / CAPABILITY_PUBLIC_KEY)
+        binaries = build_binaries(report_dir, None, source)
+        build_signed_frontend_fixture(source, binaries, key, binaries / "frontend-fixture")
+        return binaries
+
+
+def inject_optional_startup_failure(report_dir: Path, binary: Path, worker: str = "source-snapshot-worker") -> tuple[Path, Path]:
+    marker = report_dir / (worker + ".repaired")
+    wrapper = report_dir / (worker + ".sh")
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f"if [ ! -f {shlex.quote(str(marker))} ]; then\n"
+        f"  echo {shlex.quote('injected ' + worker + ' startup failure (exit 71)')} >&2\n"
+        "  exit 71\n"
+        "fi\n"
+        f"exec {shlex.quote(str(binary))} \"$@\"\n"
+    )
+    wrapper.chmod(0o700)
+    return wrapper, marker
+
+
+def process_ids(binary: Path) -> list[int]:
+    matches = []
+    for process in Path("/proc").iterdir():
+        if not process.name.isdigit():
+            continue
+        try:
+            executable = (process / "exe").resolve(strict=True)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if executable == binary:
+            matches.append(int(process.name))
+    return matches
+
+
+def unique_process_id(binary: Path) -> int:
+    matches = process_ids(binary)
+    if len(matches) != 1:
+        raise RunnerError(f"隔离环境应当恰有一个 {binary.name} 进程，实际为 {matches}")
+    return matches[0]
+
+
+def verify_optional_startup_isolation(cli: Cli, fixtures: list[tuple[str, str, Path]]) -> dict:
+    def overview():
+        return checked(cli, ["call", "get_package_overview", "--args", "{}"], "package overview")[0]["data"]
+
+    def availability():
+        return checked(cli, ["call", "list_package_command_availability", "--args", "-"],
+                       "canvas admission", json.dumps({"input": {"commands": ["save_canvas_graph"]}}))[0]["data"][0]
+
+    before = overview()
+    failed_packages = []
+    for package_id, worker, _ in fixtures:
+        failed = next(package for package in before if package["package_id"] == package_id)
+        operation = failed.get("lifecycle") or {}
+        if (failed["host_state"] != "disabled" or failed["health"] == "healthy"
+                or operation.get("state") != "failed" or worker not in operation.get("error", "")):
+            raise RunnerError(f"可选 Worker 启动失败没有隔离并记录原因: {failed}")
+        failed_packages.append(failed)
+    required = [package for package in before if package["required"]]
+    if not required or not all(package["host_state"] == "enabled" for package in required):
+        raise RunnerError("可选 Worker 失败影响了核心功能包")
+    denied = availability()
+    if denied["available"] or denied["reason_code"] != "disabled":
+        raise RunnerError(f"失败能力仍允许调用: {denied}")
+    for package_id, _, marker in fixtures:
+        marker.write_text("repaired\n")
+        enabled = checked(cli, ["call", "start_package_lifecycle", "--args", "-", "--allow-destructive"],
+                          "repair package without Host restart", json.dumps({"input": {
+                              "package_id": package_id, "action": "enable", "operation_id": str(uuid.uuid4()),
+                          }}))[0]["data"]
+        if enabled["state"] != "completed":
+            raise RunnerError(f"修复后无法启用可选 Worker: {enabled}")
+    recovered = [package for package in overview() if package["package_id"] in {entry[0] for entry in fixtures}]
+    allowed = availability()
+    if (len(recovered) != len(fixtures)
+            or not all(package["host_state"] == "enabled" and package["health"] == "healthy" for package in recovered)
+            or not allowed["available"]):
+        raise RunnerError(f"修复后的能力状态或准入未恢复: {recovered}, {allowed}")
+    return {"success": True, "before": failed_packages, "denied": denied, "after": recovered, "allowed": allowed}
+
+
+def verify_video_worker_lifecycle(cli: Cli, binaries: Path, video_file: Path) -> dict:
+    def call(command, args, *, destructive=False):
+        parts = ["call", command, "--args", "-"]
+        if destructive:
+            parts.append("--allow-destructive")
+        return checked(cli, parts, command, json.dumps(args))[0]["data"]
+
+    def lifecycle(action):
+        operation = call("start_package_lifecycle", {"input": {
+            "package_id": "video", "action": action, "operation_id": str(uuid.uuid4()),
+        }}, destructive=True)
+        if operation["state"] != "completed":
+            raise RunnerError(f"共享依赖验收中的 Video {action} 未完成: {operation}")
+        return operation
+
+    project = call("create_canvas_project", {"input": {"title": "shared video record ownership"}})
+    imported = call("import_canvas_media", {"input": {
+        "project_id": project["id"], "media_kind": "video", "file_name": "shared-video.mp4",
+        "mime_type": "video/mp4", "data_base64": base64.b64encode(video_file.read_bytes()).decode(),
+    }})
+    video_id = imported["video"]["id"]
+
+    def playback_hash():
+        playback = call("load_video_playback_data", {"videoId": video_id})
+        content = base64.b64decode(playback["data_base64"], validate=True)
+        if not content or playback["mime_type"] != "video/mp4":
+            raise RunnerError("Canvas 视频没有返回有效播放数据")
+        return hashlib.sha256(content).hexdigest()
+
+    expected = playback_hash()
+    video_worker = binaries / "a4n-video-record-worker"
+    media_worker = binaries / "a4n-artifact-media-worker"
+    video_pid = unique_process_id(video_worker)
+    media_pid = unique_process_id(media_worker)
+    evidence = {"project_id": project["id"], "video_id": video_id,
+                "playback_sha256": expected, "video_pid": video_pid, "media_pid": media_pid}
+    secure_json(video_file.parent / "shared-video-worker-before.json", evidence)
+    disabled = lifecycle("disable")
+    secure_json(video_file.parent / "shared-video-worker-disabled.json", {**evidence, "operation": disabled})
+    try:
+        actual = playback_hash()
+        if process_ids(video_worker):
+            raise RunnerError("停用 Video 后导演 Worker 仍然在运行")
+        if actual != expected or unique_process_id(media_worker) != media_pid:
+            raise RunnerError("停用 Video 改变了 Canvas 的媒体 Worker 或播放数据")
+    finally:
+        enabled = lifecycle("enable")
+    restarted_pid = unique_process_id(video_worker)
+    if restarted_pid == video_pid or unique_process_id(media_worker) != media_pid:
+        raise RunnerError("重新启用 Video 时 Worker 生命周期错误")
+    return {"success": True, "project_id": project["id"], "video_id": video_id,
+            "playback_sha256": expected, "video_pid": video_pid, "media_pid": media_pid,
+            "restarted_video_pid": restarted_pid,
+            "disable_operation": disabled["operation_id"], "enable_operation": enabled["operation_id"]}
+
+
+def source_fingerprint(root: Path = ROOT, *, fixture_public_key: bytes | None = None) -> str:
     paths = [root / name for name in ("Cargo.toml", "Cargo.lock", "tools/onnxruntime/VERSION", "scripts/cargo.sh", "scripts/lib/common.sh")]
     paths += [root / name for name in (".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml") if (root / name).is_file()]
     paths += [path for path in (root / "crates").rglob("*") if path.is_file()]
@@ -75,7 +369,7 @@ def source_fingerprint(root: Path = ROOT) -> str:
     paths += [path for path in (root / ".github").rglob("*") if path.is_file()]
     paths += [path for path in (root / "frontend/e2e").rglob("*") if path.is_file()]
     paths += [root / name for name in ("frontend/package.json", "frontend/package-lock.json")]
-    return files_fingerprint(root, checkout_input_paths(root,paths))
+    return files_fingerprint(root, checkout_input_paths(root,paths), fixture_public_key=fixture_public_key)
 
 
 def frontend_fingerprint(root: Path = ROOT) -> str:
@@ -90,11 +384,12 @@ def checkout_input_paths(root:Path,paths:list[Path])->list[Path]:
     return [path for path in paths if str(path.relative_to(root)) in names]
 
 
-def files_fingerprint(root: Path, paths: list[Path]) -> str:
+def files_fingerprint(root: Path, paths: list[Path], *, fixture_public_key: bytes | None = None) -> str:
     digest = hashlib.sha256()
     for path in sorted(paths):
         digest.update(str(path.relative_to(root)).encode() + b"\0")
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+        contents = fixture_public_key if fixture_public_key is not None and path == root / CAPABILITY_PUBLIC_KEY else path.read_bytes()
+        digest.update(hashlib.sha256(contents).digest())
     return digest.hexdigest()
 
 
@@ -118,36 +413,47 @@ def snapshot_source(report_dir: Path, application_source: Path | None = None) ->
         if path.is_file():
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
+            shutil.copy(path, target)
     for name in test_files:
         path = ROOT / name
         if path.is_file():
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
+            shutil.copy(path, target)
     (destination / "frontend/node_modules").symlink_to(ROOT / "frontend/node_modules", target_is_directory=True)
     # Stop dotenv's parent search at the test snapshot, before the user's worktree configuration.
     (destination / ".env").write_text("# Isolated creation E2E environment is supplied by the runner.\n")
     return destination
 
 
+def refresh_snapshot_build_times(source: Path) -> None:
+    # Refresh only after taking the build lock: an earlier queued build may have newer artifacts.
+    for path in (source / "crates").rglob("*"):
+        if path.is_file():
+            path.touch()
+
+
 def build_binaries(report_dir: Path, supplied: Path | None, source: Path) -> Path:
     fingerprint = source_fingerprint(source)
+    tools = process_tools(source)
+    programs = tuple(tool["binary"] for tool in tools)
     if supplied:
         supplied = supplied.resolve()
         receipt = json.loads((supplied / "source.json").read_text())
         if receipt["source_sha256"] != fingerprint:
             raise RunnerError("指定二进制与本次被测源码不同；请去掉 --binaries-dir 重新构建")
-        for name in BINARIES:
+        for name in programs:
             ensure_executable(supplied / name, name)
             if hashlib.sha256((supplied / name).read_bytes()).hexdigest() != receipt["binaries"][name]:
                 raise RunnerError(f"二进制校验值变化：{name}")
         destination = secure_mkdir(report_dir / "bin")
-        for name in (*BINARIES, "source.json"):
+        for name in (*programs, "source.json"):
             shutil.copy2(supplied / name, destination / name)
         return destination
     target_dir, build_lock = build_cache_paths()
     clean_target = should_clean_build_target(target_dir)
+    # Test signing must never populate the workspace's usual executable and library cache.
+    target_dir /= "creation-signed"
     env = os.environ.copy()
     env.update(CARGO_TARGET_DIR=str(target_dir), CARGO_INCREMENTAL="0",
                CARGO_ARTIFACTS_DISABLED="1", CARGO_BUILD_JOBS="2",
@@ -156,12 +462,16 @@ def build_binaries(report_dir: Path, supplied: Path | None, source: Path) -> Pat
     with build_lock.open("a") as lock, (report_dir / "build.log").open("w") as log:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            subprocess.run(["bash", "-c", 'set -euo pipefail; source "$1/scripts/lib/common.sh"; require_onnxruntime; exec "$1/scripts/cargo.sh" build --manifest-path "$1/Cargo.toml" --locked -p a4n-server -p a4n-cli -p a4n-migration -p a4n-novel-planning-worker --features a4n-server/embedded-capabilities', "creation-e2e", str(source)],
+            refresh_snapshot_build_times(source)
+            command = ["build", "--manifest-path", str(source / "Cargo.toml"), "--locked", "--features", CREATION_BUILD_FEATURE]
+            for tool in tools:
+                command += ["-p", tool["package"]]
+            subprocess.run(["bash", "-c", 'set -euo pipefail; task_source="$1"; shift; source "$task_source/scripts/lib/common.sh"; require_onnxruntime; exec "$task_source/scripts/cargo.sh" "$@"', "creation-e2e", str(source), *command],
                            cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
             if source_fingerprint(source) != fingerprint:
                 raise RunnerError("构建修改了输入快照，无法证明验证版本一致")
             hashes = {}
-            for name in BINARIES:
+            for name in programs:
                 shutil.copy2(Path(env["CARGO_TARGET_DIR"]) / "debug" / name, destination / name)
                 hashes[name] = hashlib.sha256((destination / name).read_bytes()).hexdigest()
             secure_json(destination / "source.json", {"source_sha256": fingerprint, "binaries": hashes})
@@ -201,11 +511,7 @@ def build_cache_paths() -> tuple[Path, Path]:
     ).strip())
     work = common.parent / "work"
     if ROOT in (work / "debug", work / "integration"):
-        if target_dir is not None:
-            return target_dir, work / f".{ROOT.name}-build.lock"
-        target_dir = ROOT / "target" / "creation-e2e"
-        target_dir.parent.mkdir(parents=True, exist_ok=True)
-        return target_dir, target_dir.parent / ".creation-e2e-build.lock"
+        return target_dir or ROOT / "target", work / f".{ROOT.name}-build.lock"
     if ROOT.is_relative_to(work / "agent"):
         return target_dir or work / ".build/agent-target", work / ".agent-build.lock"
     if target_dir is not None:
@@ -253,6 +559,16 @@ def selected_browser_specs(include_feature_flows: bool) -> list[str]:
     return specs
 
 
+def authorize_browser_mock_embedding(cli: Cli, provider_url: str) -> None:
+    if urlsplit(provider_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
+        raise RunnerError("浏览器 Mock 授权只接受 loopback 地址")
+    catalog = checked(cli, ["call", "list_model_provider_catalog", "--args", "{}"], "browser provider catalog")[0]["data"]
+    provider = next(item for item in catalog["providers"] if item["id"] == "openai")
+    service = next(item for item in provider["services"] if item["adapter"] == "embedding-api")
+    service.update(default_base_url=provider_url, trusted_internal_origin=True)
+    checked(cli, ["call", "admin_update_model_provider", "--args", "-"], "authorize browser Mock embedding", json.dumps({"input": provider}, ensure_ascii=False))
+
+
 def full_generation_matrix_report(suites: dict) -> dict:
     failed = [
         name
@@ -266,7 +582,8 @@ def full_generation_matrix_report(suites: dict) -> dict:
     }
 
 
-def stop_owned_workers(binary_dir: Path, browser_artifacts: Path | None = None) -> None:
+def stop_owned_workers(binary_dir: Path, browser_artifacts: Path | None = None, *,
+                       installed_bundles: Path | None = None) -> None:
     def workers():
         owned = []
         for process in Path("/proc").iterdir():
@@ -283,7 +600,8 @@ def stop_owned_workers(binary_dir: Path, browser_artifacts: Path | None = None) 
                     is_browser = marker in (process / "environ").read_bytes().split(b"\0")
                 except (FileNotFoundError, PermissionError, ProcessLookupError):
                     pass
-            if executable and (Path(executable).parent == binary_dir or is_browser):
+            is_installed_worker = (installed_bundles is not None and Path(executable).is_relative_to(installed_bundles))
+            if executable and (Path(executable).parent == binary_dir or is_installed_worker or is_browser):
                 owned.append(int(process.name))
         return owned
     for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -405,10 +723,13 @@ def main() -> int:
     parser.add_argument("--report-dir", type=Path)
     parser.add_argument("--postgres-image", default=os.environ.get("A4N_E2E_POSTGRES_IMAGE", "postgres:16"))
     parser.add_argument("--browser-feature-flows", action="store_true", help="在创作阶段外运行完整项目和功能包用户流程")
+    parser.add_argument("--startup-isolation", action="store_true", help="注入可选 Worker 启动失败，验证 Core 存活和原地修复")
     parser.add_argument("--list", action="store_true", help="列出阶段和实际运行的测试组")
     args = parser.parse_args()
     stages = set(STAGES) if not args.stage or "all" in args.stage else set(args.stage)
     suites = selected_suites(stages)
+    if args.browser_feature_flows and "agent_delegation" not in suites:
+        suites.append("agent_delegation")
     browser_specs = selected_browser_specs(args.browser_feature_flows)
     if args.list:
         print(json.dumps({"stages": [s for s in STAGES if s in stages], "cli_suites": suites, "browser_specs": browser_specs}, ensure_ascii=False, indent=2))
@@ -439,7 +760,7 @@ def main() -> int:
     container = "a4n-creation-e2e-" + run_id.lower()
     postgres_started = False
     try:
-        for program in ("cargo", "node", "npm", "docker", "ffmpeg"):
+        for program in ("cargo", "node", "npm", "docker", "ffmpeg", "minisign"):
             if shutil.which(program) is None:
                 raise RunnerError(f"缺少运行依赖：{program}")
         ensure_executable(ROOT / "tools/qdrant/bin/qdrant", "Qdrant")
@@ -448,8 +769,13 @@ def main() -> int:
         if not (ROOT / "frontend/node_modules/vite/bin/vite.js").is_file():
             raise RunnerError("前端依赖未安装，请先在 frontend 运行 npm ci")
         source = snapshot_source(report_dir, args.application_source)
-        report["source"] = {"path": str(source), "sha256": source_fingerprint(source), "frontend_sha256": frontend_fingerprint(source)}
-        binaries = build_binaries(report_dir, args.binaries_dir, source)
+        binaries = build_creation_fixture(report_dir, source, args.binaries_dir)
+        fixture_public_key = (source / CAPABILITY_PUBLIC_KEY).read_bytes()
+        report["source"] = {
+            "path": str(source), "sha256": source_fingerprint(source),
+            "frontend_sha256": frontend_fingerprint(source),
+            "fixture_public_key_sha256": hashlib.sha256(fixture_public_key).hexdigest(),
+        }
         report["binaries"] = str(binaries)
         frontend = source / "frontend"
         env = {k: v for k, v in os.environ.items() if not k.startswith("A4N_") or k.startswith("A4N_WDIO_") or k == "A4N_ONNXRUNTIME_ROOT"}
@@ -470,6 +796,7 @@ def main() -> int:
         password = secrets.token_urlsafe(32)
         pg_env = {**env, "POSTGRES_PASSWORD": password}
         data = secure_mkdir(report_dir / "data")
+        install_prebundled_fixture(source, data)
         pgdata = secure_mkdir(data / "postgres")
         with (report_dir / "postgres.log").open("w") as log:
             subprocess.run(["docker", "run", "-d", "--name", container, "--shm-size=256m", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_USER=a4n_e2e", "-e", "POSTGRES_DB=a4n_e2e",
@@ -506,7 +833,7 @@ def main() -> int:
             "A4N_BOOTSTRAP_ADMIN_USERNAME": username, "A4N_BOOTSTRAP_ADMIN_EMAIL": "creation-e2e@example.invalid", "A4N_BOOTSTRAP_ADMIN_PASSWORD": password,
             "A4N_PASSWORD": password, "A4N_PROMPT_SERVICE_PROMPTS_DIR": str(source / "prompts"), "A4N_FRONTEND_DIST": str(frontend / "dist"),
             "A4N_E2E_EMBEDDING_DIMENSION": str(EMBEDDING_DIMENSION),
-            "A4N_CONTROL_BINARY": str(binaries / "a4n-server"), "A4N_EDGE_BINARY": str(binaries / "a4n-server"),
+            "A4N_CONTROL_BINARY": str(binaries / "a4n-control"), "A4N_EDGE_BINARY": str(binaries / "a4n-edge"),
             "A4N_PUBLIC_LLM_NAME": "Creation E2E LLM", "A4N_PUBLIC_LLM_PROVIDER": "openai", "A4N_PUBLIC_LLM_BASE_URL": provider_url,
             "A4N_PUBLIC_LLM_API_KEY": "a4n-e2e-provider-key", "A4N_PUBLIC_LLM_MODEL": "a4n-creation-journey", "A4N_PUBLIC_LLM_MAX_CONTEXT_TOKENS": "128000", "A4N_PUBLIC_LLM_MAX_OUTPUT_TOKENS": "8192",
             "A4N_PUBLIC_IMAGE_NAME": "Creation E2E Image", "A4N_PUBLIC_IMAGE_BACKEND": "openai-compatible-image-edit", "A4N_PUBLIC_IMAGE_BASE_URL": provider_url,
@@ -519,7 +846,14 @@ def main() -> int:
             secure_mkdir(data / name)
         for worker in json.loads((source / "crates/process/a4n-process-catalog/worker-catalog.json").read_text()):
             env[worker["addr_env"]] = f"127.0.0.1:{port()}"
-            env[worker["addr_env"].removesuffix("_ADDR") + "_BINARY"] = str(binaries / ("a4n-novel-planning-worker" if worker["binary"] == "a4n-novel-planning-worker" else "a4n-server"))
+            env[worker["addr_env"].removesuffix("_ADDR") + "_BINARY"] = str(binaries / worker["launcher"])
+        if args.startup_isolation:
+            startup_fixtures = []
+            for package_id, worker in [("lineage-view", "source-snapshot-worker"), ("canvas", "canvas-record-worker")]:
+                wrapper, marker = inject_optional_startup_failure(report_dir, binaries / ("a4n-" + worker), worker)
+                env["A4N_" + worker.replace("-", "_").upper() + "_BINARY"] = str(wrapper)
+                startup_fixtures.append((package_id, worker, marker))
+            report["startup_isolation"] = {"success": False, "workers": [entry[1] for entry in startup_fixtures], "failure_exit_code": 71}
         configure_onnxruntime(env)
         secure_json(report_dir / "qdrant.yaml", {"storage": {"storage_path": str(data / "qdrant"), "snapshots_path": str(data / "qdrant-snapshots")}, "service": {"host": "127.0.0.1", "http_port": qdrant_http, "grpc_port": qdrant_grpc}, "telemetry_disabled": True})
         video = report_dir / "fixture.mp4"
@@ -536,19 +870,32 @@ def main() -> int:
             subprocess.run([str(binaries / "a4n-migration")], cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=60)
         server = start("server", [str(binaries / "a4n-server")])
         wait_http(server_url + "/api/health", process=server, timeout=90)
+        report["agent_host_boundary"] = verify_agent_host_boundary("http://" + env["A4N_CONTROL_ADDR"])
         cli = Cli(str(binaries / "a4n"), server_url, data / "bootstrap.json", data / "bootstrap-context.json", 60, env)
         checked(cli, ["health"], "health")
         checked(cli, ["capabilities", "check"], "CLI/Server contract")
         checked(cli, ["auth", "login", "--username", username, "--password-stdin"], "login", password + "\n")
+        wait_package_startup(cli)
+        if args.startup_isolation:
+            control_before = unique_process_id(binaries / "a4n-control")
+            report["startup_isolation"].update(verify_optional_startup_isolation(cli, startup_fixtures))
+            control_after = unique_process_id(binaries / "a4n-control")
+            if control_before != control_after:
+                raise RunnerError("可选能力修复期间 Control 重启了")
+            report["startup_isolation"]["control_pid"] = control_after
+            write_report(report_dir / "report.json", report)
         pending_index = checked(
             cli, ["call", "list_pending_task_index", "--args", "{}"], "admin pending task index",
         )[0]["data"]
         if not isinstance(pending_index, list):
             raise RunnerError("管理员待处理任务索引必须返回列表")
         report["admin_pending_task_index"] = {"success": True, "count": len(pending_index)}
-        for package in ("ai-workflow", "vector-rag", "video", "manga", "agent", "canvas", "export", "external-import", "galgame"):
+        for package in ("ai-workflow", "embedding-api", "vector-rag", "video", "manga", "agent", "canvas", "export", "external-import", "galgame"):
             checked(cli, ["call", "start_package_lifecycle", "--args", "-", "--allow-destructive"], "enable " + package,
                     json.dumps({"input": {"package_id": package, "action": "enable", "operation_id": str(uuid.uuid4())}}))
+        if args.browser_feature_flows:
+            report["video_worker_lifecycle"] = verify_video_worker_lifecycle(cli, binaries, video)
+            write_report(report_dir / "report.json", report)
         def execute_suite(name: str) -> None:
             script = SUITES[name][0] if name in SUITES else FULL_GENERATION_SUITES[name]
             output = report_dir / (name + ".json")
@@ -572,7 +919,7 @@ def main() -> int:
                     "--username", username, "--provider-url", provider_url,
                     "--provider-log", str(request_log), "--report", str(output),
                 ]
-            if name in {"checkpoints", "facts", "scene_sync", "agent_delegation", "media_authoring"}:
+            if name in {"checkpoints", "facts", "scene_sync", "agent_delegation", "media_authoring", "director"}:
                 command += ["--embedding-dimension", str(EMBEDDING_DIMENSION)]
             if name=="model_probes":command += ["--postgres-container",container]
             if name == "authoring":
@@ -660,6 +1007,8 @@ def main() -> int:
                 f"上游测试组 {pre_browser_failed} 未通过；浏览器阶段未执行",
             )
         else:
+            install_signed_frontend_fixture(data, binaries / "frontend-fixture")
+            authorize_browser_mock_embedding(cli, provider_url)
             for index, spec in enumerate(browser_specs):
                 name = Path(spec).stem
                 browser_log_path = report_dir / ("browser.log" if index == 0 else f"browser-{name}.log")
@@ -788,14 +1137,19 @@ def main() -> int:
         for process, handle in reversed(processes):
             cleanup(f"进程 {process.pid}", lambda: stop_process(process, handle))
         if "binaries" in report:
-            cleanup("Worker/Chromium", lambda: stop_owned_workers(Path(report["binaries"]), report_dir / "browser"))
+            cleanup("Worker/Chromium", lambda: stop_owned_workers(
+                Path(report["binaries"]), report_dir / "browser", installed_bundles=report_dir / "data/packages/bundles",
+            ))
         if postgres_started:
             cleanup("PostgreSQL", lambda: stop_postgres(container, report_dir / "postgres.log"))
         if browser_tmp is not None:
             cleanup("Chromium 临时目录", lambda: shutil.rmtree(browser_tmp))
         if "source" in report:
             cleanup("源码版本核对", lambda: report["source"].update(
-                matches_current_worktree=source_fingerprint() == report["source"]["sha256"] and frontend_fingerprint() == report["source"]["frontend_sha256"]))
+                matches_current_worktree=(
+                    source_fingerprint(fixture_public_key=fixture_public_key) == source_fingerprint(source) == report["source"]["sha256"]
+                    and frontend_fingerprint() == report["source"]["frontend_sha256"]
+                )))
         write_report(report_dir / "report.json", report)
         print(json.dumps({"success": report["success"], "stages": report["stages"], "report": str(report_dir / "report.json")}, ensure_ascii=False), flush=True)
     return 0 if report["success"] else 1

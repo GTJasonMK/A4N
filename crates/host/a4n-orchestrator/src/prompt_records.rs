@@ -1,28 +1,18 @@
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{HashMap, HashSet};
 
 use a4n_api_contract::prompt::{
-    AbRenderResult, CategoryInfo, ProjectPromptOverrideSummary, PromptAssemblyBlockKind,
-    PromptAssemblyConfig, PromptAssemblyInput, PromptAssemblyOutput, PromptAssemblySnapshot,
-    PromptAssemblySource, PromptAssemblySummary, PromptAssemblyTemplateOption,
-    PromptAssemblyTemplateSource, PromptEntrySummary, PromptExecutionContext,
-    PromptMutationApplicationPort, PromptReadApplicationPort, PromptVersionSummary,
-    RemoveOverrideInput, RenderInput, SavePromptAssemblyInput, SetOverrideInput, UpdatePromptInput,
+    AbRenderResult, CategoryInfo, ProjectPromptOverrideSummary, PromptEntrySummary,
+    PromptExecutionContext, PromptMutationApplicationPort, PromptReadApplicationPort,
+    PromptVersionSummary, RemoveOverrideInput, RenderInput, SetOverrideInput, UpdatePromptInput,
     ValidateVarsInput, VersionDiffInput,
 };
 use a4n_error::AppError;
-use a4n_prompt::engine::PromptVersion;
-use a4n_prompt::rendering::PromptRenderer;
-use a4n_prompt_client::PromptClient;
 use a4n_prompt_contract::{
-    CountOutput, PromptBatchUpdate, PromptCategory, PromptEmptyPayload, PromptEntry,
-    PromptHydrateOverride, PromptHydrateOverridesPayload, PromptListOutput, PromptNamePayload,
-    PromptRenderAbOutput, PromptRenderAbPayload, PromptRenderOutput, PromptRenderPayload,
-    PromptSetProjectOverridePayload, PromptUpdateManyPayload, PromptUpdatePayload,
-    PromptValidateOutput, PromptValidatePayload, PromptVersionDiffOutput, PromptVersionDiffPayload,
-    PromptVersionHistoryOutput,
+    CountOutput, PromptBatchUpdate, PromptCategory, PromptDescription, PromptDescriptionsOutput,
+    PromptDescriptionsPayload, PromptEmptyPayload, PromptEntry, PromptListOutput,
+    PromptNamePayload, PromptRenderOutput, PromptRenderResolvedPayload, PromptUpdateManyPayload,
+    PromptUpdatePayload, PromptValidateOutput, PromptValidatePayload, PromptValidateSourcesPayload,
+    PromptVersionDiffOutput, PromptVersionDiffPayload, PromptVersionHistoryOutput,
 };
 use a4n_service_client::sidecar_response_payload;
 use a4n_service_protocol::{
@@ -34,101 +24,32 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::OrchestratorContext;
-use a4n_db::prompt_override::{
-    ProjectOverrideIdentity, normalize_project_override_identity, validate_project_override_content,
-};
+use a4n_db::prompt_override::normalize_project_override_identity;
 use a4n_domain::collaboration::ProjectAccessRole;
 
 const PROJECT_CONTEXT_ROOT: &str = "project_info";
+mod content_documents;
 mod output_definitions;
 use output_definitions::output_definitions;
-const PROJECT_CONTEXT_FIELDS: &[&str] = &[
-    "id",
-    "title",
-    "description",
-    "project_type",
-    "project_kind",
-    "source_sync_status",
-    "status",
-    "current_chapter",
-    "raw_blueprint",
-    "import_analysis_progress",
-    "export_config",
-    "structured_outputs",
-];
-
-fn project_context_variables() -> Vec<String> {
-    PROJECT_CONTEXT_FIELDS
-        .iter()
-        .map(|field| format!("{PROJECT_CONTEXT_ROOT}.{field}"))
-        .collect()
-}
-
-fn variable_root(value: &str) -> &str {
-    value.split(['.', '[']).next().unwrap_or(value)
-}
-
-fn project_context_access_path_available(path: &[String], project_available: bool) -> bool {
-    let Some(root) = path.first() else {
-        return true;
-    };
-    if root != PROJECT_CONTEXT_ROOT {
-        return true;
-    }
-    project_available
-        && (path.len() == 1
-            || (path.len() >= 2
-                && PROJECT_CONTEXT_FIELDS.contains(&path[1].as_str())
-                && (path.len() == 2 || path[1] == "structured_outputs")))
-}
-
-fn project_context_variable_available(value: &str, project_available: bool) -> bool {
-    project_available
-        && (value == PROJECT_CONTEXT_ROOT
-            || project_context_variables().iter().any(|key| key == value)
-            || value.starts_with("project_info.structured_outputs."))
-}
-
-pub(crate) struct PromptRendererAdapter<'a>(
-    pub(crate) &'a dyn a4n_api_contract::prompt::PromptRenderPort,
-);
-#[async_trait]
-impl PromptRenderer for PromptRendererAdapter<'_> {
-    async fn render_prompt(
-        &self,
-        template_name: &str,
-        variables: &HashMap<String, Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        self.0
-            .render_prompt(template_name, variables, project_id)
-            .await
-    }
-
-    async fn render_prompt_for_call(
-        &self,
-        call_key: &str,
-        template_name: &str,
-        variables: &HashMap<String, Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        self.0
-            .render_prompt_for_call(call_key, template_name, variables, project_id)
-            .await
-    }
-}
-
 impl OrchestratorContext {
     pub(crate) async fn list_prompt_records_validated(
         &self,
         context: &PromptExecutionContext,
     ) -> Result<Vec<PromptEntrySummary>, AppError> {
-        Ok(self
-            .prompt_entries_for_execution(context)
-            .await?
+        let entries = self.prompt_entries_for_execution(context).await?;
+        let names = entries
             .iter()
-            .map(prompt_entry_summary)
-            .collect())
+            .map(|entry| entry.name.clone())
+            .collect::<Vec<_>>();
+        let descriptions = self
+            .prompt_descriptions_for_execution(context, &names, false)
+            .await?;
+        entries
+            .iter()
+            .map(|entry| {
+                prompt_entry_summary(entry, descriptions[&entry.name].default_definition.clone())
+            })
+            .collect()
     }
 
     pub(crate) async fn prompt_runtime_entry_validated(
@@ -146,203 +67,14 @@ impl OrchestratorContext {
         self.prompt_entries_for_execution(context).await
     }
 
-    fn prompt_assembly_definition(
-        &self,
-        call_key: &str,
-        prompt_name: &str,
-        project_id: Option<i64>,
-    ) -> Result<(PromptAssemblyConfig, Vec<String>), AppError> {
-        self.prompt_entry(prompt_name)?;
-        let generic_call_key = format!("prompt:{prompt_name}");
-        if call_key != generic_call_key
-            && !self
-                .prompt_registry_assembly_call_keys(prompt_name)
-                .iter()
-                .any(|key| key == call_key)
-        {
-            return Err(AppError::InvalidArgument(format!(
-                "提示词 {prompt_name} 未注册调用归属 {call_key}"
-            )));
-        }
-        let variables = self.prompt_template_variables(prompt_name, project_id)?;
-        let defaults = self.prompt_default_assembly(prompt_name);
-        self.validate_prompt_assembly_config(&defaults, prompt_name, &variables, project_id)
-            .map_err(|error| match error {
-                AppError::InvalidArgument(reason) => {
-                    AppError::ConfigError(format!("{prompt_name} 默认装配无效：{reason}"))
-                }
-                error => error,
-            })?;
-        Ok((defaults, variables))
-    }
-
-    fn validate_prompt_assembly_config(
-        &self,
-        config: &PromptAssemblyConfig,
-        prompt_name: &str,
-        variables: &[String],
-        project_id: Option<i64>,
-    ) -> Result<(), AppError> {
-        config.validate().map_err(AppError::InvalidArgument)?;
-        let project_context_available = project_id.is_some();
-        let variable_available = |name: &str| {
-            name == PROJECT_CONTEXT_ROOT && project_context_available
-                || variables.iter().any(|variable| variable == name)
-        };
-        for block in config.blocks.iter().filter(|block| block.enabled) {
-            match block.kind {
-                PromptAssemblyBlockKind::Template => {
-                    let required = if block.value == prompt_name {
-                        variables.to_vec()
-                    } else {
-                        self.prompt_template_variables(&block.value, project_id)?
-                    };
-                    let paths =
-                        self.prompt_template_variable_access_paths(&block.value, project_id)?;
-                    if !required.iter().all(|variable| variable_available(variable))
-                        || !paths.iter().all(|path| {
-                            project_context_access_path_available(path, project_context_available)
-                        })
-                    {
-                        return Err(AppError::InvalidArgument(format!(
-                            "当前调用不可用模板：{}",
-                            block.value
-                        )));
-                    }
-                }
-                PromptAssemblyBlockKind::Variable => {
-                    let root = variable_root(&block.value);
-                    let available = if root == PROJECT_CONTEXT_ROOT {
-                        project_context_variable_available(&block.value, project_context_available)
-                    } else {
-                        variable_available(root)
-                    };
-                    if !available {
-                        return Err(AppError::InvalidArgument(format!(
-                            "当前调用不可用变量：{}",
-                            block.value
-                        )));
-                    }
-                }
-                PromptAssemblyBlockKind::Custom => {
-                    let required = a4n_prompt::variables::required_template_variables(&block.value)
-                        .map_err(|error| {
-                            AppError::InvalidArgument(format!("自定义模块模板无效：{error}"))
-                        })?;
-                    if let Some(variable) = required.iter().find(|name| !variable_available(name)) {
-                        return Err(AppError::InvalidArgument(format!(
-                            "当前调用不可用变量：{variable}"
-                        )));
-                    }
-                    let paths = a4n_prompt::variables::template_variable_access_paths(&block.value)
-                        .map_err(|error| {
-                            AppError::InvalidArgument(format!("自定义模块模板无效：{error}"))
-                        })?;
-                    if !paths.iter().all(|path| {
-                        project_context_access_path_available(path, project_context_available)
-                    }) {
-                        return Err(AppError::InvalidArgument(
-                            "自定义装配模块引用了不可用项目资料".into(),
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn prompt_default_assembly_call_key(
-        &self,
-        prompt_name: &str,
-    ) -> Result<String, AppError> {
-        self.prompt_entry(prompt_name)?;
-        Ok(format!("prompt:{prompt_name}"))
-    }
-
-    pub(crate) async fn resolve_prompt_assembly_snapshot(
-        &self,
-        call_key: &str,
-        prompt_name: &str,
-        project_id: Option<i64>,
-    ) -> Result<PromptAssemblySnapshot, AppError> {
-        let (snapshot, variables) = self
-            .resolve_prompt_assembly_snapshot_with_variables(call_key, prompt_name, project_id)
-            .await?;
-        self.validate_prompt_assembly_config(
-            &snapshot.config,
-            prompt_name,
-            &variables,
-            project_id,
-        )?;
-        Ok(snapshot)
-    }
-
-    async fn resolve_prompt_assembly_snapshot_with_variables(
-        &self,
-        call_key: &str,
-        prompt_name: &str,
-        project_id: Option<i64>,
-    ) -> Result<(PromptAssemblySnapshot, Vec<String>), AppError> {
-        let (default, variables) =
-            self.prompt_assembly_definition(call_key, prompt_name, project_id)?;
-        let project_value = if let Some(project_id) = project_id {
-            self.load_prompt_assembly_override(Some(project_id), call_key, prompt_name)
-                .await?
-        } else {
-            None
-        };
-        if let Some(value) = project_value {
-            let config = serde_json::from_value(value).map_err(|error| {
-                AppError::InvalidArgument(format!("项目提示词装配配置无效：{error}"))
-            })?;
-            return Ok((
-                PromptAssemblySnapshot {
-                    call_key: call_key.into(),
-                    prompt_name: prompt_name.into(),
-                    config,
-                    source: PromptAssemblySource::Project,
-                },
-                variables,
-            ));
-        }
-        if let Some(value) = self
-            .load_prompt_assembly_override(None, call_key, prompt_name)
-            .await?
-        {
-            let config = serde_json::from_value(value).map_err(|error| {
-                AppError::InvalidArgument(format!("全局提示词装配配置无效：{error}"))
-            })?;
-            return Ok((
-                PromptAssemblySnapshot {
-                    call_key: call_key.into(),
-                    prompt_name: prompt_name.into(),
-                    config,
-                    source: PromptAssemblySource::Global,
-                },
-                variables,
-            ));
-        }
-        Ok((
-            PromptAssemblySnapshot {
-                call_key: call_key.into(),
-                prompt_name: prompt_name.into(),
-                config: default,
-                source: PromptAssemblySource::SystemDefault,
-            },
-            variables,
-        ))
+    pub(crate) fn prompt_default_assembly_call_key(&self, prompt_name: &str) -> String {
+        format!("prompt:{prompt_name}")
     }
 
     async fn prompt_project_context_value(
         &self,
-        project_id: Option<i64>,
+        project: &a4n_domain::project::ProjectRecord,
     ) -> Result<Value, AppError> {
-        let Some(project_id) = project_id else {
-            return Ok(json!({}));
-        };
-        let Some(project) = self.project_by_id(project_id).await? else {
-            return Err(AppError::NotFound(format!("项目不存在: {project_id}")));
-        };
         Ok(json!({
             "id": project.id,
             "title": project.title,
@@ -355,57 +87,8 @@ impl OrchestratorContext {
             "raw_blueprint": project.raw_blueprint,
             "import_analysis_progress": project.import_analysis_progress,
             "export_config": project.export_config,
-            "structured_outputs": self.recent_custom_outputs(project_id).await?,
+            "structured_outputs": self.recent_custom_outputs(project.id).await?,
         }))
-    }
-
-    async fn prompt_variables_with_project_context(
-        &self,
-        snapshot: &PromptAssemblySnapshot,
-        variables: &HashMap<String, Value>,
-        project_id: Option<i64>,
-    ) -> Result<HashMap<String, Value>, AppError> {
-        let mut variables = variables.clone();
-        if project_id.is_some() && self.prompt_assembly_uses_project_info(snapshot, project_id)? {
-            variables.insert(
-                PROJECT_CONTEXT_ROOT.to_string(),
-                self.prompt_project_context_value(project_id).await?,
-            );
-        }
-        Ok(variables)
-    }
-
-    fn prompt_assembly_uses_project_info(
-        &self,
-        snapshot: &PromptAssemblySnapshot,
-        project_id: Option<i64>,
-    ) -> Result<bool, AppError> {
-        for block in snapshot.config.blocks.iter().filter(|block| block.enabled) {
-            let uses_project_info = match block.kind {
-                PromptAssemblyBlockKind::Template => self
-                    .prompt_template_variables(&block.value, project_id)?
-                    .iter()
-                    .any(|variable| variable == PROJECT_CONTEXT_ROOT),
-                PromptAssemblyBlockKind::Variable => {
-                    variable_root(&block.value) == PROJECT_CONTEXT_ROOT
-                }
-                PromptAssemblyBlockKind::Custom => {
-                    a4n_prompt::variables::required_template_variables(&block.value)
-                        .map_err(|error| {
-                            AppError::InvalidArgument(format!(
-                                "自定义装配模块 {} 的模板无效：{error}",
-                                block.id
-                            ))
-                        })?
-                        .iter()
-                        .any(|variable| variable == PROJECT_CONTEXT_ROOT)
-                }
-            };
-            if uses_project_info {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     pub(crate) async fn render_prompt_for_call_validated(
@@ -416,307 +99,389 @@ impl OrchestratorContext {
         variables: &HashMap<String, Value>,
         project_id: Option<i64>,
     ) -> Result<String, AppError> {
-        let snapshot = self
-            .resolve_prompt_assembly_snapshot(call_key, template_name, project_id)
+        let definition = self
+            .compile_prompt_definition(
+                context,
+                call_key,
+                template_name,
+                None,
+                variables,
+                project_id,
+                false,
+            )
             .await?;
-        let variables = self
-            .prompt_variables_with_project_context(&snapshot, variables, project_id)
-            .await?;
-        self.render_prompt_snapshot_validated(context, &snapshot, &variables, project_id)
-            .await
+        Ok(a4n_prompt::definition::template_source(&definition))
     }
 
-    async fn render_prompt_snapshot_validated(
+    pub(crate) async fn render_request_definition_validated(
         &self,
         context: &PromptExecutionContext,
-        snapshot: &PromptAssemblySnapshot,
+        call_key: &str,
+        template_name: &str,
         variables: &HashMap<String, Value>,
         project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        let Some(client) = self.prompt_client_for_execution(context)? else {
-            return self.prompt_render_assembled(snapshot, variables, project_id);
-        };
-        let root_project_id = self
-            .hydrate_prompt_project_overrides(context, client.clone(), project_id)
-            .await?;
-        let response = client
-            .render(prompt_service_request(
-                context,
-                project_id,
-                root_project_id,
-                PromptRenderPayload {
-                    template_name: snapshot.prompt_name.clone(),
-                    variables: variables.clone(),
-                    assembly: snapshot.clone(),
-                },
-            )?)
-            .await
-            .map_err(prompt_sidecar_error)?;
-        Ok(prompt_response_payload::<PromptRenderOutput>(response)?.rendered)
-    }
-
-    pub(crate) async fn list_prompt_assembly_summaries(
-        &self,
-    ) -> Result<Vec<PromptAssemblySummary>, AppError> {
-        let prompts = self.prompt_entries();
-        let mut prompt_data = HashMap::with_capacity(prompts.len());
-        for prompt in &prompts {
-            let mut call_keys = self.prompt_registry_assembly_call_keys(&prompt.name);
-            let generic_call_key = format!("prompt:{}", prompt.name);
-            if !call_keys.contains(&generic_call_key) {
-                call_keys.push(generic_call_key);
-            }
-            let Some(call_key) = call_keys.first() else {
-                continue;
-            };
-            let (_, variables) = self.prompt_assembly_definition(call_key, &prompt.name, None)?;
-            prompt_data.insert(prompt.name.clone(), (call_keys, variables));
-        }
-
-        let mut summaries = Vec::new();
-        for prompt in &prompts {
-            let Some((call_keys, variables)) = prompt_data.get(&prompt.name) else {
-                continue;
-            };
-            let available_templates = prompts
-                .iter()
-                .filter_map(|entry| {
-                    let (_, required) = prompt_data.get(&entry.name)?;
-                    required
-                        .iter()
-                        .all(|variable| variables.contains(variable))
-                        .then(|| PromptAssemblyTemplateOption {
-                            name: entry.name.clone(),
-                            title: entry.title.clone(),
-                        })
-                })
-                .collect::<Vec<_>>();
-            for call_key in call_keys {
-                summaries.push(PromptAssemblySummary {
-                    call_key: call_key.clone(),
-                    prompt_name: prompt.name.clone(),
-                    variables: variables.clone(),
-                    project_context_variables: project_context_variables(),
-                    available_templates: available_templates.clone(),
-                });
-            }
-        }
-        Ok(summaries)
-    }
-
-    pub(crate) async fn get_prompt_assembly_output(
-        &self,
-        context: &PromptExecutionContext,
-        user_id: i64,
-        input: PromptAssemblyInput,
-    ) -> Result<PromptAssemblyOutput, AppError> {
-        let PromptAssemblyInput {
+    ) -> Result<a4n_domain::prompt::PromptDefinition, AppError> {
+        self.compile_prompt_definition(
+            context,
             call_key,
-            prompt_name,
+            template_name,
+            None,
+            variables,
             project_id,
-            preview_config,
-            preview_output,
-        } = input;
-        if let Some(project_id) = project_id {
-            self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
-                .await?;
-        }
-        let (snapshot, variables) = self
-            .resolve_prompt_assembly_snapshot_with_variables(&call_key, &prompt_name, project_id)
-            .await?;
-        let is_preview = preview_config.is_some();
-        let preview_config = preview_config.unwrap_or_else(|| snapshot.config.clone());
-        let validation = self.validate_prompt_assembly_config(
-            &preview_config,
-            &prompt_name,
-            &variables,
-            project_id,
-        );
-        let mut preview_error = if is_preview {
-            validation?;
-            None
-        } else {
-            validation.err().map(|error| error.to_string())
-        };
-        let preview_snapshot = PromptAssemblySnapshot {
-            config: preview_config,
-            ..snapshot.clone()
-        };
-        let output_definitions = output_definitions(&prompt_name)?;
-        let projected_output = preview_output
-            .map(|value| {
-                if let Some(contract) = &preview_snapshot.config.output_contract {
-                    contract.project(&value).map_err(AppError::InvalidArgument)
-                } else if !output_definitions.is_empty() {
-                    Ok(value)
-                } else {
-                    Err(AppError::InvalidArgument(
-                        "当前环节尚未提供可试填的输出格式".into(),
-                    ))
-                }
-            })
-            .transpose()?;
-        if let Some(value) = &projected_output {
-            let mut matched = output_definitions.is_empty();
-            for definition in &output_definitions {
-                let validator =
-                    a4n_domain::json_contract::OutputSchemaValidator::new(&definition.schema)
-                        .map_err(AppError::ConfigError)?;
-                if validator.validate(value).is_ok() {
-                    matched = true;
-                    break;
-                }
-            }
-            if !matched {
-                return Err(AppError::InvalidArgument(
-                    "样例缺少当前环节必需的输出字段，或字段类型不正确".into(),
-                ));
-            }
-        }
-        let mut template_sources = Vec::new();
-        if preview_error.is_none() {
-            let mut seen = HashSet::new();
-            for block in &preview_snapshot.config.blocks {
-                if block.kind != PromptAssemblyBlockKind::Template || !seen.insert(&block.value) {
-                    continue;
-                }
-                let entry = match self.prompt_entry_for_execution(context, &block.value).await {
-                    Ok(entry) => entry,
-                    Err(AppError::NotFound(_)) if !block.enabled => continue,
-                    Err(error) => return Err(error),
-                };
-                let content = if let Some(project_id) = project_id {
-                    let identity = normalize_project_override_identity(project_id, &block.value)
-                        .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
-                    self.load_project_override_persisted_content(&identity)
-                        .await?
-                        .unwrap_or(entry.content)
-                } else {
-                    entry.content
-                };
-                template_sources.push(PromptAssemblyTemplateSource {
-                    name: entry.name,
-                    title: entry.title,
-                    content,
-                });
-            }
-        }
-        let project_context = self.prompt_project_context_value(project_id).await?;
-        let rendered_preview = if preview_error.is_none() {
-            let result = async {
-                let preview_variables = self.prompt_assembly_preview_variables(
-                    &preview_snapshot.config,
-                    &variables,
-                    project_id,
-                    &project_context,
-                )?;
-                self.render_prompt_snapshot_validated(
-                    context,
-                    &preview_snapshot,
-                    &preview_variables,
-                    project_id,
-                )
-                .await
-            }
-            .await;
-            match result {
-                Ok(rendered) => rendered,
-                Err(error) if !is_preview => {
-                    preview_error = Some(error.to_string());
-                    String::new()
-                }
-                Err(error) => return Err(error),
-            }
-        } else {
-            String::new()
-        };
-        Ok(PromptAssemblyOutput {
-            config: snapshot.config,
-            template_sources,
-            output_definitions,
-            source: snapshot.source,
-            project_context,
-            rendered_preview,
-            preview_error,
-            projected_output,
-        })
-    }
-
-    fn prompt_assembly_preview_variables(
-        &self,
-        config: &PromptAssemblyConfig,
-        variables: &[String],
-        project_id: Option<i64>,
-        project_context: &Value,
-    ) -> Result<HashMap<String, Value>, AppError> {
-        let mut access_paths = Vec::new();
-        for block in config.blocks.iter().filter(|block| block.enabled) {
-            let paths = match block.kind {
-                PromptAssemblyBlockKind::Template => {
-                    self.prompt_template_variable_access_paths(&block.value, project_id)?
-                }
-                PromptAssemblyBlockKind::Variable => {
-                    vec![block.value.split('.').map(str::to_string).collect()]
-                }
-                PromptAssemblyBlockKind::Custom => {
-                    a4n_prompt::variables::template_variable_access_paths(&block.value).map_err(
-                        |error| {
-                            AppError::InvalidArgument(format!(
-                                "自定义装配模块 {} 的模板无效：{error}",
-                                block.id
-                            ))
-                        },
-                    )?
-                }
-            };
-            access_paths.extend(paths);
-        }
-        let mut preview =
-            a4n_prompt::variables::placeholder_template_variables(variables, &access_paths);
-        if project_id.is_some() {
-            preview.insert(PROJECT_CONTEXT_ROOT.to_string(), project_context.clone());
-        }
-        Ok(preview)
-    }
-
-    pub(crate) async fn save_prompt_assembly_config(
-        &self,
-        user_id: i64,
-        input: SavePromptAssemblyInput,
-    ) -> Result<(), AppError> {
-        if let Some(project_id) = input.project_id {
-            self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
-                .await?;
-        }
-        let (_, variables) =
-            self.prompt_assembly_definition(&input.call_key, &input.prompt_name, input.project_id)?;
-        self.validate_prompt_assembly_config(
-            &input.config,
-            &input.prompt_name,
-            &variables,
-            input.project_id,
-        )?;
-        self.save_prompt_assembly_override(
-            input.project_id,
-            &input.call_key,
-            &input.prompt_name,
-            serde_json::to_value(input.config).map_err(AppError::Serialization)?,
+            false,
         )
         .await
     }
 
-    pub(crate) async fn reset_prompt_assembly_config(
+    async fn compile_prompt_definition(
         &self,
-        user_id: i64,
-        input: PromptAssemblyInput,
-    ) -> Result<(), AppError> {
-        if let Some(project_id) = input.project_id {
-            self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
+        context: &PromptExecutionContext,
+        call_key: &str,
+        name: &str,
+        override_definition: Option<a4n_domain::prompt::PromptDefinition>,
+        variables: &HashMap<String, Value>,
+        project_id: Option<i64>,
+        sample_bindings: bool,
+    ) -> Result<a4n_domain::prompt::PromptDefinition, AppError> {
+        if call_key != self.prompt_default_assembly_call_key(name) {
+            let descriptions = self
+                .prompt_descriptions_for_execution(context, &[name.to_string()], false)
                 .await?;
+            if !descriptions[name]
+                .assembly_call_keys
+                .iter()
+                .any(|key| key == call_key)
+            {
+                return Err(AppError::InvalidArgument(format!(
+                    "提示词 {name} 未注册调用归属 {call_key}"
+                )));
+            }
         }
-        self.prompt_assembly_definition(&input.call_key, &input.prompt_name, input.project_id)?;
-        self.delete_prompt_assembly_override(input.project_id, &input.call_key, &input.prompt_name)
+        let tx = a4n_db::prompt_override::configuration_transaction(&self.database, false)
             .await
+            .map_err(AppError::database)?;
+        let sources = self
+            .prompt_configuration_sources_in(context, project_id, &tx)
+            .await?;
+        let definition = a4n_prompt::definition::resolve_definition_sources(
+            name,
+            override_definition.as_ref(),
+            &sources,
+        )?;
+        output_definitions::validate_output_configuration(name, &definition)?;
+        let mut variables = variables.clone();
+        let uses_project_context = project_id.is_some()
+            && definition
+                .regions
+                .iter()
+                .any(|region| region.enabled && region.content.contains(PROJECT_CONTEXT_ROOT));
+        let mut bound_sources = Vec::new();
+        for binding in &definition.bindings {
+            if variables.contains_key(&binding.variable)
+                || (uses_project_context && binding.variable == PROJECT_CONTEXT_ROOT)
+            {
+                if sample_bindings {
+                    continue;
+                }
+                return Err(AppError::InvalidArgument(format!(
+                    "变量 {} 与创作资料绑定重名",
+                    binding.variable
+                )));
+            }
+            let document = if let Some(project_id) = project_id {
+                a4n_db::content::binding_document(&tx, project_id, binding)
+                    .await
+                    .map_err(AppError::database)?
+            } else {
+                None
+            };
+            let Some(record) = document else {
+                if binding.required {
+                    return Err(AppError::InvalidArgument(format!(
+                        "资料绑定 {} 缺少同项目来源 {}",
+                        binding.variable, binding.producer
+                    )));
+                }
+                continue;
+            };
+            bound_sources.push(a4n_domain::prompt::PromptBoundSource {
+                variable: binding.variable.clone(),
+                project_id: record.project_id,
+                document_id: record.id,
+                producer: record.document.schema.producer.clone(),
+                field_id: binding.field_id.clone(),
+                document_revision: record.revision,
+                schema_revision: record.document.schema.revision.clone(),
+            });
+            let value = match &binding.field_id {
+                Some(id) => record
+                    .document
+                    .field(id)
+                    .map_err(AppError::InvalidArgument)?,
+                None => record.document.data,
+            };
+            variables.insert(binding.variable.clone(), value);
+        }
+        drop(tx);
+        let project = match project_id {
+            Some(id) => Some(
+                self.project_by_id(id)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound(format!("项目不存在: {id}")))?,
+            ),
+            None => None,
+        };
+        if uses_project_context && let Some(project) = &project {
+            variables.insert(
+                PROJECT_CONTEXT_ROOT.into(),
+                self.prompt_project_context_value(project).await?,
+            );
+        }
+        let response = self
+            .prompt_client()
+            .render_resolved(prompt_service_request(
+                context,
+                project_id,
+                project.as_ref().map(|p| p.root_project_id.unwrap_or(p.id)),
+                PromptRenderResolvedPayload {
+                    definition,
+                    variables,
+                },
+            )?)
+            .await
+            .map_err(prompt_sidecar_error)?;
+        let mut rendered = prompt_definition_response::<PromptRenderOutput>(response)?.definition;
+        rendered.bound_sources = bound_sources;
+        rendered.compiled_from = Some(name.into());
+        Ok(rendered)
+    }
+
+    async fn validate_prompt_source_templates(
+        &self,
+        context: &PromptExecutionContext,
+        project_id: Option<i64>,
+        sources: HashMap<String, String>,
+    ) -> Result<(), AppError> {
+        if sources.is_empty() {
+            return Ok(());
+        }
+        let root_project_id = match project_id {
+            Some(id) => {
+                let project = self
+                    .project_by_id(id)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound(format!("项目不存在: {id}")))?;
+                Some(project.root_project_id.unwrap_or(project.id))
+            }
+            None => None,
+        };
+        let count = sources.len();
+        let response = self
+            .prompt_client()
+            .validate_sources(prompt_service_request(
+                context,
+                project_id,
+                root_project_id,
+                PromptValidateSourcesPayload { sources },
+            )?)
+            .await
+            .map_err(prompt_sidecar_error)?;
+        if prompt_definition_response::<CountOutput>(response)?.count != count {
+            return Err(AppError::InvalidState {
+                current: "prompt_source_validation".into(),
+                operation: "提示词模板校验回执数量不一致".into(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn prompt_configuration_sources_in(
+        &self,
+        context: &PromptExecutionContext,
+        project_id: Option<i64>,
+        tx: &a4n_db::DbTransaction,
+    ) -> Result<HashMap<String, String>, AppError> {
+        let mut sources: HashMap<_, _> = self
+            .prompt_entries_for_execution(context)
+            .await?
+            .into_iter()
+            .map(|entry| (entry.name, entry.content))
+            .collect();
+        if let Some(project_id) = project_id {
+            let active_names = sources.keys().cloned().collect();
+            for item in
+                a4n_db::prompt_override::project_override_summaries(tx, project_id, &active_names)
+                    .await
+                    .map_err(|error| AppError::InvalidArgument(error.to_string()))?
+            {
+                sources.insert(item.prompt_name, item.content);
+            }
+        }
+        Ok(sources)
+    }
+
+    async fn validate_prompt_configuration_updates(
+        &self,
+        context: &PromptExecutionContext,
+        updates: &[(String, String)],
+        project_id: Option<i64>,
+        tx: &a4n_db::DbTransaction,
+    ) -> Result<HashMap<String, String>, AppError> {
+        let mut sources = self
+            .prompt_configuration_sources_in(context, project_id, tx)
+            .await?;
+        for (name, content) in updates {
+            if !sources.contains_key(name) {
+                return Err(AppError::NotFound(format!("提示词不存在：{name}")));
+            }
+            sources.insert(name.clone(), content.clone());
+        }
+        if project_id.is_some() {
+            self.validate_prompt_source_templates(
+                context,
+                project_id,
+                updates.iter().cloned().collect(),
+            )
+            .await?;
+        }
+        validate_configuration_sources(&sources)?;
+        if project_id.is_none() {
+            let mut projects: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+            for item in a4n_db::prompt_override::project_override_hydration_plan(tx)
+                .await
+                .map_err(|error| AppError::InvalidArgument(error.to_string()))?
+            {
+                projects
+                    .entry(item.identity.project_id)
+                    .or_default()
+                    .push((item.identity.name, item.content));
+            }
+            for (project_id, overrides) in projects {
+                let mut project = sources.clone();
+                project.extend(overrides);
+                validate_configuration_sources(&project).map_err(|error| {
+                    AppError::InvalidArgument(format!(
+                        "项目 {project_id} 的提示词依赖失效：{error}"
+                    ))
+                })?;
+            }
+        }
+        Ok(sources)
+    }
+
+    async fn build_prompt_preview(
+        &self,
+        context: &PromptExecutionContext,
+        input: a4n_api_contract::prompt::PreviewPromptInput,
+    ) -> Result<
+        (
+            a4n_api_contract::prompt::PromptPreview,
+            Option<a4n_llm_provider_contract::ChatRequest>,
+        ),
+        AppError,
+    > {
+        self.prompt_entry_for_execution(context, &input.name)
+            .await?;
+        let definition = self
+            .compile_prompt_definition(
+                context,
+                &format!("prompt:{}", input.name),
+                &input.name,
+                Some(input.definition),
+                &input.variables,
+                input.project_id,
+                true,
+            )
+            .await?;
+        let output_definitions = output_definitions(&input.name)?;
+        if definition.request_kind != a4n_domain::prompt::PromptRequestKind::Chat {
+            let content = a4n_prompt::definition::template_source(&definition);
+            let estimated_input_tokens =
+                a4n_llm_provider_contract::estimate_context_tokens(&content);
+            return Ok((
+                a4n_api_contract::prompt::PromptPreview {
+                    request: serde_json::json!({"kind": definition.request_kind, "content":content, "parameters":definition.parameters}),
+                    definition,
+                    estimated_input_tokens,
+                    output_definitions,
+                },
+                None,
+            ));
+        }
+        let history_only = definition.messages.iter().any(|message| {
+            matches!(
+                message.source,
+                a4n_domain::prompt::PromptMessageSource::History
+            )
+        }) && !definition.messages.iter().any(|message| {
+            matches!(
+                message.source,
+                a4n_domain::prompt::PromptMessageSource::Input
+            )
+        });
+        let (task_input, history) = if history_only {
+            (
+                String::new(),
+                vec![a4n_llm_provider_contract::ChatMessage::user(input.input)],
+            )
+        } else {
+            (input.input, Vec::new())
+        };
+        let mut request = a4n_llm_provider_contract::ChatRequest::from_prompt_definition(
+            definition.clone(),
+            task_input,
+            history,
+            None,
+            None,
+        )?;
+        let selected = if let Some(name) = input.output_name {
+            output_definitions
+                .iter()
+                .find(|definition| definition.name() == name)
+                .ok_or_else(|| AppError::InvalidArgument(format!("当前任务没有输出定义：{name}")))?
+        } else if output_definitions.len() == 1 {
+            &output_definitions[0]
+        } else {
+            return Err(AppError::InvalidArgument(
+                "请选择当前任务使用的输出格式".into(),
+            ));
+        };
+        match selected {
+            a4n_api_contract::prompt::PromptOutputDefinition::Json { name, schema } => {
+                if name == "agent_json_compat" {
+                    a4n_agent_runtime_contract::configure_agent_request(
+                        &mut request,
+                        a4n_domain::agent::AGENT_PROTOCOL_JSON_COMPAT,
+                        Vec::new(),
+                    )?;
+                } else {
+                    request = if schema["type"] == "array" {
+                        request.with_prompt_output_contract(name, schema.clone())?
+                    } else {
+                        request.with_json_schema_response_format(name, schema.clone(), false)?
+                    };
+                }
+            }
+            a4n_api_contract::prompt::PromptOutputDefinition::Text { .. } => {}
+            a4n_api_contract::prompt::PromptOutputDefinition::ToolCalls { .. } => {
+                return Err(AppError::InvalidArgument(
+                    "原生工具请求需要当前 Agent 的工具与权限上下文，请在 Agent 任务中查看实际请求"
+                        .into(),
+                ));
+            }
+        }
+        let wire = serde_json::to_value(&request)?;
+        let estimated_input_tokens =
+            a4n_llm_provider_contract::estimate_context_tokens(&serde_json::to_string(&wire)?);
+        Ok((
+            a4n_api_contract::prompt::PromptPreview {
+                definition,
+                request: wire,
+                estimated_input_tokens,
+                output_definitions,
+            },
+            Some(request),
+        ))
     }
 
     pub(crate) async fn update_many_prompt_records_validated(
@@ -726,9 +491,23 @@ impl OrchestratorContext {
         author: &str,
         overwrite: bool,
     ) -> Result<Vec<PromptEntry>, AppError> {
-        let Some(client) = self.prompt_client_for_execution(context)? else {
-            return self.prompt_update_entries(updates, author, overwrite).await;
-        };
+        let tx = a4n_db::prompt_override::configuration_transaction(&self.database, true)
+            .await
+            .map_err(AppError::database)?;
+        let entries = self.prompt_entries_for_execution(context).await?;
+        let applicable: Vec<_> = updates
+            .iter()
+            .filter(|(name, _)| {
+                overwrite
+                    || entries
+                        .iter()
+                        .find(|entry| entry.name == *name)
+                        .is_none_or(|entry| !entry.is_modified)
+            })
+            .cloned()
+            .collect();
+        self.validate_prompt_configuration_updates(context, &applicable, None, &tx)
+            .await?;
         let payload = PromptUpdateManyPayload {
             updates: updates
                 .into_iter()
@@ -737,11 +516,14 @@ impl OrchestratorContext {
             author: author.to_string(),
             overwrite,
         };
-        let response = client
+        let response = self
+            .prompt_client()
             .update_many(prompt_service_request(context, None, None, payload)?)
             .await
             .map_err(prompt_sidecar_error)?;
-        prompt_response_payload(response)
+        let entries = prompt_response_payload(response)?;
+        tx.commit().await.map_err(AppError::database)?;
+        Ok(entries)
     }
 
     pub(crate) async fn load_default_prompt_records_validated(
@@ -754,20 +536,17 @@ impl OrchestratorContext {
         );
         let existing_names = existing_names_result?;
         preflight_result?;
-        let loaded = if let Some(client) = self.prompt_client_for_execution(context)? {
-            let response = client
-                .load_defaults(prompt_service_request(
-                    context,
-                    None,
-                    None,
-                    PromptEmptyPayload::default(),
-                )?)
-                .await
-                .map_err(prompt_sidecar_error)?;
-            prompt_response_payload::<CountOutput>(response)?.count
-        } else {
-            self.prompt_load_defaults().await?
-        };
+        let response = self
+            .prompt_client()
+            .load_defaults(prompt_service_request(
+                context,
+                None,
+                None,
+                PromptEmptyPayload::default(),
+            )?)
+            .await
+            .map_err(prompt_sidecar_error)?;
+        let loaded = prompt_response_payload::<CountOutput>(response)?.count;
         let active_names = self.active_prompt_names(context).await?;
         let retired_names = existing_names
             .difference(&active_names)
@@ -792,40 +571,77 @@ impl OrchestratorContext {
         user_id: i64,
         input: UpdatePromptInput,
     ) -> Result<PromptEntrySummary, AppError> {
-        let UpdatePromptInput { name, content } = input;
+        let UpdatePromptInput {
+            name,
+            definition,
+            expected_version,
+        } = input;
+        let content = a4n_prompt::definition::serialize_definition(&definition)
+            .map_err(AppError::InvalidArgument)?;
         let author = self.auth_user_by_id(user_id).await?.username;
-        let entry = if let Some(client) = self.prompt_client_for_execution(context)? {
-            let response = client
-                .update(prompt_service_request(
-                    context,
-                    None,
-                    None,
-                    PromptUpdatePayload {
-                        name,
-                        content,
-                        author,
-                    },
-                )?)
-                .await
-                .map_err(prompt_sidecar_error)?;
-            prompt_response_payload(response)?
-        } else {
-            self.prompt_update_entry(&name, content, &author).await?
-        };
-        Ok(prompt_entry_summary(&entry))
+        let tx = a4n_db::prompt_override::configuration_transaction(&self.database, true)
+            .await
+            .map_err(AppError::database)?;
+        self.validate_prompt_configuration_updates(
+            context,
+            &[(name.clone(), content.clone())],
+            None,
+            &tx,
+        )
+        .await?;
+        let response = self
+            .prompt_client()
+            .update(prompt_service_request(
+                context,
+                None,
+                None,
+                PromptUpdatePayload {
+                    name,
+                    content,
+                    author,
+                    expected_version: Some(expected_version),
+                },
+            )?)
+            .await
+            .map_err(prompt_sidecar_error)?;
+        let entry = prompt_response_payload::<PromptEntry>(response)?;
+        tx.commit().await.map_err(AppError::database)?;
+        prompt_entry_summary(
+            &entry,
+            self.prompt_default_definition_for_execution(context, &entry.name, false)
+                .await?,
+        )
     }
 
     pub(crate) async fn reset_prompt_record_validated(
         &self,
         context: &PromptExecutionContext,
-        name: &str,
+        user_id: i64,
+        input: a4n_api_contract::prompt::ResetPromptInput,
     ) -> Result<PromptEntrySummary, AppError> {
-        let Some(client) = self.prompt_client_for_execution(context)? else {
-            let entry = self.prompt_reset_entry(name).await?;
-            return Ok(prompt_entry_summary(&entry));
-        };
-        let response = client
-            .reset(prompt_service_request(
+        let definition = self
+            .prompt_default_definition_for_execution(context, &input.name, false)
+            .await?;
+        self.update_prompt_record_validated(
+            context,
+            user_id,
+            UpdatePromptInput {
+                name: input.name,
+                definition,
+                expected_version: input.expected_version,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn prompt_version_history_validated(
+        &self,
+        context: &PromptExecutionContext,
+        name: &str,
+    ) -> Result<Vec<PromptVersionSummary>, AppError> {
+        let response = self
+            .prompt_client()
+            .version_history(prompt_service_request(
                 context,
                 None,
                 None,
@@ -835,45 +651,18 @@ impl OrchestratorContext {
             )?)
             .await
             .map_err(prompt_sidecar_error)?;
-        let entry = prompt_response_payload(response)?;
-        Ok(prompt_entry_summary(&entry))
-    }
-
-    pub(crate) async fn prompt_version_history_validated(
-        &self,
-        context: &PromptExecutionContext,
-        name: &str,
-    ) -> Result<Vec<PromptVersionSummary>, AppError> {
-        if let Some(client) = self.prompt_client_for_execution(context)? {
-            let response = client
-                .version_history(prompt_service_request(
-                    context,
-                    None,
-                    None,
-                    PromptNamePayload {
-                        name: name.to_string(),
-                    },
-                )?)
-                .await
-                .map_err(prompt_sidecar_error)?;
-            return Ok(
-                prompt_response_payload::<PromptVersionHistoryOutput>(response)?
-                    .versions
-                    .into_iter()
-                    .map(|version| PromptVersionSummary {
-                        version: version.version,
-                        timestamp: version.timestamp.and_utc().to_rfc3339(),
-                        author: version.author,
-                        message: version.message,
-                    })
-                    .collect(),
-            );
-        }
-        Ok(self
-            .prompt_version_history(name)?
-            .iter()
-            .map(prompt_version_summary)
-            .collect())
+        Ok(
+            prompt_response_payload::<PromptVersionHistoryOutput>(response)?
+                .versions
+                .into_iter()
+                .map(|version| PromptVersionSummary {
+                    version: version.version,
+                    timestamp: version.timestamp.and_utc().to_rfc3339(),
+                    author: version.author,
+                    message: version.message,
+                })
+                .collect(),
+        )
     }
 
     pub(crate) async fn render_prompt_record_validated(
@@ -902,7 +691,7 @@ impl OrchestratorContext {
         variables: HashMap<String, Value>,
         project_id: Option<i64>,
     ) -> Result<String, AppError> {
-        let call_key = self.prompt_default_assembly_call_key(template_name)?;
+        let call_key = self.prompt_default_assembly_call_key(template_name);
         self.render_prompt_for_call_validated(
             context,
             &call_key,
@@ -928,30 +717,36 @@ impl OrchestratorContext {
             self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
                 .await?;
         }
-        if let Some(client) = self.prompt_client_for_execution(context)? {
-            let root_project_id = self
-                .hydrate_prompt_project_overrides(context, client.clone(), project_id)
-                .await?;
-            let response = client
-                .render_ab(prompt_service_request(
-                    context,
-                    project_id,
-                    root_project_id,
-                    PromptRenderAbPayload {
-                        template_name,
-                        variables,
-                    },
-                )?)
-                .await
-                .map_err(prompt_sidecar_error)?;
-            let output: PromptRenderAbOutput = prompt_response_payload(response)?;
-            return Ok(AbRenderResult {
-                current: output.current,
-                original: output.original,
-            });
-        }
-        let (current, original) = self.prompt_render_ab(&template_name, &variables, project_id)?;
-        Ok(AbRenderResult { current, original })
+        let call_key = self.prompt_default_assembly_call_key(&template_name);
+        let current = self
+            .compile_prompt_definition(
+                context,
+                &call_key,
+                &template_name,
+                None,
+                &variables,
+                project_id,
+                false,
+            )
+            .await?;
+        let original = self
+            .compile_prompt_definition(
+                context,
+                &call_key,
+                &template_name,
+                Some(
+                    self.prompt_default_definition_for_execution(context, &template_name, true)
+                        .await?,
+                ),
+                &variables,
+                project_id,
+                false,
+            )
+            .await?;
+        Ok(AbRenderResult {
+            current: a4n_prompt::definition::template_source(&current),
+            original: a4n_prompt::definition::template_source(&original),
+        })
     }
 
     pub(crate) async fn set_prompt_project_override_validated(
@@ -964,32 +759,64 @@ impl OrchestratorContext {
             .await?;
         let identity = normalize_project_override_identity(input.project_id, &input.name)
             .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
-        validate_project_override_content(&input.content)
-            .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
-        let (entry_result, previous_result) = futures::join!(
-            self.prompt_entry_for_execution(context, &identity.name),
-            self.load_project_override_persisted_content(&identity),
-        );
-        entry_result?;
-        let previous_content = previous_result?;
-        self.set_prompt_override_for_execution(context, &identity, input.content.clone())
-            .await?;
-        if let Err(error) = self
-            .save_project_override(identity.project_id, &identity.name, &input.content)
+        let content = a4n_prompt::definition::serialize_definition(&input.definition)
+            .map_err(AppError::InvalidArgument)?;
+        let tx = a4n_db::prompt_override::configuration_transaction(&self.database, true)
             .await
-        {
-            return Err(self
-                .prompt_override_persistence_error(
-                    context,
-                    &identity,
-                    previous_content,
-                    format!("提示词覆盖持久化失败：{error}"),
-                    "已回滚运行时覆盖",
-                    "运行时覆盖已更新但回滚失败：",
-                )
-                .await);
+            .map_err(AppError::database)?;
+        let mut sources = self
+            .validate_prompt_configuration_updates(
+                context,
+                &[(identity.name.clone(), content.clone())],
+                Some(identity.project_id),
+                &tx,
+            )
+            .await?;
+        let previous =
+            a4n_db::prompt_override::load_project_override_persisted_content(&tx, &identity)
+                .await
+                .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
+        let previous_content = if let Some(previous) = &previous {
+            previous.clone()
+        } else {
+            self.prompt_entry_for_execution(context, &identity.name)
+                .await?
+                .content
+        };
+        let after_snapshot = a4n_prompt::definition::serialize_definition(
+            &a4n_prompt::definition::resolve_definition_sources(&identity.name, None, &sources)?,
+        )
+        .map_err(AppError::InvalidArgument)?;
+        sources.insert(identity.name.clone(), previous_content);
+        let before_snapshot = a4n_prompt::definition::serialize_definition(
+            &a4n_prompt::definition::resolve_definition_sources(&identity.name, None, &sources)?,
+        )
+        .map_err(AppError::InvalidArgument)?;
+        a4n_db::prompt_override::compare_and_set_project_override(
+            &tx,
+            &identity,
+            Some(&content),
+            input.expected_version.as_deref(),
+        )
+        .await
+        .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
+        for (content, is_override) in [
+            (before_snapshot.as_str(), previous.is_some()),
+            (after_snapshot.as_str(), true),
+        ] {
+            a4n_db::prompt_override::save_project_revision(
+                &tx,
+                a4n_db::prompt_override::ProjectPromptRevisionInput {
+                    identity: &identity,
+                    author_user_id: user_id,
+                    content,
+                    is_override,
+                },
+            )
+            .await
+            .map_err(AppError::database)?;
         }
-        Ok(())
+        tx.commit().await.map_err(AppError::database)
     }
 
     pub(crate) async fn remove_prompt_project_override_validated(
@@ -1002,24 +829,60 @@ impl OrchestratorContext {
             .await?;
         let identity = normalize_project_override_identity(input.project_id, &input.name)
             .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
-        let previous_content = self
-            .load_project_override_persisted_content(&identity)
+        let tx = a4n_db::prompt_override::configuration_transaction(&self.database, true)
+            .await
+            .map_err(AppError::database)?;
+        let global = self
+            .prompt_entry_for_execution(context, &identity.name)
             .await?;
-        self.remove_prompt_override_for_execution(context, &identity)
+        let mut sources = self
+            .validate_prompt_configuration_updates(
+                context,
+                &[(identity.name.clone(), global.content.clone())],
+                Some(identity.project_id),
+                &tx,
+            )
             .await?;
-        if let Err(error) = self.delete_project_override(&identity).await {
-            return Err(self
-                .prompt_override_persistence_error(
-                    context,
-                    &identity,
-                    previous_content,
-                    format!("提示词覆盖删除持久化失败：{error}"),
-                    "已恢复运行时覆盖",
-                    "运行时覆盖已移除但恢复失败：",
-                )
-                .await);
+        let previous =
+            a4n_db::prompt_override::load_project_override_persisted_content(&tx, &identity)
+                .await
+                .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
+        let after_snapshot = a4n_prompt::definition::serialize_definition(
+            &a4n_prompt::definition::resolve_definition_sources(&identity.name, None, &sources)?,
+        )
+        .map_err(AppError::InvalidArgument)?;
+        if let Some(previous) = &previous {
+            sources.insert(identity.name.clone(), previous.clone());
         }
-        Ok(())
+        let before_snapshot = a4n_prompt::definition::serialize_definition(
+            &a4n_prompt::definition::resolve_definition_sources(&identity.name, None, &sources)?,
+        )
+        .map_err(AppError::InvalidArgument)?;
+        a4n_db::prompt_override::compare_and_set_project_override(
+            &tx,
+            &identity,
+            None,
+            input.expected_version.as_deref(),
+        )
+        .await
+        .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
+        for (content, is_override) in [
+            (before_snapshot.as_str(), previous.is_some()),
+            (after_snapshot.as_str(), false),
+        ] {
+            a4n_db::prompt_override::save_project_revision(
+                &tx,
+                a4n_db::prompt_override::ProjectPromptRevisionInput {
+                    identity: &identity,
+                    author_user_id: user_id,
+                    content,
+                    is_override,
+                },
+            )
+            .await
+            .map_err(AppError::database)?;
+        }
+        tx.commit().await.map_err(AppError::database)
     }
 
     pub(crate) async fn list_prompt_project_overrides_validated(
@@ -1035,11 +898,16 @@ impl OrchestratorContext {
             .project_override_summaries(project_id, &active_names)
             .await?
             .into_iter()
-            .map(|item| ProjectPromptOverrideSummary {
-                prompt_name: item.prompt_name,
-                updated_at: item.updated_at,
+            .map(|item| {
+                Ok(ProjectPromptOverrideSummary {
+                    prompt_name: item.prompt_name,
+                    updated_at: item.updated_at,
+                    definition: a4n_prompt::definition::parse_definition(&item.content)
+                        .map_err(AppError::InvalidArgument)?,
+                    version: a4n_domain::source_text_hash(&item.content),
+                })
             })
-            .collect())
+            .collect::<Result<Vec<_>, AppError>>()?)
     }
 
     pub(crate) async fn prompt_version_diff_validated(
@@ -1047,23 +915,21 @@ impl OrchestratorContext {
         context: &PromptExecutionContext,
         input: VersionDiffInput,
     ) -> Result<String, AppError> {
-        if let Some(client) = self.prompt_client_for_execution(context)? {
-            let response = client
-                .diff(prompt_service_request(
-                    context,
-                    None,
-                    None,
-                    PromptVersionDiffPayload {
-                        name: input.name,
-                        version_a: input.version_a,
-                        version_b: input.version_b,
-                    },
-                )?)
-                .await
-                .map_err(prompt_sidecar_error)?;
-            return Ok(prompt_response_payload::<PromptVersionDiffOutput>(response)?.diff);
-        }
-        self.prompt_diff_versions(&input.name, &input.version_a, &input.version_b)
+        let response = self
+            .prompt_client()
+            .diff(prompt_service_request(
+                context,
+                None,
+                None,
+                PromptVersionDiffPayload {
+                    name: input.name,
+                    version_a: input.version_a,
+                    version_b: input.version_b,
+                },
+            )?)
+            .await
+            .map_err(prompt_sidecar_error)?;
+        Ok(prompt_response_payload::<PromptVersionDiffOutput>(response)?.diff)
     }
 
     pub(crate) async fn validate_prompt_variables_validated(
@@ -1071,46 +937,37 @@ impl OrchestratorContext {
         context: &PromptExecutionContext,
         input: ValidateVarsInput,
     ) -> Result<Vec<String>, AppError> {
-        if let Some(client) = self.prompt_client_for_execution(context)? {
-            let response = client
-                .validate(prompt_service_request(
-                    context,
-                    None,
-                    None,
-                    PromptValidatePayload {
-                        template_name: input.template_name,
-                        variables: input.variables,
-                    },
-                )?)
-                .await
-                .map_err(prompt_sidecar_error)?;
-            return Ok(prompt_response_payload::<PromptValidateOutput>(response)?.missing);
-        }
-        self.prompt_validate_variables(
-            &input.template_name,
-            &input.variables.into_iter().collect::<HashSet<_>>(),
-        )
+        let response = self
+            .prompt_client()
+            .validate(prompt_service_request(
+                context,
+                None,
+                None,
+                PromptValidatePayload {
+                    template_name: input.template_name,
+                    variables: input.variables,
+                },
+            )?)
+            .await
+            .map_err(prompt_sidecar_error)?;
+        Ok(prompt_response_payload::<PromptValidateOutput>(response)?.missing)
     }
 
     pub(crate) async fn list_prompt_categories_validated(
         &self,
         context: &PromptExecutionContext,
     ) -> Result<Vec<CategoryInfo>, AppError> {
-        let categories: Vec<PromptCategory> =
-            if let Some(client) = self.prompt_client_for_execution(context)? {
-                let response = client
-                    .categories(prompt_service_request(
-                        context,
-                        None,
-                        None,
-                        PromptEmptyPayload::default(),
-                    )?)
-                    .await
-                    .map_err(prompt_sidecar_error)?;
-                prompt_response_payload(response)?
-            } else {
-                self.prompt_categories()?
-            };
+        let response = self
+            .prompt_client()
+            .categories(prompt_service_request(
+                context,
+                None,
+                None,
+                PromptEmptyPayload::default(),
+            )?)
+            .await
+            .map_err(prompt_sidecar_error)?;
+        let categories = prompt_response_payload::<Vec<PromptCategory>>(response)?;
         Ok(categories
             .into_iter()
             .map(|category| CategoryInfo {
@@ -1122,28 +979,58 @@ impl OrchestratorContext {
             .collect())
     }
 
-    fn prompt_client_for_execution(
+    async fn prompt_descriptions_for_execution(
         &self,
         context: &PromptExecutionContext,
-    ) -> Result<Option<Arc<dyn PromptClient>>, AppError> {
-        if !context.use_sidecar() {
-            return Ok(None);
+        names: &[String],
+        resolve_imports: bool,
+    ) -> Result<HashMap<String, PromptDescription>, AppError> {
+        let response = self
+            .prompt_client()
+            .describe(prompt_service_request(
+                context,
+                None,
+                None,
+                PromptDescriptionsPayload {
+                    names: names.to_vec(),
+                    resolve_imports,
+                },
+            )?)
+            .await
+            .map_err(prompt_sidecar_error)?;
+        let output = prompt_response_payload::<PromptDescriptionsOutput>(response)?;
+        if output.prompts.len() != names.len()
+            || names.iter().any(|name| !output.prompts.contains_key(name))
+        {
+            return Err(AppError::InvalidState {
+                current: "prompt_description_contract".into(),
+                operation: "提示词元数据回执与请求名称不一致".into(),
+            });
         }
-        self.prompt_client().map(Some).ok_or_else(|| {
-            AppError::ConfigError(
-                "prompt sidecar capability 未配置，不能回退到 embedded prompt engine".to_string(),
-            )
-        })
+        Ok(output.prompts)
+    }
+
+    async fn prompt_default_definition_for_execution(
+        &self,
+        context: &PromptExecutionContext,
+        name: &str,
+        resolve_imports: bool,
+    ) -> Result<a4n_domain::prompt::PromptDefinition, AppError> {
+        let mut descriptions = self
+            .prompt_descriptions_for_execution(context, &[name.to_string()], resolve_imports)
+            .await?;
+        Ok(descriptions
+            .remove(name)
+            .ok_or_else(|| AppError::InvalidArgument(format!("提示词元数据缺少 {name}")))?
+            .default_definition)
     }
 
     async fn prompt_entries_for_execution(
         &self,
         context: &PromptExecutionContext,
     ) -> Result<Vec<PromptEntry>, AppError> {
-        let Some(client) = self.prompt_client_for_execution(context)? else {
-            return Ok(self.prompt_entries());
-        };
-        let response = client
+        let response = self
+            .prompt_client()
             .list(prompt_service_request(
                 context,
                 None,
@@ -1160,10 +1047,8 @@ impl OrchestratorContext {
         context: &PromptExecutionContext,
         name: &str,
     ) -> Result<PromptEntry, AppError> {
-        let Some(client) = self.prompt_client_for_execution(context)? else {
-            return self.prompt_entry(name);
-        };
-        let response = client
+        let response = self
+            .prompt_client()
             .get(prompt_service_request(
                 context,
                 None,
@@ -1188,156 +1073,96 @@ impl OrchestratorContext {
             .map(|entry| entry.name)
             .collect())
     }
-
-    async fn hydrate_prompt_project_overrides(
-        &self,
-        context: &PromptExecutionContext,
-        client: Arc<dyn PromptClient>,
-        project_id: Option<i64>,
-    ) -> Result<Option<i64>, AppError> {
-        let Some(project_id) = project_id else {
-            return Ok(None);
-        };
-        let (root_project_result, active_names_result) = futures::join!(
-            self.collaboration_root_project(project_id),
-            self.active_prompt_names(context),
-        );
-        let root_project_id = root_project_result?.id;
-        let active_names = active_names_result?;
-        let overrides = self
-            .project_override_summaries(project_id, &active_names)
-            .await?
-            .into_iter()
-            .map(|item| PromptHydrateOverride {
-                name: item.prompt_name,
-                content: item.content,
-            })
-            .collect();
-        let response = client
-            .hydrate_project_overrides(prompt_service_request(
-                context,
-                Some(project_id),
-                Some(root_project_id),
-                PromptHydrateOverridesPayload { overrides },
-            )?)
-            .await
-            .map_err(prompt_sidecar_error)?;
-        prompt_response_payload(response)?;
-        Ok(Some(root_project_id))
-    }
-
-    async fn set_prompt_override_for_execution(
-        &self,
-        context: &PromptExecutionContext,
-        identity: &ProjectOverrideIdentity,
-        content: String,
-    ) -> Result<(), AppError> {
-        let Some(client) = self.prompt_client_for_execution(context)? else {
-            return self.prompt_set_project_override(identity.project_id, &identity.name, content);
-        };
-        let root_project_id = self
-            .collaboration_root_project(identity.project_id)
-            .await?
-            .id;
-        let response = client
-            .set_project_override(prompt_service_request(
-                context,
-                Some(identity.project_id),
-                Some(root_project_id),
-                PromptSetProjectOverridePayload {
-                    name: identity.name.clone(),
-                    content,
-                },
-            )?)
-            .await
-            .map_err(prompt_sidecar_error)?;
-        prompt_response_payload(response)
-    }
-
-    async fn remove_prompt_override_for_execution(
-        &self,
-        context: &PromptExecutionContext,
-        identity: &ProjectOverrideIdentity,
-    ) -> Result<(), AppError> {
-        let Some(client) = self.prompt_client_for_execution(context)? else {
-            return self.prompt_remove_project_override(identity.project_id, &identity.name);
-        };
-        let root_project_id = self
-            .collaboration_root_project(identity.project_id)
-            .await?
-            .id;
-        let response = client
-            .remove_project_override(prompt_service_request(
-                context,
-                Some(identity.project_id),
-                Some(root_project_id),
-                PromptNamePayload {
-                    name: identity.name.clone(),
-                },
-            )?)
-            .await
-            .map_err(prompt_sidecar_error)?;
-        prompt_response_payload(response)
-    }
-
-    async fn prompt_override_persistence_error(
-        &self,
-        context: &PromptExecutionContext,
-        identity: &ProjectOverrideIdentity,
-        previous_content: Option<String>,
-        operation_error: String,
-        rollback_success_message: &str,
-        rollback_failure_prefix: &str,
-    ) -> AppError {
-        let rollback_result = match previous_content {
-            Some(content) => {
-                self.set_prompt_override_for_execution(context, identity, content)
-                    .await
-            }
-            None => {
-                self.remove_prompt_override_for_execution(context, identity)
-                    .await
-            }
-        };
-        let operation = match rollback_result {
-            Ok(()) => format!("{operation_error}；{rollback_success_message}"),
-            Err(error) => format!("{operation_error}；{rollback_failure_prefix}{error}"),
-        };
-        AppError::InvalidState {
-            current: "prompt_override_persistence".to_string(),
-            operation,
-        }
-    }
 }
 
 #[async_trait]
 impl PromptReadApplicationPort for OrchestratorContext {
-    async fn list_assembly_records(
+    async fn project_history(
         &self,
-        _context: &PromptExecutionContext,
-    ) -> Result<Vec<PromptAssemblySummary>, AppError> {
-        self.list_prompt_assembly_summaries().await
+        user_id: i64,
+        input: a4n_api_contract::prompt::ProjectPromptHistoryInput,
+    ) -> Result<Vec<a4n_api_contract::prompt::ProjectPromptRevisionSummary>, AppError> {
+        self.verify_project_permission(input.project_id, user_id, ProjectAccessRole::Viewer)
+            .await?;
+        let identity = normalize_project_override_identity(input.project_id, &input.name)
+            .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
+        a4n_db::prompt_override::project_revision_history(self.database.executor(), &identity)
+            .await
+            .map_err(AppError::database)?
+            .into_iter()
+            .map(|row| {
+                Ok(a4n_api_contract::prompt::ProjectPromptRevisionSummary {
+                    id: row.id,
+                    definition: a4n_prompt::definition::parse_definition(&row.source)
+                        .map_err(AppError::InvalidArgument)?,
+                    is_override: row.is_override,
+                    author: row.author,
+                    timestamp: row.timestamp,
+                })
+            })
+            .collect()
+    }
+    async fn content_documents(
+        &self,
+        user_id: i64,
+        input: a4n_api_contract::prompt::ListContentDocumentsInput,
+    ) -> Result<Vec<a4n_domain::content::ContentDocumentSummary>, AppError> {
+        self.list_content_documents_validated(user_id, input).await
     }
 
-    async fn get_assembly_record(
+    async fn content_document(
+        &self,
+        user_id: i64,
+        input: a4n_api_contract::prompt::ReadContentDocumentInput,
+    ) -> Result<a4n_domain::content::ContentDocumentRecord, AppError> {
+        self.read_content_document_validated(user_id, input).await
+    }
+
+    async fn trial_history(
+        &self,
+        user_id: i64,
+        name: &str,
+    ) -> Result<Vec<a4n_api_contract::prompt::PromptTrialResult>, AppError> {
+        a4n_domain::prompt::validate_key(name, "提示词名称").map_err(AppError::InvalidArgument)?;
+        a4n_db::prompt_trial::trial_history(self.database.executor(), user_id, name)
+            .await
+            .map_err(AppError::database)?
+            .into_iter()
+            .map(|value| serde_json::from_value(value).map_err(AppError::Serialization))
+            .collect()
+    }
+
+    async fn preview_request(
         &self,
         context: &PromptExecutionContext,
         user_id: i64,
-        input: PromptAssemblyInput,
-    ) -> Result<PromptAssemblyOutput, AppError> {
-        self.get_prompt_assembly_output(context, user_id, input)
+        input: a4n_api_contract::prompt::PreviewPromptInput,
+    ) -> Result<a4n_api_contract::prompt::PromptPreview, AppError> {
+        if let Some(project_id) = input.project_id {
+            self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
+                .await?;
+        }
+        self.build_prompt_preview(context, input)
             .await
+            .map(|(preview, _)| preview)
     }
 
-    async fn resolve_assembly_record(
+    async fn render_request_definition(
         &self,
-        _context: &PromptExecutionContext,
+        context: &PromptExecutionContext,
         call_key: &str,
-        prompt_name: &str,
+        template_name: &str,
+        variables: HashMap<String, Value>,
         project_id: Option<i64>,
-    ) -> Result<PromptAssemblySnapshot, AppError> {
-        self.resolve_prompt_assembly_snapshot(call_key, prompt_name, project_id)
-            .await
+    ) -> Result<a4n_domain::prompt::PromptDefinition, AppError> {
+        self.render_request_definition_validated(
+            context,
+            call_key,
+            template_name,
+            &variables,
+            project_id,
+        )
+        .await
     }
 
     async fn list_records(
@@ -1372,7 +1197,7 @@ impl PromptReadApplicationPort for OrchestratorContext {
         variables: HashMap<String, Value>,
         project_id: Option<i64>,
     ) -> Result<String, AppError> {
-        let call_key = self.prompt_default_assembly_call_key(template_name)?;
+        let call_key = self.prompt_default_assembly_call_key(template_name);
         self.render_prompt_for_call_validated(
             context,
             &call_key,
@@ -1463,26 +1288,168 @@ impl PromptReadApplicationPort for OrchestratorContext {
 
 #[async_trait]
 impl PromptMutationApplicationPort for OrchestratorContext {
-    async fn save_assembly_record(
+    async fn recover_interrupted_trials(&self) -> Result<(), AppError> {
+        a4n_db::prompt_trial::recover_interrupted_trials(self.database.executor())
+            .await
+            .map_err(AppError::database)
+    }
+    async fn save_content_document(
         &self,
-        _context: &PromptExecutionContext,
+        context: &PromptExecutionContext,
         user_id: i64,
-        input: SavePromptAssemblyInput,
-    ) -> Result<(), AppError> {
-        self.save_prompt_assembly_config(user_id, input).await
+        input: a4n_api_contract::prompt::SaveContentDocumentInput,
+    ) -> Result<a4n_domain::content::ContentDocumentRecord, AppError> {
+        self.save_content_document_validated(context, user_id, input)
+            .await
     }
 
-    async fn reset_assembly_record(
+    async fn run_trial(
         &self,
-        _context: &PromptExecutionContext,
+        context: &PromptExecutionContext,
         user_id: i64,
-        input: PromptAssemblyInput,
-    ) -> Result<(), AppError> {
-        self.reset_prompt_assembly_config(user_id, input).await
-    }
-
-    async fn hydrate_overrides(&self) -> Result<(), AppError> {
-        self.hydrate_prompt_overrides().await
+        input: a4n_api_contract::prompt::RunPromptTrialInput,
+    ) -> Result<a4n_api_contract::prompt::PromptTrialResult, AppError> {
+        use a4n_api_contract::prompt::PromptTrialResult;
+        let project_id = input.preview.project_id;
+        if let Some(project_id) = project_id {
+            self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
+                .await?;
+        }
+        let fingerprint =
+            a4n_db::workflow::llm_call_checkpoint_fingerprint_sha256(&serde_json::json!({
+                "preview":input.preview,"runtime":context.runtime_config_snapshot(),
+            }))
+            .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
+        match a4n_db::prompt_trial::admit_trial(
+            self.database.executor(),
+            user_id,
+            &input.trial_id,
+            &fingerprint,
+            &input.preview.name,
+            serde_json::to_value(&input.preview)?,
+        )
+        .await
+        .map_err(AppError::database)?
+        {
+            a4n_db::prompt_trial::TrialAdmission::Existing {
+                status,
+                result: Some(value),
+            } => {
+                let result: PromptTrialResult = serde_json::from_value(value)?;
+                if result.status != status {
+                    return Err(AppError::InvalidArgument("试跑结果与保存状态不一致".into()));
+                }
+                return Ok(result);
+            }
+            a4n_db::prompt_trial::TrialAdmission::Existing {
+                status,
+                result: None,
+            } => {
+                return Ok(PromptTrialResult {
+                    trial_id: input.trial_id,
+                    status,
+                    preview: None,
+                    response: None,
+                    usage: None,
+                    validation_error: None,
+                    error: None,
+                });
+            }
+            a4n_db::prompt_trial::TrialAdmission::Start => {}
+        }
+        let mut result = PromptTrialResult {
+            trial_id: input.trial_id.clone(),
+            status: "failed".into(),
+            preview: None,
+            response: None,
+            usage: None,
+            validation_error: None,
+            error: None,
+        };
+        let execution: Result<(), AppError> = async {
+            let (preview, request) = self.build_prompt_preview(context, input.preview).await?;
+            result.preview = Some(preview);
+            let mut request = request.ok_or_else(|| {
+                AppError::InvalidArgument(
+                    "此处试跑仅接受文字聊天请求；共享组件和媒体内容可使用预览".into(),
+                )
+            })?;
+            request = request.with_trace_context(a4n_llm_provider_contract::LlmTraceContext {
+                project_id,
+                root_project_id: None,
+                workflow: "prompt_trial".into(),
+                step_key: input.trial_id.clone(),
+                call_key: Some(input.trial_id.clone()),
+                generation_run_id: None,
+                workflow_run_id: None,
+                input_fingerprint_sha256: Some(fingerprint),
+                context_plan_json: None,
+                context_pack_refs_json: None,
+            });
+            let mut pending = result.clone();
+            pending.status = "running".into();
+            a4n_db::prompt_trial::record_request(
+                self.database.executor(),
+                user_id,
+                &input.trial_id,
+                request.snapshot_value()?,
+                serde_json::to_value(pending)?,
+            )
+            .await
+            .map_err(AppError::database)?;
+            let response = self.stream_complete_llm(request.clone()).await?;
+            result.response = Some(response.message.content.clone());
+            result.usage = response
+                .usage
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()?;
+            result.validation_error = if response
+                .message
+                .tool_calls
+                .as_ref()
+                .is_some_and(|calls| !calls.is_empty())
+            {
+                Some("文字试跑返回了工具调用，尚未得到正文结果".into())
+            } else if let Err(error) =
+                a4n_llm_provider_contract::validate_finish_reason(response.finish_reason.as_deref())
+            {
+                Some(error.to_string())
+            } else {
+                request
+                    .output_validator()
+                    .and_then(|validator| {
+                        if let Some(validator) = validator {
+                            let value = a4n_domain::json_contract::parse_strict_json_value(
+                                &response.message.content,
+                            )?;
+                            validator
+                                .validate(&value)
+                                .map_err(AppError::InvalidArgument)?;
+                            request.project_output(&value)?;
+                        }
+                        Ok(())
+                    })
+                    .err()
+                    .map(|error| error.to_string())
+            };
+            result.status = "completed".into();
+            Ok(())
+        }
+        .await;
+        if let Err(error) = execution {
+            result.error = Some(error.to_string());
+        }
+        a4n_db::prompt_trial::finish_trial(
+            self.database.executor(),
+            user_id,
+            &input.trial_id,
+            &result.status,
+            serde_json::to_value(&result)?,
+        )
+        .await
+        .map_err(AppError::database)?;
+        Ok(result)
     }
 
     async fn load_defaults(&self, context: &PromptExecutionContext) -> Result<usize, AppError> {
@@ -1502,9 +1469,11 @@ impl PromptMutationApplicationPort for OrchestratorContext {
     async fn reset_record(
         &self,
         context: &PromptExecutionContext,
-        name: &str,
+        user_id: i64,
+        input: a4n_api_contract::prompt::ResetPromptInput,
     ) -> Result<PromptEntrySummary, AppError> {
-        self.reset_prompt_record_validated(context, name).await
+        self.reset_prompt_record_validated(context, user_id, input)
+            .await
     }
 
     async fn set_project_override(
@@ -1535,6 +1504,15 @@ impl PromptMutationApplicationPort for OrchestratorContext {
         overwrite: bool,
     ) -> Result<Vec<PromptEntry>, AppError> {
         self.update_many_prompt_records_validated(context, updates, author, overwrite)
+            .await
+    }
+
+    async fn validate_runtime_sources(
+        &self,
+        context: &PromptExecutionContext,
+        sources: HashMap<String, String>,
+    ) -> Result<(), AppError> {
+        self.validate_prompt_source_templates(context, None, sources)
             .await
     }
 }
@@ -1581,15 +1559,29 @@ fn prompt_response_payload<T>(response: ServiceResponse<T>) -> Result<T, AppErro
     sidecar_response_payload(response, "prompt").map_err(prompt_sidecar_error)
 }
 
+fn prompt_definition_response<T>(response: ServiceResponse<T>) -> Result<T, AppError> {
+    sidecar_response_payload(response, "prompt").map_err(|error| {
+        if error.code == a4n_service_protocol::ServiceErrorCode::ConfigurationError {
+            AppError::InvalidArgument(error.message)
+        } else {
+            prompt_sidecar_error(error)
+        }
+    })
+}
+
 fn prompt_sidecar_error(error: a4n_service_protocol::ServiceError) -> AppError {
     AppError::ConfigError(error.message)
 }
 
-fn prompt_entry_summary(entry: &PromptEntry) -> PromptEntrySummary {
-    PromptEntrySummary {
+fn prompt_entry_summary(
+    entry: &PromptEntry,
+    default_definition: a4n_domain::prompt::PromptDefinition,
+) -> Result<PromptEntrySummary, AppError> {
+    let definition = a4n_prompt::definition::parse_definition(&entry.content)
+        .map_err(AppError::InvalidArgument)?;
+    Ok(PromptEntrySummary {
         name: entry.name.clone(),
         title: entry.title.clone(),
-        content: entry.content.clone(),
         description: entry.description.clone(),
         tags: entry.tags.clone(),
         category: entry.category.clone(),
@@ -1598,26 +1590,72 @@ fn prompt_entry_summary(entry: &PromptEntry) -> PromptEntrySummary {
         version: entry.version.clone(),
         used_by: entry.used_by.clone(),
         path: entry.path.clone(),
-    }
+        definition,
+        default_definition,
+        output_definitions: output_definitions(&entry.name)?,
+    })
 }
 
-fn prompt_version_summary(version: &PromptVersion) -> PromptVersionSummary {
-    PromptVersionSummary {
-        version: version.version.clone(),
-        timestamp: version.timestamp.and_utc().to_rfc3339(),
-        author: version.author.clone(),
-        message: version.message.clone(),
+fn validate_configuration_sources(sources: &HashMap<String, String>) -> Result<(), AppError> {
+    a4n_prompt::definition::validate_definition_sources(sources)?;
+    let mut fields = HashMap::new();
+    for name in sources.keys() {
+        let definition = a4n_prompt::definition::resolve_definition_sources(name, None, sources)?;
+        output_definitions::validate_output_configuration(name, &definition)?;
+        for binding in definition
+            .bindings
+            .iter()
+            .filter(|binding| binding.document_id.is_none())
+        {
+            let source = sources.get(&binding.producer).ok_or_else(|| {
+                AppError::InvalidArgument(format!(
+                    "提示词 {name} 的资料来源不存在：{}",
+                    binding.producer
+                ))
+            })?;
+            if let Some(id) = &binding.field_id {
+                if !fields.contains_key(&binding.producer) {
+                    let producer = a4n_prompt::definition::parse_definition(source)
+                        .map_err(AppError::InvalidArgument)?;
+                    let schema = if let Some(contract) = producer.output_contract {
+                        contract.schema
+                    } else {
+                        output_definitions(&binding.producer)?
+                            .into_iter()
+                            .next()
+                            .and_then(|output| output.schema().cloned())
+                            .unwrap_or(json!({"type":"string"}))
+                    };
+                    fields.insert(
+                        binding.producer.clone(),
+                        a4n_domain::content::ContentSchemaDefinition::new(schema)
+                            .map_err(AppError::InvalidArgument)?
+                            .field_ids()
+                            .map_err(AppError::InvalidArgument)?,
+                    );
+                }
+                if !fields[&binding.producer].contains(id) {
+                    return Err(AppError::InvalidArgument(format!(
+                        "提示词 {name} 的资料绑定 {} 引用了来源 {} 中不存在的字段 {id}，请先调整消费者",
+                        binding.variable, binding.producer
+                    )));
+                }
+            }
+        }
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    mod compilation;
+
     use super::*;
     use a4n_service_protocol::{SecretForwardingPolicy, ServiceStatus};
 
     #[test]
     fn prompt_request_rejects_incomplete_project_scope() {
-        let context = PromptExecutionContext::new(true, Some(7), None);
+        let context = PromptExecutionContext::new(Some(7), None);
         assert!(
             prompt_service_request(&context, Some(42), None, PromptEmptyPayload::default())
                 .unwrap_err()
@@ -1628,9 +1666,8 @@ mod tests {
             &context,
             Some(42),
             Some(3),
-            PromptSetProjectOverridePayload {
+            PromptNamePayload {
                 name: "writing".to_string(),
-                content: "content".to_string(),
             },
         )
         .unwrap();
@@ -1658,56 +1695,5 @@ mod tests {
                 .to_string()
                 .contains("同时携带 error")
         );
-    }
-
-    #[test]
-    fn project_context_access_paths_require_known_fields_and_project_scope() {
-        assert!(project_context_access_path_available(
-            &[
-                "project_info".into(),
-                "structured_outputs".into(),
-                "0".into(),
-                "output".into(),
-                "评注".into()
-            ],
-            true,
-        ));
-        assert!(project_context_variable_available(
-            "project_info.structured_outputs.0.output.评注",
-            true
-        ));
-        assert!(!project_context_variable_available(
-            "project_info.structured_outputs.0.output.评注",
-            false
-        ));
-        assert!(project_context_access_path_available(
-            &["project_info".into(), "title".into()],
-            true,
-        ));
-        assert!(!project_context_access_path_available(
-            &["project_info".into(), "missing".into()],
-            true,
-        ));
-        assert!(!project_context_access_path_available(
-            &["project_info".into(), "title".into()],
-            false,
-        ));
-        assert!(project_context_access_path_available(
-            &["chapter".into(), "title".into()],
-            false,
-        ));
-        assert!(!project_context_variable_available("project_info[0]", true));
-        assert!(!project_context_variable_available(
-            "project_info.missing",
-            true
-        ));
-        assert!(project_context_variable_available(
-            "project_info.title",
-            true
-        ));
-        assert!(!project_context_variable_available(
-            "project_info.title",
-            false
-        ));
     }
 }

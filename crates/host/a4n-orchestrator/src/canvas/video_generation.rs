@@ -1,68 +1,45 @@
 use a4n_api_contract::canvas::CanvasRunSummary;
-use a4n_canvas_contract::GenerateCanvasVideoInput;
-pub(crate) use a4n_canvas_host_contract::{
-    CanvasVideoFileInput, CanvasVideoGenerationHostPort, CanvasVideoProviderInput,
+use a4n_canvas_contract::{
+    CanvasNodeTarget, CanvasNodeWorkerPort, CanvasVideoNodeApplicationInput,
+    GenerateCanvasVideoInput,
+    media_node::{
+        CanvasMediaArtifactAction, CanvasNodePreparation, CanvasVideoNodeInput,
+        PrepareCanvasNodeInput, PreparedCanvasNodeInput, PublishCanvasVideoFileInput,
+        RegisterCanvasVideoGenerationInput, canvas_video_publication_cleanup_key,
+    },
+};
+use a4n_canvas_host_contract::{
+    CanvasVideoGenerationHostPort, CanvasVideoNodeApplicationPort, CanvasVideoProviderInput,
 };
 use a4n_db::{
-    canvas::{CanvasGraphRecordDocument, CanvasNodeArtifactUpdateInput},
-    generation::{
-        GENERATION_SPEC_TARGET_ENTITY_KIND_CANVAS_NODE, GENERATION_SPEC_TARGET_KIND_CANVAS_VIDEO,
+    TransactionTrait,
+    cleanup_outbox::{
+        FileArtifactCleanupPayload, lock_file_artifact_cleanup_reservation,
+        reserve_file_artifact_cleanup,
     },
-    workflow::WorkflowCheckpointSummary,
 };
-use a4n_domain::canvas::CanvasNodeRecord;
 use a4n_domain::media::GeneratedVideoRecord;
-use a4n_domain::video_workflow::WORKFLOW_MODE_CANVAS_VIDEO;
-use a4n_domain::{CanvasNodeRefKind, canvas::FreeformCanvasGenerationSpecUpsertInput};
+use a4n_domain::video_workflow::{
+    VIDEO_STATUS_CANCELLED, VIDEO_STATUS_INTERRUPTED, VIDEO_STATUS_RUNNING,
+    is_terminal_video_status,
+};
 use a4n_error::AppError;
 use a4n_provider_contract::VideoProviderConfig;
-use a4n_video::{VideoGenerationRequest, VideoGenerationResult, VideoJobState};
+use a4n_video::{VideoGenerationRequest, VideoGenerationResult};
 use a4n_video_host_contract::{
     CanvasVideoImageInput, CanvasVideoPreviewHostPort, CanvasVideoRequestPreview,
     VideoProviderValidationMode,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::time::{Duration, Instant};
 
 use crate::{
     OrchestratorContext,
     canvas::CanvasNodeRunHandle,
     project::ProjectSourceMode,
-    workflow::{
-        WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_FAILED, WORKFLOW_STATUS_INTERRUPTED,
-        WORKFLOW_STATUS_RUNNING,
-    },
+    video::{VideoProviderPollOutcome, VideoProviderPollScope},
+    workflow::{WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_FAILED, WORKFLOW_STATUS_RUNNING},
 };
-
-const CANVAS_VIDEO_JOB_POLL_INTERVAL_SECS: u64 = 8;
-const CANVAS_VIDEO_JOB_MAX_WAIT_SECS: u64 = 30 * 60;
-const CANVAS_VIDEO_JOB_MAX_CONSECUTIVE_POLL_ERRORS: u32 = 3;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasVideoNodeInput {
-    pub prompt: String,
-    pub negative_prompt: Option<String>,
-    pub config_id: Option<i64>,
-    pub width: Option<i32>,
-    pub height: Option<i32>,
-    pub duration_secs: Option<i32>,
-    pub fps: Option<i32>,
-    pub first_frame_image_id: Option<i64>,
-    pub last_frame_image_id: Option<i64>,
-    pub reference_image_ids: Vec<i64>,
-    pub source_node_ids: Vec<i64>,
-    pub canvas_text_asset_id: Option<i64>,
-}
-
-pub struct CanvasVideoNodeExecutionInput<'a> {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node: &'a CanvasNodeRecord,
-    pub document: &'a CanvasGraphRecordDocument,
-    pub shared_run: Option<CanvasNodeRunHandle>,
-    pub mode: &'a str,
-}
 
 impl OrchestratorContext {
     pub async fn preview_canvas_video_request_validated(
@@ -91,7 +68,7 @@ impl OrchestratorContext {
             source_node_ids: input.source_node_ids,
             canvas_text_asset_id: None,
         };
-        let prepared = prepare_canvas_video_request(
+        let (config, request) = prepare_canvas_video_request(
             host_port,
             input.user_id,
             input.project_id,
@@ -100,171 +77,156 @@ impl OrchestratorContext {
         )
         .await?;
         Ok(CanvasVideoRequestPreview {
-            config_id: prepared.config.id,
-            provider_backend: prepared.config.backend,
-            model: prepared.config.model,
+            config_id: config.id,
+            provider_backend: config.backend,
+            model: config.model,
             graph_id: input.graph_id,
             node_id: input.node_id,
-            request: prepared.request,
+            request,
         })
     }
+}
 
-    pub async fn run_canvas_video_node_validated(
+#[async_trait::async_trait]
+impl CanvasVideoNodeApplicationPort for OrchestratorContext {
+    async fn run_video(
         &self,
-        input: CanvasVideoNodeExecutionInput<'_>,
+        input: CanvasVideoNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn CanvasVideoGenerationHostPort,
     ) -> Result<CanvasRunSummary, AppError> {
-        self.verify_project_permission(
-            input.project_id,
-            input.user_id,
-            a4n_domain::collaboration::ProjectAccessRole::Editor,
-        )
-        .await?;
-        self.require_canvas_project(input.project_id).await?;
-        let document = self
-            .canvas_document_with_workflow_text_asset_snapshot(
-                input.document,
-                input.shared_run.map(|run| run.workflow_run_id),
-                input.node.id,
+        let prepared = worker
+            .prepare_node(
+                input.user_id,
+                PrepareCanvasNodeInput {
+                    target: CanvasNodeTarget {
+                        project_id: input.project_id,
+                        graph_id: input.graph_id,
+                        node_id: input.node_id,
+                    },
+                    workflow_run_id: input.shared_run.map(|run| run.workflow_run_id),
+                    expected_graph_version: input.shared_run.map(|run| run.graph_version),
+                    preparation: CanvasNodePreparation::GenerateVideo,
+                },
             )
             .await?;
-        let checkpoints = match input.shared_run {
-            Some(run) => Some(
-                self.workflow_checkpoint_summaries(run.workflow_run_id)
-                    .await?,
-            ),
-            None => None,
+        let PreparedCanvasNodeInput::Video {
+            input: video_input,
+            resume_video,
+        } = prepared.input
+        else {
+            return Err(AppError::ConfigError(
+                "Canvas Worker 返回的视频节点类型不一致".into(),
+            ));
         };
-        let video_input =
-            build_canvas_video_node_input(input.node, &document, checkpoints.as_deref())
-                .map_err(AppError::InvalidArgument)?;
-        let PreparedCanvasVideoRequest {
-            config,
-            prompt,
-            request,
-            first_frame_image_id,
-            last_frame_image_id,
-            reference_image_ids,
-        } = prepare_canvas_video_request(
-            host_port,
-            input.user_id,
-            input.project_id,
-            &video_input,
-            VideoProviderValidationMode::Generate,
-        )
-        .await?;
-        let step_key = crate::canvas::canvas_node_step_key(input.node.id)
+        let step_key = crate::canvas::canvas_node_step_key(input.node_id)
             .map_err(AppError::InvalidArgument)?;
+        let (request, execution) = match resume_video {
+            Some(video) => (
+                canvas_video_resume_request(&video, &video_input)?,
+                CanvasVideoExecution::Resume(*video),
+            ),
+            None => {
+                let (config, request) = prepare_canvas_video_request(
+                    host_port,
+                    input.user_id,
+                    input.project_id,
+                    &video_input,
+                    VideoProviderValidationMode::Generate,
+                )
+                .await?;
+                (request, CanvasVideoExecution::Submit(config))
+            }
+        };
         let input_json = json!({
             "user_id": input.user_id,
             "project_id": input.project_id,
             "graph_id": input.graph_id,
-            "node_id": input.node.id,
+            "node_id": input.node_id,
             "workflow_run_id": Value::Null,
-            "prompt": prompt,
+            "prompt": request.prompt,
             "negative_prompt": request.negative_prompt,
             "config_id": video_input.config_id,
             "width": request.width,
             "height": request.height,
             "duration_secs": request.duration_secs,
             "fps": request.fps,
-            "first_frame_image_id": first_frame_image_id,
-            "last_frame_image_id": last_frame_image_id,
-            "reference_image_ids": reference_image_ids,
+            "first_frame_image_id": video_input.first_frame_image_id,
+            "last_frame_image_id": video_input.last_frame_image_id,
+            "reference_image_ids": video_input.reference_image_ids,
+            "canvas_text_asset_id": video_input.canvas_text_asset_id,
             "source_node_ids": video_input.source_node_ids,
         });
         let mut lifecycle = self
             .start_canvas_node_execution(
                 input.project_id,
                 input.graph_id,
-                input.document.graph.version,
-                input.mode,
+                prepared.graph_version,
+                &input.mode,
                 step_key,
                 input_json,
-                input.shared_run,
+                input.shared_run.map(|run| CanvasNodeRunHandle {
+                    workflow_run_id: run.workflow_run_id,
+                    finalize_on_success: run.finalize_on_success,
+                    graph_version: run.graph_version,
+                }),
             )
             .await?;
         let result = async {
-            let spec = self
-                .upsert_canvas_video_generation_spec(&input, &video_input)
-                .await?;
-            lifecycle.generation_spec_id = Some(spec);
-            self.ensure_video_capacity(&config).await?;
-            let provider_request_snapshot = json!({
-                "config_id": config.id,
-                "provider_backend": config.backend,
-                "model": config.model,
-                "request": request,
-            });
-            let mut video = self
-                .create_video_generation_record_validated(
-                    crate::video::VideoGenerationRecordInput {
-                        project_id: input.project_id,
-                        chapter_id: None,
-                        video_type: a4n_domain::video_workflow::VIDEO_TYPE_CANVAS.to_string(),
-                        workflow_mode: Some(WORKFLOW_MODE_CANVAS_VIDEO.to_string()),
-                        prompt: prompt.clone(),
-                        negative_prompt: request.negative_prompt.clone(),
-                        model: config.model.clone(),
-                        width: request.width,
-                        height: request.height,
-                        duration_secs: request.duration_secs as f32,
-                        fps: request.fps,
-                        source_video_id: None,
-                        source_image_id: first_frame_image_id,
-                        metadata_json: Some(json!({
-                            "canvas": {
-                                "graph_id": input.graph_id,
-                                "node_id": input.node.id,
-                                "workflow_run_id": lifecycle.run.workflow_run_id,
-                                "source_node_ids": video_input.source_node_ids,
-                            },
-                            "config_id": config.id,
-                            "first_frame_image_id": first_frame_image_id,
-                            "last_frame_image_id": last_frame_image_id,
-                            "reference_image_ids": reference_image_ids,
-                            "provider_request_snapshot": provider_request_snapshot,
-                            "runtime_config_snapshot": host_port.runtime_config_snapshot(),
-                        })),
-                        provider_request_snapshot,
-                        provider_backend: config.backend.clone(),
-                        step_key: "generate_canvas_video".to_string(),
-                        title: "画布视频 provider 生成".to_string(),
-                        prompt_template_name: Some("canvas_video_prompt".to_string()),
-                        prompt_id: None,
-                    },
+            let started = worker
+                .apply_media_artifact(
+                    input.user_id,
+                    lifecycle.media_artifact_input(input.node_id, CanvasMediaArtifactAction::Begin),
                 )
                 .await?;
-            if let Err(error) = self.ensure_created_video_capacity(&config, video.id).await {
-                let failed = self
-                    .mark_generated_video_failed_validated(video.id, None, &error.to_string())
-                    .await?;
-                return self
-                    .finish_canvas_video_generation(&lifecycle, spec, failed)
-                    .await;
-            }
-            if self
-                .canvas_workflow_cancellation_reason(lifecycle.run.workflow_run_id)
-                .await?
-                .is_some()
-            {
-                self.cancel_canvas_video_record(&video, "画布运行已取消，视频未提交 provider")
-                    .await?;
-                return Err(AppError::Cancelled);
-            }
-            let result = host_port
-                .submit_canvas_video(CanvasVideoProviderInput {
-                    user_id: input.user_id,
-                    project_id: input.project_id,
-                    workflow_run_id: lifecycle.run.workflow_run_id,
-                    config: config.clone(),
-                    request,
-                })
-                .await;
-            video = self
-                .apply_canvas_video_provider_result(host_port, &config, video, result)
-                .await?;
-            self.finish_canvas_video_generation(&lifecycle, spec, video)
+            lifecycle.generation_spec_id = Some(started.generation_spec_id);
+            let outcome = match execution {
+                CanvasVideoExecution::Resume(video) => {
+                    if self
+                        .canvas_workflow_cancellation_reason(lifecycle.run.workflow_run_id)
+                        .await?
+                        .is_some()
+                    {
+                        return Err(AppError::Cancelled);
+                    }
+                    self.resume_canvas_video_generation(input.user_id, host_port, video)
+                        .await?
+                }
+                CanvasVideoExecution::Submit(config) => {
+                    self.submit_canvas_video_generation(
+                        &input,
+                        lifecycle.run,
+                        config,
+                        request,
+                        worker,
+                        host_port,
+                    )
+                    .await?
+                }
+            };
+            let video = match outcome {
+                CanvasVideoResult::Saved(video) => video,
+                CanvasVideoResult::Provider(video, result) => {
+                    self.complete_canvas_video_result(
+                        host_port,
+                        worker,
+                        input.user_id,
+                        CanvasVideoFileInput {
+                            target: CanvasNodeTarget {
+                                project_id: input.project_id,
+                                graph_id: input.graph_id,
+                                node_id: input.node_id,
+                            },
+                            workflow_run_id: lifecycle.run.workflow_run_id,
+                            graph_version: lifecycle.run.graph_version,
+                            provider_result: &result,
+                        },
+                        &video,
+                    )
+                    .await?
+                }
+            };
+            self.finish_canvas_video_generation(&lifecycle, &input, worker, video)
                 .await
         }
         .await;
@@ -274,6 +236,120 @@ impl OrchestratorContext {
             Err(primary) => self.finish_canvas_node_error(lifecycle, primary).await,
         }
     }
+}
+
+impl OrchestratorContext {
+    async fn submit_canvas_video_generation(
+        &self,
+        input: &CanvasVideoNodeApplicationInput,
+        run: CanvasNodeRunHandle,
+        config: VideoProviderConfig,
+        request: VideoGenerationRequest,
+        worker: &dyn CanvasNodeWorkerPort,
+        host_port: &dyn CanvasVideoGenerationHostPort,
+    ) -> Result<CanvasVideoResult, AppError> {
+        self.ensure_video_capacity(&config).await?;
+        let workflow_run_id = run.workflow_run_id;
+        let video = worker
+            .register_video_generation(
+                input.user_id,
+                RegisterCanvasVideoGenerationInput {
+                    target: CanvasNodeTarget {
+                        project_id: input.project_id,
+                        graph_id: input.graph_id,
+                        node_id: input.node_id,
+                    },
+                    workflow_run_id,
+                    graph_version: run.graph_version,
+                    config_id: config.id,
+                    provider_backend: config.backend.clone(),
+                    request: request.clone(),
+                    runtime_config_snapshot: host_port.runtime_config_snapshot(),
+                },
+            )
+            .await?;
+        if let Err(error) = self.ensure_created_video_capacity(&config, video.id).await {
+            return self
+                .mark_generated_video_failed_validated(video.id, None, &error.to_string())
+                .await
+                .map(CanvasVideoResult::Saved);
+        }
+        if self
+            .canvas_workflow_cancellation_reason(workflow_run_id)
+            .await?
+            .is_some()
+        {
+            self.cancel_canvas_video_record(&video, "画布运行已取消，视频未提交 provider")
+                .await?;
+            return Err(AppError::Cancelled);
+        }
+        let result = host_port
+            .submit_canvas_video(CanvasVideoProviderInput {
+                user_id: input.user_id,
+                project_id: input.project_id,
+                workflow_run_id,
+                config: config.clone(),
+                request,
+            })
+            .await;
+        self.apply_canvas_video_provider_result(host_port, &config, video, result)
+            .await
+    }
+
+    async fn resume_canvas_video_generation(
+        &self,
+        user_id: i64,
+        host_port: &dyn CanvasVideoGenerationHostPort,
+        video: GeneratedVideoRecord,
+    ) -> Result<CanvasVideoResult, AppError> {
+        if video.status == WORKFLOW_STATUS_COMPLETED {
+            return Ok(CanvasVideoResult::Saved(video));
+        }
+        let Some(job_id) =
+            crate::video::normalized_provider_job_id(video.provider_job_id.as_deref())
+                .map(str::to_owned)
+        else {
+            let message = "视频已登记供应商执行，但提交结果未保存，请先核对供应商任务";
+            if !is_terminal_video_status(&video.status) {
+                self.mark_generated_video_interrupted_validated(video.id, None, message)
+                    .await?;
+            }
+            return Err(AppError::InvalidState {
+                current: format!("generated_video_id={}", video.id),
+                operation: message.to_string(),
+            });
+        };
+        if video.status == WORKFLOW_STATUS_FAILED {
+            return Ok(CanvasVideoResult::Saved(video));
+        }
+        if video.status == VIDEO_STATUS_CANCELLED {
+            return Err(AppError::InvalidState {
+                current: format!("cancelled_generated_video_id={}", video.id),
+                operation: "恢复已提交的画布视频".to_string(),
+            });
+        }
+        let config = self.restore_video_execution(video.id).await?;
+        config
+            .identity
+            .validate_caller(Some(user_id))
+            .map_err(AppError::Forbidden)?;
+        let snapshot = video
+            .metadata_json
+            .as_ref()
+            .and_then(|value| value.get("provider_request_snapshot"));
+        if !snapshot.is_some_and(|snapshot| {
+            snapshot["config_id"].as_i64() == Some(config.id)
+                && snapshot["provider_backend"].as_str() == Some(config.backend.as_str())
+                && snapshot["model"].as_str() == Some(config.model.as_str())
+        }) {
+            return Err(AppError::InvalidState {
+                current: format!("generated_video_id={}", video.id),
+                operation: "视频请求快照和原执行配置不一致".to_string(),
+            });
+        }
+        self.wait_for_canvas_video_job_completion(host_port, &config, video, &job_id)
+            .await
+    }
 
     async fn apply_canvas_video_provider_result(
         &self,
@@ -281,11 +357,10 @@ impl OrchestratorContext {
         config: &VideoProviderConfig,
         video: GeneratedVideoRecord,
         result: Result<VideoGenerationResult, AppError>,
-    ) -> Result<GeneratedVideoRecord, AppError> {
+    ) -> Result<CanvasVideoResult, AppError> {
         match result {
             Ok(result) if !result.bytes.is_empty() => {
-                self.complete_canvas_video_result(host_port, video, result)
-                    .await
+                Ok(CanvasVideoResult::Provider(video, result))
             }
             Ok(result) => {
                 let Some(job_id) = result
@@ -300,7 +375,8 @@ impl OrchestratorContext {
                             None,
                             "画布视频 provider 未返回文件或任务 ID",
                         )
-                        .await;
+                        .await
+                        .map(CanvasVideoResult::Saved);
                 };
                 let video = self
                     .mark_generated_video_job_and_prompt_validated(
@@ -310,13 +386,6 @@ impl OrchestratorContext {
                         None,
                     )
                     .await?;
-                self.mark_video_provider_workflow_validated(
-                    &video,
-                    WORKFLOW_STATUS_RUNNING,
-                    true,
-                    None,
-                )
-                .await?;
                 self.wait_for_canvas_video_job_completion(host_port, config, video, job_id)
                     .await
             }
@@ -325,119 +394,82 @@ impl OrchestratorContext {
                     .await?;
                 Err(AppError::Cancelled)
             }
-            Err(error) => {
-                self.mark_generated_video_failed_validated(video.id, None, &error.to_string())
-                    .await
-            }
+            Err(error) => self
+                .mark_generated_video_failed_validated(video.id, None, &error.to_string())
+                .await
+                .map(CanvasVideoResult::Saved),
         }
     }
 
     async fn complete_canvas_video_result(
         &self,
         host_port: &dyn CanvasVideoGenerationHostPort,
-        video: GeneratedVideoRecord,
-        result: VideoGenerationResult,
+        worker: &dyn CanvasNodeWorkerPort,
+        user_id: i64,
+        input: CanvasVideoFileInput<'_>,
+        video: &GeneratedVideoRecord,
     ) -> Result<GeneratedVideoRecord, AppError> {
-        let workflow_run_id = canvas_video_workflow_run_id(&video)?;
         if self
-            .canvas_workflow_cancellation_reason(workflow_run_id)
+            .canvas_workflow_cancellation_reason(input.workflow_run_id)
             .await?
             .is_some()
         {
-            self.cancel_canvas_video_record(&video, "画布运行已取消，视频结果不再写入")
+            self.cancel_canvas_video_record(video, "画布运行已取消，视频结果不再写入")
                 .await?;
             return Err(AppError::Cancelled);
         }
-        let persisted = match host_port
-            .persist_canvas_video_file(CanvasVideoFileInput {
-                project_id: video.project_id,
-                video_id: video.id,
-                bytes: &result.bytes,
-                format: &result.format,
-            })
-            .await
-        {
-            Ok(persisted) => persisted,
+        let files = match host_port.prepare_canvas_video_file(
+            input.target.project_id,
+            video.id,
+            &input.provider_result.format,
+        ) {
+            Ok(files) => files,
             Err(error) => {
                 return self
                     .mark_generated_video_failed_validated(video.id, None, &error.to_string())
                     .await;
             }
         };
-        let updated = match self
-            .mark_generated_video_completed_and_link_prompt(
-                video.id,
-                &persisted.relative_path,
-                None,
-                &persisted.properties,
-                Some(json!({
-                    "provider": result.metadata,
-                    "canvas_video": true,
-                })),
-                None,
+        let expected_file_size = i64::try_from(input.provider_result.bytes.len())
+            .map_err(|_| AppError::InvalidArgument("画布视频过大，无法记录文件大小".into()))?;
+        let db = self.database.connection();
+        let cleanup_id = reserve_file_artifact_cleanup(
+            db,
+            canvas_video_publication_cleanup_key(&files.final_path),
+            FileArtifactCleanupPayload::new(
+                input.target.project_id,
+                vec![files.staging_path.clone(), files.final_path],
+            ),
+        )
+        .await?;
+        let tx = db.begin().await?;
+        lock_file_artifact_cleanup_reservation(&tx, cleanup_id).await?;
+        let write =
+            host_port.write_canvas_video_file(&files.staging_path, &input.provider_result.bytes);
+        tx.commit().await?;
+        if let Err(error) = write {
+            return self
+                .mark_generated_video_failed_validated(video.id, None, &error.to_string())
+                .await;
+        }
+        let probe = host_port
+            .probe_canvas_video_file(&files.staging_path)
+            .await?;
+        worker
+            .publish_video_file(
+                user_id,
+                PublishCanvasVideoFileInput {
+                    target: input.target,
+                    workflow_run_id: input.workflow_run_id,
+                    graph_version: input.graph_version,
+                    video_id: video.id,
+                    staging_path: files.staging_path,
+                    expected_file_size,
+                    probe,
+                    provider_metadata: input.provider_result.metadata.clone(),
+                },
             )
             .await
-        {
-            Ok(updated) => updated,
-            Err(error) => {
-                let can_adopt = crate::video::can_adopt_authoritative_video_completion(&error);
-                let authoritative = self.generated_video_by_id(video.id).await?;
-                if let Some(authoritative) = authoritative {
-                    if authoritative.status == a4n_domain::video_workflow::VIDEO_STATUS_COMPLETED {
-                        if authoritative.file_path.as_deref()
-                            != Some(persisted.relative_path.as_str())
-                            && let Err(cleanup_error) = host_port
-                                .remove_canvas_video_file(&persisted.relative_path)
-                                .await
-                        {
-                            tracing::error!(
-                                video_id = video.id,
-                                error = %cleanup_error,
-                                "清理重复画布视频文件失败"
-                            );
-                        }
-                        if !can_adopt {
-                            return Err(error);
-                        }
-                        authoritative
-                    } else {
-                        if let Err(cleanup_error) = host_port
-                            .remove_canvas_video_file(&persisted.relative_path)
-                            .await
-                        {
-                            tracing::error!(
-                                video_id = video.id,
-                                error = %cleanup_error,
-                                "清理未采用的画布视频文件失败"
-                            );
-                        }
-                        if matches!(
-                            authoritative.status.as_str(),
-                            a4n_domain::video_workflow::VIDEO_STATUS_CANCELLED
-                                | a4n_domain::video_workflow::VIDEO_STATUS_INTERRUPTED
-                        ) {
-                            return Err(AppError::Cancelled);
-                        }
-                        return Err(error);
-                    }
-                } else {
-                    if let Err(cleanup_error) = host_port
-                        .remove_canvas_video_file(&persisted.relative_path)
-                        .await
-                    {
-                        tracing::error!(
-                            video_id = video.id,
-                            error = %cleanup_error,
-                            "视频记录消失后清理画布视频文件失败"
-                        );
-                    }
-                    return Err(error);
-                }
-            }
-        };
-        self.complete_generated_video_provider_runs_validated(&updated)
-            .await?;
-        Ok(updated)
     }
 
     async fn wait_for_canvas_video_job_completion(
@@ -446,168 +478,50 @@ impl OrchestratorContext {
         config: &VideoProviderConfig,
         mut video: GeneratedVideoRecord,
         job_id: &str,
-    ) -> Result<GeneratedVideoRecord, AppError> {
+    ) -> Result<CanvasVideoResult, AppError> {
         let workflow_run_id = canvas_video_workflow_run_id(&video)?;
-        let started = Instant::now();
-        let timeout = Duration::from_secs(CANVAS_VIDEO_JOB_MAX_WAIT_SECS);
-        let interval = Duration::from_secs(CANVAS_VIDEO_JOB_POLL_INTERVAL_SECS);
-        let mut consecutive_errors = 0_u32;
-
-        loop {
-            if self
-                .canvas_workflow_cancellation_reason(workflow_run_id)
-                .await?
-                .is_some()
-            {
-                self.interrupt_canvas_video_polling(
-                    &video,
-                    "画布运行已取消，视频 provider 轮询已停止",
+        if video.status == VIDEO_STATUS_INTERRUPTED {
+            video = self
+                .update_generated_video_waiting_status_validated(
+                    video.id,
+                    None,
+                    VIDEO_STATUS_RUNNING,
                 )
                 .await?;
-                return Err(AppError::Cancelled);
+        }
+        self.mark_video_provider_workflow_validated(&video, WORKFLOW_STATUS_RUNNING, true, None)
+            .await?;
+        let scope = VideoProviderPollScope::Canvas { workflow_run_id };
+        match self
+            .wait_for_video_provider_result(host_port, &mut video, config, None, job_id, scope)
+            .await?
+        {
+            VideoProviderPollOutcome::Completed(result) => {
+                Ok(CanvasVideoResult::Provider(video, result))
             }
-            if started.elapsed() >= timeout {
-                let message = format!(
-                    "视频任务 #{} 等待超过 {} 分钟仍未完成，已保留 provider_job_id={}，可稍后恢复轮询",
-                    video.id,
-                    CANVAS_VIDEO_JOB_MAX_WAIT_SECS / 60,
-                    job_id
-                );
-                self.interrupt_canvas_video_polling(&video, &message)
+            VideoProviderPollOutcome::Failed(message) => self
+                .mark_generated_video_failed_validated(video.id, None, &message)
+                .await
+                .map(CanvasVideoResult::Saved),
+            VideoProviderPollOutcome::Cancelled { result_arrived } => {
+                let message = if result_arrived {
+                    "画布运行已取消，视频 provider 结果不再写入画布运行"
+                } else {
+                    "画布运行已取消，视频 provider 轮询已停止"
+                };
+                self.interrupt_video_provider_job(&video, None, message)
                     .await?;
-                return Err(AppError::InvalidState {
+                Err(AppError::Cancelled)
+            }
+            VideoProviderPollOutcome::Interrupted(message) => {
+                self.interrupt_video_provider_job(&video, None, &message)
+                    .await?;
+                Err(AppError::InvalidState {
                     current: format!("generated_video_id={}", video.id),
                     operation: message,
-                });
+                })
             }
-
-            match host_port
-                .poll_canvas_video(video.project_id, workflow_run_id, config, job_id)
-                .await
-            {
-                Ok(VideoJobState::Completed(result)) => {
-                    if self
-                        .canvas_workflow_cancellation_reason(workflow_run_id)
-                        .await?
-                        .is_some()
-                    {
-                        self.interrupt_canvas_video_polling(
-                            &video,
-                            "画布运行已取消，视频 provider 结果不再写入画布运行",
-                        )
-                        .await?;
-                        return Err(AppError::Cancelled);
-                    }
-                    let updated = self
-                        .complete_canvas_video_result(host_port, video, result)
-                        .await?;
-                    let (status, can_resume, error_message) =
-                        if updated.status == WORKFLOW_STATUS_COMPLETED {
-                            (WORKFLOW_STATUS_COMPLETED, false, None)
-                        } else {
-                            (
-                                WORKFLOW_STATUS_FAILED,
-                                true,
-                                updated.error_message.as_deref(),
-                            )
-                        };
-                    self.mark_video_provider_workflow_validated(
-                        &updated,
-                        status,
-                        can_resume,
-                        error_message,
-                    )
-                    .await?;
-                    return Ok(updated);
-                }
-                Ok(VideoJobState::Failed(message)) => {
-                    let updated = self
-                        .mark_generated_video_failed_validated(video.id, None, &message)
-                        .await?;
-                    self.mark_video_provider_workflow_validated(
-                        &updated,
-                        WORKFLOW_STATUS_FAILED,
-                        true,
-                        Some(&message),
-                    )
-                    .await?;
-                    return Ok(updated);
-                }
-                Ok(VideoJobState::Pending) => {
-                    consecutive_errors = 0;
-                    video = self
-                        .update_generated_video_waiting_status_validated(
-                            video.id,
-                            None,
-                            a4n_domain::video_workflow::VIDEO_STATUS_PENDING,
-                        )
-                        .await?;
-                    self.mark_video_provider_workflow_validated(
-                        &video,
-                        WORKFLOW_STATUS_RUNNING,
-                        true,
-                        None,
-                    )
-                    .await?;
-                }
-                Ok(VideoJobState::Running) => {
-                    consecutive_errors = 0;
-                    video = self
-                        .update_generated_video_waiting_status_validated(
-                            video.id,
-                            None,
-                            a4n_domain::video_workflow::VIDEO_STATUS_RUNNING,
-                        )
-                        .await?;
-                    self.mark_video_provider_workflow_validated(
-                        &video,
-                        WORKFLOW_STATUS_RUNNING,
-                        true,
-                        None,
-                    )
-                    .await?;
-                }
-                Err(error) => {
-                    consecutive_errors = consecutive_errors.checked_add(1).ok_or_else(|| {
-                        AppError::InvalidState {
-                            current: format!("generated_video_id={}", video.id),
-                            operation: "视频 provider 连续轮询错误次数超过 u32 上限".to_string(),
-                        }
-                    })?;
-                    if consecutive_errors >= CANVAS_VIDEO_JOB_MAX_CONSECUTIVE_POLL_ERRORS {
-                        let message = format!(
-                            "视频任务 #{} 连续 {} 次查询失败，已保留 provider_job_id={}，可稍后恢复轮询。最后一次错误：{}",
-                            video.id, consecutive_errors, job_id, error
-                        );
-                        self.interrupt_canvas_video_polling(&video, &message)
-                            .await?;
-                        return Err(AppError::InvalidState {
-                            current: format!("generated_video_id={}", video.id),
-                            operation: message,
-                        });
-                    }
-                }
-            }
-
-            tokio::time::sleep(timeout.saturating_sub(started.elapsed()).min(interval)).await;
         }
-    }
-
-    async fn interrupt_canvas_video_polling(
-        &self,
-        video: &GeneratedVideoRecord,
-        message: &str,
-    ) -> Result<(), AppError> {
-        let updated = self
-            .mark_generated_video_interrupted_validated(video.id, None, message)
-            .await?;
-        self.mark_video_provider_workflow_validated(
-            &updated,
-            WORKFLOW_STATUS_INTERRUPTED,
-            true,
-            Some(message),
-        )
-        .await
     }
 
     async fn cancel_canvas_video_record(
@@ -616,7 +530,9 @@ impl OrchestratorContext {
         message: &str,
     ) -> Result<(), AppError> {
         if crate::video::normalized_provider_job_id(video.provider_job_id.as_deref()).is_some() {
-            self.interrupt_canvas_video_polling(video, message).await
+            self.interrupt_video_provider_job(video, None, message)
+                .await
+                .map(|_| ())
         } else {
             self.mark_generated_video_cancelled_validated(video.id, None, message)
                 .await
@@ -627,9 +543,13 @@ impl OrchestratorContext {
     async fn finish_canvas_video_generation(
         &self,
         lifecycle: &crate::canvas::CanvasNodeLifecycle,
-        generation_spec_id: i64,
+        input: &CanvasVideoNodeApplicationInput,
+        worker: &dyn CanvasNodeWorkerPort,
         video: GeneratedVideoRecord,
     ) -> Result<CanvasRunSummary, AppError> {
+        let generation_spec_id = lifecycle
+            .generation_spec_id
+            .ok_or_else(|| AppError::ConfigError("画布视频节点运行缺少生成规格".into()))?;
         match video.status.as_str() {
             WORKFLOW_STATUS_FAILED => {
                 let error = video
@@ -641,6 +561,13 @@ impl OrchestratorContext {
                         operation: "完成画布视频生成".to_string(),
                     })?
                     .to_string();
+                self.mark_video_provider_workflow_validated(
+                    &video,
+                    WORKFLOW_STATUS_FAILED,
+                    true,
+                    Some(&error),
+                )
+                .await?;
                 self.mark_canvas_generation_spec_status_record(
                     generation_spec_id,
                     WORKFLOW_STATUS_FAILED,
@@ -698,93 +625,29 @@ impl OrchestratorContext {
                 })
             }
             WORKFLOW_STATUS_COMPLETED => {
-                self.mark_canvas_generation_spec_status_record(
-                    generation_spec_id,
+                self.complete_generated_video_provider_runs_validated(&video)
+                    .await?;
+                self.mark_video_provider_workflow_validated(
+                    &video,
                     WORKFLOW_STATUS_COMPLETED,
+                    false,
+                    None,
                 )
                 .await?;
-                let asset = self
-                    .ensure_canvas_video_media_asset_record(
-                        crate::canvas::CanvasVideoMediaAssetEnsureInput {
-                            project_id: lifecycle.project_id,
-                            video: video.clone(),
-                            generation_spec_id: Some(generation_spec_id),
-                            origin: "generated_canvas_video".to_string(),
-                        },
-                    )
-                    .await?;
-                let artifact_json = json!({
-                    "canvas_runtime_result": true,
-                    "data_type": "video",
-                    "generated_video_id": video.id,
-                    "status": video.status,
-                    "file_path": video.file_path,
-                    "thumbnail_path": video.thumbnail_path,
-                    "generation_spec_id": generation_spec_id,
-                    "media_asset_id": asset.id,
-                });
-                self.update_canvas_node_artifact_record(CanvasNodeArtifactUpdateInput {
-                    node_id: lifecycle
-                        .step_key
-                        .strip_prefix("canvas_node:")
-                        .and_then(|value| value.parse::<i64>().ok())
-                        .ok_or_else(|| AppError::InvalidState {
-                            current: lifecycle.step_key.clone(),
-                            operation: "保存画布视频结果".to_string(),
-                        })?,
-                    expected_graph_version: lifecycle.run.graph_version,
-                    ref_type: CanvasNodeRefKind::GeneratedVideo.to_string(),
-                    ref_id: video.id,
-                    config_patch: artifact_json.clone(),
-                })
-                .await?;
-                self.finish_canvas_node_with_artifacts(lifecycle, artifact_json)
-                    .await
+                self.finish_canvas_media_node(
+                    lifecycle,
+                    worker,
+                    input.user_id,
+                    input.node_id,
+                    video.id,
+                )
+                .await
             }
             other => Err(AppError::InvalidState {
                 current: format!("generated_video_status={other}"),
                 operation: format!("画布视频生成返回未知状态: {}", video.id),
             }),
         }
-    }
-
-    async fn upsert_canvas_video_generation_spec(
-        &self,
-        input: &CanvasVideoNodeExecutionInput<'_>,
-        video_input: &CanvasVideoNodeInput,
-    ) -> Result<i64, AppError> {
-        let source_material_json = json!({
-            "prompt": video_input.prompt,
-            "first_frame_image_id": video_input.first_frame_image_id,
-            "last_frame_image_id": video_input.last_frame_image_id,
-            "reference_image_ids": video_input.reference_image_ids,
-            "source_node_ids": video_input.source_node_ids,
-        });
-        self.upsert_freeform_canvas_generation_spec_record(
-            FreeformCanvasGenerationSpecUpsertInput {
-                project_id: input.project_id,
-                target_entity_id: input.node.id,
-                canvas_text_asset_id: video_input.canvas_text_asset_id,
-                target_kind: GENERATION_SPEC_TARGET_KIND_CANVAS_VIDEO.to_string(),
-                target_entity_kind: GENERATION_SPEC_TARGET_ENTITY_KIND_CANVAS_NODE.to_string(),
-                status: WORKFLOW_STATUS_RUNNING.to_string(),
-                params_json: json!({
-                    "canvas_graph_id": input.graph_id,
-                    "canvas_node_id": input.node.id,
-                    "source_material": source_material_json,
-                    "params": {
-                        "workflow": "generate_video",
-                        "config_id": video_input.config_id,
-                        "width": video_input.width,
-                        "height": video_input.height,
-                        "duration_secs": video_input.duration_secs,
-                        "fps": video_input.fps,
-                        "node_config": input.node.config_json,
-                    },
-                }),
-            },
-        )
-        .await
     }
 
     async fn require_canvas_project(&self, project_id: i64) -> Result<(), AppError> {
@@ -823,185 +686,69 @@ fn canvas_video_workflow_run_id(video: &GeneratedVideoRecord) -> Result<i64, App
         })
 }
 
-pub fn build_canvas_video_node_input_for_preview(
-    node: &CanvasNodeRecord,
-    document: &CanvasGraphRecordDocument,
-) -> Result<CanvasVideoNodeInput, String> {
-    build_canvas_video_node_input(node, document, None)
+enum CanvasVideoExecution {
+    Resume(GeneratedVideoRecord),
+    Submit(VideoProviderConfig),
 }
 
-fn build_canvas_video_node_input(
-    node: &CanvasNodeRecord,
-    document: &CanvasGraphRecordDocument,
-    checkpoints: Option<&[WorkflowCheckpointSummary]>,
-) -> Result<CanvasVideoNodeInput, String> {
-    let mut prompt_parts = Vec::new();
-    let mut first_frame_image_id = None;
-    let mut last_frame_image_id = None;
-    let mut reference_image_ids = Vec::new();
-    let mut source_node_ids = Vec::new();
-    for edge in crate::canvas::incoming_edges(document, node.id) {
-        let source = crate::canvas::source_node(document, edge.source_node_id)?;
-        source_node_ids.push(source.id);
-        if let Some(prompt) =
-            crate::canvas::source_text_value(source, document, checkpoints, "GenerateVideoNode")?
-        {
-            prompt_parts.push(prompt);
-        }
-        if let Some(image_id) = crate::canvas::source_node_output_id(
-            checkpoints,
-            source,
-            "GenerateVideoNode",
-            "generated_image_id",
-            CanvasNodeRefKind::GeneratedImage,
-        )? {
-            match edge.target_port.as_str() {
-                "first_frame" => set_single_image_input(
-                    &mut first_frame_image_id,
-                    image_id,
-                    "GenerateVideoNode 首帧输入",
-                )?,
-                "end_frame" => set_single_image_input(
-                    &mut last_frame_image_id,
-                    image_id,
-                    "GenerateVideoNode 尾帧输入",
-                )?,
-                "reference_image" if !reference_image_ids.contains(&image_id) => {
-                    reference_image_ids.push(image_id);
-                }
-                "text" => {}
-                other => {
-                    return Err(format!(
-                        "GenerateVideoNode 图片输入端口无效: target_port={other}, role={}",
-                        edge.role
-                    ));
-                }
-            }
-        }
+enum CanvasVideoResult {
+    Saved(GeneratedVideoRecord),
+    Provider(GeneratedVideoRecord, VideoGenerationResult),
+}
+
+struct CanvasVideoFileInput<'a> {
+    target: CanvasNodeTarget,
+    workflow_run_id: i64,
+    graph_version: i32,
+    provider_result: &'a VideoGenerationResult,
+}
+
+fn canvas_video_resume_request(
+    video: &GeneratedVideoRecord,
+    input: &CanvasVideoNodeInput,
+) -> Result<VideoGenerationRequest, AppError> {
+    let invalid = || AppError::InvalidState {
+        current: format!("generated_video_id={}", video.id),
+        operation: "视频请求快照与画布节点的原输入不一致".to_string(),
+    };
+    let metadata = video.metadata_json.as_ref().ok_or_else(invalid)?;
+    let snapshot = metadata
+        .get("provider_request_snapshot")
+        .ok_or_else(invalid)?;
+    let request =
+        VideoGenerationRequest::deserialize(&snapshot["request"]).map_err(|_| invalid())?;
+    let config_id = snapshot["config_id"]
+        .as_i64()
+        .filter(|id| *id > 0)
+        .ok_or_else(invalid)?;
+    if metadata["config_id"].as_i64() != Some(config_id)
+        || input.config_id.is_some_and(|id| id != config_id)
+        || snapshot["model"].as_str() != Some(request.model.as_str())
+        || request.model != video.model
+        || request.prompt != input.prompt.trim()
+        || request.negative_prompt.as_deref() != normalized_negative_prompt(input)
+        || input.width.is_some_and(|width| request.width != width)
+        || input.height.is_some_and(|height| request.height != height)
+        || input
+            .duration_secs
+            .is_some_and(|duration| request.duration_secs != duration)
+        || input.fps.is_some_and(|fps| request.fps != fps)
+        || metadata["first_frame_image_id"] != json!(input.first_frame_image_id)
+        || metadata["last_frame_image_id"] != json!(input.last_frame_image_id)
+        || metadata["reference_image_ids"] != json!(input.reference_image_ids)
+        || metadata["canvas"]["source_node_ids"] != json!(input.source_node_ids)
+    {
+        return Err(invalid());
     }
-    let input_mode = generate_video_input_mode(node.config_json.get("input_mode"))?;
-    validate_generate_video_image_inputs(
-        input_mode,
-        first_frame_image_id,
-        last_frame_image_id,
-        &reference_image_ids,
-    )?;
-    let prompt = prompt_parts
-        .into_iter()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    crate::canvas::ensure_canvas_provider_slot_ready(&node.config_json, "视频")?;
-    if prompt.trim().is_empty() {
-        return Err("GenerateVideoNode 缺少 prompt 输入".to_string());
-    }
-    Ok(CanvasVideoNodeInput {
-        prompt,
-        negative_prompt: crate::canvas::canvas_config_string(&node.config_json, "negative_prompt"),
-        config_id: crate::canvas::canvas_config_i64(&node.config_json, "video_config_id")?,
-        width: crate::canvas::canvas_config_i32(&node.config_json, "width")?,
-        height: crate::canvas::canvas_config_i32(&node.config_json, "height")?,
-        duration_secs: crate::canvas::canvas_config_i32(&node.config_json, "duration_secs")?,
-        fps: crate::canvas::canvas_config_i32(&node.config_json, "fps")?,
-        first_frame_image_id,
-        last_frame_image_id,
-        reference_image_ids,
-        source_node_ids,
-        canvas_text_asset_id: crate::canvas::first_canvas_text_asset_id(node, document)?,
-    })
+    Ok(request)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GenerateVideoInputMode {
-    TextOnly,
-    FirstFrame,
-    FirstEndFrame,
-    ReferenceImages,
-}
-
-fn generate_video_input_mode(value: Option<&Value>) -> Result<GenerateVideoInputMode, String> {
-    let value = value
-        .and_then(Value::as_str)
+fn normalized_negative_prompt(input: &CanvasVideoNodeInput) -> Option<&str> {
+    input
+        .negative_prompt
+        .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| "GenerateVideoNode 缺少 input_mode".to_string())?;
-    match value {
-        "text_only" => Ok(GenerateVideoInputMode::TextOnly),
-        "first_frame" => Ok(GenerateVideoInputMode::FirstFrame),
-        "first_end_frame" => Ok(GenerateVideoInputMode::FirstEndFrame),
-        "reference_images" => Ok(GenerateVideoInputMode::ReferenceImages),
-        other => Err(format!("GenerateVideoNode input_mode 无效: {other}")),
-    }
-}
-
-fn validate_generate_video_image_inputs(
-    mode: GenerateVideoInputMode,
-    first_frame_image_id: Option<i64>,
-    last_frame_image_id: Option<i64>,
-    reference_image_ids: &[i64],
-) -> Result<(), String> {
-    match mode {
-        GenerateVideoInputMode::TextOnly => {
-            if first_frame_image_id.is_some()
-                || last_frame_image_id.is_some()
-                || !reference_image_ids.is_empty()
-            {
-                return Err("GenerateVideoNode 当前为仅提示词模式，不能连接图片输入".to_string());
-            }
-        }
-        GenerateVideoInputMode::FirstFrame => {
-            if first_frame_image_id.is_none() {
-                return Err("GenerateVideoNode 首帧模式缺少 first_frame 输入".to_string());
-            }
-            if last_frame_image_id.is_some() || !reference_image_ids.is_empty() {
-                return Err("GenerateVideoNode 首帧模式只能连接 first_frame 输入".to_string());
-            }
-        }
-        GenerateVideoInputMode::FirstEndFrame => {
-            if first_frame_image_id.is_none() || last_frame_image_id.is_none() {
-                return Err(
-                    "GenerateVideoNode 首尾帧模式必须同时连接 first_frame 和 end_frame 输入"
-                        .to_string(),
-                );
-            }
-            if !reference_image_ids.is_empty() {
-                return Err("GenerateVideoNode 首尾帧模式不能连接 reference_image 输入".to_string());
-            }
-        }
-        GenerateVideoInputMode::ReferenceImages => {
-            if reference_image_ids.is_empty() {
-                return Err("GenerateVideoNode 参考图模式缺少 reference_image 输入".to_string());
-            }
-            if first_frame_image_id.is_some() || last_frame_image_id.is_some() {
-                return Err("GenerateVideoNode 参考图模式只能连接 reference_image 输入".to_string());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn set_single_image_input(
-    slot: &mut Option<i64>,
-    image_id: i64,
-    label: &str,
-) -> Result<(), String> {
-    if let Some(existing) = *slot
-        && existing != image_id
-    {
-        return Err(format!("{label}只允许一个来源"));
-    }
-    *slot = Some(image_id);
-    Ok(())
-}
-
-struct PreparedCanvasVideoRequest {
-    config: VideoProviderConfig,
-    prompt: String,
-    request: VideoGenerationRequest,
-    first_frame_image_id: Option<i64>,
-    last_frame_image_id: Option<i64>,
-    reference_image_ids: Vec<i64>,
 }
 
 async fn prepare_canvas_video_request(
@@ -1010,7 +757,7 @@ async fn prepare_canvas_video_request(
     project_id: i64,
     input: &CanvasVideoNodeInput,
     mode: VideoProviderValidationMode,
-) -> Result<PreparedCanvasVideoRequest, AppError> {
+) -> Result<(VideoProviderConfig, VideoGenerationRequest), AppError> {
     let config = host_port
         .resolve_video_config_for_preview(input.config_id)
         .await?;
@@ -1051,13 +798,8 @@ async fn prepare_canvas_video_request(
         })
         .await?;
     let request = VideoGenerationRequest {
-        prompt: prompt.clone(),
-        negative_prompt: input
-            .negative_prompt
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string),
+        prompt,
+        negative_prompt: normalized_negative_prompt(input).map(str::to_string),
         width,
         height,
         duration_secs,
@@ -1070,47 +812,5 @@ async fn prepare_canvas_video_request(
         )
         .map_err(AppError::InvalidArgument)?,
     };
-    Ok(PreparedCanvasVideoRequest {
-        config,
-        prompt,
-        request,
-        first_frame_image_id,
-        last_frame_image_id,
-        reference_image_ids,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        GenerateVideoInputMode, generate_video_input_mode, validate_generate_video_image_inputs,
-    };
-    use serde_json::json;
-
-    #[test]
-    fn video_input_mode_requires_canonical_value() {
-        assert!(
-            generate_video_input_mode(None)
-                .expect_err("缺少 input_mode 必须失败")
-                .contains("缺少 input_mode")
-        );
-    }
-
-    #[test]
-    fn text_only_mode_rejects_image_sources() {
-        assert!(
-            validate_generate_video_image_inputs(
-                GenerateVideoInputMode::TextOnly,
-                Some(1),
-                None,
-                &[],
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn unknown_mode_is_rejected() {
-        assert!(generate_video_input_mode(Some(&json!("unknown"))).is_err());
-    }
+    Ok((config, request))
 }

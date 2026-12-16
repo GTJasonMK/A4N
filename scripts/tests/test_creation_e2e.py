@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -7,15 +8,160 @@ from unittest.mock import Mock, patch
 
 from run_creation_e2e import (
     BROWSER_FEATURE_SPECS, FULL_GENERATION_SUITES, ROOT, RunnerError, STAGES, acceptance_passed,
-    acceptance_result, build_cache_paths, files_fingerprint, frontend_fingerprint,
+    acceptance_result, authorize_browser_mock_embedding, build_cache_paths, files_fingerprint, frontend_fingerprint,
     full_generation_matrix_report, read_all_workflows_report, read_suite_report,
     selected_browser_specs, should_clean_build_target, snapshot_source,
     selected_suites, source_fingerprint, stop_owned_workers, stop_postgres,
+    process_tools, install_prebundled_fixture, verify_agent_host_boundary, REMOVED_AGENT_HOST_CALLBACKS,
+    inject_optional_startup_failure, verify_optional_startup_isolation,
+    verify_video_worker_lifecycle,
+    refresh_snapshot_build_times,
 )
 from run_browser_full_project_e2e import secure_mkdir, stop_process, tail
 
 
 class CreationAcceptanceTest(unittest.TestCase):
+    def test_queued_snapshot_refreshes_compile_inputs_without_changing_bytes(self):
+        source = self.scratch()
+        path = source / "crates/fixture/src/lib.rs"
+        path.parent.mkdir(parents=True)
+        path.write_text("pub fn fixture() {}\n")
+        os.utime(path, (1, 1))
+        fingerprint = files_fingerprint(source, [path])
+        refresh_snapshot_build_times(source)
+        self.assertGreater(path.stat().st_mtime, 1)
+        self.assertEqual(files_fingerprint(source, [path]), fingerprint)
+
+    def test_video_acceptance_stops_the_director_and_preserves_media_playback(self):
+        directory = self.scratch()
+        video = directory / "fixture.mp4"
+        video.write_bytes(b"fixture video")
+        responses = [{"id": 1}, {"video": {"id": 2}},
+                     {"data_base64": "dmlkZW8=", "mime_type": "video/mp4"},
+                     {"state": "completed", "operation_id": "disable"},
+                     {"data_base64": "dmlkZW8=", "mime_type": "video/mp4"},
+                     {"state": "completed", "operation_id": "enable"}]
+        with patch("run_creation_e2e.checked", side_effect=[({"data": value}, {}) for value in responses]) as request, \
+             patch("run_creation_e2e.unique_process_id", side_effect=[42, 43, 43, 44, 43]), \
+             patch("run_creation_e2e.process_ids", return_value=[]):
+            report = verify_video_worker_lifecycle(Mock(), directory, video)
+        self.assertTrue(report["success"])
+        self.assertEqual(report["video_pid"], 42)
+        self.assertEqual(report["media_pid"], 43)
+        self.assertEqual(report["restarted_video_pid"], 44)
+        self.assertEqual(report["disable_operation"], "disable")
+        self.assertEqual(report["enable_operation"], "enable")
+        self.assertEqual([call.args[1][1] for call in request.call_args_list].count("load_video_playback_data"), 2)
+
+    def test_startup_failure_wrapper_requires_explicit_repair_and_preserves_arguments(self):
+        directory = self.scratch() / "worker's files"
+        directory.mkdir()
+        binary = directory / "worker with spaces.sh"
+        binary.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        binary.chmod(0o700)
+        wrapper, marker = inject_optional_startup_failure(directory, binary)
+        failed = subprocess.run([str(wrapper)], capture_output=True, text=True)
+        self.assertEqual(failed.returncode, 71)
+        self.assertIn("injected source-snapshot-worker", failed.stderr)
+        marker.write_text("repaired\n")
+        repaired = subprocess.run([str(wrapper), "a b", "$(false)"], capture_output=True, text=True)
+        self.assertEqual(repaired.returncode, 0)
+        self.assertEqual(repaired.stdout, "a b\n$(false)\n")
+
+    def test_startup_acceptance_rejects_false_health_and_checks_repair_admission(self):
+        failed = {"package_id": "lineage-view", "host_state": "disabled", "health": "unhealthy", "required": False,
+                  "lifecycle": {"state": "failed", "error": "source-snapshot-worker exit 71"}}
+        recovered = {**failed, "host_state": "enabled", "health": "healthy"}
+        required = {"package_id": "platform", "host_state": "enabled", "required": True}
+        responses = [[failed, required], [{"available": False, "reason_code": "disabled"}], {"state": "completed"},
+                     [recovered], [{"available": True}]]
+        fixtures = [("lineage-view", "source-snapshot-worker", self.scratch() / "marker")]
+        with patch("run_creation_e2e.checked", side_effect=[({"data": value}, {}) for value in responses]):
+            self.assertTrue(verify_optional_startup_isolation(Mock(), fixtures)["success"])
+        with patch("run_creation_e2e.checked", return_value=({"data": [{**failed, "health": "healthy"}]}, {})):
+            with self.assertRaisesRegex(RunnerError, "没有隔离"):
+                verify_optional_startup_isolation(Mock(), fixtures)
+
+    def test_host_callback_removal_preserves_authentication_and_rejects_returning_routes(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            legacy_status = 404
+            package_status = 401
+
+            def do_POST(self):
+                self.send_response(self.legacy_status if self.path.removeprefix("/internal") in REMOVED_AGENT_HOST_CALLBACKS else 418)
+                self.end_headers()
+
+            def do_GET(self):
+                self.send_response(self.package_status)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            self.assertEqual(verify_agent_host_boundary(url)["removed_callbacks"], 38)
+            Handler.legacy_status = 401
+            with self.assertRaisesRegex(RunnerError, "expected 404"):
+                verify_agent_host_boundary(url)
+            Handler.legacy_status = 404
+            Handler.package_status = 200
+            with self.assertRaisesRegex(RunnerError, "expected 401"):
+                verify_agent_host_boundary(url)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_optional_feature_acceptance_runs_real_agent_workflows(self):
+        command = ["python3", str(ROOT / "scripts/tests/run_creation_e2e.py"), "--list", "--stage", "inspiration"]
+        default = json.loads(subprocess.check_output(command, text=True))
+        features = json.loads(subprocess.check_output([*command, "--browser-feature-flows"], text=True))
+        self.assertNotIn("agent_delegation", default["cli_suites"])
+        self.assertIn("agent_delegation", features["cli_suites"])
+
+    def test_independent_process_inventory_and_prebundled_installation_agree(self):
+        tools = process_tools()
+        workers = json.loads((ROOT / "crates/process/a4n-process-catalog/worker-catalog.json").read_text())
+        names = {tool["binary"] for tool in tools}
+        self.assertEqual(len(names), len(tools))
+        self.assertTrue({worker["launcher"] for worker in workers}.issubset(names))
+        self.assertTrue({"a4n-control", "a4n-edge"}.issubset(names))
+        data = self.scratch()
+        install_prebundled_fixture(ROOT, data)
+        lock = json.loads((data / "packages/installed-packages.json").read_text())
+        installed = {entry["id"] for entry in lock["packages"]}
+        catalog = json.loads((ROOT / "crates/process/a4n-capability-catalog/capability-package-catalog.json").read_text())
+        self.assertEqual(installed, {package["id"] for package in catalog["packages"]})
+        for package in catalog["packages"]:
+            self.assertTrue(set(package["dependencies"]).issubset(installed))
+
+    def test_browser_mock_authorizes_only_the_selected_embedding_service(self):
+        provider = {"id": "openai", "revision": 7, "services": [
+            {"id": "chat", "adapter": "llm-chat-completions", "default_base_url": "https://example.test/v1", "trusted_internal_origin": False},
+            {"id": "embedding", "adapter": "embedding-api", "default_base_url": "https://example.test/v1", "trusted_internal_origin": False},
+        ]}
+        cli = Mock()
+        with patch("run_creation_e2e.checked", return_value=({"data": {"providers": [provider]}}, {})) as request:
+            authorize_browser_mock_embedding(cli, "http://127.0.0.1:1234/v1")
+            arguments = request.call_args.args
+            self.assertEqual(arguments[1], ["call", "admin_update_model_provider", "--args", "-"])
+            saved = json.loads(arguments[3])["input"]
+            self.assertEqual(saved["revision"], 7)
+            self.assertEqual(saved["services"][0], {"id": "chat", "adapter": "llm-chat-completions", "default_base_url": "https://example.test/v1", "trusted_internal_origin": False})
+            self.assertEqual(saved["services"][1]["default_base_url"], "http://127.0.0.1:1234/v1")
+            self.assertTrue(saved["services"][1]["trusted_internal_origin"])
+            request.reset_mock()
+            with self.assertRaisesRegex(RunnerError, "loopback"):
+                authorize_browser_mock_embedding(cli, "https://example.test/v1")
+            request.assert_not_called()
+
     def test_correction_budget_is_checked_per_logical_subject(self):
         from run_analysis_anchor_cli_e2e import assert_single_correction_per_subject
         task = "character_sync_evidence_events"
@@ -207,6 +353,7 @@ class CreationAcceptanceTest(unittest.TestCase):
         application = root / "application"
         (application / "frontend").mkdir(parents=True)
         (application / "Cargo.toml").write_text("[workspace]\n")
+        os.utime(application / "Cargo.toml", (1, 1))
         (application / ".env.production").write_text("secret=value\n")
         (application / "frontend/package.json").write_text("{}\n")
         (application / ".github/workflows").mkdir(parents=True)
@@ -215,6 +362,7 @@ class CreationAcceptanceTest(unittest.TestCase):
         snapshot = snapshot_source(root / "report", application)
 
         self.assertEqual((snapshot / "Cargo.toml").read_text(), "[workspace]\n")
+        self.assertGreater((snapshot / "Cargo.toml").stat().st_mtime, 1)
         self.assertEqual((snapshot / "frontend/package.json").read_text(), "{}\n")
         self.assertEqual((snapshot / ".github/workflows/models.yml").read_text(), "name: Models\n")
         self.assertFalse((snapshot / ".env.production").exists())
@@ -241,14 +389,17 @@ class CreationAcceptanceTest(unittest.TestCase):
                 (target.resolve(), ROOT / "target" / ".creation-e2e-build.lock"),
             )
 
-    def test_default_checkout_target_is_isolated_from_the_persistent_target_root(self):
+    def test_debug_default_uses_its_persistent_target_and_shared_build_lock(self):
+        repository = self.scratch()
+        checkout = repository / "work/debug"
         with patch.dict(
             "os.environ",
             {"A4N_E2E_CARGO_TARGET_DIR": "", "CARGO_TARGET_DIR": ""},
-        ):
-            target, _ = build_cache_paths()
-        self.assertNotEqual(target, (ROOT / "target").resolve())
-        self.assertTrue(should_clean_build_target(target))
+        ), patch("run_creation_e2e.ROOT", checkout), patch("run_creation_e2e.subprocess.check_output", return_value=str(repository / ".git")):
+            target, lock = build_cache_paths()
+        self.assertEqual(target, checkout / "target")
+        self.assertEqual(lock, repository / "work/.debug-build.lock")
+        self.assertFalse(should_clean_build_target(target))
 
     def test_shared_cargo_target_root_is_not_cleaned(self):
         target = (ROOT / "target").resolve()

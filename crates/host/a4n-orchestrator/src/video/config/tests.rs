@@ -85,16 +85,19 @@ fn validate_video_config_params_rejects_cliproxy_duration_over_15_secs() {
 }
 
 #[test]
-fn validate_video_config_params_rejects_seedance_duration_outside_provider_range() {
+fn validate_video_config_params_respects_seedance_protocol_duration_range() {
     let mut params = valid_params();
     params.backend = SEEDANCE2_VIDEO_BACKEND.to_string();
     params.default_duration_secs = 3;
     params.min_duration_secs = 1;
     params.max_duration_secs = 15;
 
+    assert!(validate_video_config_params(params.clone()).is_ok());
+    params.default_duration_secs = 61;
+    params.max_duration_secs = 61;
     let err = validate_video_config_params(params).expect_err("seedance duration cap should fail");
 
-    assert!(err.contains("4-15"));
+    assert!(err.contains("1-60"));
 }
 
 #[test]

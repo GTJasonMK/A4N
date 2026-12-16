@@ -45,6 +45,20 @@ async function packageState(packageId) {
   return (await packageSnapshot(packageId))?.hostState ?? "";
 }
 
+async function waitForPackageCatalog() {
+  const overview = await callBrowserApiCommand("get_package_overview");
+  const expected = overview.map((item) => item.package_id).sort();
+  assert.ok(expected.includes("manga"));
+  const readCards = () => browser.execute(() => [...document.querySelectorAll("li[data-package-id]")]
+    .map((card) => card.getAttribute("data-package-id")).sort());
+  await browser.waitUntil(async () => (await readCards()).length >= expected.length, {
+    timeout: 30_000,
+    interval: 250,
+    timeoutMsg: "功能包页面未展示完整目录",
+  });
+  assert.deepEqual(await readCards(), expected);
+}
+
 async function waitForPackageState(packageId, state) {
   await browser.waitUntil(
     async () => (await packageState(packageId)) === state,
@@ -104,11 +118,7 @@ async function openPackageSection() {
     timeoutMsg: "管理员设置未加载",
   });
   await (await visibleButton(/^(功能包|Packages)$/)).click();
-  await browser.waitUntil(async () => (await browser.$$("li[data-package-id]")).length >= 12, {
-    timeout: 30_000,
-    interval: 250,
-    timeoutMsg: "功能包列表未加载完整目录",
-  });
+  await waitForPackageCatalog();
 }
 
 async function setHiddenPreference(packageId, hidden) {
@@ -171,11 +181,7 @@ async function openPersonalPackageSection() {
     interval: 250,
     timeoutMsg: "普通用户个人功能包区域未加载",
   });
-  await browser.waitUntil(async () => (await browser.$$("li[data-package-id]")).length >= 12, {
-    timeout: 30_000,
-    interval: 250,
-    timeoutMsg: "普通用户功能包目录未加载完整",
-  });
+  await waitForPackageCatalog();
 }
 
 async function attemptLifecycleAsCurrentUser(input) {
@@ -222,7 +228,6 @@ describe("功能包客户端生命周期", () => {
     });
     await openPackageSection();
 
-    assert.equal((await browser.$$("li[data-package-id]")).length, 12, "包目录不是 3 个必装包 + 9 个可选包");
     for (const packageId of ["platform", "novel-management", "export"]) {
       const requiredButton = await (await packageCard(packageId)).$("button[data-package-lifecycle]");
       assert.equal(await requiredButton.isEnabled(), false, `必装功能包 ${packageId} 不应可停用`);
@@ -273,9 +278,21 @@ describe("功能包客户端生命周期", () => {
     for (const command of ["get_manga_pipeline_status", "list_manga_page_prompts", "cancel_manga_pipeline"]) {
       const item = commandAvailability(disabledAvailability, command);
       assert.equal(item.package_id, "manga", command);
-      assert.equal(item.available, true, `${command} 应保留读取/维护准入`);
-      assert.equal(item.reason_code, "allowed", command);
+      assert.equal(item.available, false, `${command} 依赖已停止的 Worker`);
+      assert.equal(item.reason_code, "disabled", command);
     }
+    const stoppedRead = await requestBrowserApiCommand("list_manga_page_prompts", {
+      input: { project_id: 1, chapter_id: 1 },
+    });
+    assert.equal(stoppedRead.status, 409, "停止 Worker 后读取不能报成功");
+    assert.equal(stoppedRead.body?.details?.reason_code, "disabled", "应在准入处明确拒绝");
+    const stoppedDiagnostics = await captureBrowserDiagnostics(
+      `${process.env.A4N_BROWSER_E2E_ARTIFACT_DIR}/expected-stopped-worker-read`,
+    );
+    assert.ok(stoppedDiagnostics.every((error) =>
+      (error.status === 409 && error.url.endsWith("/api/commands/list_manga_page_prompts"))
+      || (error.source === "network" && error.message.includes("/api/commands/list_manga_page_prompts")
+        && error.message.includes("status of 409"))), JSON.stringify(stoppedDiagnostics));
     for (const command of ["duplicate_project", "export_project_family_data", "delete_project"]) {
       const item = commandAvailability(disabledAvailability, command);
       assert.equal(item.available, true, `${command} 不应被 manga 停用连带封锁`);

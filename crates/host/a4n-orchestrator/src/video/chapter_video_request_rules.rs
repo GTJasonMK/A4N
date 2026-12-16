@@ -8,6 +8,7 @@ use a4n_domain::video_prompt as chapter_video_prompt;
 use a4n_prompt::rendering::PromptRenderer;
 use a4n_provider_contract::VideoProviderConfig;
 use a4n_video::{VideoGenerationRequest, video_request_prompt_length_context};
+use a4n_video_host_contract::preparation::BoundaryFrameImageIds;
 use serde_json::{Value, json};
 
 use super::{
@@ -22,12 +23,6 @@ const CHAPTER_VIDEO_FIRST_FRAME_PROVIDER_PROMPT_NAME: &str =
     "chapter_video_first_frame_provider_prompt";
 const VIDEO_PROVIDER_ASSEMBLY_CALL_KEY: &str =
     "video_generation::build_chapter_video_provider_request";
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct BoundaryFrameImageIds {
-    pub first: Option<i64>,
-    pub last: Option<i64>,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct ProviderPromptImageBinding {
@@ -294,9 +289,6 @@ pub fn apply_chapter_video_prompt_preview_override(
     }
     if let Some(duration_secs) = input.duration_secs {
         prompt.duration_secs = duration_secs;
-    }
-    if let Some(reference_image_ids_json) = input.reference_image_ids_json {
-        prompt.reference_image_ids_json = reference_image_ids_json;
     }
     Ok(())
 }

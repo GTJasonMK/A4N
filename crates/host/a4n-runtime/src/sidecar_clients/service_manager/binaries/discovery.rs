@@ -5,9 +5,7 @@ use a4n_config::optional_non_empty_env_path;
 use super::super::specs::SIDECAR_BIN_DIR_ENV;
 use super::names::sidecar_executable_name;
 
-pub(in crate::sidecar_clients::service_manager) fn sidecar_binary_path(
-    binary_name: &str,
-) -> Result<Option<PathBuf>, String> {
+pub(crate) fn sidecar_binary_path(binary_name: &str) -> Result<Option<PathBuf>, String> {
     let executable = sidecar_executable_name(binary_name);
     if let Some(directory) =
         optional_non_empty_env_path(SIDECAR_BIN_DIR_ENV).map_err(|error| error.to_string())?

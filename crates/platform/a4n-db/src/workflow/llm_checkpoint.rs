@@ -1,5 +1,34 @@
 use super::*;
+use a4n_error::AppError;
 use sea_orm::{ConnectionTrait, Statement};
+
+pub async fn validate_llm_call_output<T>(
+    db: &impl crate::DbExecutor,
+    workflow_run_id: i64,
+    call_key: &str,
+    input_fingerprint_json: &serde_json::Value,
+    output: Result<T, AppError>,
+) -> Result<T, AppError> {
+    let error = match output {
+        Ok(output) => return Ok(output),
+        Err(error) => error,
+    };
+    if let Err(rejection_error) = reject_completed_llm_call_checkpoint(
+        db,
+        workflow_run_id,
+        call_key,
+        input_fingerprint_json,
+        &error.to_string(),
+    )
+    .await
+    {
+        return Err(AppError::InvalidState {
+            current: format!("{error}；撤销无效调用断点失败：{rejection_error}"),
+            operation: format!("校验 LLM 调用 {call_key}"),
+        });
+    }
+    Err(error)
+}
 
 #[derive(Debug, Clone)]
 pub struct CompletedLlmCallCheckpoint {
@@ -60,17 +89,6 @@ fn completed_llm_call_checkpoint_from_json(
     artifacts_json: Option<Value>,
     call_key: &str,
 ) -> Result<CompletedLlmCallCheckpoint, WorkflowCheckpointContractError> {
-    if let Some(artifacts) = artifacts_json.as_ref().filter(|artifacts| {
-        artifacts
-            .get(a4n_domain::shooting_script::compat::checkpoint::TIMING_UPGRADE_KEY)
-            .is_some()
-    }) {
-        a4n_domain::shooting_script::compat::checkpoint::validate_checkpoint_upgrade(
-            &checkpoint_json,
-            artifacts,
-        )
-        .map_err(WorkflowCheckpointContractError::Invalid)?;
-    }
     let mut object = match checkpoint_json {
         Value::Object(object) => object,
         _ => {
@@ -181,6 +199,30 @@ pub fn completed_llm_call_checkpoint_from_fields(
     artifacts_json: Option<&Value>,
     call_key: &str,
 ) -> Result<CompletedLlmCallCheckpoint, WorkflowCheckpointContractError> {
+    if let (Some(checkpoint), Some(artifacts)) =
+        (checkpoint_json, timing_upgrade_artifacts(artifacts_json))
+    {
+        a4n_domain::shooting_script::compat::checkpoint::validate_checkpoint_upgrade(
+            checkpoint, artifacts,
+        )
+        .map_err(WorkflowCheckpointContractError::Invalid)?;
+    }
+    decode_llm_call_checkpoint(checkpoint_json, artifacts_json, call_key)
+}
+
+fn timing_upgrade_artifacts(artifacts: Option<&Value>) -> Option<&Value> {
+    artifacts.filter(|artifacts| {
+        artifacts
+            .get(a4n_domain::shooting_script::compat::checkpoint::TIMING_UPGRADE_KEY)
+            .is_some()
+    })
+}
+
+fn decode_llm_call_checkpoint(
+    checkpoint_json: Option<&Value>,
+    artifacts_json: Option<&Value>,
+    call_key: &str,
+) -> Result<CompletedLlmCallCheckpoint, WorkflowCheckpointContractError> {
     let checkpoint_json = checkpoint_json.cloned().ok_or_else(|| {
         WorkflowCheckpointContractError::Invalid(format!(
             "{call_key} LLM 调用断点缺少 checkpoint_json"
@@ -195,6 +237,56 @@ pub async fn load_completed_llm_call_checkpoint(
     call_key: &str,
     input_fingerprint_json: &Value,
 ) -> Result<Option<CompletedLlmCallCheckpoint>, WorkflowReadError> {
+    load_llm_call_checkpoint(
+        db,
+        workflow_run_id,
+        call_key,
+        input_fingerprint_json,
+        completed_llm_call_checkpoint_from_fields,
+    )
+    .await
+}
+
+pub async fn load_standard_llm_call_checkpoint(
+    db: &crate::DbHandle,
+    workflow_run_id: i64,
+    call_key: &str,
+    input_fingerprint_json: &Value,
+) -> Result<Option<CompletedLlmCallCheckpoint>, WorkflowReadError> {
+    load_llm_call_checkpoint(
+        db,
+        workflow_run_id,
+        call_key,
+        input_fingerprint_json,
+        standard_llm_call_checkpoint_from_fields,
+    )
+    .await
+}
+
+pub fn standard_llm_call_checkpoint_from_fields(
+    checkpoint: Option<&Value>,
+    artifacts: Option<&Value>,
+    call_key: &str,
+) -> Result<CompletedLlmCallCheckpoint, WorkflowCheckpointContractError> {
+    if timing_upgrade_artifacts(artifacts).is_some() {
+        return Err(WorkflowCheckpointContractError::Invalid(format!(
+            "{call_key} 普通 LLM 断点含有拍摄剧本升级回执"
+        )));
+    }
+    decode_llm_call_checkpoint(checkpoint, artifacts, call_key)
+}
+
+async fn load_llm_call_checkpoint(
+    db: &crate::DbHandle,
+    workflow_run_id: i64,
+    call_key: &str,
+    input_fingerprint_json: &Value,
+    decode: fn(
+        Option<&Value>,
+        Option<&Value>,
+        &str,
+    ) -> Result<CompletedLlmCallCheckpoint, WorkflowCheckpointContractError>,
+) -> Result<Option<CompletedLlmCallCheckpoint>, WorkflowReadError> {
     let input_fingerprint_sha256 =
         llm_call_checkpoint_fingerprint_sha256(input_fingerprint_json)
             .map_err(|error| WorkflowReadError::InvalidData(error.to_string()))?;
@@ -207,7 +299,7 @@ pub async fn load_completed_llm_call_checkpoint(
     .await?;
     checkpoint
         .map(|checkpoint| {
-            completed_llm_call_checkpoint_from_fields(
+            decode(
                 checkpoint.checkpoint_json.as_ref(),
                 checkpoint.artifacts_json.as_ref(),
                 call_key,
@@ -395,7 +487,7 @@ pub async fn save_completed_llm_call_checkpoint(
         response_content,
         usage,
         finish_reason,
-        artifacts_json,
+        mut artifacts_json,
     } = input.checkpoint;
     let checkpoint_json = json!({
         "parsed_output": parsed_output,
@@ -408,8 +500,36 @@ pub async fn save_completed_llm_call_checkpoint(
     let input_fingerprint_sha256 =
         llm_call_checkpoint_fingerprint_sha256(&input.input_fingerprint_json)
             .map_err(|error| WorkflowWriteError::InvalidData(error.to_string()))?;
-    upsert_workflow_checkpoint(
-        db,
+    let tx = crate::DbExecutor::begin_db_transaction(db.connection())
+        .await
+        .map_err(WorkflowWriteError::Database)?;
+    if let Some(document) = artifacts_json
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .and_then(|artifacts| artifacts.remove("content_document"))
+    {
+        let document = serde_json::from_value(document)
+            .map_err(|error| WorkflowWriteError::InvalidData(error.to_string()))?;
+        if let Some(id) = crate::content::save_call_document(
+            &tx,
+            input.workflow_run_id,
+            &input.call_key,
+            &input_fingerprint_sha256,
+            &input.input_fingerprint_json,
+            &document,
+        )
+        .await
+        .map_err(WorkflowWriteError::Database)?
+        {
+            artifacts_json
+                .as_mut()
+                .and_then(Value::as_object_mut)
+                .expect("artifact object checked")
+                .insert("content_document_id".into(), json!(id));
+        }
+    }
+    upsert_workflow_checkpoint_in_transaction(
+        &tx,
         UpsertWorkflowCheckpointInput {
             workflow_run_id: input.workflow_run_id,
             step_key: input.call_key,
@@ -425,5 +545,6 @@ pub async fn save_completed_llm_call_checkpoint(
         },
     )
     .await?;
+    tx.commit().await.map_err(WorkflowWriteError::Database)?;
     Ok(())
 }

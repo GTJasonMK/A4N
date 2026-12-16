@@ -1,11 +1,11 @@
 use super::records::{manga_prompt_active_model, manga_prompt_updated_model};
 use super::validation::validate_manga_sync_drafts;
 use crate::manga::MangaPipelineDbError;
-use crate::manga::records::mapping::manga_page_prompt_record_from_model;
-use a4n_db_models::models::chapter::chapter_manga_prompt::{self, MANGA_PAGE_PROMPT_TYPE};
+use crate::manga::records::{mapping::manga_page_prompt_record_from_model, page_prompts_query};
+use a4n_db_models::models::chapter::chapter_manga_prompt;
 use a4n_domain::manga::{MangaPagePromptRecord, MangaPagePromptSyncDraft};
 use sea_orm::sea_query::{CaseStatement, Expr};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use std::collections::HashMap;
 
 pub async fn sync_manga_page_prompts_by_chapter(
@@ -53,12 +53,13 @@ async fn sync_manga_page_prompts_by_chapter_inner(
 
     let txn = db.begin().await?;
     super::validation::validate_adopted_manga_plan(&txn, project_id, chapter_id, &drafts).await?;
-    let existing = chapter_manga_prompt::Entity::find()
-        .filter(chapter_manga_prompt::Column::ProjectId.eq(project_id))
-        .filter(chapter_manga_prompt::Column::ChapterId.eq(chapter_id))
-        .filter(chapter_manga_prompt::Column::PromptType.eq(MANGA_PAGE_PROMPT_TYPE))
-        .order_by_asc(chapter_manga_prompt::Column::PageNumber)
+    let existing = page_prompts_query(project_id, chapter_id)
+        .filter(
+            chapter_manga_prompt::Column::PageNumber
+                .is_in(drafts.iter().map(|draft| draft.page_number)),
+        )
         .order_by_asc(chapter_manga_prompt::Column::Id)
+        .lock_exclusive()
         .all(&txn)
         .await?;
     let mut existing_by_page = existing
@@ -70,12 +71,14 @@ async fn sync_manga_page_prompts_by_chapter_inner(
     let mut pending_inserts = Vec::new();
     let mut pending_insert_slots = Vec::new();
     let mut pending_updates = Vec::new();
+    let mut pending_update_slots = Vec::new();
     for draft in drafts {
         let result_slot = rows.len();
         if let Some(existing) = existing_by_page.remove(&draft.page_number) {
             if let Some(updated) = manga_prompt_updated_model(&existing, draft, now) {
-                pending_updates.push(updated.clone());
-                rows.push(Some(updated));
+                pending_update_slots.push((result_slot, updated.id));
+                pending_updates.push(updated);
+                rows.push(None);
             } else {
                 rows.push(Some(existing));
             }
@@ -222,15 +225,22 @@ async fn sync_manga_page_prompts_by_chapter_inner(
                     .finally(Expr::col(chapter_manga_prompt::Column::UpdatedAt))
                     .into(),
             )
-            .filter(chapter_manga_prompt::Column::Id.is_in(ids.clone()))
-            .exec(&txn)
+            .filter(chapter_manga_prompt::Column::Id.is_in(ids))
+            .exec_with_returning(&txn)
             .await?;
-        if updated.rows_affected != ids.len() as u64 {
+        if updated.len() != pending_update_slots.len() {
             return Err(MangaPipelineDbError::InvalidArgument(format!(
-                "漫画提示词批量更新影响行数不一致: updated={}, expected={}",
-                updated.rows_affected,
-                ids.len()
+                "漫画提示词批量更新返回行数不一致: updated={}, expected={}",
+                updated.len(),
+                pending_update_slots.len()
             )));
+        }
+        let mut updated_by_id = updated
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect::<HashMap<_, _>>();
+        for (slot, id) in pending_update_slots {
+            rows[slot] = updated_by_id.remove(&id);
         }
     }
 
@@ -239,7 +249,7 @@ async fn sync_manga_page_prompts_by_chapter_inner(
         .map(|row| {
             row.ok_or_else(|| {
                 MangaPipelineDbError::InvalidArgument(
-                    "漫画提示词批量插入后缺少返回记录".to_string(),
+                    "漫画提示词批量保存后缺少返回记录".to_string(),
                 )
             })
         })

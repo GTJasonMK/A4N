@@ -89,7 +89,7 @@ fn required_scene_generation_input_rejects_invalid_scene_fields() {
 #[test]
 fn scene_generation_request_uses_manifest_context_contract() {
     let request = build_scene_generation_request(BuildChapterSceneRequestInput {
-        system_prompt: "system".to_string(),
+        system_prompt: a4n_domain::prompt::PromptDefinition::text("system".into()),
         project_id: 10,
         chapter_number: 2,
         title: "旧城",

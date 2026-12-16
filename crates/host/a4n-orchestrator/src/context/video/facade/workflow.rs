@@ -37,28 +37,6 @@ impl OrchestratorContext {
         .await
     }
 
-    /// 视频提示词优化：校验后创建 workflow_run。
-    pub(crate) async fn begin_video_prompt_optimization_workflow_validated(
-        &self,
-        project_id: i64,
-        prompt_id: i64,
-        chapter_id: i64,
-        workflow_mode: &str,
-        current_step_key: &str,
-        input_fingerprint_json: serde_json::Value,
-    ) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError> {
-        let input = crate::video::video_prompt_optimization_workflow_run_input(
-            project_id,
-            prompt_id,
-            chapter_id,
-            workflow_mode,
-            current_step_key,
-            input_fingerprint_json,
-        )
-        .map_err(AppError::InvalidArgument)?;
-        self.begin_or_resume_workflow_run_validated(input).await
-    }
-
     /// 视频 provider 进度：校验后创建/恢复 RUNNING workflow_run。
     pub(crate) async fn begin_video_provider_progress_workflow_validated(
         &self,
@@ -71,9 +49,9 @@ impl OrchestratorContext {
             .latest_workflow_run_status_record_by_business_key(&business_key)
             .await?
         {
-            let run = self
-                .mark_workflow_status(run.id, crate::workflow::WORKFLOW_STATUS_RUNNING, true, None)
-                .await?;
+            if run.status != WORKFLOW_STATUS_RUNNING {
+                self.mark_workflow_running_validated(run.id).await?;
+            }
             return Ok(run.id);
         }
         let input = crate::video::video_provider_progress_workflow_run_input(video, job_id)
@@ -82,7 +60,7 @@ impl OrchestratorContext {
         Ok(run.id)
     }
 
-    /// provider 轮询进度及 Canvas 节点投影的唯一写入入口。
+    /// provider 轮询进度仅写入该 provider 工作流。
     pub(crate) async fn record_video_provider_progress_validated(
         &self,
         video: &GeneratedVideoRecord,
@@ -111,67 +89,6 @@ impl OrchestratorContext {
         })
         .await?;
 
-        let Some(canvas) = video
-            .metadata_json
-            .as_ref()
-            .and_then(|metadata| metadata.get("canvas"))
-        else {
-            return Ok(run_id);
-        };
-        let workflow_run_id = canvas
-            .get("workflow_run_id")
-            .and_then(Value::as_i64)
-            .filter(|id| *id > 0)
-            .ok_or_else(|| {
-                AppError::InvalidArgument("画布视频缺少有效 workflow_run_id".to_string())
-            })?;
-        let graph_id = canvas
-            .get("graph_id")
-            .and_then(Value::as_i64)
-            .filter(|id| *id > 0)
-            .ok_or_else(|| AppError::InvalidArgument("画布视频缺少有效 graph_id".to_string()))?;
-        let node_id = canvas
-            .get("node_id")
-            .and_then(Value::as_i64)
-            .filter(|id| *id > 0)
-            .ok_or_else(|| AppError::InvalidArgument("画布视频缺少有效 node_id".to_string()))?;
-        let step_key =
-            crate::canvas::canvas_node_step_key(node_id).map_err(AppError::InvalidArgument)?;
-        self.mark_workflow_current_step(workflow_run_id, &step_key)
-            .await?;
-        self.upsert_workflow_checkpoint(UpsertWorkflowCheckpointInput {
-            workflow_run_id,
-            step_key,
-            step_order: 0,
-            status: WORKFLOW_STATUS_RUNNING.to_string(),
-            input_fingerprint_sha256: None,
-            input_fingerprint_json: Some(json!({
-                "generated_video_id": video.id,
-                "provider_job_id": video.provider_job_id,
-                "graph_id": graph_id,
-                "node_id": node_id,
-            })),
-            checkpoint_json: None,
-            artifacts_json: Some(json!({
-                "data_type": "video",
-                "generated_video_id": video.id,
-                "status": video.status,
-                "provider_job_id": video.provider_job_id,
-            })),
-            generation_run_ids_json: None,
-            error_message: None,
-            completed: false,
-        })
-        .await?;
-        self.record_workflow_progress_event(WorkflowProgressEventInput {
-            workflow_run_id,
-            task_id: None,
-            current,
-            total,
-            message,
-            meta: None,
-        })
-        .await?;
         Ok(run_id)
     }
 
@@ -216,6 +133,12 @@ impl OrchestratorContext {
                     ) =>
             {
                 return Ok(());
+            }
+            Some(run)
+                if run.status == WORKFLOW_STATUS_INTERRUPTED
+                    && status != WORKFLOW_STATUS_INTERRUPTED =>
+            {
+                self.mark_workflow_running_validated(run.id).await?.id
             }
             Some(run) => run.id,
             None => {

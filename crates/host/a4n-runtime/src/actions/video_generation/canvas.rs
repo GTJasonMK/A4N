@@ -10,7 +10,6 @@ pub(crate) async fn preview_canvas_video_request(
     state: &AppState,
     input: GenerateCanvasVideoInput,
 ) -> Result<ModelRequestPreview, String> {
-    let project_id = input.project_id;
     let host_port = RuntimeVideoProviderHostPort::new(state);
     let preview = state
         .canvas_video_request_preview_application()
@@ -34,14 +33,11 @@ pub(crate) async fn preview_canvas_video_request(
         None,
         &payload,
     )?;
-    crate::actions::request_preview::attach_prompt_assembly_metadata(
-        state,
-        Some(project_id),
+    crate::actions::request_preview::attach_prompt_metadata(
         "video_generation.provider",
         "video_generation_request",
         &mut step,
-    )
-    .await?;
+    );
     Ok(model_request_preview(
         "canvas_video_generation",
         "画布视频模型请求",

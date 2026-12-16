@@ -1,8 +1,8 @@
 use super::super::{AgentApplication, WorkerUsage};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerUsageApplicationPort;
+use a4n_agent_runtime_contract::AgentWorkerUsageRequest;
 use a4n_error::AppError;
-use a4n_worker_contract::AgentWorkerUsageRequest;
 
 impl AgentApplication {
     pub(crate) async fn update_run_usage(

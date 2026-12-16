@@ -1,5 +1,73 @@
 use super::*;
 
+#[tokio::test]
+async fn workflow_creation_keeps_initiator_before_optional_binding_and_rejects_rebinding() {
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let mut input = workflow_run_input();
+    input.project_id = None;
+    input.root_project_id = None;
+    let run = upsert_workflow_run_summary_with_initiator(&db, input.clone(), Some("agent"))
+        .await
+        .unwrap();
+    assert_eq!(
+        workflow_run_initiator_package_id(&db, run.id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("agent")
+    );
+    assert!(
+        crate::agent::workflow_owner(&db, run.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for source in [None, Some("canvas")] {
+        let mut changed = input.clone();
+        changed.current_step_key = Some("must rollback".into());
+        assert!(
+            upsert_workflow_run_summary_with_initiator(&db, changed, source)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            workflow_run_model_by_id(&db, run.id)
+                .await
+                .unwrap()
+                .current_step_key,
+            None
+        );
+    }
+    mark_workflow_status(
+        &db,
+        run.id,
+        WORKFLOW_STATUS_INTERRUPTED,
+        true,
+        Some("Host stopped before binding RPC"),
+    )
+    .await
+    .unwrap();
+    resume_workflow_run(&db, run.id).await.unwrap();
+    assert_eq!(
+        workflow_run_initiator_package_id(&db, run.id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("agent")
+    );
+    let mut ordinary = input;
+    ordinary.business_key = "ordinary".into();
+    let ordinary = upsert_workflow_run_summary_with_initiator(&db, ordinary, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        workflow_run_initiator_package_id(&db, ordinary.id)
+            .await
+            .unwrap(),
+        None
+    );
+}
+
 #[test]
 fn workflow_read_error_keeps_database_source() {
     let error =

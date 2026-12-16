@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { callBrowserApiCommand } from "../full-project/webApi.mjs";
+import { configureBrowserFixtureModel } from "../full-project/model-fixtures.mjs";
 
 // Run with the Chromium config and --spec, or wdio.native.conf.mjs, after the CLI fixture.
 const fixture = JSON.parse(readFileSync(process.env.A4N_SPECIALIZED_FIXTURE, "utf8"));
@@ -189,29 +190,24 @@ describe("工具驱动导演 Agent 的真实编辑器联动", () => {
     await click(/界面语言|Interface language/);
     await click(/中文|Chinese/);
     await button("创建项目");
-    await browser.url(`${process.env.A4N_BROWSER_E2E_BASE_URL}/settings`);
-    await click("LLM 服务");
-    await click("新增 LLM 配置");
-    await (await field("配置名称")).setValue(llmConfigName);
-    await (await field("模型")).setValue("a4n-virtual-text");
-    await (await field("接口地址")).setValue(process.env.A4N_BROWSER_E2E_PROVIDER_URL);
-    const key = await field("访问密钥");
-    await key.setValue("a4n-e2e-provider-key");
-    await click(/创建|保存/);
-    const configured = await button(llmConfigName);
-    assert.equal(await configured.isDisplayed(), true, "刚保存的测试模型配置必须在设置列表可见");
-    await configured.click();
-    // 首个本地配置创建后自动成为默认，此时不再显示切换默认按钮。
-    await browser.waitUntil(async () => browser.execute((name) => {
-      const item = [...document.querySelectorAll("button")].find((candidate) =>
-        candidate.textContent?.includes(name),
-      );
-      return Boolean(item?.textContent?.includes("当前默认"));
-    }, llmConfigName), {
-      timeout: 15_000,
-      timeoutMsg: "设置页没有显示刚创建的 LLM 配置为当前默认",
-    });
-    checks.push("首个本地 LLM 配置创建后自动成为当前默认");
+    const model = await configureBrowserFixtureModel("llm", "a4n-virtual-text", { name: llmConfigName });
+    const catalog = await callBrowserApiCommand("list_model_provider_catalog", {});
+    const provider = catalog.providers.find((item) => item.id === model.binding.provider_id);
+    assert.ok(provider, "测试账户模型必须属于实际服务厂家");
+    await browser.url(`${process.env.A4N_BROWSER_E2E_BASE_URL}/settings#llm`);
+    await click(provider.name, await $('nav[aria-label="模型厂家"]'));
+    const connections = await callBrowserApiCommand("list_provider_connections", { input: { scope: "personal" } });
+    const connection = connections.find((item) => item.id === model.binding.connection_id);
+    assert.ok(connection, "测试模型绑定的 API 连接必须存在");
+    await (await field(`${provider.name} · API 连接`, "button")).click();
+    const connectionOption = await $(`//div[@role="option"][normalize-space()=${JSON.stringify(connection.name)}]`);
+    await connectionOption.waitForDisplayed();
+    await connectionOption.click();
+    await click("文本", await $('[role="group"][aria-label="模型配置"]'));
+    const configured = await $(`//span[normalize-space()=${JSON.stringify(llmConfigName)}]/../../..`);
+    await configured.waitForDisplayed();
+    assert.equal(await (await button("设为默认", configured)).isEnabled(), false);
+    checks.push("隔离账户模型已保存并设为默认，当前模型设置页显示一致");
     await openDirector();
     const firstTab = await browser.getWindowHandle();
     const before = await savedPlan();

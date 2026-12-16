@@ -62,6 +62,8 @@ dependencies = [
  "a4n-error",
  "a4n-llm-provider-contract",
  "a4n-migration",
+ "a4n-queue",
+ "a4n-service-protocol",
  "a4n-worker-contract",
  "anyhow",
  "async-trait",
@@ -78,6 +80,7 @@ name = "a4n-agent-runtime"
 version = "0.1.0"
 dependencies = [
  "a4n-agent-runtime-contract",
+ "a4n-agent-runtime-core",
  "a4n-api-contract",
  "a4n-domain",
  "a4n-error",
@@ -114,6 +117,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "a4n-agent-runtime-core"
+version = "0.1.0"
+dependencies = [
+ "a4n-agent-runtime-contract",
+ "a4n-api-contract",
+ "a4n-domain",
+ "a4n-error",
+ "a4n-llm-provider-contract",
+ "a4n-service-protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "a4n-agent-worker"
 version = "0.1.0"
 dependencies = [
@@ -125,13 +144,17 @@ dependencies = [
  "a4n-db",
  "a4n-error",
  "a4n-llm-provider-contract",
+ "a4n-process-catalog",
  "a4n-worker-contract",
  "a4n-worker-runtime",
  "anyhow",
  "async-trait",
  "axum",
+ "bytes",
  "futures",
- "reqwest 0.12.28",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "sea-orm",
  "serde",
  "serde_json",
@@ -159,12 +182,15 @@ dependencies = [
 name = "a4n-api-contract"
 version = "0.1.0"
 dependencies = [
+ "a4n-capability-catalog",
  "a4n-domain",
  "a4n-embedding-contract",
  "a4n-error",
  "a4n-export-contract",
  "a4n-import-contract",
+ "a4n-llm-provider-contract",
  "a4n-model-discovery-contract",
+ "a4n-process-catalog",
  "a4n-progress",
  "a4n-prompt-contract",
  "a4n-provider-contract",
@@ -176,6 +202,7 @@ dependencies = [
  "schemars 1.2.1",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.18",
  "tokio-util",
  "url",
@@ -212,8 +239,10 @@ dependencies = [
 name = "a4n-artifact-media-contract"
 version = "0.1.0"
 dependencies = [
+ "a4n-api-contract",
  "async-trait",
  "serde",
+ "serde_json",
  "thiserror 2.0.18",
 ]
 
@@ -229,6 +258,7 @@ dependencies = [
  "a4n-domain",
  "a4n-storage",
  "a4n-worker-contract",
+ "a4n-worker-db-adapter",
  "a4n-worker-runtime",
  "anyhow",
  "axum",
@@ -351,8 +381,12 @@ dependencies = [
  "a4n-api-contract",
  "a4n-domain",
  "a4n-error",
+ "a4n-media-contract",
+ "a4n-video-sidecar-contract",
  "async-trait",
+ "chrono",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -364,6 +398,7 @@ dependencies = [
  "a4n-error",
  "a4n-image-host-contract",
  "a4n-llm-provider-contract",
+ "a4n-media-contract",
  "a4n-provider-contract",
  "a4n-video-host-contract",
  "a4n-video-provider-contract",
@@ -377,10 +412,14 @@ name = "a4n-canvas-record-worker"
 version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
+ "a4n-canvas-contract",
  "a4n-canvas-record-worker-contract",
  "a4n-config",
  "a4n-db",
  "a4n-domain",
+ "a4n-llm-context",
+ "a4n-llm-provider-contract",
+ "a4n-storage",
  "a4n-worker-contract",
  "a4n-worker-db-adapter",
  "a4n-worker-runtime",
@@ -393,26 +432,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "a4n-canvas-record-worker-client"
-version = "0.1.0"
-dependencies = [
- "a4n-api-contract",
- "a4n-canvas-record-worker-contract",
- "a4n-error",
- "a4n-worker-client",
- "a4n-worker-contract",
- "anyhow",
- "async-trait",
- "serde",
- "uuid",
-]
-
-[[package]]
 name = "a4n-canvas-record-worker-contract"
 version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
+ "a4n-canvas-contract",
  "a4n-worker-contract",
+]
+
+[[package]]
+name = "a4n-capability-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -656,9 +689,11 @@ dependencies = [
  "a4n-chapter-scene-worker",
  "a4n-character-mutation-worker",
  "a4n-config-read-worker",
+ "a4n-embedding-local-service",
  "a4n-embedding-service",
  "a4n-export-service",
  "a4n-foreshadowing-worker",
+ "a4n-galgame-record-worker",
  "a4n-image-service",
  "a4n-import-review-worker",
  "a4n-import-service",
@@ -699,6 +734,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
 ]
 
@@ -811,6 +847,7 @@ dependencies = [
 name = "a4n-db"
 version = "0.1.0"
 dependencies = [
+ "a4n-capability-catalog",
  "a4n-cleanup-contract",
  "a4n-config",
  "a4n-db-models",
@@ -820,7 +857,6 @@ dependencies = [
  "a4n-error",
  "a4n-export-contract",
  "a4n-migration",
- "a4n-process-catalog",
  "a4n-progress",
  "a4n-queue",
  "a4n-service-protocol",
@@ -892,10 +928,12 @@ dependencies = [
 name = "a4n-domain"
 version = "0.1.0"
 dependencies = [
+ "a4n-error",
  "a4n-progress",
+ "a4n-prompt-value-contract",
  "a4n-provider-access-contract",
+ "anyhow",
  "chrono",
- "jsonschema",
  "schemars 1.2.1",
  "serde",
  "serde_json",
@@ -960,6 +998,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "a4n-embedding-local-service"
+version = "0.1.0"
+dependencies = [
+ "a4n-domain",
+ "a4n-embedding-contract",
+ "a4n-embedding-fastembed",
+ "a4n-embedding-provider-contract",
+ "a4n-embedding-sidecar",
+ "a4n-service-protocol",
+ "a4n-sidecar-bootstrap",
+ "a4n-test-support",
+ "anyhow",
+ "axum",
+ "futures",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "a4n-embedding-provider-contract"
 version = "0.1.0"
 dependencies = [
@@ -991,19 +1050,30 @@ version = "0.1.0"
 dependencies = [
  "a4n-domain",
  "a4n-embedding-contract",
- "a4n-embedding-fastembed",
  "a4n-embedding-provider-contract",
  "a4n-embedding-providers",
+ "a4n-embedding-sidecar",
  "a4n-service-protocol",
  "a4n-sidecar-bootstrap",
  "a4n-test-support",
  "anyhow",
  "axum",
- "futures",
  "serde_json",
  "tokio",
- "tokio-util",
- "tracing",
+]
+
+[[package]]
+name = "a4n-embedding-sidecar"
+version = "0.1.0"
+dependencies = [
+ "a4n-domain",
+ "a4n-embedding-contract",
+ "a4n-embedding-provider-contract",
+ "a4n-process-catalog",
+ "a4n-service-protocol",
+ "a4n-sidecar-bootstrap",
+ "anyhow",
+ "axum",
 ]
 
 [[package]]
@@ -1019,7 +1089,6 @@ dependencies = [
 name = "a4n-error"
 version = "0.1.0"
 dependencies = [
- "a4n-domain",
  "anyhow",
  "sea-orm",
  "serde_json",
@@ -1134,13 +1203,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "a4n-galgame-core"
+version = "0.1.0"
+dependencies = [
+ "a4n-api-contract",
+ "a4n-db",
+ "a4n-domain",
+ "a4n-error",
+ "a4n-galgame-host-contract",
+ "a4n-prompt-contract",
+ "a4n-test-support",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "a4n-galgame-host-contract"
 version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
+ "a4n-domain",
  "a4n-error",
+ "a4n-llm-provider-contract",
+ "a4n-worker-contract",
  "async-trait",
+ "serde",
  "serde_json",
+]
+
+[[package]]
+name = "a4n-galgame-record-worker"
+version = "0.1.0"
+dependencies = [
+ "a4n-api-contract",
+ "a4n-archive-core",
+ "a4n-config",
+ "a4n-db",
+ "a4n-domain",
+ "a4n-error",
+ "a4n-galgame-core",
+ "a4n-galgame-host-contract",
+ "a4n-storage",
+ "a4n-test-support",
+ "a4n-worker-contract",
+ "a4n-worker-db-adapter",
+ "a4n-worker-runtime",
+ "anyhow",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -1168,13 +1287,13 @@ name = "a4n-host-assembly"
 version = "0.1.0"
 dependencies = [
  "a4n-admin-worker-client",
- "a4n-agent-worker-client",
+ "a4n-agent-runtime-contract",
  "a4n-api-contract",
  "a4n-artifact-media-client",
  "a4n-artifact-media-contract",
- "a4n-asset-graph-worker-client",
+ "a4n-asset-graph-worker-contract",
  "a4n-blueprint-worker-client",
- "a4n-canvas-record-worker-client",
+ "a4n-canvas-record-worker-contract",
  "a4n-chapter-content-worker-client",
  "a4n-chapter-scene-worker-client",
  "a4n-character-mutation-worker-client",
@@ -1187,10 +1306,12 @@ dependencies = [
  "a4n-domain",
  "a4n-error",
  "a4n-foreshadowing-worker-client",
+ "a4n-galgame-host-contract",
  "a4n-image-host-contract",
- "a4n-import-review-worker-client",
+ "a4n-import-review-worker-contract",
  "a4n-inspiration-worker-client",
- "a4n-manga-record-worker-client",
+ "a4n-manga-core",
+ "a4n-manga-record-worker-contract",
  "a4n-media",
  "a4n-migration",
  "a4n-novel-planning-worker-client",
@@ -1198,6 +1319,7 @@ dependencies = [
  "a4n-orchestrator",
  "a4n-outline-worker-client",
  "a4n-portrait-worker-client",
+ "a4n-process-catalog",
  "a4n-profile-material-worker-client",
  "a4n-project-access-worker",
  "a4n-project-access-worker-client",
@@ -1206,24 +1328,34 @@ dependencies = [
  "a4n-project-mutation-worker-client",
  "a4n-project-read-worker-client",
  "a4n-project-status-worker-client",
+ "a4n-provider-contract",
  "a4n-queue",
  "a4n-runtime",
  "a4n-scene-profile-worker-client",
- "a4n-source-snapshot-worker-client",
+ "a4n-source-snapshot-worker-contract",
  "a4n-task-runtime",
  "a4n-theme-read-worker",
  "a4n-theme-read-worker-client",
  "a4n-theme-read-worker-contract",
- "a4n-video-record-worker-client",
+ "a4n-video-host-contract",
+ "a4n-video-record-worker-contract",
+ "a4n-worker-client",
+ "a4n-worker-contract",
+ "a4n-worker-runtime",
  "a4n-workflow-lifecycle-worker-client",
  "a4n-workflow-read-worker-client",
  "async-trait",
  "axum",
+ "bytes",
  "chrono",
+ "futures",
  "sea-orm",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
 ]
@@ -1368,8 +1500,13 @@ name = "a4n-import-review-core"
 version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
+ "a4n-db",
  "a4n-domain",
  "a4n-error",
+ "a4n-galgame-core",
+ "a4n-manga-core",
+ "a4n-video-contract",
+ "serde_json",
 ]
 
 [[package]]
@@ -1562,7 +1699,6 @@ dependencies = [
  "futures",
  "openssl",
  "reqwest 0.12.28",
- "serde",
  "serde_json",
  "tokio",
  "tracing",
@@ -1588,6 +1724,7 @@ dependencies = [
 name = "a4n-llm-sidecar-contract"
 version = "0.1.0"
 dependencies = [
+ "a4n-prompt-value-contract",
  "a4n-provider-access-contract",
  "a4n-service-protocol",
  "serde",
@@ -1611,7 +1748,15 @@ version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
  "a4n-domain",
+ "a4n-error",
+ "a4n-llm-context",
+ "a4n-llm-provider-contract",
+ "a4n-llm-trace",
+ "a4n-prompt",
+ "a4n-prompt-contract",
  "chrono",
+ "schemars 1.2.1",
+ "serde",
  "serde_json",
 ]
 
@@ -1624,33 +1769,32 @@ dependencies = [
  "a4n-db",
  "a4n-db-models",
  "a4n-domain",
+ "a4n-error",
+ "a4n-llm-context",
+ "a4n-llm-trace",
  "a4n-manga-core",
  "a4n-manga-record-worker-contract",
  "a4n-migration",
+ "a4n-progress",
+ "a4n-prompt",
+ "a4n-prompt-contract",
+ "a4n-service-protocol",
  "a4n-worker-contract",
  "a4n-worker-db-adapter",
  "a4n-worker-runtime",
+ "a4n-workflow-core",
  "anyhow",
+ "async-trait",
  "axum",
+ "bytes",
  "chrono",
+ "futures",
  "sea-orm",
  "serde",
  "serde_json",
  "tokio",
-]
-
-[[package]]
-name = "a4n-manga-record-worker-client"
-version = "0.1.0"
-dependencies = [
- "a4n-api-contract",
- "a4n-error",
- "a4n-manga-record-worker-contract",
- "a4n-worker-client",
- "a4n-worker-contract",
- "async-trait",
- "serde",
- "uuid",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -1658,7 +1802,11 @@ name = "a4n-manga-record-worker-contract"
 version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
+ "a4n-error",
+ "a4n-llm-context",
  "a4n-worker-contract",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1736,6 +1884,7 @@ dependencies = [
  "a4n-db",
  "a4n-db-models",
  "a4n-domain",
+ "a4n-migration-contract",
  "a4n-service-protocol",
  "a4n-storage",
  "a4n-video-contract",
@@ -1747,6 +1896,13 @@ dependencies = [
  "sha2",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "a4n-migration-contract"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -1903,6 +2059,7 @@ dependencies = [
  "a4n-blueprint-contract",
  "a4n-canvas-contract",
  "a4n-canvas-host-contract",
+ "a4n-canvas-record-worker",
  "a4n-chapter-analysis",
  "a4n-chapter-analysis-host-contract",
  "a4n-chapter-content-core",
@@ -1921,6 +2078,7 @@ dependencies = [
  "a4n-event",
  "a4n-export-contract",
  "a4n-export-core",
+ "a4n-galgame-core",
  "a4n-galgame-host-contract",
  "a4n-generation-host-contract",
  "a4n-image-contract",
@@ -1928,6 +2086,7 @@ dependencies = [
  "a4n-import-analysis-host-contract",
  "a4n-import-contract",
  "a4n-import-core",
+ "a4n-import-review-core",
  "a4n-inspiration-core",
  "a4n-inspiration-host-contract",
  "a4n-llm-context",
@@ -1941,12 +2100,14 @@ dependencies = [
  "a4n-optimize-host-contract",
  "a4n-outline-contract",
  "a4n-portrait-host-contract",
+ "a4n-process-catalog",
  "a4n-profile-material-core",
  "a4n-progress",
  "a4n-project-read-core",
  "a4n-prompt",
  "a4n-prompt-client",
  "a4n-prompt-contract",
+ "a4n-prompt-engine",
  "a4n-provider-contract",
  "a4n-provider-runtime-contract",
  "a4n-queue",
@@ -1963,6 +2124,7 @@ dependencies = [
  "a4n-video",
  "a4n-video-contract",
  "a4n-video-host-contract",
+ "a4n-video-record-worker",
  "a4n-workflow-core",
  "anyhow",
  "async-trait",
@@ -2098,8 +2260,12 @@ dependencies = [
 name = "a4n-process-catalog"
 version = "0.1.0"
 dependencies = [
+ "a4n-capability-catalog",
+ "minisign-verify",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -2255,6 +2421,7 @@ dependencies = [
  "a4n-worker-runtime",
  "anyhow",
  "axum",
+ "chrono",
  "serde",
  "tokio",
 ]
@@ -2388,19 +2555,10 @@ dependencies = [
  "a4n-llm-provider-contract",
  "a4n-llm-trace",
  "a4n-prompt-contract",
- "anyhow",
- "async-trait",
- "chrono",
- "parking_lot",
- "regex",
+ "a4n-prompt-engine",
  "serde",
  "serde_json",
- "serde_yaml",
- "similar",
- "tempfile",
- "tera",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2417,13 +2575,37 @@ dependencies = [
 name = "a4n-prompt-contract"
 version = "0.1.0"
 dependencies = [
- "a4n-domain",
  "a4n-error",
+ "a4n-prompt-value-contract",
  "async-trait",
  "chrono",
- "schemars 1.2.1",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "a4n-prompt-engine"
+version = "0.1.0"
+dependencies = [
+ "a4n-domain",
+ "a4n-error",
+ "a4n-prompt",
+ "a4n-prompt-client",
+ "a4n-prompt-contract",
+ "a4n-service-client",
+ "a4n-service-protocol",
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "similar",
+ "tempfile",
+ "tera",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2432,6 +2614,7 @@ version = "0.1.0"
 dependencies = [
  "a4n-error",
  "a4n-prompt",
+ "a4n-prompt-engine",
  "anyhow",
  "git2",
  "tempfile",
@@ -2445,6 +2628,7 @@ dependencies = [
  "a4n-error",
  "a4n-prompt",
  "a4n-prompt-contract",
+ "a4n-prompt-engine",
  "a4n-prompt-git",
  "a4n-service-protocol",
  "a4n-sidecar-bootstrap",
@@ -2455,6 +2639,18 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "a4n-prompt-value-contract"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "serde_json_canonicalizer",
+ "sha2",
 ]
 
 [[package]]
@@ -2576,12 +2772,15 @@ dependencies = [
  "a4n-service-protocol",
  "a4n-sidecar-bootstrap",
  "a4n-test-support",
+ "a4n-worker-runtime",
  "anyhow",
  "axum",
  "futures",
+ "libc",
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2605,8 +2804,8 @@ dependencies = [
 name = "a4n-runtime"
 version = "0.1.0"
 dependencies = [
- "a4n-agent-runtime",
  "a4n-agent-runtime-contract",
+ "a4n-agent-runtime-core",
  "a4n-api-contract",
  "a4n-archive-core",
  "a4n-artifact-media-contract",
@@ -2664,6 +2863,8 @@ dependencies = [
  "a4n-process-catalog",
  "a4n-prompt",
  "a4n-prompt-client",
+ "a4n-prompt-contract",
+ "a4n-prompt-engine",
  "a4n-prompt-git",
  "a4n-provider-contract",
  "a4n-provider-runtime-contract",
@@ -2686,7 +2887,9 @@ dependencies = [
  "a4n-video-host-contract",
  "a4n-video-providers",
  "a4n-video-sidecar-contract",
+ "a4n-worker-client",
  "a4n-worker-contract",
+ "a4n-worker-runtime",
  "anyhow",
  "async-trait",
  "base64 0.22.1",
@@ -2703,7 +2906,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "tera",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2823,6 +3025,7 @@ dependencies = [
  "sea-orm",
  "serde_json",
  "sha2",
+ "signal-hook",
  "tempfile",
  "tokio",
  "uuid",
@@ -2971,6 +3174,9 @@ version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
  "a4n-config",
+ "a4n-config-read-worker",
+ "a4n-config-read-worker-client",
+ "a4n-config-read-worker-contract",
  "a4n-control",
  "a4n-db",
  "a4n-domain",
@@ -2978,7 +3184,11 @@ dependencies = [
  "a4n-host-assembly",
  "a4n-media",
  "a4n-migration",
+ "a4n-migration-contract",
  "a4n-process-catalog",
+ "a4n-project-access-worker",
+ "a4n-project-access-worker-client",
+ "a4n-project-access-worker-contract",
  "a4n-runtime",
  "a4n-service-protocol",
  "a4n-storage",
@@ -3154,10 +3364,16 @@ dependencies = [
  "a4n-domain",
  "a4n-error",
  "a4n-generation-artifact-contract",
+ "a4n-llm-context",
+ "a4n-llm-provider-contract",
+ "a4n-prompt-contract",
  "a4n-provider-contract",
+ "a4n-video-contract",
  "a4n-video-provider-contract",
  "a4n-video-sidecar-contract",
  "async-trait",
+ "schemars 1.2.1",
+ "serde",
  "serde_json",
 ]
 
@@ -3204,35 +3420,31 @@ dependencies = [
  "a4n-db",
  "a4n-db-models",
  "a4n-domain",
+ "a4n-error",
+ "a4n-llm-context",
  "a4n-migration",
+ "a4n-progress",
+ "a4n-prompt",
+ "a4n-test-support",
+ "a4n-video",
  "a4n-video-contract",
+ "a4n-video-host-contract",
  "a4n-video-record-worker-contract",
  "a4n-worker-contract",
  "a4n-worker-db-adapter",
  "a4n-worker-runtime",
  "a4n-workflow-core",
  "anyhow",
+ "async-trait",
  "axum",
  "chrono",
+ "futures",
  "sea-orm",
  "serde",
  "serde_json",
  "tokio",
-]
-
-[[package]]
-name = "a4n-video-record-worker-client"
-version = "0.1.0"
-dependencies = [
- "a4n-api-contract",
- "a4n-error",
- "a4n-video-record-worker-contract",
- "a4n-worker-client",
- "a4n-worker-contract",
- "async-trait",
- "serde",
- "serde_json",
- "uuid",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -3240,6 +3452,8 @@ name = "a4n-video-record-worker-contract"
 version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
+ "a4n-domain",
+ "a4n-video-host-contract",
  "a4n-worker-contract",
  "serde",
  "serde_json",
@@ -3286,6 +3500,7 @@ version = "0.1.0"
 dependencies = [
  "a4n-error",
  "a4n-worker-contract",
+ "bytes",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -3297,8 +3512,6 @@ dependencies = [
 name = "a4n-worker-contract"
 version = "0.1.0"
 dependencies = [
- "a4n-api-contract",
- "a4n-domain",
  "chrono",
  "serde",
  "serde_json",
@@ -3319,12 +3532,18 @@ dependencies = [
 name = "a4n-worker-runtime"
 version = "0.1.0"
 dependencies = [
+ "a4n-error",
  "a4n-worker-contract",
  "axum",
+ "bytes",
+ "futures",
+ "hyper",
+ "hyper-util",
  "serde",
  "serde_json",
  "subtle",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
 ]

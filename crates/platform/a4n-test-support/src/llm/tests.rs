@@ -72,6 +72,8 @@ async fn capturing_sequence_provider_records_only_user_messages() {
 
     assert_eq!(first.message.content, "first reply");
     assert_eq!(second.message.content, "second reply");
+    assert_eq!(provider.captured_requests().len(), 2);
+    assert_eq!(provider.captured_requests()[0].messages.len(), 3);
     assert_eq!(
         provider.captured_user_messages(),
         vec!["first user".to_string(), "second user".to_string()]

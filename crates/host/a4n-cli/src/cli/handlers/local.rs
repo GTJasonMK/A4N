@@ -10,6 +10,23 @@ async fn run_package(
     };
     let (host_command, args) = match command {
         PackageCommand::Overview => ("get_package_overview", json!({})),
+        PackageCommand::Available { refresh } => (
+            "list_available_packages", json!({"input": {"refresh": refresh}}),
+        ),
+        PackageCommand::Install { package_id, version, operation_id, resume, yes } => {
+            if !yes {
+                bail!("package install 需要 --yes 显式授权");
+            }
+            let package_id = PackageId::parse(&package_id)
+                .ok_or_else(|| anyhow!("未知功能包: {package_id}"))?;
+            validate_non_empty(&version, "version")?;
+            ("install_registry_package", json!({"input": {
+                "package_id": package_id,
+                "version": version,
+                "resume": resume,
+                "operation_id": operation_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            }}))
+        }
         PackageCommand::Availability { command_names } => (
             "list_package_command_availability",
             json!({ "input": { "commands": command_names } }),
@@ -18,6 +35,23 @@ async fn run_package(
             validate_non_empty(&operation_id, "operation_id")?;
             (
                 "get_package_operation",
+                json!({ "input": { "operation_id": operation_id } }),
+            )
+        }
+        PackageCommand::DownloadProgress { operation_id } => {
+            validate_non_empty(&operation_id, "operation_id")?;
+            (
+                "get_package_download_progress",
+                json!({ "input": { "operation_id": operation_id } }),
+            )
+        }
+        PackageCommand::CancelDownload { operation_id, yes } => {
+            if !yes {
+                bail!("package cancel-download 需要 --yes 显式授权");
+            }
+            validate_non_empty(&operation_id, "operation_id")?;
+            (
+                "cancel_package_download",
                 json!({ "input": { "operation_id": operation_id } }),
             )
         }
@@ -34,6 +68,68 @@ async fn run_package(
             (
                 "update_package_preferences",
                 json!({ "input": { "hidden_package_ids": hidden_package_ids } }),
+            )
+        }
+        PackageCommand::InstallBundle {
+            bundle_path,
+            url,
+            sha256,
+            operation_id,
+            yes,
+        } => {
+            if !yes {
+                bail!("package install-bundle 需要 --yes 显式授权");
+            }
+            (
+                "install_package_bundle",
+                json!({
+                    "input": {
+                        "bundle_path": bundle_path,
+                        "bundle_url": url,
+                        "bundle_sha256": sha256,
+                        "operation_id": operation_id
+                    }
+                }),
+            )
+        }
+        PackageCommand::RemoveBundle {
+            package_id,
+            operation_id,
+            yes,
+        } => {
+            if !yes {
+                bail!("package remove-bundle 需要 --yes 显式授权");
+            }
+            let package =
+                PackageId::parse(&package_id).ok_or_else(|| anyhow!("未知功能包: {package_id}"))?;
+            (
+                "remove_package_bundle",
+                json!({
+                    "input": {
+                        "package_id": package,
+                        "operation_id": operation_id
+                    }
+                }),
+            )
+        }
+        PackageCommand::RollbackBundle {
+            package_id,
+            operation_id,
+            yes,
+        } => {
+            if !yes {
+                bail!("package rollback-bundle 需要 --yes 显式授权");
+            }
+            let package =
+                PackageId::parse(&package_id).ok_or_else(|| anyhow!("未知功能包: {package_id}"))?;
+            (
+                "rollback_package_bundle",
+                json!({
+                    "input": {
+                        "package_id": package,
+                        "operation_id": operation_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+                    }
+                }),
             )
         }
         PackageCommand::Enable {
@@ -323,14 +419,16 @@ pub(crate) async fn invoke_call(
     let secrets = request_secret_values(&descriptor, &args);
     let request = routing::command_request(command, args)?;
     let mut value = match page {
-        Some(page) => client
-            .send_page_host_json(
-                &request.path,
-                request.body,
-                &page.session_id,
-                &page.operation_id,
-            )
-            .await,
+        Some(page) => {
+            client
+                .send_page_host_json(
+                    &request.path,
+                    request.body,
+                    &page.session_id,
+                    &page.operation_id,
+                )
+                .await
+        }
         None => client.send_json(request).await,
     }
     .map_err(|error| client::redact_error_values(error, &secrets))?;

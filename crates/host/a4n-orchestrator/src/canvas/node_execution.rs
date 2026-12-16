@@ -1,4 +1,8 @@
 use a4n_api_contract::canvas::CanvasRunSummary;
+use a4n_canvas_contract::{
+    CanvasNodeTarget, CanvasNodeWorkerPort,
+    media_node::{ApplyCanvasMediaArtifactInput, CanvasMediaArtifactAction},
+};
 use a4n_error::AppError;
 use serde_json::Value;
 
@@ -17,13 +21,149 @@ pub struct CanvasNodeRunHandle {
     pub(crate) graph_version: i32,
 }
 
-impl CanvasNodeRunHandle {
-    pub fn workflow_run_id(self) -> i64 {
-        self.workflow_run_id
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use a4n_test_support::workflow::WorkflowRunModelBuilder;
+    use sea_orm::{
+        ActiveModelTrait, ConnectionTrait, DbBackend, IntoActiveModel, NotSet, Statement,
+    };
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn ordinary_canvas_checkpoint_does_not_read_agent_tables() {
+        let db = Arc::new(a4n_migration::test_support::connect_test_database().await);
+        let context = crate::test_support::TestOrchestratorBuilder::new(db.clone())
+            .with_agent_task_accounting(Arc::new(
+                crate::test_support::UnavailableAgentWorkflowAccounting,
+            ))
+            .build()
+            .await;
+        let mut run = WorkflowRunModelBuilder::new(
+            1,
+            "canvas-without-agent",
+            "video_canvas_graph",
+            WORKFLOW_STATUS_RUNNING,
+            chrono::Utc::now().naive_utc(),
+        )
+        .build()
+        .into_active_model();
+        run.id = NotSet;
+        let run = run.insert(db.as_ref()).await.unwrap();
+        // Removing the SQL name proves that no optional Agent lookup occurs.
+        db.execute(Statement::from_string(
+            DbBackend::Postgres,
+            "ALTER TABLE agent_execution RENAME TO unavailable_agent_execution",
+        ))
+        .await
+        .unwrap();
+        context
+            .record_canvas_node_checkpoint(
+                run.id,
+                "node:1".into(),
+                WORKFLOW_STATUS_RUNNING,
+                serde_json::json!({"node_id": 1}),
+                None,
+                None,
+                false,
+            )
+            .await
+            .expect("ordinary Canvas must persist without Agent storage");
+        assert_eq!(
+            a4n_db::workflow::workflow_run_model_by_id(db.as_ref(), run.id)
+                .await
+                .unwrap()
+                .current_step_key
+                .as_deref(),
+            Some("node:1")
+        );
     }
 
-    pub fn finalize_on_success(self) -> bool {
-        self.finalize_on_success
+    #[tokio::test]
+    async fn canvas_checkpoint_rejects_unknown_or_lost_initiator() {
+        let db = Arc::new(a4n_migration::test_support::connect_test_database().await);
+        let context = crate::test_support::TestOrchestratorBuilder::new(db.clone())
+            .build()
+            .await;
+        for initiator in ["agent", "unregistered"] {
+            let mut run = WorkflowRunModelBuilder::new(
+                1,
+                format!("canvas-{initiator}"),
+                "video_canvas_graph",
+                WORKFLOW_STATUS_RUNNING,
+                chrono::Utc::now().naive_utc(),
+            )
+            .build();
+            run.initiator_package_id = Some(initiator.into());
+            let mut run = run.into_active_model();
+            run.id = NotSet;
+            let run = run.insert(db.as_ref()).await.unwrap();
+            let error = context
+                .record_canvas_node_checkpoint(
+                    run.id,
+                    "node:1".into(),
+                    WORKFLOW_STATUS_RUNNING,
+                    serde_json::json!({"node_id": 1}),
+                    None,
+                    None,
+                    false,
+                )
+                .await
+                .expect_err("optional initiator failures must block dispatch");
+            assert!(error.to_string().contains(if initiator == "agent" {
+                "Agent 启动归属已丢失"
+            } else {
+                "尚不支持"
+            }));
+            assert!(
+                a4n_db::workflow::workflow_checkpoint_step_statuses(db.as_ref(), run.id)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_canvas_checkpoint_does_not_fall_back_when_worker_is_unavailable() {
+        let db = Arc::new(a4n_migration::test_support::connect_test_database().await);
+        let context = crate::test_support::TestOrchestratorBuilder::new(db.clone())
+            .with_agent_task_accounting(Arc::new(
+                crate::test_support::UnavailableAgentWorkflowAccounting,
+            ))
+            .build()
+            .await;
+        let mut run = WorkflowRunModelBuilder::new(
+            1,
+            "agent-worker-unavailable",
+            "video_canvas_graph",
+            WORKFLOW_STATUS_RUNNING,
+            chrono::Utc::now().naive_utc(),
+        )
+        .build();
+        run.initiator_package_id = Some("agent".into());
+        let mut run = run.into_active_model();
+        run.id = NotSet;
+        let run = run.insert(db.as_ref()).await.unwrap();
+        let error = context
+            .record_canvas_node_checkpoint(
+                run.id,
+                "node:1".into(),
+                WORKFLOW_STATUS_RUNNING,
+                serde_json::json!({}),
+                None,
+                None,
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Agent Worker unavailable"));
+        assert!(
+            a4n_db::workflow::workflow_checkpoint_step_statuses(db.as_ref(), run.id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 
@@ -35,6 +175,25 @@ pub(crate) struct CanvasNodeLifecycle {
     pub(crate) step_key: String,
     pub(crate) input_json: Value,
     pub(crate) generation_spec_id: Option<i64>,
+}
+
+impl CanvasNodeLifecycle {
+    pub(crate) fn media_artifact_input(
+        &self,
+        node_id: i64,
+        action: CanvasMediaArtifactAction,
+    ) -> ApplyCanvasMediaArtifactInput {
+        ApplyCanvasMediaArtifactInput {
+            target: CanvasNodeTarget {
+                project_id: self.project_id,
+                graph_id: self.graph_id,
+                node_id,
+            },
+            workflow_run_id: self.run.workflow_run_id,
+            graph_version: self.run.graph_version,
+            action,
+        }
+    }
 }
 
 impl OrchestratorContext {
@@ -118,16 +277,18 @@ impl OrchestratorContext {
                 )));
             }
         };
-        self.agent()
-            .record_workflow_node_execution(
-                workflow_run_id,
-                &step_key,
-                status,
-                &input_json,
-                artifacts_json.as_ref(),
-                error_message.as_deref(),
-            )
-            .await?;
+        if let Some(agent) = self.canvas_agent(workflow_run_id).await? {
+            agent
+                .record_node(a4n_agent_runtime_contract::AgentWorkflowNodeInput {
+                    workflow_run_id,
+                    step: step_key.clone(),
+                    status: status.into(),
+                    input: input_json.clone(),
+                    artifacts: artifacts_json.clone(),
+                    error: error_message.clone(),
+                })
+                .await?;
+        }
         if status != WORKFLOW_STATUS_COMPLETED {
             self.mark_workflow_current_step(workflow_run_id, &step_key)
                 .await?;
@@ -196,6 +357,35 @@ impl OrchestratorContext {
         )
         .await?;
         self.finish_canvas_node_success(lifecycle).await
+    }
+
+    pub(crate) async fn finish_canvas_media_node(
+        &self,
+        lifecycle: &CanvasNodeLifecycle,
+        worker: &dyn CanvasNodeWorkerPort,
+        user_id: i64,
+        node_id: i64,
+        generated_id: i64,
+    ) -> Result<CanvasRunSummary, AppError> {
+        let published = worker
+            .apply_media_artifact(
+                user_id,
+                lifecycle.media_artifact_input(
+                    node_id,
+                    CanvasMediaArtifactAction::Publish { generated_id },
+                ),
+            )
+            .await?;
+        if Some(published.generation_spec_id) != lifecycle.generation_spec_id {
+            return Err(AppError::ConfigError(
+                "Canvas Worker 返回的媒体生成规格不一致".into(),
+            ));
+        }
+        let artifacts = published.artifacts.ok_or_else(|| {
+            AppError::ConfigError("Canvas Worker 未返回已发布的媒体节点产物".into())
+        })?;
+        self.finish_canvas_node_with_artifacts(lifecycle, artifacts)
+            .await
     }
 
     pub(crate) async fn fail_canvas_node(

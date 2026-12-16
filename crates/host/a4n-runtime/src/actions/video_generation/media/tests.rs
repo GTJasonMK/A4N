@@ -207,19 +207,29 @@ fn generated_video_round_trips_through_the_configured_data_directory() {
 }
 
 #[test]
-fn canvas_video_persistence_uses_project_video_directory_without_chapter() {
+fn canvas_video_paths_are_distinct_and_reservable_before_writing() {
     let root = tempfile::tempdir().expect("create canvas video test directory");
     let data_dir = root.path().join("data");
     std::fs::create_dir_all(&data_dir).expect("create data directory");
 
-    let (relative_path, file_size) = persist_canvas_video_bytes(&data_dir, 7, 42, b"video", "mp4")
-        .expect("persist canvas video");
-
-    assert_eq!(relative_path, "projects/7/videos/canvas_video_42.mp4");
-    assert_eq!(file_size, 5);
+    let (first, final_path) = canvas_video_file_paths(&data_dir, 7, 42, "mp4").unwrap();
+    let (second, _) = canvas_video_file_paths(&data_dir, 7, 42, "mp4").unwrap();
+    assert!(first.starts_with("projects/7/videos/.canvas_video_42_"));
+    assert!(first.ends_with(".mp4"));
+    assert_ne!(first, second);
+    assert!(!data_dir.join(&first).exists());
+    assert!(!data_dir.join(&final_path).exists());
+    a4n_storage::write_new_data_file(&data_dir, &first, b"video", "画布暂存视频").unwrap();
     assert_eq!(
-        std::fs::read(data_dir.join(relative_path)).unwrap(),
-        b"video"
+        a4n_storage::staged_media_destination(
+            &data_dir,
+            &data_dir.join("projects/7/videos"),
+            &first,
+            ".canvas_video_42_",
+            "mp4",
+        )
+        .unwrap(),
+        final_path
     );
 }
 

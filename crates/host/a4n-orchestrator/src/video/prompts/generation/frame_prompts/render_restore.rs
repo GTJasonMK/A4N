@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 
 use a4n_error::AppError;
 use serde_json::Value;
@@ -7,24 +8,27 @@ use tokio_util::sync::CancellationToken;
 use a4n_llm_context::LlmContextManifest;
 use a4n_prompt::rendering::PromptRenderer;
 
-use crate::structured_llm::ensure_checkpoint_parsed_output_matches;
+use crate::structured_llm::{ensure_checkpoint_parsed_output_matches, is_output_error};
 
 use super::{
-    CompletedVideoLlmCheckpointInput, FailedVideoLlmCheckpointInput, NewChapterVideoPrompt,
-    OrchestratorContext, PromptWorkflowMode, RenderedVideoPromptTrace, StructuredJsonProgressSpec,
-    VideoPromptChunk, VideoPromptGenerationTrace, VideoPromptProgress, VideoPromptRenderInput,
+    CompletedVideoLlmCheckpointInput, FailedVideoLlmCheckpointInput, OrchestratorContext,
+    RenderedVideoPromptTrace, StructuredJsonProgressSpec, VideoPromptChunk,
+    VideoPromptGenerationTrace, VideoPromptProgress, VideoPromptRenderInput,
     VideoPromptStepProgress, build_video_prompt_request_with_call_trace,
     render_and_chat_trace_with_context, report_video_prompt_progress,
     save_completed_video_llm_checkpoint, save_failed_video_llm_checkpoint,
     video_llm_call_trace_context, video_llm_validation_error_with_diagnostic,
 };
 
-async fn validate_video_trace<T>(
+async fn validate_video_trace<T, V>(
     service: &OrchestratorContext,
     trace: &mut RenderedVideoPromptTrace,
     cancel_token: Option<&CancellationToken>,
-    validate: impl Fn(&str) -> Result<T, AppError>,
-) -> Result<T, AppError> {
+    validate: impl Fn(&str) -> V,
+) -> Result<T, AppError>
+where
+    V: Future<Output = Result<T, AppError>>,
+{
     let initial = a4n_llm_provider_contract::provider::ChatResponse {
         message: a4n_llm_provider_contract::provider::ChatMessage::assistant(&trace.response_text),
         usage: trace.usage.clone(),
@@ -32,7 +36,7 @@ async fn validate_video_trace<T>(
         reasoning_content: None,
     };
     let (response, parsed) = service
-        .validate_llm_response(
+        .validate_llm_response_using(
             &trace.request,
             initial,
             &trace.prompt_name,
@@ -44,35 +48,6 @@ async fn validate_video_trace<T>(
     trace.usage = response.usage;
     trace.finish_reason = response.finish_reason;
     Ok(parsed)
-}
-
-pub(super) fn attach_generation_trace_to_draft(
-    drafts: Vec<NewChapterVideoPrompt>,
-    workflow_mode: PromptWorkflowMode,
-    prompt_type: &str,
-    shot_number: i32,
-    trace: VideoPromptGenerationTrace,
-) -> Vec<NewChapterVideoPrompt> {
-    drafts
-        .into_iter()
-        .map(|draft| {
-            if draft.matches_identity(workflow_mode, prompt_type, shot_number) {
-                draft.with_generation_trace(trace.clone())
-            } else {
-                draft
-            }
-        })
-        .collect()
-}
-
-pub(super) fn attach_generation_trace_to_all_drafts(
-    drafts: Vec<NewChapterVideoPrompt>,
-    trace: VideoPromptGenerationTrace,
-) -> Vec<NewChapterVideoPrompt> {
-    drafts
-        .into_iter()
-        .map(|draft| draft.with_generation_trace(trace.clone()))
-        .collect()
 }
 
 pub(super) fn video_prompt_generation_trace(
@@ -88,12 +63,12 @@ pub(super) fn video_prompt_generation_trace(
     }
 }
 
-pub(super) async fn render_json_with_validation_with_context<T, F>(
+pub(super) async fn render_json_using<T, V>(
     input: RenderOrRestoreJsonWithValidationInput<'_, '_, '_, '_>,
-    parse_and_validate: F,
+    validate: impl Fn(&str) -> V,
 ) -> Result<(RenderedVideoPromptTrace, T), AppError>
 where
-    F: Fn(&str) -> Result<T, AppError>,
+    V: Future<Output = Result<T, AppError>>,
 {
     let RenderOrRestoreJsonWithValidationInput {
         service,
@@ -135,28 +110,28 @@ where
     })
     .await?;
     report_video_prompt_progress(progress, step.current, step.total, "正在校验结构化视频输出")?;
-    let parsed =
-        match validate_video_trace(service, &mut trace, cancel_token, parse_and_validate).await {
-            Ok(parsed) => parsed,
-            Err(err) => {
-                let diagnostic = save_failed_video_llm_checkpoint(
-                    service,
-                    FailedVideoLlmCheckpointInput {
-                        workflow_run_id,
-                        call_key,
-                        call_order,
-                        input_fingerprint_json,
-                        prompt_name,
-                        request: &trace.request,
-                        response_content: Some(trace.response_text.as_str()),
-                        error_message: err.to_string(),
-                        source: "llm_response_validation",
-                    },
-                )
-                .await;
-                return Err(video_llm_validation_error_with_diagnostic(err, diagnostic));
-            }
-        };
+    let parsed = match validate_video_trace(service, &mut trace, cancel_token, validate).await {
+        Ok(parsed) => parsed,
+        Err(err) if is_output_error(&err) => {
+            let diagnostic = save_failed_video_llm_checkpoint(
+                service,
+                FailedVideoLlmCheckpointInput {
+                    workflow_run_id,
+                    call_key,
+                    call_order,
+                    input_fingerprint_json,
+                    prompt_name,
+                    request: &trace.request,
+                    response_content: Some(trace.response_text.as_str()),
+                    error_message: err.to_string(),
+                    source: "llm_response_validation",
+                },
+            )
+            .await;
+            return Err(video_llm_validation_error_with_diagnostic(err, diagnostic));
+        }
+        Err(err) => return Err(err),
+    };
     Ok((trace, parsed))
 }
 
@@ -180,14 +155,13 @@ pub(super) struct RenderOrRestoreJsonWithValidationInput<'a, 'step, 'progress, '
     pub checkpoint_context: &'a str,
 }
 
-pub(super) async fn render_or_restore_json_with_validation_with_context<T, F, G>(
+pub(super) async fn render_or_restore_json_using<T, V>(
     input: RenderOrRestoreJsonWithValidationInput<'_, '_, '_, '_>,
-    parse_and_validate: F,
-    checkpoint_parsed_output: G,
+    parse_and_validate: impl Fn(&str) -> V,
+    checkpoint_parsed_output: impl Fn(&T) -> Result<Value, AppError>,
 ) -> Result<(RenderedVideoPromptTrace, T), AppError>
 where
-    F: Fn(&str) -> Result<T, AppError>,
-    G: Fn(&T) -> Result<Value, AppError>,
+    V: Future<Output = Result<T, AppError>>,
 {
     let RenderOrRestoreJsonWithValidationInput {
         service,
@@ -225,9 +199,9 @@ where
             llm_call_trace.clone(),
         )
         .await?;
-        let parsed = match parse_and_validate(&response_content) {
+        let parsed = match parse_and_validate(&response_content).await {
             Ok(parsed) => parsed,
-            Err(err) => {
+            Err(err) if is_output_error(&err) => {
                 let diagnostic = save_failed_video_llm_checkpoint(
                     service,
                     FailedVideoLlmCheckpointInput {
@@ -245,7 +219,11 @@ where
                 .await;
                 return Err(video_llm_validation_error_with_diagnostic(err, diagnostic));
             }
+            Err(err) => return Err(err),
         };
+        if cancel_token.is_some_and(CancellationToken::is_cancelled) {
+            return Err(AppError::Cancelled);
+        }
         let parsed_output = checkpoint_parsed_output(&parsed)?;
         if let Err(err) = ensure_checkpoint_parsed_output_matches(
             &checkpoint.parsed_output,
@@ -315,6 +293,7 @@ where
     let parsed =
         match validate_video_trace(service, &mut trace, cancel_token, parse_and_validate).await {
             Ok(parsed) => parsed,
+            Err(AppError::Cancelled) => return Err(AppError::Cancelled),
             Err(err) => {
                 let diagnostic = save_failed_video_llm_checkpoint(
                     service,
@@ -334,6 +313,9 @@ where
                 return Err(video_llm_validation_error_with_diagnostic(err, diagnostic));
             }
         };
+    if cancel_token.is_some_and(CancellationToken::is_cancelled) {
+        return Err(AppError::Cancelled);
+    }
     let parsed_output = checkpoint_parsed_output(&parsed)?;
     save_completed_video_llm_checkpoint(CompletedVideoLlmCheckpointInput {
         service,

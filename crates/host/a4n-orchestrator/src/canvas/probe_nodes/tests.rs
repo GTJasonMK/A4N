@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use a4n_canvas_contract::{CanvasProbeNodeApplicationInput, CanvasProbeNodeApplicationPort};
+use a4n_canvas_contract::CanvasNodeTarget;
 use a4n_db::{
     DatabaseConnection,
     canvas::{CanvasEdgeRecordInput, CanvasGraphRecordInput, CanvasNodeRecordInput},
@@ -16,54 +16,8 @@ use a4n_domain::image::IMAGE_TYPE_CANVAS;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde_json::json;
 
-use super::{
-    contracts::CanvasProbeNodeExecutionInput,
-    execution::{canvas_probe_observation_patch, probe_node_data_type},
-};
-use crate::{
-    OrchestratorContext, canvas::CanvasOutputDataType, test_support::TestOrchestratorBuilder,
-};
-
-#[test]
-fn canvas_probe_node_types_are_canonical() {
-    assert_eq!(
-        probe_node_data_type("TextProbeNode").unwrap(),
-        CanvasOutputDataType::Text
-    );
-    assert_eq!(
-        probe_node_data_type("ImageProbeNode").unwrap(),
-        CanvasOutputDataType::Image
-    );
-    assert_eq!(
-        probe_node_data_type("VideoProbeNode").unwrap(),
-        CanvasOutputDataType::Video
-    );
-    assert_eq!(
-        probe_node_data_type("AudioProbeNode").unwrap(),
-        CanvasOutputDataType::Audio
-    );
-    assert!(probe_node_data_type("UnknownProbeNode").is_err());
-}
-
-#[test]
-fn canvas_probe_observation_patch_projects_only_canonical_fields() {
-    let patch = canvas_probe_observation_patch(
-        &json!({
-            "data_type": "video",
-            "generated_video_id": 91,
-            "file_path": "video.mp4",
-            "thumbnail_path": "video.jpg",
-            "duration_secs": 3.5,
-            "ignored": "value",
-        }),
-        &[1, 2],
-    );
-
-    assert_eq!(patch["observed_data_type"], json!("video"));
-    assert_eq!(patch["generated_video_id"], json!(91));
-    assert_eq!(patch["source_node_ids"], json!([1, 2]));
-    assert!(patch.get("ignored").is_none());
-}
+use crate::canvas::test_support::run_result_node;
+use crate::{OrchestratorContext, test_support::TestOrchestratorBuilder};
 
 #[tokio::test]
 async fn canvas_probe_application_persists_text_image_video_and_audio_observations() {
@@ -142,17 +96,20 @@ async fn canvas_probe_application_persists_text_image_video_and_audio_observatio
             .iter()
             .find(|node| node.node_kind == node_kind)
             .expect("探针节点应存在");
-        let summary = context
-            .run_probe(CanvasProbeNodeApplicationInput {
-                user_id: 1,
+        let summary = run_result_node(
+            &context,
+            &database,
+            CanvasNodeTarget {
                 project_id: project.id,
                 graph_id: document.graph.id,
-                shared_run: None,
                 node_id: node.id,
-                mode: "single_node".to_string(),
-            })
-            .await
-            .expect("探针 application 应返回持久化终态");
+            },
+            document.graph.version,
+            &node.node_kind,
+            None,
+        )
+        .await
+        .expect("探针 application 应返回持久化终态");
         let persisted_node = canvas_node::Entity::find_by_id(node.id)
             .one(database.as_ref())
             .await
@@ -256,8 +213,7 @@ async fn canvas_probe_application_marks_workflow_and_checkpoint_failed_when_arti
     )
     .await
     .expect("测试项目应创建成功");
-    let image = insert_generated_image(database.as_ref(), project.id).await;
-    let mut document = context
+    let document = context
         .save_canvas_graph_record(
             project.id,
             CanvasGraphRecordInput {
@@ -267,12 +223,7 @@ async fn canvas_probe_application_marks_workflow_and_checkpoint_failed_when_arti
                 graph_kind: Some("video_studio".to_string()),
                 viewport_json: None,
                 nodes: vec![
-                    referenced_record_node(
-                        "image-source",
-                        "ImageInputNode",
-                        "generated_image",
-                        image.id,
-                    ),
+                    record_node("image-source", "GenerateImageNode", json!({})),
                     record_node("image-probe", "ImageProbeNode", json!({})),
                 ],
                 edges: vec![record_edge("image-source", "image-probe", "image", "image")],
@@ -281,29 +232,31 @@ async fn canvas_probe_application_marks_workflow_and_checkpoint_failed_when_arti
         )
         .await
         .expect("测试画布应保存成功");
-    document
+    let source = document
         .nodes
-        .iter_mut()
-        .find(|node| node.node_kind == "ImageInputNode")
-        .expect("图片源节点应存在")
-        .ref_id = Some(i64::MAX);
+        .iter()
+        .find(|node| node.node_kind == "GenerateImageNode")
+        .expect("图片源节点应存在");
     let node = document
         .nodes
         .iter()
         .find(|node| node.node_kind == "ImageProbeNode")
         .expect("图片探针节点应存在");
 
-    let summary = context
-        .run_canvas_probe_node_validated(CanvasProbeNodeExecutionInput {
+    let summary = run_result_node(
+        &context,
+        &database,
+        CanvasNodeTarget {
             project_id: project.id,
             graph_id: document.graph.id,
-            node,
-            document: &document,
-            shared_run: None,
-            mode: "single_node",
-        })
-        .await
-        .expect("产物缺失应返回持久化后的 failed summary");
+            node_id: node.id,
+        },
+        document.graph.version,
+        &node.node_kind,
+        Some(source.id),
+    )
+    .await
+    .expect("产物缺失应返回持久化后的 failed summary");
     let run = workflow_run::Entity::find_by_id(summary.workflow_run_id)
         .one(database.as_ref())
         .await
@@ -336,6 +289,9 @@ async fn canvas_probe_application_marks_workflow_and_checkpoint_failed_when_arti
 
 async fn setup_context() -> (Arc<DatabaseConnection>, OrchestratorContext) {
     let database = Arc::new(a4n_migration::test_support::connect_test_database().await);
+    a4n_db::package::ensure_host_package_states(database.as_ref(), &["canvas".into()])
+        .await
+        .unwrap();
     crate::test_support::create_test_user(database.as_ref()).await;
     let context = TestOrchestratorBuilder::new(Arc::clone(&database))
         .build()

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use super::super::{
     COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, LlmContextLedgerPackInput,
 };
-use super::context_aware_system_user_request;
+use super::context_aware_prompt_request;
 use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
 
 #[derive(Debug, Clone)]
@@ -24,7 +24,7 @@ pub struct ContextAwareJsonLlmRequestInput {
 }
 
 pub fn context_aware_system_user_llm_request(
-    system_prompt: impl Into<String>,
+    system_prompt: a4n_domain::prompt::PromptDefinition,
     input: ContextAwareJsonLlmRequestInput,
 ) -> Result<ChatRequest, String> {
     let stable_context_sha256 = source_text_hash(
@@ -74,7 +74,7 @@ pub fn context_aware_system_user_llm_request(
     );
 
     Ok(
-        context_aware_system_user_request(system_prompt, manifest, input.temperature, None)
+        context_aware_prompt_request(system_prompt, manifest, input.temperature, None)
             .map_err(|error| error.to_string())?
             .with_trace_context(LlmTraceContext {
                 project_id: Some(input.project_id),
@@ -92,7 +92,7 @@ pub fn context_aware_system_user_llm_request(
 }
 
 pub fn context_aware_system_user_json_llm_request(
-    system_prompt: impl Into<String>,
+    system_prompt: a4n_domain::prompt::PromptDefinition,
     input: ContextAwareJsonLlmRequestInput,
 ) -> Result<ChatRequest, String> {
     Ok(context_aware_system_user_llm_request(system_prompt, input)?.with_json_response_format())
@@ -131,8 +131,11 @@ mod tests {
 
     #[test]
     fn builds_context_manifest_fingerprint_and_trace() {
-        let request = context_aware_system_user_llm_request("system", request_input())
-            .expect("request should build");
+        let request = context_aware_system_user_llm_request(
+            a4n_domain::prompt::PromptDefinition::text("system".into()),
+            request_input(),
+        )
+        .expect("request should build");
         let manifest = request
             .context_manifest_json
             .as_ref()
@@ -172,8 +175,11 @@ mod tests {
 
     #[test]
     fn json_builder_and_workflow_run_rebind_preserve_request_contract() {
-        let request = context_aware_system_user_json_llm_request("system", request_input())
-            .expect("JSON request should build");
+        let request = context_aware_system_user_json_llm_request(
+            a4n_domain::prompt::PromptDefinition::text("system".into()),
+            request_input(),
+        )
+        .expect("JSON request should build");
         let request = chat_request_with_workflow_run_id(request, 29);
 
         assert!(request.response_format.is_some());

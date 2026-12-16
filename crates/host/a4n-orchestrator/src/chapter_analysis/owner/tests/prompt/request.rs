@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
+use crate::source_markers::SourceMarkerMap;
 use a4n_prompt::rendering::PromptRenderer;
 use async_trait::async_trait;
-use crate::source_markers::SourceMarkerMap;
 
 use crate::chapter_analysis::owner::requests::{
     build_chapter_analysis_initial_request, build_chapter_character_state_request,
@@ -14,6 +14,19 @@ struct ChapterSessionPromptRenderer;
 
 #[async_trait]
 impl PromptRenderer for ChapterSessionPromptRenderer {
+    async fn render_request_definition(
+        &self,
+        _: &str,
+        name: &str,
+        variables: &HashMap<String, Value>,
+        project_id: Option<i64>,
+    ) -> Result<a4n_domain::prompt::PromptDefinition, AppError> {
+        a4n_prompt_engine::TeraPromptEngine::from_directory(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../prompts"),
+        )?
+        .render_request_definition(name, variables, project_id)
+    }
+
     async fn render_prompt(
         &self,
         template_name: &str,
@@ -30,7 +43,8 @@ impl PromptRenderer for ChapterSessionPromptRenderer {
         variables: &HashMap<String, Value>,
         project_id: Option<i64>,
     ) -> Result<String, AppError> {
-        self.render_prompt(template_name, variables, project_id).await
+        self.render_prompt(template_name, variables, project_id)
+            .await
     }
 }
 
@@ -106,7 +120,12 @@ fn chapter_fact_prompt_input_omits_system_derived_source_span_fields() {
         serde_json::from_str(a4n_prompt::request::json_user_message_payload(&message).unwrap())
             .unwrap();
     assert!(payload["input"].get("source_spans").is_none());
-    assert!(payload["input"]["content"].as_str().unwrap().starts_with("#0 林岚"));
+    assert!(
+        payload["input"]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("#0 林岚")
+    );
     assert!(payload["input"]["source_marker_protocol"].is_string());
     assert!(!message.contains("ch3:s1:f1"));
 }
@@ -156,8 +175,8 @@ async fn chapter_analysis_source_stages_share_prefix_and_candidate_stage_keeps_i
     let source = &variants[0]["canonical_content_json"];
     assert!(source.get("source_spans").is_none(), "正文只发送一份");
     let mut restored = source["content"].as_str().unwrap().to_string();
-    let source_markers = crate::source_markers::SourceMarkerMap::from_source_spans(&spans)
-        .expect("source markers");
+    let source_markers =
+        crate::source_markers::SourceMarkerMap::from_source_spans(&spans).expect("source markers");
     for span in &spans {
         restored = restored.replace(
             &format!("{} ", source_markers.marker_for(&span.id).unwrap()),

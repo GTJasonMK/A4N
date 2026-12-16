@@ -1,3 +1,4 @@
+use super::super::prompt_project_history;
 use super::super::{
     ApiError, ServerState, accept_import_review, add_profile_attribute, admin,
     apply_assembly_postprocess_edit, apply_implicit_update_decision, apply_optimization_patches,
@@ -8,24 +9,24 @@ use super::super::{
     delete_profile, execute_attribute_deletion, export_batch_data, export_epub_data,
     export_markdown_data, export_pdf_data, export_txt_data, get_current_user,
     get_generation_call_analytics, get_implicit_review, get_import_review, get_log_dir,
-    get_log_level, get_model_usage_report, get_queue_stats, get_snapshot, get_task_history,
-    get_workflow_progress_events, get_workflow_run_detail, import_project_text_asset_upload,
-    import_project_text_upload, list_active_workflows, list_behaviors, list_deletion_marks,
-    list_import_queue, list_import_queue_index, list_parts, list_profiles, list_sessions,
-    list_snapshots, list_workflow_runs, modify_profile_attribute, package,
-    prepare_optimization_analysis_session, preview_check_implicit_update_request,
+    get_log_level, get_model_usage_report, get_model_usage_request, get_queue_stats, get_snapshot,
+    get_task_history, get_workflow_progress_events, get_workflow_run_detail,
+    import_project_text_asset_upload, import_project_text_upload, list_active_workflows,
+    list_behaviors, list_deletion_marks, list_import_queue, list_import_queue_index, list_parts,
+    list_profiles, list_sessions, list_snapshots, list_workflow_runs, modify_profile_attribute,
+    package, prepare_optimization_analysis_session, preview_check_implicit_update_request,
     preview_create_optimization_analysis_session_request, preview_generate_parts_request,
     preview_prepare_optimization_analysis_session_request,
     preview_propose_optimization_patches_request, preview_regenerate_last_part_request,
-    preview_regenerate_parts_request, preview_send_optimization_message_request,
-    prompt_assembly_get, prompt_assembly_list, prompt_assembly_reset, prompt_assembly_save,
-    prompt_list, prompt_list_categories, prompt_load_defaults, prompt_render, prompt_render_ab,
-    prompt_reset, prompt_update, prompt_validate_variables, prompt_version_diff,
-    prompt_version_history, read_recent_logs, reject_import_review, request_attribute_deletion,
-    reset_deletion_marks, resume_workflow_run, revoke_session, set_log_level,
-    set_profile_primary_material, update_assembly_push_status, update_character_profile,
-    update_user_profile, update_world_setting,
+    preview_regenerate_parts_request, preview_send_optimization_message_request, prompt_list,
+    prompt_list_categories, prompt_load_defaults, prompt_preview_request, prompt_render,
+    prompt_render_ab, prompt_reset, prompt_run_trial, prompt_trial_history, prompt_update,
+    prompt_validate_variables, prompt_version_diff, prompt_version_history, read_recent_logs,
+    reject_import_review, request_attribute_deletion, reset_deletion_marks, resume_workflow_run,
+    revoke_session, set_log_level, set_profile_primary_material, update_assembly_push_status,
+    update_character_profile, update_user_profile, update_world_setting,
 };
+use super::super::{content_document_get, content_document_list, content_document_save};
 use serde_json::Value;
 
 pub(super) async fn try_dispatch(
@@ -46,11 +47,14 @@ pub(super) async fn try_dispatch(
         "change_user_password" => change_user_password(state, user_id, args).await?,
         "list_sessions" => list_sessions(state, user_id, args).await?,
         "revoke_session" => revoke_session(state, user_id, args).await?,
-        "prompt_assembly_get" => prompt_assembly_get(state, user_id, args).await?,
-        "prompt_assembly_list" => prompt_assembly_list(state, user_id, args).await?,
-        "prompt_assembly_reset" => prompt_assembly_reset(state, user_id, args).await?,
-        "prompt_assembly_save" => prompt_assembly_save(state, user_id, args).await?,
         "prompt_render" => prompt_render(state, user_id, args).await?,
+        "prompt_preview_request" => prompt_preview_request(state, user_id, args).await?,
+        "prompt_run_trial" => prompt_run_trial(state, user_id, args).await?,
+        "prompt_trial_history" => prompt_trial_history(state, user_id, args).await?,
+        "content_document_list" => content_document_list(state, user_id, args).await?,
+        "content_document_get" => content_document_get(state, user_id, args).await?,
+        "content_document_save" => content_document_save(state, user_id, args).await?,
+        "prompt_project_history" => prompt_project_history(state, user_id, args).await?,
         "prompt_list" => prompt_list(state, user_id, args).await?,
         "prompt_load_defaults" => prompt_load_defaults(state, user_id, args).await?,
         "prompt_update" => prompt_update(state, user_id, args).await?,
@@ -64,8 +68,19 @@ pub(super) async fn try_dispatch(
             package::list_package_command_availability(state, user_id, args).await?
         }
         "get_package_overview" => package::get_package_overview(state, user_id, args).await?,
+        "list_available_packages" => package::list_available_packages(state, user_id, args).await?,
+        "install_registry_package" => {
+            package::install_registry_package(state, user_id, args).await?
+        }
         "get_package_operation" => package::get_package_operation(state, user_id, args).await?,
+        "get_package_download_progress" => {
+            package::get_package_download_progress(state, user_id, args).await?
+        }
         "start_package_lifecycle" => package::start_package_lifecycle(state, user_id, args).await?,
+        "install_package_bundle" => package::install_package_bundle(state, user_id, args).await?,
+        "remove_package_bundle" => package::remove_package_bundle(state, user_id, args).await?,
+        "rollback_package_bundle" => package::rollback_package_bundle(state, user_id, args).await?,
+        "cancel_package_download" => package::cancel_package_download(state, user_id, args).await?,
         "get_package_preferences" => package::get_package_preferences(state, user_id, args).await?,
         "update_package_preferences" => {
             package::update_package_preferences(state, user_id, args).await?
@@ -174,6 +189,7 @@ pub(super) async fn try_dispatch(
             get_generation_call_analytics(state, user_id, args).await?
         }
         "get_model_usage_report" => get_model_usage_report(state, user_id, args).await?,
+        "get_model_usage_request" => get_model_usage_request(state, user_id, args).await?,
         "update_world_setting" => update_world_setting(state, user_id, args).await?,
         "list_parts" => list_parts(state, user_id, args).await?,
         "preview_generate_parts_request" => {

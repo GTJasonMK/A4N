@@ -25,24 +25,15 @@ use crate::{
     },
 };
 
-pub struct OptimizeChatGenerationApplicationContext<'a> {
-    pub prompt_renderer: &'a dyn PromptRenderer,
-    pub agent_max_output_tokens: Option<usize>,
-}
-
 impl OrchestratorContext {
     pub async fn run_optimize_chat_generation_task(
         &self,
-        context: OptimizeChatGenerationApplicationContext<'_>,
+        prompt_renderer: &dyn PromptRenderer,
         user_id: i64,
         input: StartOptimizeChatGenerationInput,
         handle: GenerationTaskHandle,
     ) -> Result<(), String> {
-        let Some(execution) = self
-            .acquire_generation_task_execution(&handle)
-            .await
-            .map_err(|error| error.to_string())?
-        else {
+        let Some(execution) = self.acquire_optimization_task_execution(&handle).await? else {
             return Ok(());
         };
         let session = execution.session.clone();
@@ -124,14 +115,13 @@ impl OrchestratorContext {
             cancellation: &cancel_token,
             checkpoint_writer: &checkpoint_writer,
             session: &session,
-            agent_max_output_tokens: context.agent_max_output_tokens,
         };
         let pending = match self
             .send_user_message_with_permissions(OptimizeSendUserMessageInput {
                 session_id: request.session_id,
                 message: &request.message,
                 permissions: &request.permissions,
-                prompt_renderer: context.prompt_renderer,
+                prompt_renderer,
                 workflow_run_id: workflow.id,
                 generation: &generation,
             })

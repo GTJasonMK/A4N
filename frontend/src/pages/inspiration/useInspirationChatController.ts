@@ -46,6 +46,7 @@ import {
 } from "../../utils/projectRouting";
 import {
   generationFailureMessage,
+  inspirationStreamText,
   msgId,
   normalizeHistoryMessage,
   splitSummaryLines,
@@ -317,7 +318,7 @@ export const useInspirationChatController = () => {
     };
   }, [addToast, isCurrentProject, project, projectId, t]);
 
-  const streamedText = generationTask.text("raw_json");
+  const streamedText = inspirationStreamText(generationTask.streams);
 
   useEffect(() => {
     const assistantId = generationAssistantIdRef.current;

@@ -118,11 +118,6 @@ fn service_manager_error_message(error: &ServiceManagerError) -> String {
         ServiceManagerError::ServiceIdentityMismatch { expected, actual } => {
             format!("service identity mismatch: expected {expected}, actual {actual}")
         }
-        ServiceManagerError::ServiceBuildMismatch {
-            service,
-            expected,
-            actual,
-        } => format!("service {service} build mismatch: expected {expected}, actual {actual}"),
         ServiceManagerError::Timeout {
             service,
             timeout_ms,

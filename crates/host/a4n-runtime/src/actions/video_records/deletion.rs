@@ -34,8 +34,8 @@ pub async fn delete_video(
     video_id: i64,
 ) -> Result<VideoRecordDeleteResult, String> {
     state
-        .video_record_mutation_application()
-        .delete(user_id, video_id)
+        .video_record_lifecycle_application()
+        .delete_for_user(user_id, video_id)
         .await
         .map_err(app_error_message)
 }

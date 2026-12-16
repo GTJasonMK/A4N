@@ -34,6 +34,19 @@ pub const EVIDENCE_ROLE_STATE_CHANGE: &str = "state_change";
 pub const EVIDENCE_ROLE_LOCATION: &str = "location";
 pub const EVIDENCE_ROLE_RELATIONSHIP: &str = "relationship";
 pub const EVIDENCE_ROLE_BEHAVIOR: &str = "behavior";
+
+pub fn normalize_profile_evidence_role(role: &str) -> Result<&'static str, String> {
+    match role.trim() {
+        EVIDENCE_ROLE_FIRST_SEEN => Ok(EVIDENCE_ROLE_FIRST_SEEN),
+        EVIDENCE_ROLE_APPEARANCE => Ok(EVIDENCE_ROLE_APPEARANCE),
+        EVIDENCE_ROLE_STATE_CHANGE => Ok(EVIDENCE_ROLE_STATE_CHANGE),
+        EVIDENCE_ROLE_LOCATION => Ok(EVIDENCE_ROLE_LOCATION),
+        EVIDENCE_ROLE_RELATIONSHIP => Ok(EVIDENCE_ROLE_RELATIONSHIP),
+        EVIDENCE_ROLE_BEHAVIOR => Ok(EVIDENCE_ROLE_BEHAVIOR),
+        "" => Err("项目族导入包档案证据 evidence_role 不能为空".into()),
+        other => Err(format!("项目族导入包档案证据 evidence_role 无效: {other}")),
+    }
+}
 pub(super) const PROJECT_KIND_TEXT: &str = "text";
 
 #[cfg(test)]

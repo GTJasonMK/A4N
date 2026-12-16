@@ -5,10 +5,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{ImportIdMaps, ProjectFamilyImportError};
-use crate::text_anchor::{
-    EVIDENCE_ROLE_APPEARANCE, EVIDENCE_ROLE_BEHAVIOR, EVIDENCE_ROLE_FIRST_SEEN,
-    EVIDENCE_ROLE_LOCATION, EVIDENCE_ROLE_RELATIONSHIP, EVIDENCE_ROLE_STATE_CHANGE,
-};
 
 const MEDIA_STATUS_COMPLETED: &str = "completed";
 const MEDIA_STATUS_PENDING: &str = "pending";
@@ -22,25 +18,6 @@ fn sha256_bytes(bytes: &[u8]) -> String {
 pub(super) fn hash_json(value: &Value) -> String {
     let bytes = serde_json::to_vec(value).expect("serde_json::Value serialization cannot fail");
     sha256_bytes(&bytes)
-}
-
-pub fn normalize_profile_evidence_role(
-    role: &str,
-) -> Result<&'static str, ProjectFamilyImportError> {
-    match role.trim() {
-        EVIDENCE_ROLE_FIRST_SEEN => Ok(EVIDENCE_ROLE_FIRST_SEEN),
-        EVIDENCE_ROLE_APPEARANCE => Ok(EVIDENCE_ROLE_APPEARANCE),
-        EVIDENCE_ROLE_STATE_CHANGE => Ok(EVIDENCE_ROLE_STATE_CHANGE),
-        EVIDENCE_ROLE_LOCATION => Ok(EVIDENCE_ROLE_LOCATION),
-        EVIDENCE_ROLE_RELATIONSHIP => Ok(EVIDENCE_ROLE_RELATIONSHIP),
-        EVIDENCE_ROLE_BEHAVIOR => Ok(EVIDENCE_ROLE_BEHAVIOR),
-        "" => Err(ProjectFamilyImportError::InvalidPackage(
-            "项目族导入包档案证据 evidence_role 不能为空".to_string(),
-        )),
-        other => Err(ProjectFamilyImportError::InvalidPackage(format!(
-            "项目族导入包档案证据 evidence_role 无效: {other}"
-        ))),
-    }
 }
 
 pub(super) fn media_asset_status_for_import_insert(status: &str) -> &str {

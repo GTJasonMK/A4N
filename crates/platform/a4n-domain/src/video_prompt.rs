@@ -50,17 +50,18 @@ pub struct ChapterVideoPromptPatch {
     pub reference_image_ids_json: Option<Option<Value>>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChapterVideoPromptSyncPolicy {
     pub preserve_generated_video_prompts: bool,
     pub preserve_frame_prompts_with_generated_images: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PreparedVideoPromptGenerationTrace {
     pub prompt_name: String,
     pub request_json: Value,
-    pub rendered_messages_json: Value,
     pub response_text: String,
     pub workflow_run_id: Option<i64>,
     pub usage_json: Option<Value>,
@@ -142,7 +143,8 @@ impl From<&ChapterVideoPromptRecord> for ChapterVideoPromptSummary {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChapterVideoPromptRecordFields {
     pub project_id: i64,
     pub chapter_id: i64,
@@ -172,7 +174,8 @@ pub struct UpdateChapterVideoPromptRecordInput {
     pub reset_video_binding_to_pending: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChapterVideoPromptSyncDraft {
     pub fields: ChapterVideoPromptRecordFields,
     pub generation_trace: Option<PreparedVideoPromptGenerationTrace>,

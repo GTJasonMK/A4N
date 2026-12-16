@@ -17,7 +17,7 @@ pub(super) fn character_conflict_call_key(profile_id: i64) -> String {
 }
 
 pub(super) struct BuildCharacterConflictRequestInput<'a> {
-    pub(super) system_prompt: String,
+    pub(super) system_prompt: a4n_domain::prompt::PromptDefinition,
     pub(super) project_id: i64,
     pub(super) profile_id: i64,
     pub(super) profile_name: &'a str,

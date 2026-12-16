@@ -13,15 +13,6 @@ pub async fn start_optimize_chat_generation_typed(
     user_id: i64,
     input: StartOptimizeChatGenerationInput,
 ) -> Result<GenerationTaskHandle, GenerationTaskStartError> {
-    start_optimize_chat_generation_with_output_limit(state, user_id, input, None).await
-}
-
-pub(crate) async fn start_optimize_chat_generation_with_output_limit(
-    state: &AppState,
-    user_id: i64,
-    input: StartOptimizeChatGenerationInput,
-    agent_max_output_tokens: Option<usize>,
-) -> Result<GenerationTaskHandle, GenerationTaskStartError> {
     let start = state
         .optimize_chat_generation_application()
         .start_chat_generation(user_id, &input)
@@ -38,13 +29,7 @@ pub(crate) async fn start_optimize_chat_generation_with_output_limit(
             let prompt_renderer = &worker_state;
             worker_state
                 .optimize_chat_generation_application()
-                .run_chat_generation(
-                    prompt_renderer,
-                    agent_max_output_tokens,
-                    user_id,
-                    input,
-                    handle,
-                )
+                .run_chat_generation(prompt_renderer, user_id, input, handle)
                 .await
         },
     );

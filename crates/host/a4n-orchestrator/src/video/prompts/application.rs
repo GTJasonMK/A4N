@@ -1,51 +1,31 @@
 use a4n_error::AppError;
 use std::collections::{BTreeSet, HashMap};
 
-use a4n_api_contract::video::{
-    ChapterVideoPromptSummary, LoadVideoSegmentPlanDraftInput, OptimizeChapterVideoPromptInput,
-    UpdateChapterVideoPromptInput, UpdateChapterVideoSegmentPlanInput,
-    UpdateVideoSegmentPlanDraftRecipeInput, VideoPromptDeleteResult, VideoPromptDeletionEffects,
-    VideoPromptUpdateResult, VideoSegmentPlanDraftSummary,
-};
-use a4n_api_contract::video::{VideoPromptDownstreamCleanupPort, VideoPromptGenerationOptions};
+use a4n_api_contract::video::{ChapterVideoPromptSummary, VideoPromptGenerationOptions};
 use a4n_domain::chapter::ChapterRecord;
 use a4n_domain::prompt_language::PromptOutputLanguage;
+use a4n_domain::source_text_hash as source_content_sha256;
 use a4n_domain::video_prompt as chapter_video_prompt;
-use a4n_domain::video_prompt::ChapterVideoPromptPatch;
-use a4n_domain::{DownstreamConflictStrategy, source_text_hash as source_content_sha256};
 use a4n_prompt::rendering::PromptRenderer;
 use a4n_provider_contract::VideoProviderConfig;
 use a4n_video_contract::{
-    VideoSegmentExecutionRecipeV1, VideoSegmentPlanV2, VideoSegmentWorkflowModeV1,
-    VideoShootingScriptIdentityV1, resolve_video_segment_number,
+    VideoSegmentExecutionRecipeV1, VideoSegmentWorkflowModeV1, resolve_video_segment_number,
     video_segment_recipes_for_plan_from_metadata,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    OrchestratorContext,
-    workflow::{
-        WorkflowRunSummary, workflow_run_is_running_or_resumable, workflow_run_summary_to_api,
-    },
-};
+use crate::OrchestratorContext;
 use a4n_domain::collaboration::ProjectAccessRole;
 
 use super::super::{
     ChapterVideoPromptOptions, ChapterVideoPromptStageInput, ChapterVideoSource,
-    ChapterVideoSourceContext, VideoPromptChunk, VideoPromptDownstreamDependencies,
-    VideoPromptProgress, VideoPromptProgressUpdate, duration_capability_for_provider_config,
-    load_video_segment_plan_draft_checkpoints, load_video_segment_plan_draft_recipe_state,
-    update_video_segment_plan_draft_recipe_checkpoint,
-    validate_video_duration_for_provider_config_secs, video_db_error,
+    ChapterVideoSourceContext, VideoPromptChunk, VideoPromptProgress, VideoPromptProgressUpdate,
+    duration_capability_for_provider_config, validate_video_duration_for_provider_config_secs,
+    video_db_error,
 };
 use super::context::validate_prompt_options_with_reference_limit;
-use super::generation::{video_execution_chain_identity, video_projection_from_shooting_script};
-use super::json::{
-    validate_segment_plan, validate_segment_plan_against_shooting_script_projection,
-};
-use super::optimization::VideoPromptOptimizationInput;
 
 const MAX_NON_CHAT_REFERENCE_IMAGE_IDS: usize = 4;
 const MAX_CHAT_REFERENCE_IMAGE_IDS: usize = 16;
@@ -84,6 +64,7 @@ struct GenerationSpec {
 }
 
 struct PreparedGeneration {
+    user_id: i64,
     project_id: i64,
     chapter_id: i64,
     workflow_mode: String,
@@ -93,33 +74,6 @@ struct PreparedGeneration {
     workflow_run_id: i64,
 }
 
-struct VideoPromptMutationPlan {
-    allow_downstream: bool,
-    delete_dependencies: Option<VideoPromptDownstreamDependencies>,
-}
-
-impl VideoPromptMutationPlan {
-    fn deletion_effects(&self) -> VideoPromptDeletionEffects {
-        match self.delete_dependencies.as_ref() {
-            Some(dependencies) => VideoPromptDeletionEffects {
-                deleted_prompt_ids: dependencies.prompt_ids.clone(),
-                deleted_image_ids: dependencies.image_ids.clone(),
-                deleted_video_ids: dependencies.video_ids.clone(),
-            },
-            None => VideoPromptDeletionEffects {
-                deleted_prompt_ids: Vec::new(),
-                deleted_image_ids: Vec::new(),
-                deleted_video_ids: Vec::new(),
-            },
-        }
-    }
-}
-
-struct VideoSegmentPlanDraftContext {
-    run: WorkflowRunSummary,
-    style: String,
-}
-
 mod execution;
 
 fn generation_spec(stage: PromptGenerationStage) -> GenerationSpec {
@@ -127,19 +81,20 @@ fn generation_spec(stage: PromptGenerationStage) -> GenerationSpec {
         PromptGenerationStage::Frame => GenerationSpec {
             operation: "生成边界帧提示词",
             empty_content_message: "章节正文为空，无法生成边界帧提示词",
-            workflow_kind: "video_frame_prompts",
+            workflow_kind:
+                a4n_video_host_contract::frame_generation::VIDEO_FRAME_PROMPT_WORKFLOW_KIND,
             workflow_step_key: "frame_prompts",
         },
         PromptGenerationStage::Segment => GenerationSpec {
             operation: "生成片段规划",
             empty_content_message: "章节正文为空，无法生成片段规划",
-            workflow_kind: "video_segment_plan",
+            workflow_kind: a4n_video_host_contract::segment_plan::VIDEO_SEGMENT_PLAN_WORKFLOW_KIND,
             workflow_step_key: "segment_plan",
         },
         PromptGenerationStage::Video => GenerationSpec {
             operation: "生成视频提示词",
             empty_content_message: "章节正文为空，无法生成视频提示词",
-            workflow_kind: "video_prompts",
+            workflow_kind: a4n_video_host_contract::final_prompt::VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
             workflow_step_key: "video_prompts",
         },
     }
@@ -372,78 +327,6 @@ fn required_chapter_title(title: Option<&str>, chapter_number: i32) -> Result<&s
         })
 }
 
-fn video_prompt_source_content_hash(metadata: Option<&Value>) -> Option<&str> {
-    metadata?
-        .get("video_execution_identity")?
-        .get("source_content_sha256")?
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-}
-
-fn mutation_plan_from_dependencies(
-    dependencies: VideoPromptDownstreamDependencies,
-    strategy: DownstreamConflictStrategy,
-    operation: &str,
-    subject: &str,
-) -> Result<VideoPromptMutationPlan, AppError> {
-    if dependencies.is_empty() {
-        return Ok(VideoPromptMutationPlan {
-            allow_downstream: false,
-            delete_dependencies: None,
-        });
-    }
-    match strategy {
-        DownstreamConflictStrategy::Reject => Err(AppError::InvalidState {
-            current: format!(
-                "{subject}已有 {} 个下游派生产物",
-                dependencies.prompt_ids.len()
-                    + dependencies.image_ids.len()
-                    + dependencies.video_ids.len()
-            ),
-            operation: format!("{operation}；请选择删除下游后继续，或保留下游继续"),
-        }),
-        DownstreamConflictStrategy::KeepDownstream => Ok(VideoPromptMutationPlan {
-            allow_downstream: true,
-            delete_dependencies: None,
-        }),
-        DownstreamConflictStrategy::DeleteDownstream => Ok(VideoPromptMutationPlan {
-            allow_downstream: false,
-            delete_dependencies: Some(dependencies),
-        }),
-    }
-}
-
-fn validate_segment_plan_edit_identity(
-    current: &[VideoSegmentPlanV2],
-    requested: &[VideoSegmentPlanV2],
-) -> Result<(), AppError> {
-    if current.len() != requested.len() || requested.is_empty() {
-        return Err(AppError::InvalidArgument(
-            "片段规划编辑不能新增、删除或重排片段".to_string(),
-        ));
-    }
-    for (index, (before, after)) in current.iter().zip(requested).enumerate() {
-        let identity_unchanged = before.schema_version == after.schema_version
-            && before.segment_number == after.segment_number
-            && before.source_shot_id == after.source_shot_id
-            && before.segment_index_in_shot == after.segment_index_in_shot
-            && before.shot_segment_count == after.shot_segment_count
-            && before.source_span_ids == after.source_span_ids
-            && before.duration_secs == after.duration_secs
-            && before.aspect_ratio == after.aspect_ratio
-            && before.reference_image_ids == after.reference_image_ids
-            && before.director_constraints == after.director_constraints;
-        if !identity_unchanged {
-            return Err(AppError::InvalidArgument(format!(
-                "片段规划第 {} 项包含不可编辑的来源或派生字段",
-                index + 1
-            )));
-        }
-    }
-    Ok(())
-}
-
 fn report_progress(
     progress: &mut Option<VideoPromptProgress<'_>>,
     current: u32,
@@ -521,109 +404,24 @@ mod tests {
     }
 
     #[test]
-    fn mutation_strategy_keeps_one_source_of_truth() {
-        let dependencies = VideoPromptDownstreamDependencies {
-            prompt_ids: vec![1],
-            image_ids: vec![2],
-            video_ids: vec![3],
-        };
-        let plan = mutation_plan_from_dependencies(
-            dependencies,
-            DownstreamConflictStrategy::DeleteDownstream,
-            "更新视频提示词",
-            "该视频提示词",
-        )
-        .unwrap();
-        assert!(!plan.allow_downstream);
-        assert_eq!(
-            plan.deletion_effects(),
-            VideoPromptDeletionEffects {
-                deleted_prompt_ids: vec![1],
-                deleted_image_ids: vec![2],
-                deleted_video_ids: vec![3],
-            },
-        );
-        assert_eq!(plan.delete_dependencies.unwrap().video_ids, vec![3]);
-    }
-
-    #[test]
     fn shared_plan_source_hash_requires_execution_identity() {
         let current = json!({
             "source": { "content_sha256": "legacy" },
             "video_execution_identity": { "source_content_sha256": "current" },
         });
         assert_eq!(
-            video_prompt_source_content_hash(Some(&current)),
+            a4n_video_contract::chapter_generation::video_prompt_source_content_hash(Some(
+                &current
+            )),
             Some("current")
         );
 
         let legacy = json!({
             "source": { "content_sha256": "legacy" },
         });
-        assert_eq!(video_prompt_source_content_hash(Some(&legacy)), None);
-    }
-
-    fn editable_segment_fixture() -> VideoSegmentPlanV2 {
-        serde_json::from_value(json!({
-            "director_constraints": null,
-            "schema_version": "video_segment_plan_v2",
-            "segment_number": 1,
-            "source_shot_id": "shot-1",
-            "segment_index_in_shot": 1,
-            "shot_segment_count": 1,
-            "covered_beat_ids": ["beat-1"],
-            "title": "片段",
-            "scene_summary": "场景",
-            "blocking_summary": "走位",
-            "spatial_anchors": [{"anchor": "门口", "usage": "建立空间"}],
-            "emotion_action_goals": [],
-            "video_intent": {
-                "hook": "钩子",
-                "audience_effect": "效果",
-                "rhythm": "节奏",
-                "visual_priority": "重点"
-            },
-            "emotional_arc": {
-                "start": "开始",
-                "turn": "转折",
-                "end": "结束",
-                "function": "功能"
-            },
-            "performance_plan": {
-                "movement_path": "路径",
-                "body_performance": "身体",
-                "gaze_and_hands": "视线",
-                "pause_or_reaction": "反应",
-                "camera_relationship": "关系",
-                "time_blocks": [],
-                "action_script": []
-            },
-            "material_coverage": {
-                "required_entities": [],
-                "missing_or_weak_references": [],
-                "risk_note": "风险"
-            },
-            "transition_to_next": null,
-            "source_span_ids": ["span-1"],
-            "duration_secs": 6,
-            "aspect_ratio": "16:9",
-            "reference_image_ids": []
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn segment_plan_edit_keeps_content_editable_but_identity_read_only() {
-        let before = editable_segment_fixture();
-        let mut edited = before.clone();
-        edited.title = "新的片段".to_string();
-        assert!(
-            validate_segment_plan_edit_identity(std::slice::from_ref(&before), &[edited]).is_ok()
+        assert_eq!(
+            a4n_video_contract::chapter_generation::video_prompt_source_content_hash(Some(&legacy)),
+            None
         );
-
-        let mut identity_change = before.clone();
-        identity_change.source_shot_id = "shot-2".to_string();
-        let error = validate_segment_plan_edit_identity(&[before], &[identity_change]).unwrap_err();
-        assert!(error.to_string().contains("不可编辑"));
     }
 }

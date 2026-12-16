@@ -1,3 +1,3 @@
 mod stage;
 
-pub(super) use stage::GalgameLlmStageInput;
+pub(in crate::galgame) use stage::GalgamePipelineHost;

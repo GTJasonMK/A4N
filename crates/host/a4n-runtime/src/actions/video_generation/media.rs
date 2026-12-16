@@ -22,8 +22,8 @@ pub(crate) use self::tail_frames::{
     capture_video_tail_frame_asset, delete_video_tail_frame_assets,
 };
 pub(crate) use self::video_files::{
-    best_effort_video_thumbnail_path, ensure_chapter_videos_dir, ensure_project_videos_dir,
-    persist_canvas_video_bytes, remove_partial_video_file, run_ffmpeg_trim, save_video_bytes,
+    best_effort_video_thumbnail_path, canvas_video_file_paths, ensure_chapter_videos_dir,
+    ensure_project_videos_dir, remove_partial_video_file, run_ffmpeg_trim, save_video_bytes,
     trimmed_video_path,
 };
 

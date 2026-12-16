@@ -1,7 +1,13 @@
+#[cfg(feature = "project-family-transfer")]
 use super::ProjectDuplicateError;
+#[cfg(feature = "project-family-transfer")]
 use crate::project::{project_record_from_model, project_record_into_model};
+#[cfg(feature = "project-family-transfer")]
 use a4n_domain::project::{ProjectMediaFileCopier, ProjectRecord};
+#[cfg(feature = "project-family-transfer")]
 use chrono::Utc;
+#[cfg(feature = "project-family-transfer")]
+use sea_orm::{DatabaseConnection, TransactionTrait};
 
 mod assembly;
 mod generation;
@@ -11,16 +17,14 @@ pub(super) use generation::{
     copy_derived_generation_spec_media_refs, copy_derived_prompt_artifacts,
 };
 
-pub async fn duplicate_derived_project_record<Copier>(
-    db: &impl crate::DbExecutor,
+#[cfg(feature = "project-family-transfer")]
+pub async fn duplicate_derived_project_record(
+    db: &DatabaseConnection,
     original: ProjectRecord,
     user_id: i64,
     new_title: &str,
-    media_file_copier: &mut Copier,
-) -> Result<ProjectRecord, ProjectDuplicateError>
-where
-    Copier: ProjectMediaFileCopier + ?Sized,
-{
+    media_file_copier: &mut (dyn ProjectMediaFileCopier + Send),
+) -> Result<ProjectRecord, ProjectDuplicateError> {
     let txn = db.begin().await?;
     let now = Utc::now().naive_utc();
     if original.project_kind == crate::project::PROJECT_KIND_TEXT

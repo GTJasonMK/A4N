@@ -3,12 +3,12 @@
 use super::super::{AgentApplication, AgentInboxSnapshot, AgentMessageSnapshot, AgentWorkerRun};
 use super::*;
 use a4n_agent_runtime_contract::AgentWorkerInboxApplicationPort;
-use a4n_error::AppError;
-use a4n_worker_contract::{
+use a4n_agent_runtime_contract::{
     AgentWorkerInboxClaimRequest, AgentWorkerInboxConsumeRequest, AgentWorkerInboxMessageRequest,
     AgentWorkerInboxPersistRequest, AgentWorkerInboxPersistSnapshotWire,
     AgentWorkerInboxSnapshotWire,
 };
+use a4n_error::AppError;
 
 impl AgentApplication {
     /// Loads a message referenced by an inbox item for the durable worker.
@@ -38,7 +38,7 @@ impl AgentApplication {
     pub(crate) async fn load_message_request(
         &self,
         request: &AgentWorkerInboxMessageRequest,
-    ) -> Result<a4n_worker_contract::AgentWorkerMessageSnapshotWire, AppError> {
+    ) -> Result<a4n_agent_runtime_contract::AgentWorkerMessageSnapshotWire, AppError> {
         request
             .validate()
             .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
@@ -276,7 +276,7 @@ impl AgentWorkerInboxApplicationPort for AgentApplication {
     async fn load_message_request(
         &self,
         request: &AgentWorkerInboxMessageRequest,
-    ) -> Result<a4n_worker_contract::AgentWorkerMessageSnapshotWire, AppError> {
+    ) -> Result<a4n_agent_runtime_contract::AgentWorkerMessageSnapshotWire, AppError> {
         AgentApplication::load_message_request(self, request).await
     }
 }

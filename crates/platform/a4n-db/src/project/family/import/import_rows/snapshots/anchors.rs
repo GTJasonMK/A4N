@@ -1,6 +1,6 @@
 use crate::project::family::import::{
     DatabaseProjectFamilyImportPackage, ImportIdMaps, ProjectFamilyImportError, map_optional,
-    map_required, normalize_profile_evidence_role, remap_profile_id, remap_text_anchor_source_id,
+    map_required, remap_profile_id, remap_text_anchor_source_id,
 };
 use a4n_db_models::models::project::{profile_evidence, text_anchor};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, Set};
@@ -60,8 +60,11 @@ pub(in crate::project::family::import::import_rows) async fn insert_text_anchor_
                 evidence.text_anchor_id,
                 "档案证据 text_anchor_id",
             )?);
-            active.evidence_role =
-                Set(normalize_profile_evidence_role(&evidence.evidence_role)?.to_string());
+            active.evidence_role = Set(crate::text_anchor::normalize_profile_evidence_role(
+                &evidence.evidence_role,
+            )
+            .map_err(ProjectFamilyImportError::InvalidPackage)?
+            .to_string());
         }
     );
     Ok(())

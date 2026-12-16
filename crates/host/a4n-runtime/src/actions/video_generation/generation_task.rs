@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use a4n_api_contract::{
     generation_tasks::{GenerationTaskHandle, GenerationTaskStartError},
     video::StartVideoGenerationInput,
@@ -8,7 +6,6 @@ use a4n_error::AppError;
 use a4n_provider_contract::VideoProviderConfig;
 use a4n_video_host_contract::VideoPromptGenerationHostPort;
 use async_trait::async_trait;
-use serde_json::Value;
 
 use crate::{AppState, actions::video_generation::provider_host::RuntimeVideoProviderHostPort};
 
@@ -18,36 +15,8 @@ struct RuntimeVideoPromptGenerationHostPort<'state> {
 
 #[async_trait]
 impl VideoPromptGenerationHostPort for RuntimeVideoPromptGenerationHostPort<'_> {
-    async fn render_prompt(
-        &self,
-        template_name: &str,
-        variables: &HashMap<String, Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        a4n_prompt::rendering::PromptRenderer::render_prompt(
-            self.state,
-            template_name,
-            variables,
-            project_id,
-        )
-        .await
-    }
-
-    async fn render_prompt_for_call(
-        &self,
-        call_key: &str,
-        template_name: &str,
-        variables: &HashMap<String, Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        a4n_prompt::rendering::PromptRenderer::render_prompt_for_call(
-            self.state,
-            call_key,
-            template_name,
-            variables,
-            project_id,
-        )
-        .await
+    fn prompt_renderer(&self) -> &dyn a4n_api_contract::prompt::PromptRenderPort {
+        self.state
     }
 
     async fn resolve_video_config(&self) -> Result<VideoProviderConfig, AppError> {

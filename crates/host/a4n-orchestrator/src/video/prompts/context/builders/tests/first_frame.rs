@@ -2,7 +2,7 @@
 fn first_frame_reference_constraints_follow_actual_bindings() {
     let engine = prompt_renderer();
     for ids in [json!([]), json!([59]), json!([59, 80])] {
-        let user = super::build_first_frame_prompt_user(frame_prompt_context!(
+        let user = frame_prompt_context!(
             &engine,
             &json!({"segments": [{"segment_number": 2}]}),
             &json!([{"description": "角色候选素材的文字设定"}]),
@@ -10,7 +10,8 @@ fn first_frame_reference_constraints_follow_actual_bindings() {
             PromptOutputLanguage::ZhCn,
             "16:9",
             &ids,
-        ))
+        )
+        .render(FramePromptMode::FirstFrame)
         .expect("first-frame request should render");
         let payload = video_user_payload(&user);
         let count = ids.as_array().unwrap().len();
@@ -46,7 +47,7 @@ fn first_frame_reference_constraints_follow_actual_bindings() {
 #[test]
 fn first_frame_video_prompt_user_uses_first_frame_specific_instruction() {
     let engine = prompt_renderer();
-    let user = build_first_frame_video_prompt_user(final_video_context!(
+    let user = final_video_context!(
         &engine,
         &json!({"segments": [{"segment_number": 1}]}),
         &json!({"frames": [{"frame_number": 1}]}),
@@ -58,7 +59,8 @@ fn first_frame_video_prompt_user_uses_first_frame_specific_instruction() {
         5,
         "16:9",
         &json!([]),
-    ))
+    )
+    .render(FinalPromptMode::FirstFrame)
     .expect("first-frame video user prompt should render");
     let payload = video_user_payload(&user);
 
@@ -76,7 +78,7 @@ fn first_frame_video_prompt_user_uses_first_frame_specific_instruction() {
 #[test]
 fn first_frame_video_prompt_payload_uses_positive_input_frame_usage_for_start_only() {
     let engine = prompt_renderer();
-    let user = build_first_frame_video_prompt_user(final_video_context!(
+    let user = final_video_context!(
         &engine,
         &json!({"segments": [{"segment_number": 1}]}),
         &json!({
@@ -100,7 +102,8 @@ fn first_frame_video_prompt_payload_uses_positive_input_frame_usage_for_start_on
         5,
         "16:9",
         &json!([]),
-    ))
+    )
+    .render(FinalPromptMode::FirstFrame)
     .expect("first-frame video user prompt should render");
     let payload = video_user_payload(&user);
 
@@ -146,7 +149,7 @@ fn first_frame_video_prompt_payload_uses_positive_input_frame_usage_for_start_on
 #[test]
 fn first_frame_video_prompt_payload_uses_reference_slots_without_internal_asset_ids() {
     let engine = prompt_renderer();
-    let user = build_first_frame_video_prompt_user(final_video_context!(
+    let user = final_video_context!(
         &engine,
         &json!({"segments": [{"segment_number": 1}]}),
         &json!({
@@ -190,7 +193,8 @@ fn first_frame_video_prompt_payload_uses_reference_slots_without_internal_asset_
         5,
         "16:9",
         &json!([59]),
-    ))
+    )
+    .render(FinalPromptMode::FirstFrame)
     .expect("first-frame video user prompt should render");
     let payload = video_user_payload(&user);
 
@@ -227,7 +231,7 @@ fn first_frame_video_prompt_payload_uses_previous_shot_as_later_segment_opening(
         "scene_summary": "角色停在门口，手握钥匙回头看向走廊。",
         "visual_prompt": "[主体定义与素材绑定]\n角色停在门口。\n\n[片段内容以及前因后果]\n上一段结尾停在门口。\n\n[镜头分镜]\n镜头 1：平视中景保持角色停在门口，手握钥匙并回头看向走廊。\n镜头 2：镜头轻微稳定收束，角色维持门口站位，走廊保持在画面右侧。\n\n[画面风格描述]\n电影感写实。\n\n[连续性与结尾状态]\n角色手握钥匙，走廊在右侧。\n\n[限制与避免项]\n避免字幕。"
     });
-    let user = build_first_frame_video_prompt_user(final_video_context!(
+    let user = final_video_context!(
         &engine,
         &json!({"segments": [{"segment_number": 1}, {"segment_number": 2}]}),
         &json!({
@@ -251,7 +255,8 @@ fn first_frame_video_prompt_payload_uses_previous_shot_as_later_segment_opening(
         5,
         "16:9",
         &json!([]),
-    ))
+    )
+    .render(FinalPromptMode::FirstFrame)
     .expect("later first-frame video user prompt should render");
     let payload = video_user_payload(&user);
 

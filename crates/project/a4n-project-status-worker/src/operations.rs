@@ -132,7 +132,6 @@ impl WorkerState {
             from,
             to: target,
             changed_at,
-            needs_rag_clear: false,
             post_commit_errors: Vec::new(),
         })
     }
@@ -162,7 +161,7 @@ impl WorkerState {
             )));
         }
         let changed_at = chrono::Utc::now().naive_utc();
-        let outcome = a4n_db::project::reset::rollback_project_status_record(
+        let project = a4n_db::project::reset::rollback_project_status_record(
             self.database.connection(),
             project_id,
             from,
@@ -172,11 +171,10 @@ impl WorkerState {
         .await
         .map_err(project_reset_error)?;
         Ok(ProjectStatusMutationResult {
-            project_id: outcome.project.id,
+            project_id: project.id,
             from,
             to: target,
             changed_at,
-            needs_rag_clear: outcome.needs_rag_clear,
             post_commit_errors: Vec::new(),
         })
     }

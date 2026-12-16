@@ -55,6 +55,11 @@ async fn generation_owner_model<C: ConnectionTrait>(
                 "Generation attempt 已变化，不能脱离原 Agent 预算执行".into(),
             ));
         }
+        if !rows.is_empty() && task.initiator_package_id.as_deref() != Some("agent") {
+            return Err(AgentDbError::Conflict(
+                "Generation 调用来源与 Agent 归属不一致".into(),
+            ));
+        }
     } else if !rows.is_empty() {
         return Err(AgentDbError::NotFound("Generation task 不存在".into()));
     }
@@ -275,6 +280,14 @@ pub async fn update_task_execution(
             && row.result_json.is_none()))
         && (result.is_some() || error.is_some());
     if is_execution_terminal(&row.status) && !late_receipt {
+        if (result.is_some() || error.is_some())
+            && row.result_json == result
+            && row.result_refs_json == refs
+            && row.error_message == error
+        {
+            tx.commit().await?;
+            return Ok(());
+        }
         return Err(AgentDbError::Conflict(
             "Generation execution 已结束，不能覆盖回执".into(),
         ));

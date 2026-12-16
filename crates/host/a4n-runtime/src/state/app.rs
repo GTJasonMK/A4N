@@ -7,19 +7,19 @@ use std::{
     sync::Arc,
 };
 
-use a4n_agent_runtime::AgentRuntimeShared;
+use a4n_agent_runtime_contract::{
+    AGENT_HOST_COMMAND_OPERATION, AgentHostCommandPayload, AgentRunPayload,
+};
+use a4n_agent_runtime_core::AgentRuntimeShared;
 use a4n_api_contract::generation_tasks::GenerationTaskHandle;
 use a4n_config::app_config::AppConfig;
 use a4n_event::{BroadcastEventBus, InternalEvent};
-use a4n_worker_contract::{
-    AGENT_HOST_COMMAND_OPERATION, AgentHostCommandPayload, AgentRunPayload, WorkerEnvelope,
-};
+use a4n_worker_contract::WorkerEnvelope;
 use serde_json::Value;
 
 use super::application_ports::ApplicationPorts;
 use super::database::{acquire_generation_owner_lock, validate_runtime_config};
 use super::profile::{RuntimeProfile, RuntimeRole};
-use super::prompt_engine::create_prompt_engine;
 use super::rag::create_rag_store;
 use crate::sidecar_clients::{
     RuntimeCapabilities, pure_transform_typed_service_request, typed_response_payload,
@@ -32,6 +32,7 @@ mod generation_accessors;
 mod generation_execution;
 mod media_accessors;
 mod sidecar_media;
+mod startup;
 mod traits;
 
 pub use bootstrap::RuntimeBootstrap;
@@ -64,6 +65,7 @@ pub struct AppState {
     /// 与 orchestrator 共用的 managed service owner；Runtime 只在生命周期边界
     /// 启停进程，不复制包归属或准入策略。
     service_manager: Arc<a4n_service_manager::ServiceManager>,
+    package_workers: Arc<crate::PackageWorkerRegistry>,
     /// 运行时 profile（留在 AppState，避免与 orch 循环依赖）。
     runtime_profile: RuntimeProfile,
     destructive_lifecycle: Arc<
@@ -76,11 +78,9 @@ pub struct AppState {
     /// Serialize package/startup/Host-shutdown transitions so a temporarily
     /// detached process handle is never mistaken for an unowned service.
     managed_sidecar_lifecycle: Arc<tokio::sync::Mutex<()>>,
-    /// Agent lifecycle is shared with the common engine; durable state remains
-    /// in `AgentApplication`/database.
-    agent_worker_cancel: tokio_util::sync::CancellationToken,
-    agent_worker_notify: Arc<tokio::sync::Notify>,
-    agent_worker_handle: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    pub(crate) package_lifecycle: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) host_startup_completed: Arc<tokio::sync::OnceCell<()>>,
+    /// Host admission and request snapshots; execution belongs to the independent Worker.
     agent_runtime_shared: AgentRuntimeShared,
     /// Host 注册的统一命令 dispatch。Agent 只通过该入口执行动态发现的
     /// manifest 工具，避免在 Agent runtime 维护第二套命令实现。
@@ -88,20 +88,8 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub async fn preflight_update_migrations(
-        &self,
-        names: &[String],
-    ) -> anyhow::Result<a4n_api_contract::updates::UpdateMigrationPreflight> {
-        super::database::preflight_update_migrations(
-            &self.config.database_url,
-            &self.config.data_dir,
-            names,
-        )
-        .await
-    }
-
-    pub fn update_migration_requires_data_backup(name: &str) -> bool {
-        super::database::update_migration_requires_data_backup(name)
+    pub fn package_workers(&self) -> &crate::PackageWorkerRegistry {
+        &self.package_workers
     }
 }
 
@@ -128,25 +116,8 @@ pub type AgentHostCommandDispatcher = Arc<
 mod tests {
     use serde_json::json;
 
-    use super::bootstrap::{acquire_data_dir_lock, include_runtime_sidecar_services};
+    use super::bootstrap::acquire_data_dir_lock;
     use crate::runtime_config::inherit_runtime_context;
-    use crate::state::RuntimeProfile;
-
-    #[test]
-    fn sidecar_bootstrap_includes_media_service_once() {
-        let mut services = vec!["video".to_string()];
-        include_runtime_sidecar_services(RuntimeProfile::Sidecar, &mut services);
-        include_runtime_sidecar_services(RuntimeProfile::Sidecar, &mut services);
-
-        assert_eq!(
-            services,
-            vec!["video", a4n_media_contract::MEDIA_SERVICE_NAME]
-        );
-
-        let mut minimal_services = Vec::new();
-        include_runtime_sidecar_services(RuntimeProfile::Minimal, &mut minimal_services);
-        assert!(minimal_services.is_empty());
-    }
 
     #[test]
     fn data_dir_lock_rejects_second_owner_and_releases_on_drop() {

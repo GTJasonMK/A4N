@@ -1,4 +1,3 @@
-use a4n_agent_runtime_contract::AgentExecutionSnapshot;
 use a4n_llm_provider_contract::provider::{ChatMessage, ChatRequest, ChatResponse};
 use serde_json::Value;
 
@@ -17,7 +16,6 @@ use crate::generation::{
         provider_usage, publish_generation_usage,
     },
 };
-use crate::optimize::runtime_tools::accounting::record_model_execution;
 
 pub(super) async fn execute_agent_loop_decision_call<T>(
     context: &OrchestratorContext,
@@ -27,7 +25,6 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
     chat_request: ChatRequest,
     call_key: &str,
     input_fingerprint_json: &Value,
-    execution: Option<AgentExecutionSnapshot>,
 ) -> Result<AgentDecisionCallResult<T>, AgentLoopExecutionError> {
     let generation = request.generation;
     if let Some(checkpoint) = context
@@ -67,16 +64,6 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
                 .ok_or_else(|| AppError::InvalidArgument("自定义输出原始响应必须为字符串".into()))?
                 .into();
         }
-        if let Some(execution) = &execution
-            && (execution.status != "succeeded"
-                || execution.result_json.as_ref()
-                    != Some(&serde_json::to_value(&response).map_err(AppError::from)?))
-        {
-            return Err(AppError::InvalidArgument(
-                "内容优化 checkpoint 与 Agent 模型计费回执不一致".into(),
-            )
-            .into());
-        }
         let usage_base = generation.session.snapshot().usage.clone();
         generation
             .publisher
@@ -110,60 +97,8 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
         });
     }
 
-    if let Some(execution) = &execution {
-        if execution.status == "succeeded" {
-            let response: ChatResponse = serde_json::from_value(
-                execution
-                    .result_json
-                    .clone()
-                    .ok_or_else(|| AppError::InvalidArgument("内容优化模型缺少持久回执".into()))?,
-            )
-            .map_err(AppError::from)?;
-            let (decision, action) = parse_agent_loop_decision(
-                context,
-                turn_id,
-                session_id,
-                request,
-                &chat_request,
-                &response,
-            )
-            .await?;
-            generation
-                .publisher
-                .text_delta("raw_json", &response.message.content)
-                .await
-                .map_err(|error| {
-                    AgentLoopExecutionError::Generation(generation_public_error(
-                        error.code(),
-                        "checkpoint",
-                        error,
-                    ))
-                })?;
-            if let Some(usage) = response.usage.clone() {
-                publish_generation_usage(
-                    generation.publisher,
-                    &generation_usage(usage)?,
-                    generation.session.snapshot().usage.as_ref(),
-                )
-                .await?;
-            }
-            return Ok(AgentDecisionCallResult {
-                response,
-                decision,
-                action,
-                restored: false,
-            });
-        }
-        if execution.status != "prepared" {
-            return Err(AppError::InvalidArgument(
-                "上次内容优化模型调用结果不明，禁止重复消耗预算".into(),
-            )
-            .into());
-        }
-    }
-    record_model_execution(context, generation, execution.as_ref(), None, None).await?;
     let usage_base = generation.session.snapshot().usage.clone();
-    let output = match execute_llm_generation(
+    let output = execute_llm_generation(
         context.llm_backend(),
         generation.publisher,
         LlmGenerationRequest {
@@ -183,63 +118,22 @@ pub(super) async fn execute_agent_loop_decision_call<T>(
             usage_base,
         },
     )
-    .await
-    {
-        Ok(output) => output,
-        Err(error) => {
-            record_model_execution(
-                context,
-                generation,
-                execution.as_ref(),
-                None,
-                Some(format!("{}: {}", error.code, error.message)),
-            )
-            .await?;
-            return Err(error.into());
-        }
-    };
+    .await?;
     let response = ChatResponse {
         message: ChatMessage::assistant(output.content),
         usage: output.usage.as_ref().map(provider_usage).transpose()?,
         finish_reason: Some(generation_finish_reason_text(output.finish_reason)),
         reasoning_content: None,
     };
-    let missing_usage = if let Some(execution) = &execution {
-        response.usage.is_none()
-            && context
-                .agent()
-                .run_budget_snapshot(execution.run_id)
-                .await?
-                .remaining
-                .max_tokens
-                .is_some()
-    } else {
-        false
-    };
-    let decision = if missing_usage {
-        Err(AppError::InvalidArgument(
-            "模型缺少 usage，无法核实 Agent token 预算".into(),
-        ))
-    } else {
-        parse_agent_loop_decision(
-            context,
-            turn_id,
-            session_id,
-            request,
-            &chat_request,
-            &response,
-        )
-        .await
-    };
-    record_model_execution(
+    let (decision, action) = parse_agent_loop_decision(
         context,
-        generation,
-        execution.as_ref(),
-        Some(serde_json::to_value(&response).map_err(AppError::from)?),
-        decision.as_ref().err().map(ToString::to_string),
+        turn_id,
+        session_id,
+        request,
+        &chat_request,
+        &response,
     )
     .await?;
-    let (decision, action) = decision?;
     Ok(AgentDecisionCallResult {
         response,
         decision,

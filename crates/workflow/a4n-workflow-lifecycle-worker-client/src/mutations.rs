@@ -2,23 +2,13 @@ use a4n_api_contract::workflow::{WorkflowCancellationResult, WorkflowLifecycleAp
 use a4n_error::AppError;
 use a4n_workflow_lifecycle_worker_contract::{
     OperationAck, ResumeWorkflowInput, WORKFLOW_LIFECYCLE_CANCEL_OPERATION,
-    WORKFLOW_LIFECYCLE_MARK_RUNNING_OPERATION, WORKFLOW_LIFECYCLE_RESUME_OPERATION,
-    WorkflowCancellationInput, WorkflowRunIdInput,
+    WORKFLOW_LIFECYCLE_RESUME_OPERATION, WorkflowCancellationInput,
 };
 
 use super::WorkflowLifecycleWorkerClient;
 
 #[async_trait::async_trait]
 impl WorkflowLifecycleApplicationPort for WorkflowLifecycleWorkerClient {
-    async fn mark_running(&self, workflow_run_id: i64) -> Result<(), AppError> {
-        self.command::<_, OperationAck>(
-            WORKFLOW_LIFECYCLE_MARK_RUNNING_OPERATION,
-            WorkflowRunIdInput { workflow_run_id },
-        )
-        .await
-        .map(|_| ())
-    }
-
     async fn cancel(
         &self,
         workflow_run_id: i64,

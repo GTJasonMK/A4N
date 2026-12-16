@@ -345,7 +345,7 @@ export const feedback = {
   contextBudgetExceeded: "Over the input limit by {count} tokens",
   template: "Template {name}",
   promptAssemblySourceLabel: "Assembly source",
-  promptAssemblyBlocksLabel: "Enabled modules",
+  promptAssemblyBlocksLabel: "Enabled regions",
   promptAssemblyDefault: "System default",
   promptAssemblyGlobal: "Global configuration",
   promptAssemblyProject: "Project configuration",

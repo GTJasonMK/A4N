@@ -3,23 +3,19 @@ use super::super::remap::{
     remap_video_studio_canvas_metadata, remap_video_studio_required_id,
     remap_video_studio_source_external_path,
 };
-use super::super::types::{
-    VideoStudioProjectImportError, VideoStudioProjectImportIdMaps,
-    VideoStudioProjectImportMediaFileWriter,
-};
+use super::super::types::{VideoStudioProjectImportError, VideoStudioProjectImportIdMaps};
 use a4n_db_models::models::media::media_asset::{FILE_PATH_FIELD, THUMBNAIL_PATH_FIELD};
 use a4n_db_models::models::media::{media_asset, media_provenance};
 use a4n_domain::CanvasNodeRefKind;
 use a4n_domain::media::{MediaAssetRecord, MediaProvenanceRecord};
 use sea_orm::{ConnectionTrait, EntityTrait, Set};
 
-pub(in crate::canvas::transfer) async fn import_video_studio_media_assets<C, Writer>(
-    context: &mut VideoStudioProjectImportMediaRowsContext<'_, C, Writer>,
+pub(in crate::canvas::transfer) async fn import_video_studio_media_assets<C>(
+    context: &mut VideoStudioProjectImportMediaRowsContext<'_, C>,
     assets: &[MediaAssetRecord],
 ) -> Result<(), VideoStudioProjectImportError>
 where
     C: ConnectionTrait,
-    Writer: VideoStudioProjectImportMediaFileWriter,
 {
     let mut rows = Vec::with_capacity(assets.len());
     for asset in assets {

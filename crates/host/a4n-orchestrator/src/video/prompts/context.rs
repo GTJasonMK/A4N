@@ -7,27 +7,21 @@ pub(in crate::video) const VIDEO_CONTEXT_BUILDER_ASSEMBLY_CALL_KEY: &str =
     "video::prompt_context::builders";
 
 mod builders;
+pub(in crate::video) use builders::render_strict_json_user_prompt;
 mod ledger;
-mod project_context;
-mod public_context;
 mod validation;
 
+#[cfg(test)]
 pub(in crate::video) use self::builders::{
-    FinalVideoPromptContext, FramePromptContext, VideoPlanningPromptContext,
-    build_boundary_video_prompt_user, build_chat_video_prompt_user, build_first_frame_prompt_user,
-    build_first_frame_video_prompt_user, build_segment_plan_for_shot_user,
-    build_single_frame_prompt_user, build_storyboard_prompt_user,
-    build_storyboard_video_prompt_user, reference_asset_summary,
+    FinalVideoPromptContext, FramePromptContext, test_video_preparation,
+};
+pub(in crate::video) use self::builders::{
+    VideoPlanningPromptContext, build_segment_plan_for_shot_user,
 };
 pub(in crate::video) use self::ledger::{
     VIDEO_PREVIOUS_OUTPUT_SHOOTING_SCRIPT, VideoContextManifestInput, VideoContextPreviousOutput,
     build_final_video_context_manifest, build_video_context_manifest,
 };
-#[cfg(test)]
-pub(in crate::video) use self::project_context::{
-    video_context_character_names, video_profile_context,
-};
-pub(in crate::video) use self::public_context::final_video_prompt_public_context;
 pub(in crate::video) use self::validation::validate_prompt_options;
 pub(in crate::video) use self::validation::validate_prompt_options_with_reference_limit;
 

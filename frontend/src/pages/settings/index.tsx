@@ -15,20 +15,16 @@ import { LlmTab } from "./LlmTab";
 import { resolveVisibleSettingsTab, TABS, TAB_IDS, type TabId } from "./settingsTabs";
 import { useI18n } from "../../i18n";
 import { confirmDialog } from "../../components/feedback/ConfirmDialog";
+import { ErrorBoundary } from "../../components/feedback/ErrorBoundary";
 import { useToast } from "../../components/feedback/Toast";
 import { useDirtyRegistry, useDirtyRegistryVersion } from "../../components/navigation/dirtyRegistry";
 import { useBlockerProceed } from "../../components/navigation/useBlockerProceed";
+import { useCapabilityModulesStore } from "../../capabilities/frontendModules";
 
-const AgentTab = lazy(() =>
-  import("./AgentTab").then((module) => ({ default: module.AgentTab })),
-);
 const WebSearchTab = lazy(() =>
   import("./WebSearchConfigPanel").then((module) => ({
     default: module.WebSearchConfigPanel,
   })),
-);
-const PromptTab = lazy(() =>
-  import("./PromptTab").then((module) => ({ default: module.PromptTab })),
 );
 const ThemeTab = lazy(() =>
   import("./ThemeTab").then((module) => ({ default: module.ThemeTab })),
@@ -57,10 +53,13 @@ const LogsTab = lazy(() =>
 export const SettingsPage: React.FC = () => {
   const { user, logout } = useAuthStore();
   const { isVisible } = usePackagePreferences();
+  const modules = useCapabilityModulesStore((state) => state.modules);
+  const modulesLoading = useCapabilityModulesStore((state) => state.loading);
   const visibleTabs = TABS.filter(
     (item) =>
       (item.id !== "agent" || isVisible("agent")) &&
-      (item.id !== "admin" || user?.role === "admin"),
+      (item.id !== "admin" || user?.role === "admin") &&
+      (!item.module || modules.some((module) => module.settingsTab === item.id)),
   );
   const visibleTabIds = visibleTabs.map((item) => item.id);
   const [lastTab, setLastTab] = usePersistedTab<TabId>("a4n:settings:tab", "llm", TAB_IDS);
@@ -75,6 +74,8 @@ export const SettingsPage: React.FC = () => {
   const { t } = useI18n();
   const addToast = useToast((state) => state.addToast);
   const activeTab = TABS.find((item) => item.id === tab);
+  const settingsModule = activeTab?.module ? modules.find((module) => module.settingsTab === tab) : undefined;
+  const SettingsPanel = settingsModule?.Component;
   const smartBack = useSmartBack();
   const dirtyRegistry = useDirtyRegistry();
   const dirtyRegistryVersion = useDirtyRegistryVersion();
@@ -107,6 +108,7 @@ export const SettingsPage: React.FC = () => {
     event.returnValue = "";
   });
   useEffect(() => {
+    if (modulesLoading && TABS.some((item) => item.module && item.id === requestedHash)) return;
     if (blocker.state === "blocked" && !dirtyRegistry.hasDirty()) proceed();
   }, [proceed, blocker.state, dirtyRegistry, dirtyRegistryVersion]);
 
@@ -187,7 +189,7 @@ export const SettingsPage: React.FC = () => {
     if (location.hash !== `#${tab}`) {
       navigate({ pathname: location.pathname, search: location.search, hash: `#${tab}` }, { replace: true });
     }
-  }, [lastTab, location.hash, location.pathname, location.search, navigate, requestedTab, setLastTab, tab]);
+  }, [lastTab, location.hash, location.pathname, location.search, modulesLoading, navigate, requestedHash, requestedTab, setLastTab, tab]);
 
   return (
     <div className="h-full w-full flex flex-col bg-book-bg">
@@ -270,9 +272,10 @@ export const SettingsPage: React.FC = () => {
               }
             >
               {tab === "llm" && <LlmTab />}
-              {tab === "agent" && <AgentTab />}
               {tab === "web-search" && <WebSearchTab />}
-              {tab === "prompt" && <PromptTab />}
+              {settingsModule && SettingsPanel && (
+                <ErrorBoundary key={settingsModule.manifestSha256}><SettingsPanel /></ErrorBoundary>
+              )}
               {tab === "theme" && <ThemeTab />}
               {tab === "queue" && <QueueTab />}
               {tab === "advanced" && <AdvancedTab />}

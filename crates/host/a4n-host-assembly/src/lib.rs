@@ -5,15 +5,53 @@
 
 #[cfg(test)]
 mod media_lifecycle_tests;
+mod rpc;
 mod task_queue;
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use a4n_api_contract::workflow::WorkflowLifecycleApplicationPort;
 use a4n_error::AppError;
 use a4n_orchestrator::OrchestratorContext;
-use a4n_runtime::{AppState, ApplicationPorts, RuntimeBootstrap, RuntimeProfile, RuntimeRole};
+use a4n_runtime::{
+    AgentApplicationPorts, AppState, ApplicationPorts, CanvasApplicationPorts,
+    ExternalImportApplicationPorts, GalgameApplicationPorts, MangaApplicationPorts,
+    RuntimeBootstrap, RuntimeProfile, RuntimeRole, VideoApplicationPorts,
+};
 use a4n_task_runtime::persistent::PersistentTaskQueue;
+use rpc::{
+    AgentRpcClient, AssetGraphRpcClient, CanvasRpcClient, GalgameRpcClient, ImportReviewRpcClient,
+    MangaRpcClient, SourceSnapshotRpcClient, VideoMediaRpcClient, VideoRpcClient,
+};
+macro_rules! selected_port {
+    ($client:expr, $trait:path, $capability:literal) => {{
+        match $client {
+            Some(client) => client as Arc<dyn $trait>,
+            None => return Err($crate::missing_worker_configuration($capability)),
+        }
+    }};
+}
+
+fn missing_worker_configuration(capability: &str) -> AppError {
+    AppError::ConfigError(format!(
+        "功能包 {capability} 的必需 Worker 未纳入 Host 装配"
+    ))
+}
+
+fn worker_client<T>(
+    bootstrap: &RuntimeBootstrap,
+    worker_name: &'static str,
+    factory: impl FnOnce() -> T,
+) -> Option<Arc<T>> {
+    // shortcut: typed Worker Client crates remain compile dependencies until
+    // the manifest RPC registry replaces these adapters.
+    worker_client_if(bootstrap.worker_enabled(worker_name), factory)
+}
+
+fn worker_client_if<T>(enabled: bool, factory: impl FnOnce() -> T) -> Option<Arc<T>> {
+    enabled.then(|| Arc::new(factory()))
+}
 
 pub async fn initialize_runtime(
     config: a4n_config::app_config::AppConfig,
@@ -24,7 +62,7 @@ pub async fn initialize_runtime(
 }
 
 /// Binds Runtime application adapters before startup uses them.
-async fn initialize_runtime_with_ports(
+pub async fn initialize_runtime_with_ports(
     config: a4n_config::app_config::AppConfig,
     runtime_profile: RuntimeProfile,
     runtime_role: RuntimeRole,
@@ -34,21 +72,34 @@ async fn initialize_runtime_with_ports(
     let task_queue = Arc::new(PersistentTaskQueue::new(bootstrap.database()).await?);
     let task_queue_application =
         Arc::new(task_queue::TaskQueueApplication::new(task_queue.clone()));
-    let novel_planning_worker =
-        Arc::new(a4n_novel_planning_worker_client::NovelPlanningWorkerClient::from_env());
+    let novel_planning_worker = worker_client(&bootstrap, "novel-planning-worker", || {
+        a4n_novel_planning_worker_client::NovelPlanningWorkerClient::from_env()
+    });
+    let novel_planning_publication: Arc<
+        dyn a4n_api_contract::shooting_script::ShootingScriptRecordMutationApplicationPort,
+    > = selected_port!(
+        novel_planning_worker.clone(),
+        a4n_api_contract::shooting_script::ShootingScriptRecordMutationApplicationPort,
+        "novel-management"
+    );
     let mut provider_runtime = None;
+    let agent_rpc = Arc::new(AgentRpcClient::from_registry(bootstrap.package_workers()));
+    let video_rpc = Arc::new(VideoRpcClient::from_registry(bootstrap.package_workers()));
     let orchestrator = Arc::new(OrchestratorContext::bootstrap(
         bootstrap.database(),
-        bootstrap.prompt_client(),
+        bootstrap.prompt_client()?,
+        a4n_runtime::host_api::prompt_records::prompt_context_source(),
         bootstrap.service_manager(),
         bootstrap.config().clone(),
         bootstrap.event_bus(),
         bootstrap.task_manager(),
         bootstrap.rag_store(),
         task_queue,
-        bootstrap.prompt_engine(),
         bootstrap.document_export_renderer()?,
-        novel_planning_worker.clone(),
+        novel_planning_publication,
+        agent_rpc.clone(),
+        video_rpc.clone(),
+        video_rpc.clone(),
         |provider_port| {
             let (provider_facade, llm, embedding) = bootstrap.create_provider(provider_port)?;
             provider_runtime = Some(provider_facade);
@@ -56,8 +107,6 @@ async fn initialize_runtime_with_ports(
         },
     )?);
     let auth_application = Arc::new(orchestrator.auth_application());
-    let agent_resource_access_application = orchestrator.agent_resource_access_application();
-    let agent_worker_application = orchestrator.agent_worker_application();
 
     let prompt_read_application = orchestrator.clone();
     let prompt_mutation_application = orchestrator.clone();
@@ -65,45 +114,74 @@ async fn initialize_runtime_with_ports(
     let package_mutation_application = orchestrator.clone();
     let rag_search = orchestrator.clone();
     let rag_ingest = orchestrator.clone();
-    let artifact_media_worker = artifact_media_worker_for_profile(runtime_profile)?;
-    let agent_worker = Arc::new(a4n_agent_worker_client::AgentWorkerClient::from_env());
-    let blueprint_worker = Arc::new(a4n_blueprint_worker_client::BlueprintWorkerClient::from_env());
-    let outline_worker = Arc::new(a4n_outline_worker_client::OutlineWorkerClient::from_env());
-    let asset_graph_worker =
-        Arc::new(a4n_asset_graph_worker_client::AssetGraphWorkerClient::from_env());
-    let canvas_record_worker =
-        Arc::new(a4n_canvas_record_worker_client::CanvasRecordWorkerClient::from_env());
-    let foreshadowing_worker =
-        Arc::new(a4n_foreshadowing_worker_client::ForeshadowingWorkerClient::from_env());
-    let object_profile_worker =
-        Arc::new(a4n_object_profile_worker_client::ObjectProfileWorkerClient::from_env());
-    let scene_profile_worker =
-        Arc::new(a4n_scene_profile_worker_client::SceneProfileWorkerClient::from_env());
-    let portrait_worker = Arc::new(a4n_portrait_worker_client::PortraitWorkerClient::from_env());
-    let source_snapshot_worker =
-        Arc::new(a4n_source_snapshot_worker_client::SourceSnapshotWorkerClient::from_env());
-    let profile_material_worker =
-        Arc::new(a4n_profile_material_worker_client::ProfileMaterialWorkerClient::from_env());
-    let project_status_worker =
-        Arc::new(a4n_project_status_worker_client::ProjectStatusWorkerClient::from_env());
-    let project_read_worker =
-        Arc::new(a4n_project_read_worker_client::ProjectReadWorkerClient::from_env());
-    let import_review_worker =
-        Arc::new(a4n_import_review_worker_client::ImportReviewWorkerClient::from_env());
-    let inspiration_worker =
-        Arc::new(a4n_inspiration_worker_client::InspirationWorkerClient::from_env());
-    let project_access_worker =
-        Arc::new(a4n_project_access_worker_client::ProjectAccessWorkerClient::from_env());
-    let project_collaboration_worker = Arc::new(
-        a4n_project_collaboration_worker_client::ProjectCollaborationWorkerClient::from_env(),
-    );
-    let admin_worker = Arc::new(a4n_admin_worker_client::AdminWorkerClient::from_env());
-    let project_mutation_worker =
-        Arc::new(a4n_project_mutation_worker_client::ProjectMutationWorkerClient::from_env());
-    let chapter_scene_worker =
-        Arc::new(a4n_chapter_scene_worker_client::ChapterSceneWorkerClient::from_env());
-    let chapter_content_worker =
-        Arc::new(a4n_chapter_content_worker_client::ChapterContentWorkerClient::from_env());
+    let artifact_media_worker = artifact_media_worker_for_profile(
+        runtime_profile,
+        bootstrap.worker_enabled("artifact-media-worker"),
+    )?;
+    let agent_worker = Some(agent_rpc.clone());
+    let blueprint_worker = worker_client(&bootstrap, "blueprint-worker", || {
+        a4n_blueprint_worker_client::BlueprintWorkerClient::from_env()
+    });
+    let outline_worker = worker_client(&bootstrap, "outline-worker", || {
+        a4n_outline_worker_client::OutlineWorkerClient::from_env()
+    });
+    let asset_graph_worker = worker_client(&bootstrap, "asset-graph-worker", || {
+        AssetGraphRpcClient::from_catalog()
+    });
+    let canvas_record_worker = Some(Arc::new(CanvasRpcClient::from_registry(
+        bootstrap.package_workers(),
+    )));
+    let galgame_record_worker =
+        Arc::new(GalgameRpcClient::from_registry(bootstrap.package_workers()));
+    let foreshadowing_worker = worker_client(&bootstrap, "foreshadowing-worker", || {
+        a4n_foreshadowing_worker_client::ForeshadowingWorkerClient::from_env()
+    });
+    let object_profile_worker = worker_client(&bootstrap, "object-profile-worker", || {
+        a4n_object_profile_worker_client::ObjectProfileWorkerClient::from_env()
+    });
+    let scene_profile_worker = worker_client(&bootstrap, "scene-profile-worker", || {
+        a4n_scene_profile_worker_client::SceneProfileWorkerClient::from_env()
+    });
+    let portrait_worker = worker_client(&bootstrap, "portrait-worker", || {
+        a4n_portrait_worker_client::PortraitWorkerClient::from_env()
+    });
+    let source_snapshot_worker = Some(Arc::new(SourceSnapshotRpcClient::from_registry(
+        bootstrap.package_workers(),
+    )));
+    let profile_material_worker = worker_client(&bootstrap, "profile-material-worker", || {
+        a4n_profile_material_worker_client::ProfileMaterialWorkerClient::from_env()
+    });
+    let project_status_worker = worker_client(&bootstrap, "project-status-worker", || {
+        a4n_project_status_worker_client::ProjectStatusWorkerClient::from_env()
+    });
+    let project_read_worker = worker_client(&bootstrap, "project-read-worker", || {
+        a4n_project_read_worker_client::ProjectReadWorkerClient::from_env()
+    });
+    let import_review_worker = Some(Arc::new(ImportReviewRpcClient::from_registry(
+        bootstrap.package_workers(),
+    )));
+    let inspiration_worker = worker_client(&bootstrap, "inspiration-history-worker", || {
+        a4n_inspiration_worker_client::InspirationWorkerClient::from_env()
+    });
+    let project_access_worker = worker_client(&bootstrap, "project-access-worker", || {
+        a4n_project_access_worker_client::ProjectAccessWorkerClient::from_env()
+    });
+    let project_collaboration_worker =
+        worker_client(&bootstrap, "project-collaboration-worker", || {
+            a4n_project_collaboration_worker_client::ProjectCollaborationWorkerClient::from_env()
+        });
+    let admin_worker = worker_client(&bootstrap, "admin-worker", || {
+        a4n_admin_worker_client::AdminWorkerClient::from_env()
+    });
+    let project_mutation_worker = worker_client(&bootstrap, "project-mutation-worker", || {
+        a4n_project_mutation_worker_client::ProjectMutationWorkerClient::from_env()
+    });
+    let chapter_scene_worker = worker_client(&bootstrap, "chapter-scene-worker", || {
+        a4n_chapter_scene_worker_client::ChapterSceneWorkerClient::from_env()
+    });
+    let chapter_content_worker = worker_client(&bootstrap, "chapter-content-worker", || {
+        a4n_chapter_content_worker_client::ChapterContentWorkerClient::from_env()
+    });
     let chapter_content_sync_application: Arc<
         dyn a4n_api_contract::chapter::ChapterContentSyncApplicationPort,
     > = orchestrator.clone();
@@ -113,37 +191,30 @@ async fn initialize_runtime_with_ports(
         worker: chapter_content_worker.clone(),
         sync: chapter_content_sync_application.clone(),
     });
-    let workflow_read_worker =
-        Arc::new(a4n_workflow_read_worker_client::WorkflowReadWorkerClient::from_env());
-    let workflow_lifecycle_worker =
-        Arc::new(a4n_workflow_lifecycle_worker_client::WorkflowLifecycleWorkerClient::from_env());
+    let workflow_read_worker = worker_client(&bootstrap, "workflow-read-worker", || {
+        a4n_workflow_read_worker_client::WorkflowReadWorkerClient::from_env()
+    });
+    let workflow_lifecycle_worker = worker_client(&bootstrap, "workflow-lifecycle-worker", || {
+        a4n_workflow_lifecycle_worker_client::WorkflowLifecycleWorkerClient::from_env()
+    });
     let workflow_cancellation_application: Arc<
         dyn a4n_api_contract::workflow::WorkflowCancellationPort,
     > = Arc::new(WorkflowCancellationAdapter {
-        lifecycle: workflow_lifecycle_worker,
+        lifecycle: workflow_lifecycle_worker.clone(),
         side_effects: orchestrator.clone(),
     });
-    let config_read_worker =
-        Arc::new(a4n_config_read_worker_client::ConfigReadWorkerClient::from_env());
-    let character_mutation_worker =
-        Arc::new(a4n_character_mutation_worker_client::CharacterMutationWorkerClient::from_env());
-    let video_record_worker =
-        Arc::new(a4n_video_record_worker_client::VideoRecordWorkerClient::from_env());
-    let video_record_mutation_application: Arc<
-        dyn a4n_api_contract::video::VideoRecordMutationApplicationPort,
-    > = Arc::new(VideoRecordMutationAdapter {
-        worker: video_record_worker.clone(),
-        orchestrator: orchestrator.clone(),
+    let config_read_worker = worker_client(&bootstrap, "config-read-worker", || {
+        a4n_config_read_worker_client::ConfigReadWorkerClient::from_env()
     });
-    let video_prompt_draft_application: Arc<
-        dyn a4n_api_contract::video::VideoPromptDraftApplicationPort,
-    > = Arc::new(VideoPromptDraftAdapter {
-        worker: video_record_worker.clone(),
+    let character_mutation_worker = worker_client(&bootstrap, "character-mutation-worker", || {
+        a4n_character_mutation_worker_client::CharacterMutationWorkerClient::from_env()
     });
-    let manga_record_worker =
-        Arc::new(a4n_manga_record_worker_client::MangaRecordWorkerClient::from_env());
-    let theme_read_worker =
-        Arc::new(a4n_theme_read_worker_client::ThemeReadWorkerClient::from_env());
+    let manga_record_worker = Some(Arc::new(MangaRpcClient::from_registry(
+        bootstrap.package_workers(),
+    )));
+    let theme_read_worker = worker_client(&bootstrap, "theme-read-worker", || {
+        a4n_theme_read_worker_client::ThemeReadWorkerClient::from_env()
+    });
     let artifact_media_publication_application = artifact_media_worker
         .clone()
         .map(|client| client as Arc<dyn a4n_artifact_media_contract::ArtifactMediaPublicationPort>);
@@ -183,31 +254,103 @@ async fn initialize_runtime_with_ports(
         generation_lifecycle_application: orchestrator.clone(),
         generation_cleanup_application: orchestrator.clone(),
         source_sync_read_application: orchestrator.clone(),
-        source_sync_mutation_application: orchestrator.clone(),
-        shooting_script_current_application: novel_planning_worker.clone(),
-        shooting_script_unit_progress_application: novel_planning_worker.clone(),
-        shooting_script_record_mutation_application: novel_planning_worker.clone(),
+        source_sync_mutation_application: Arc::new(a4n_orchestrator::SourceSyncMutations::new(
+            orchestrator.clone(),
+            galgame_record_worker.clone(),
+        )),
+        shooting_script_current_application: selected_port!(
+            novel_planning_worker.clone(),
+            a4n_api_contract::shooting_script::ShootingScriptCurrentReadApplicationPort,
+            "novel-management"
+        ),
+        shooting_script_unit_progress_application: selected_port!(
+            novel_planning_worker.clone(),
+            a4n_api_contract::shooting_script::ShootingScriptUnitProgressReadApplicationPort,
+            "novel-management"
+        ),
+        shooting_script_record_mutation_application: selected_port!(
+            novel_planning_worker.clone(),
+            a4n_api_contract::shooting_script::ShootingScriptRecordMutationApplicationPort,
+            "novel-management"
+        ),
         shooting_script_generation_application: orchestrator.clone(),
         auth_read_application: auth_application.clone(),
         auth_mutation_application: auth_application,
-        admin_read_application: admin_worker.clone(),
+        admin_read_application: selected_port!(
+            admin_worker.clone(),
+            a4n_api_contract::admin::AdminReadApplicationPort,
+            "platform"
+        ),
         model_usage_read_application: orchestrator.clone(),
-        admin_mutation_application: admin_worker.clone(),
-        notification_application: admin_worker,
-        project_status_read_application: project_status_worker.clone(),
-        project_status_mutation_application: project_status_worker,
-        project_collaboration_application: project_collaboration_worker,
-        project_access_application: project_access_worker,
-        project_read_application: project_read_worker,
-        project_source_snapshot_read_application: source_snapshot_worker,
-        project_mutation_application: project_mutation_worker,
-        project_asset_graph_application: asset_graph_worker,
+        admin_mutation_application: selected_port!(
+            admin_worker.clone(),
+            a4n_api_contract::admin::AdminMutationApplicationPort,
+            "platform"
+        ),
+        notification_application: selected_port!(
+            admin_worker,
+            a4n_api_contract::notifications::NotificationApplicationPort,
+            "platform"
+        ),
+        project_status_read_application: selected_port!(
+            project_status_worker.clone(),
+            a4n_api_contract::project::ProjectStatusReadApplicationPort,
+            "novel-management"
+        ),
+        project_status_mutation_application: selected_port!(
+            project_status_worker,
+            a4n_api_contract::project::ProjectStatusMutationApplicationPort,
+            "novel-management"
+        ),
+        project_collaboration_application: selected_port!(
+            project_collaboration_worker,
+            a4n_api_contract::collaboration::ProjectCollaborationApplicationPort,
+            "platform"
+        ),
+        project_access_application: selected_port!(
+            project_access_worker,
+            a4n_api_contract::collaboration::ProjectAccessApplicationPort,
+            "platform"
+        ),
+        project_read_application: selected_port!(
+            project_read_worker,
+            a4n_api_contract::project::ProjectReadApplicationPort,
+            "novel-management"
+        ),
+        project_source_snapshot_read_application: selected_port!(
+            source_snapshot_worker,
+            a4n_api_contract::project::ProjectSourceSnapshotReadApplicationPort,
+            "lineage-view"
+        ),
+        project_mutation_application: selected_port!(
+            project_mutation_worker.clone(),
+            a4n_api_contract::project::ProjectMutationApplicationPort,
+            "novel-management"
+        ),
+        project_text_asset_application: selected_port!(
+            project_mutation_worker,
+            a4n_api_contract::canvas::ProjectTextAssetApplicationPort,
+            "novel-management"
+        ),
+        project_asset_graph_application: selected_port!(
+            asset_graph_worker,
+            a4n_api_contract::project::ProjectAssetGraphApplicationPort,
+            "novel-management"
+        ),
         project_duplication_application: orchestrator.clone(),
         project_family_transfer_application: orchestrator.clone(),
         project_bundle_transfer_application: orchestrator.clone(),
         canvas_project_transfer_application: orchestrator.clone(),
-        chapter_scene_read_application: chapter_scene_worker.clone(),
-        chapter_scene_mutation_application: chapter_scene_worker,
+        chapter_scene_read_application: selected_port!(
+            chapter_scene_worker.clone(),
+            a4n_api_contract::chapter::ChapterSceneReadApplicationPort,
+            "novel-management"
+        ),
+        chapter_scene_mutation_application: selected_port!(
+            chapter_scene_worker,
+            a4n_api_contract::chapter::ChapterSceneMutationApplicationPort,
+            "novel-management"
+        ),
         chapter_scene_generation_application: orchestrator.clone(),
         optimize_session_read_application: orchestrator.clone(),
         optimize_agent_tool_application: orchestrator.clone(),
@@ -223,45 +366,129 @@ async fn initialize_runtime_with_ports(
         cleanup_outbox_application: orchestrator.clone(),
         character_discovery_application: orchestrator.clone(),
         character_profile_sync_application: orchestrator.clone(),
-        workflow_read_application: workflow_read_worker.clone(),
-        workflow_task_lookup_application: workflow_read_worker.clone(),
-        task_read_application: workflow_read_worker,
+        workflow_read_application: selected_port!(
+            workflow_read_worker.clone(),
+            a4n_api_contract::workflow::WorkflowReadApplicationPort,
+            "platform"
+        ),
+        workflow_task_lookup_application: selected_port!(
+            workflow_read_worker.clone(),
+            a4n_api_contract::workflow::WorkflowTaskLookupApplicationPort,
+            "platform"
+        ),
+        task_read_application: selected_port!(
+            workflow_read_worker,
+            a4n_api_contract::task::TaskReadApplicationPort,
+            "platform"
+        ),
         task_cancellation_application: task_queue_application.clone(),
         task_queue_stats_application: task_queue_application,
         workflow_cancellation_application,
-        object_profile_read_application: object_profile_worker.clone(),
-        object_profile_mutation_application: object_profile_worker,
-        scene_profile_read_application: scene_profile_worker.clone(),
-        scene_profile_mutation_application: scene_profile_worker.clone(),
-        scene_profile_record_sync_application: scene_profile_worker,
-        character_profile_overview_read_application: character_mutation_worker.clone(),
-        character_timeline_read_application: character_mutation_worker.clone(),
-        character_profile_mutation_application: character_mutation_worker.clone(),
-        character_profile_timeline_mutation_application: character_mutation_worker.clone(),
-        character_profile_attribute_mutation_application: character_mutation_worker.clone(),
-        character_profile_attribute_deletion_application: character_mutation_worker.clone(),
+        object_profile_read_application: selected_port!(
+            object_profile_worker.clone(),
+            a4n_api_contract::profile::ObjectProfileReadApplicationPort,
+            "novel-management"
+        ),
+        object_profile_mutation_application: selected_port!(
+            object_profile_worker,
+            a4n_api_contract::profile::ObjectProfileMutationApplicationPort,
+            "novel-management"
+        ),
+        scene_profile_read_application: selected_port!(
+            scene_profile_worker.clone(),
+            a4n_api_contract::profile::SceneProfileReadApplicationPort,
+            "novel-management"
+        ),
+        scene_profile_mutation_application: selected_port!(
+            scene_profile_worker.clone(),
+            a4n_api_contract::profile::SceneProfileMutationApplicationPort,
+            "novel-management"
+        ),
+        scene_profile_record_sync_application: selected_port!(
+            scene_profile_worker,
+            a4n_api_contract::profile::SceneProfileRecordSyncApplicationPort,
+            "novel-management"
+        ),
+        character_profile_overview_read_application: selected_port!(
+            character_mutation_worker.clone(),
+            a4n_api_contract::character::CharacterProfileOverviewReadApplicationPort,
+            "novel-management"
+        ),
+        character_timeline_read_application: selected_port!(
+            character_mutation_worker.clone(),
+            a4n_api_contract::character::CharacterTimelineReadApplicationPort,
+            "novel-management"
+        ),
+        character_profile_mutation_application: selected_port!(
+            character_mutation_worker.clone(),
+            a4n_api_contract::character::CharacterProfileMutationApplicationPort,
+            "novel-management"
+        ),
+        character_profile_timeline_mutation_application: selected_port!(
+            character_mutation_worker.clone(),
+            a4n_api_contract::character::CharacterProfileTimelineMutationApplicationPort,
+            "novel-management"
+        ),
+        character_profile_attribute_mutation_application: selected_port!(
+            character_mutation_worker.clone(),
+            a4n_api_contract::character::CharacterProfileAttributeMutationApplicationPort,
+            "novel-management"
+        ),
+        character_profile_attribute_deletion_application: selected_port!(
+            character_mutation_worker.clone(),
+            a4n_api_contract::character::CharacterProfileAttributeDeletionApplicationPort,
+            "novel-management"
+        ),
         character_implicit_review_check_application: orchestrator.clone(),
         character_implicit_review_preview_application: orchestrator.clone(),
         character_implicit_review_apply_application: orchestrator.clone(),
         character_implicit_review_read_application: orchestrator.clone(),
-        character_profile_deletion_application: character_mutation_worker,
+        character_profile_deletion_application: selected_port!(
+            character_mutation_worker,
+            a4n_api_contract::character::CharacterProfileDeletionApplicationPort,
+            "novel-management"
+        ),
         character_conflict_application: orchestrator.clone(),
-        foreshadowing_read_application: foreshadowing_worker.clone(),
-        foreshadowing_mutation_application: foreshadowing_worker,
-        blueprint_read_application: blueprint_worker.clone(),
+        foreshadowing_read_application: selected_port!(
+            foreshadowing_worker.clone(),
+            a4n_api_contract::profile::ForeshadowingReadApplicationPort,
+            "novel-management"
+        ),
+        foreshadowing_mutation_application: selected_port!(
+            foreshadowing_worker,
+            a4n_api_contract::profile::ForeshadowingMutationApplicationPort,
+            "novel-management"
+        ),
+        blueprint_read_application: selected_port!(
+            blueprint_worker,
+            a4n_api_contract::blueprint::BlueprintReadApplicationPort,
+            "novel-management"
+        ),
         blueprint_generation_preview_application: orchestrator.clone(),
         blueprint_refinement_preview_application: orchestrator.clone(),
         blueprint_generation_application: orchestrator.clone(),
         blueprint_refinement_application: orchestrator.clone(),
         blueprint_mutation_application: orchestrator.clone(),
-        chapter_content_read_application: chapter_content_worker,
+        chapter_content_read_application: selected_port!(
+            chapter_content_worker.clone(),
+            a4n_api_contract::chapter::ChapterContentReadApplicationPort,
+            "novel-management"
+        ),
         chapter_content_mutation_application,
         chapter_content_sync_application,
         chapter_generation_request_preview_application: orchestrator.clone(),
         chapter_generation_rag_preparation_application: orchestrator.clone(),
         chapter_generation_application: orchestrator.clone(),
-        outline_read_application: outline_worker.clone(),
-        outline_mutation_application: outline_worker.clone(),
+        outline_read_application: selected_port!(
+            outline_worker.clone(),
+            a4n_api_contract::outline::OutlineReadApplicationPort,
+            "novel-management"
+        ),
+        outline_mutation_application: selected_port!(
+            outline_worker,
+            a4n_api_contract::outline::OutlineMutationApplicationPort,
+            "novel-management"
+        ),
         outline_generation_application: orchestrator.clone(),
         outline_part_generation_preview_application: orchestrator.clone(),
         outline_part_mutation_preview_application: orchestrator.clone(),
@@ -270,43 +497,135 @@ async fn initialize_runtime_with_ports(
         outline_chapter_count_generation_preview_application: orchestrator.clone(),
         outline_chapter_regeneration_preview_application: orchestrator.clone(),
         outline_beat_mapping_preview_application: orchestrator.clone(),
-        theme_read_application: theme_read_worker.clone(),
-        theme_mutation_application: theme_read_worker,
-        config_read_application: config_read_worker.clone(),
-        config_mutation_application: config_read_worker.clone(),
-        settings_export_application: config_read_worker.clone(),
-        settings_import_application: config_read_worker,
+        theme_read_application: selected_port!(
+            theme_read_worker.clone(),
+            a4n_api_contract::theme::ThemeReadApplicationPort,
+            "platform"
+        ),
+        theme_mutation_application: selected_port!(
+            theme_read_worker,
+            a4n_api_contract::theme::ThemeMutationApplicationPort,
+            "platform"
+        ),
+        config_read_application: selected_port!(
+            config_read_worker.clone(),
+            a4n_api_contract::config::ConfigReadApplicationPort,
+            "platform"
+        ),
+        config_mutation_application: selected_port!(
+            config_read_worker.clone(),
+            a4n_api_contract::config::ConfigMutationApplicationPort,
+            "platform"
+        ),
+        settings_export_application: selected_port!(
+            config_read_worker.clone(),
+            a4n_api_contract::config::SettingsExportApplicationPort,
+            "platform"
+        ),
+        settings_import_application: selected_port!(
+            config_read_worker,
+            a4n_api_contract::config::SettingsImportApplicationPort,
+            "platform"
+        ),
         prompt_read_application,
         prompt_mutation_application,
-        agent_thread_mutation_application: agent_worker.clone(),
-        agent_thread_read_application: agent_worker.clone(),
-        agent_run_mutation_application: agent_worker.clone(),
-        agent_run_read_application: agent_worker.clone(),
-        agent_delegation_application: agent_worker.clone(),
-        agent_tool_read_application: agent_worker.clone(),
-        agent_skill_application: agent_worker.clone(),
-        agent_event_read_application: agent_worker.clone(),
-        agent_memory_read_application: agent_worker.clone(),
-        agent_memory_mutation_application: agent_worker.clone(),
-        agent_approval_application: agent_worker.clone(),
-        agent_resource_access_application,
-        agent_worker_application,
-        canvas_read_application: canvas_record_worker.clone(),
-        canvas_mutation_application: canvas_record_worker,
-        canvas_render_text_application: orchestrator.clone(),
-        canvas_llm_text_application: orchestrator.clone(),
-        canvas_image_application: orchestrator.clone(),
-        canvas_video_application: orchestrator.clone(),
-        canvas_preview_application: orchestrator.clone(),
-        canvas_editing_application: orchestrator.clone(),
-        canvas_probe_application: orchestrator.clone(),
-        canvas_output_application: orchestrator.clone(),
-        canvas_image_import_application: orchestrator.clone(),
-        canvas_video_import_application: orchestrator.clone(),
-        canvas_audio_import_application: orchestrator.clone(),
-        canvas_graph_preparation_application: orchestrator.clone(),
-        canvas_graph_execution_application: orchestrator.clone(),
-        canvas_graph_failure_application: orchestrator.clone(),
+        agent: AgentApplicationPorts {
+            generation_binding_application: selected_port!(agent_worker.clone(), a4n_agent_runtime_contract::AgentGenerationBindingApplicationPort, "agent"),
+            generation_cancel_application: selected_port!(agent_worker.clone(), a4n_agent_runtime_contract::AgentGenerationCancelApplicationPort, "agent"),
+            workflow_cancel_application: selected_port!(agent_worker.clone(), a4n_agent_runtime_contract::AgentWorkflowCancelApplicationPort, "agent"),
+            external_task_wait_application: selected_port!(agent_worker.clone(), a4n_agent_runtime_contract::AgentExternalTaskWaitApplicationPort, "agent"),
+            workflow_binding_application: selected_port!(agent_worker.clone(), a4n_agent_runtime_contract::AgentWorkflowBindingApplicationPort, "agent"),
+            thread_mutation_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentThreadMutationApplicationPort,
+                "agent"
+            ),
+            thread_read_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentThreadReadApplicationPort,
+                "agent"
+            ),
+            run_mutation_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentRunMutationApplicationPort,
+                "agent"
+            ),
+            run_read_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentRunReadApplicationPort,
+                "agent"
+            ),
+            delegation_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentDelegationApplicationPort,
+                "agent"
+            ),
+            tool_read_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentToolReadApplicationPort,
+                "agent"
+            ),
+            skill_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentSkillApplicationPort,
+                "agent"
+            ),
+            event_read_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentEventReadApplicationPort,
+                "agent"
+            ),
+            memory_read_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentMemoryReadApplicationPort,
+                "agent"
+            ),
+            memory_mutation_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentMemoryMutationApplicationPort,
+                "agent"
+            ),
+            approval_application: selected_port!(
+                agent_worker.clone(),
+                a4n_api_contract::agent::AgentApprovalApplicationPort,
+                "agent"
+            ),
+            resource_access_application: agent_rpc.clone(),
+            host_application: agent_rpc,
+        },
+        canvas: CanvasApplicationPorts {
+            read_application: selected_port!(
+                canvas_record_worker.clone(),
+                a4n_api_contract::canvas::CanvasReadApplicationPort,
+                "canvas"
+            ),
+            mutation_application: selected_port!(
+                canvas_record_worker.clone(),
+                a4n_api_contract::canvas::CanvasMutationApplicationPort,
+                "canvas"
+            ),
+            text_application: orchestrator.clone(),
+            node_worker: selected_port!(
+                canvas_record_worker.clone(),
+                a4n_canvas_record_worker_contract::CanvasNodeWorkerPort,
+                "canvas"
+            ),
+            image_application: orchestrator.clone(),
+            video_application: orchestrator.clone(),
+            preview_application: orchestrator.clone(),
+            editing_application: orchestrator.clone(),
+            result_node_application: orchestrator.clone(),
+            image_import_application: orchestrator.clone(),
+            video_import_application: orchestrator.clone(),
+            media_import_authorization: orchestrator.clone(),
+            graph_preparation_application: selected_port!(
+                canvas_record_worker,
+                a4n_canvas_record_worker_contract::CanvasGraphPreparationApplicationPort,
+                "canvas"
+            ),
+            graph_execution_application: orchestrator.clone(),
+            graph_failure_application: orchestrator.clone(),
+        },
         package_read_application,
         package_mutation_application,
         import_analysis_progress_application: orchestrator.clone(),
@@ -322,35 +641,60 @@ async fn initialize_runtime_with_ports(
         chapter_analysis_resume_application: orchestrator.clone(),
         chapter_analysis_generation_preview_application: orchestrator.clone(),
         chapter_analysis_resume_preview_application: orchestrator.clone(),
-        import_review_ingestion_application: orchestrator.clone(),
-        import_review_acceptance_application: orchestrator.clone(),
-        import_review_mutation_application: import_review_worker.clone(),
-        import_review_read_application: import_review_worker,
+        external_import: ExternalImportApplicationPorts {
+            ingestion_application: orchestrator.clone(),
+            acceptance_application: orchestrator.clone(),
+            mutation_application: selected_port!(
+                import_review_worker.clone(),
+                a4n_api_contract::import_review::ImportReviewMutationApplicationPort,
+                "external-import"
+            ),
+            read_application: selected_port!(
+                import_review_worker,
+                a4n_api_contract::import_review::ImportReviewReadApplicationPort,
+                "external-import"
+            ),
+        },
         project_export_application: orchestrator.clone(),
-        galgame_export_application: orchestrator.clone(),
-        video_record_read_application: video_record_worker.clone(),
-        video_record_mutation_application,
-        video_chapter_import_application: orchestrator.clone(),
-        video_reference_media_import_application: orchestrator.clone(),
-        video_assembly_import_application: orchestrator.clone(),
-        video_canvas_import_application: orchestrator.clone(),
-        video_trim_application: orchestrator.clone(),
-        video_assembly_planning_application: orchestrator.clone(),
-        video_assembly_push_application: orchestrator.clone(),
-        video_assembly_postprocess_application: orchestrator.clone(),
-        video_record_completion_application: orchestrator.clone(),
-        video_tail_frame_application: orchestrator.clone(),
-        video_record_failure_application: orchestrator.clone(),
-        video_record_lifecycle_application: orchestrator.clone(),
-        video_canvas_media_application: orchestrator.clone(),
+        video: VideoApplicationPorts {
+            media_application: Arc::new(VideoMediaRpcClient::from_catalog()),
+            chapter_record_application: video_rpc.clone(),
+            chapter_import_application: orchestrator.clone(),
+            reference_media_import_application: video_rpc.clone(),
+            assembly_import_application: orchestrator.clone(),
+            canvas_import_application: orchestrator.clone(),
+            trim_application: orchestrator.clone(),
+            assembly_planning_application: video_rpc.clone(),
+            assembly_push_application: video_rpc.clone(),
+            assembly_postprocess_application: video_rpc.clone(),
+            record_completion_application: orchestrator.clone(),
+            tail_frame_application: orchestrator.clone(),
+            record_failure_application: orchestrator.clone(),
+            record_lifecycle_application: orchestrator.clone(),
+            canvas_media_application: orchestrator.clone(),
+            prompt_read_application: video_rpc.clone(),
+            prompt_mutation_application: orchestrator.clone(),
+            prompt_timeline_application: video_rpc.clone(),
+            segment_plan_application: video_rpc,
+            provider_config: orchestrator.clone(),
+            provider_execution: orchestrator.clone(),
+            generation_application: orchestrator.clone(),
+            canvas_request_preview_application: orchestrator.clone(),
+            chapter_request_preview_application: orchestrator.clone(),
+            reference_request_preview_application: orchestrator.clone(),
+        },
         chapter_visual_plan_read_application: orchestrator.clone(),
-        chapter_visual_plan_record_read_application: novel_planning_worker.clone(),
+        chapter_visual_plan_record_read_application: selected_port!(
+            novel_planning_worker.clone(),
+            a4n_api_contract::chapter_visual_plan::ChapterVisualPlanRecordReadApplicationPort,
+            "novel-management"
+        ),
         chapter_visual_plan_mutation_application: orchestrator.clone(),
-        chapter_visual_plan_record_persistence_application: novel_planning_worker.clone(),
-        video_prompt_read_application: video_record_worker.clone(),
-        video_prompt_mutation_application: orchestrator.clone(),
-        video_prompt_timeline_application: orchestrator.clone(),
-        video_prompt_draft_application,
+        chapter_visual_plan_record_persistence_application: selected_port!(
+            novel_planning_worker.clone(),
+            a4n_api_contract::chapter_visual_plan::ChapterVisualPlanRecordPersistenceApplicationPort,
+            "novel-management"
+        ),
         image_record_read_application: orchestrator.clone(),
         image_reference_read_application,
         image_library_read_application,
@@ -363,7 +707,6 @@ async fn initialize_runtime_with_ports(
         image_publication_recovery_application: orchestrator.clone(),
         image_publication_recovery_read_application: orchestrator.clone(),
         image_media_reference_application,
-        galgame_image_generation_application: orchestrator.clone(),
         image_canvas_request_preview_application: orchestrator.clone(),
         image_batch_request_preview_application: orchestrator.clone(),
         image_object_profile_request_preview_application: orchestrator.clone(),
@@ -371,40 +714,73 @@ async fn initialize_runtime_with_ports(
         image_scene_request_preview_application: orchestrator.clone(),
         image_generation_task_application: orchestrator.clone(),
         image_profile_prompt_application: orchestrator.clone(),
-        profile_material_read_application: profile_material_worker.clone(),
-        profile_material_mutation_application: profile_material_worker,
+        profile_material_read_application: selected_port!(
+            profile_material_worker.clone(),
+            a4n_api_contract::profile::ProfileMaterialReadApplicationPort,
+            "novel-management"
+        ),
+        profile_material_mutation_application: selected_port!(
+            profile_material_worker,
+            a4n_api_contract::profile::ProfileMaterialMutationApplicationPort,
+            "novel-management"
+        ),
         profile_material_upload_application: orchestrator.clone(),
-        portrait_record_read_application: portrait_worker.clone(),
-        portrait_record_mutation_application: portrait_worker,
+        portrait_record_read_application: selected_port!(
+            portrait_worker.clone(),
+            a4n_api_contract::portrait::PortraitRecordReadApplicationPort,
+            "novel-management"
+        ),
+        portrait_record_mutation_application: selected_port!(
+            portrait_worker,
+            a4n_api_contract::portrait::PortraitRecordMutationApplicationPort,
+            "novel-management"
+        ),
         portrait_prompt_request_preview_application: orchestrator.clone(),
         portrait_image_request_preview_application: orchestrator.clone(),
         portrait_prompt_application: orchestrator.clone(),
         portrait_upload_application: orchestrator.clone(),
         portrait_generation_application: orchestrator.clone(),
-        video_provider_config: orchestrator.clone(),
-        video_provider_execution: orchestrator.clone(),
-        video_generation_application: orchestrator.clone(),
-        canvas_video_request_preview_application: orchestrator.clone(),
-        chapter_video_request_preview_application: orchestrator.clone(),
-        reference_media_video_request_preview_application: orchestrator.clone(),
-        galgame_pipeline_execution_application: orchestrator.clone(),
-        galgame_pipeline_preview_application: orchestrator.clone(),
-        galgame_pipeline_read_application: orchestrator.clone(),
-        galgame_pipeline_cancellation_application: orchestrator.clone(),
-        galgame_asset_plan_application: orchestrator.clone(),
-        galgame_asset_generation_application: orchestrator.clone(),
-        galgame_record_mutation_application: orchestrator.clone(),
-        galgame_story_graph_mutation_application: orchestrator.clone(),
-        galgame_media_mutation_application: orchestrator.clone(),
-        manga_pipeline_execution_application: orchestrator.clone(),
+        galgame: GalgameApplicationPorts {
+            export_application: galgame_record_worker.clone(),
+            image_generation_application: orchestrator.clone(),
+            pipeline_execution_application: orchestrator.clone(),
+            pipeline_preview_application: orchestrator.clone(),
+            pipeline_read_application: orchestrator.clone(),
+            pipeline_cancellation_application: orchestrator.clone(),
+            records_application: galgame_record_worker.clone(),
+            asset_generation_application: galgame_record_worker.clone(),
+            story_graph_mutation_application: galgame_record_worker.clone(),
+            media_mutation_application: galgame_record_worker,
+        },
         media_authoring_application: orchestrator.clone(),
-        manga_pipeline_preview_application: orchestrator.clone(),
-        manga_pipeline_read_application: manga_record_worker.clone(),
-        manga_record_read_application: manga_record_worker,
-        manga_record_mutation_application: orchestrator.clone(),
-        manga_pipeline_artifact_application: orchestrator.clone(),
-        galgame_read_application: orchestrator.clone(),
-        inspiration_history_read_application: inspiration_worker,
+        manga: MangaApplicationPorts {
+            pipeline_execution_application: orchestrator.clone(),
+            pipeline_preview_application: selected_port!(
+                manga_record_worker.clone(),
+                a4n_api_contract::manga::MangaPipelinePreviewApplicationPort,
+                "manga"
+            ),
+            pipeline_read_application: selected_port!(
+                manga_record_worker.clone(),
+                a4n_api_contract::manga::MangaPipelineReadApplicationPort,
+                "manga"
+            ),
+            pipeline_worker: selected_port!(
+                manga_record_worker.clone(),
+                a4n_api_contract::manga::MangaPipelineWorkerPort,
+                "manga"
+            ),
+            record_application: selected_port!(
+                manga_record_worker,
+                a4n_api_contract::manga::MangaRecordApplicationPort,
+                "manga"
+            ),
+        },
+        inspiration_history_read_application: selected_port!(
+            inspiration_worker,
+            a4n_api_contract::inspiration::InspirationHistoryReadApplicationPort,
+            "novel-management"
+        ),
         inspiration_generation_application: orchestrator.clone(),
         inspiration_request_application: orchestrator.clone(),
     };
@@ -422,19 +798,23 @@ struct ArtifactMediaImageReferenceAdapter {
     client: Arc<a4n_artifact_media_client::ArtifactMediaWorkerClient>,
 }
 
+fn require_worker<'a, T>(worker: Option<&'a Arc<T>>, capability: &str) -> Result<&'a T, AppError> {
+    worker
+        .map(Arc::as_ref)
+        .ok_or_else(|| missing_worker_configuration(capability))
+}
+
 struct WorkflowCancellationAdapter {
-    lifecycle: Arc<dyn a4n_api_contract::workflow::WorkflowLifecycleApplicationPort>,
+    lifecycle: Option<Arc<a4n_workflow_lifecycle_worker_client::WorkflowLifecycleWorkerClient>>,
     side_effects: Arc<dyn a4n_api_contract::workflow::WorkflowCancellationSideEffectsPort>,
 }
 
 #[async_trait::async_trait]
 impl a4n_api_contract::workflow::WorkflowCancellationPort for WorkflowCancellationAdapter {
-    async fn mark_running(&self, workflow_run_id: i64) -> Result<(), AppError> {
-        self.lifecycle.mark_running(workflow_run_id).await
-    }
-
     async fn cancel(&self, workflow_run_id: i64, reason: &str) -> Result<bool, AppError> {
-        let cancellation = self.lifecycle.cancel(workflow_run_id, reason).await?;
+        let cancellation = require_worker(self.lifecycle.as_ref(), "platform")?
+            .cancel(workflow_run_id, reason)
+            .await?;
         let cancelled = cancellation.cancelled;
         self.side_effects
             .apply_cancellation_side_effects(cancellation, reason)
@@ -447,56 +827,14 @@ impl a4n_api_contract::workflow::WorkflowCancellationPort for WorkflowCancellati
         workflow_run_id: i64,
         active_task_id: &str,
     ) -> Result<(), AppError> {
-        self.lifecycle
+        require_worker(self.lifecycle.as_ref(), "platform")?
             .resume_with_active_task(workflow_run_id, active_task_id)
             .await
     }
 }
 
-struct VideoRecordMutationAdapter {
-    worker: Arc<a4n_video_record_worker_client::VideoRecordWorkerClient>,
-    orchestrator: Arc<dyn a4n_api_contract::video::VideoRecordMutationApplicationPort>,
-}
-
-#[async_trait::async_trait]
-impl a4n_api_contract::video::VideoRecordMutationApplicationPort for VideoRecordMutationAdapter {
-    async fn update(
-        &self,
-        user_id: i64,
-        video_id: i64,
-        input: a4n_api_contract::video::UpdateGeneratedVideoInput,
-    ) -> Result<a4n_api_contract::video::GeneratedVideoSummary, a4n_error::AppError> {
-        self.worker.update_record(user_id, video_id, input).await
-    }
-
-    async fn select_segment(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        chapter_id: i64,
-        video_id: i64,
-        input: a4n_api_contract::video::SelectSegmentVideoInput,
-    ) -> Result<a4n_api_contract::video::GeneratedVideoSummary, a4n_error::AppError> {
-        self.worker
-            .select_segment(user_id, project_id, chapter_id, video_id, input)
-            .await
-    }
-
-    async fn delete(
-        &self,
-        user_id: i64,
-        video_id: i64,
-    ) -> Result<a4n_api_contract::video::VideoRecordDeleteResult, a4n_error::AppError> {
-        self.orchestrator.delete(user_id, video_id).await
-    }
-}
-
-struct VideoPromptDraftAdapter {
-    worker: Arc<a4n_video_record_worker_client::VideoRecordWorkerClient>,
-}
-
 struct ChapterContentMutationAdapter {
-    worker: Arc<a4n_chapter_content_worker_client::ChapterContentWorkerClient>,
+    worker: Option<Arc<a4n_chapter_content_worker_client::ChapterContentWorkerClient>>,
     sync: Arc<dyn a4n_api_contract::chapter::ChapterContentSyncApplicationPort>,
 }
 
@@ -510,7 +848,9 @@ impl a4n_api_contract::chapter::ChapterContentMutationApplicationPort
         host_port: &dyn a4n_api_contract::chapter::ChapterDerivedCleanupHostPort,
         input: a4n_api_contract::chapter::UpdateChapterContentInput,
     ) -> Result<i64, a4n_error::AppError> {
-        let result = self.worker.update_content(user_id, input).await?;
+        let result = require_worker(self.worker.as_ref(), "novel-management")?
+            .update_content(user_id, input)
+            .await?;
         if let Err(error) = self.sync.settle(host_port, result.workflow_run_id).await {
             tracing::warn!(
                 chapter_id = result.chapter_id,
@@ -528,7 +868,9 @@ impl a4n_api_contract::chapter::ChapterContentMutationApplicationPort
         host_port: &dyn a4n_api_contract::chapter::ChapterDerivedCleanupHostPort,
         input: a4n_api_contract::chapter::ImportChapterInput,
     ) -> Result<i64, a4n_error::AppError> {
-        let result = self.worker.import_content(user_id, input).await?;
+        let result = require_worker(self.worker.as_ref(), "novel-management")?
+            .import_content(user_id, input)
+            .await?;
         if let Err(error) = self.sync.settle(host_port, result.workflow_run_id).await {
             tracing::warn!(
                 chapter_id = result.chapter_id,
@@ -538,29 +880,6 @@ impl a4n_api_contract::chapter::ChapterContentMutationApplicationPort
             );
         }
         Ok(result.chapter_id)
-    }
-}
-
-#[async_trait::async_trait]
-impl a4n_api_contract::video::VideoPromptDraftApplicationPort for VideoPromptDraftAdapter {
-    async fn load_video_segment_plan_draft(
-        &self,
-        user_id: i64,
-        input: a4n_api_contract::video::LoadVideoSegmentPlanDraftInput,
-    ) -> Result<a4n_api_contract::video::VideoSegmentPlanDraftSummary, a4n_error::AppError> {
-        self.worker
-            .load_video_segment_plan_draft(user_id, input)
-            .await
-    }
-
-    async fn update_video_segment_plan_draft_recipe(
-        &self,
-        user_id: i64,
-        input: a4n_api_contract::video::UpdateVideoSegmentPlanDraftRecipeInput,
-    ) -> Result<(), a4n_error::AppError> {
-        self.worker
-            .update_video_segment_plan_draft_recipe(user_id, input)
-            .await
     }
 }
 
@@ -621,8 +940,9 @@ impl a4n_api_contract::image::ImageMediaReferencePort for ArtifactMediaImageRefe
 
 fn artifact_media_worker_for_profile(
     runtime_profile: RuntimeProfile,
+    enabled: bool,
 ) -> Result<Option<Arc<a4n_artifact_media_client::ArtifactMediaWorkerClient>>, AppError> {
-    if !matches!(runtime_profile, RuntimeProfile::Sidecar) {
+    if !enabled || !matches!(runtime_profile, RuntimeProfile::Sidecar) {
         return Ok(None);
     }
 
@@ -635,4 +955,37 @@ fn artifact_media_worker_for_profile(
         },
     )?;
     Ok(Some(Arc::new(client)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppError, Arc, worker_client_if};
+
+    #[test]
+    fn missing_required_worker_rejects_assembly_instead_of_creating_a_partial_host() {
+        fn bind() -> Result<Arc<dyn a4n_api_contract::admin::AdminReadApplicationPort>, AppError> {
+            Ok(selected_port!(
+                None::<Arc<a4n_admin_worker_client::AdminWorkerClient>>,
+                a4n_api_contract::admin::AdminReadApplicationPort,
+                "platform"
+            ))
+        }
+        let error = bind()
+            .err()
+            .expect("missing Core Worker must reject initialization");
+        assert!(matches!(error, AppError::ConfigError(_)));
+    }
+
+    #[test]
+    fn unselected_worker_does_not_construct_client() {
+        let mut constructed = false;
+        assert!(
+            worker_client_if(false, || {
+                constructed = true;
+                ()
+            })
+            .is_none()
+        );
+        assert!(!constructed);
+    }
 }

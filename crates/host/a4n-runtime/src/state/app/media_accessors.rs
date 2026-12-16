@@ -10,25 +10,25 @@ impl AppState {
     pub(crate) fn import_review_ingestion_application(
         &self,
     ) -> &dyn a4n_novel_host_contract::ImportReviewIngestionApplicationPort {
-        self.import_review_ingestion_application.as_ref()
+        self.external_import.ingestion_application.as_ref()
     }
 
     pub(crate) fn import_review_acceptance_application(
         &self,
     ) -> &dyn a4n_api_contract::import_review::ImportReviewAcceptanceApplicationPort {
-        self.import_review_acceptance_application.as_ref()
+        self.external_import.acceptance_application.as_ref()
     }
 
     pub(crate) fn import_review_mutation_application(
         &self,
     ) -> &dyn a4n_api_contract::import_review::ImportReviewMutationApplicationPort {
-        self.import_review_mutation_application.as_ref()
+        self.external_import.mutation_application.as_ref()
     }
 
     pub(crate) fn import_review_read_application(
         &self,
     ) -> &dyn a4n_api_contract::import_review::ImportReviewReadApplicationPort {
-        self.import_review_read_application.as_ref()
+        self.external_import.read_application.as_ref()
     }
 
     pub(crate) fn project_export_application(
@@ -40,97 +40,97 @@ impl AppState {
     pub(crate) fn galgame_export_application(
         &self,
     ) -> &dyn a4n_api_contract::export::GalgameExportApplicationPort {
-        self.galgame_export_application.as_ref()
+        self.galgame.export_application.as_ref()
     }
 
-    pub(crate) fn video_record_read_application(
+    pub(crate) fn video_media_application(
         &self,
-    ) -> &dyn a4n_api_contract::video::VideoRecordReadApplicationPort {
-        self.video_record_read_application.as_ref()
+    ) -> &dyn a4n_api_contract::video::VideoMediaApplicationPort {
+        self.video.media_application.as_ref()
     }
 
-    pub(crate) fn video_record_mutation_application(
+    pub(crate) fn video_chapter_record_application(
         &self,
-    ) -> &dyn a4n_api_contract::video::VideoRecordMutationApplicationPort {
-        self.video_record_mutation_application.as_ref()
+    ) -> &dyn a4n_api_contract::video::VideoChapterRecordApplicationPort {
+        self.video.chapter_record_application.as_ref()
     }
 
     pub(crate) fn video_chapter_import_application(
         &self,
     ) -> &dyn a4n_api_contract::video::ChapterVideoImportApplicationPort {
-        self.video_chapter_import_application.as_ref()
+        self.video.chapter_import_application.as_ref()
     }
 
     pub(crate) fn video_reference_media_import_application(
         &self,
     ) -> &dyn a4n_api_contract::video::ReferenceMediaVideoImportApplicationPort {
-        self.video_reference_media_import_application.as_ref()
+        self.video.reference_media_import_application.as_ref()
     }
 
     pub(crate) fn video_assembly_import_application(
         &self,
     ) -> &dyn a4n_api_contract::video::AssemblyVideoImportApplicationPort {
-        self.video_assembly_import_application.as_ref()
+        self.video.assembly_import_application.as_ref()
     }
 
     pub(crate) fn video_canvas_import_application(
         &self,
     ) -> &dyn a4n_api_contract::video::CanvasVideoImportApplicationPort {
-        self.video_canvas_import_application.as_ref()
+        self.video.canvas_import_application.as_ref()
     }
 
     pub(crate) fn video_trim_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoTrimApplicationPort {
-        self.video_trim_application.as_ref()
+        self.video.trim_application.as_ref()
     }
 
     pub(crate) fn video_assembly_planning_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoAssemblyPlanningApplicationPort {
-        self.video_assembly_planning_application.as_ref()
+        self.video.assembly_planning_application.as_ref()
     }
 
     pub(crate) fn video_assembly_push_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoAssemblyPushApplicationPort {
-        self.video_assembly_push_application.as_ref()
+        self.video.assembly_push_application.as_ref()
     }
 
     pub(crate) fn video_assembly_postprocess_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoAssemblyPostprocessApplicationPort {
-        self.video_assembly_postprocess_application.as_ref()
+        self.video.assembly_postprocess_application.as_ref()
     }
 
     pub(crate) fn video_record_lifecycle_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoRecordLifecycleApplicationPort {
-        self.video_record_lifecycle_application.as_ref()
+        self.video.record_lifecycle_application.as_ref()
     }
 
     pub(crate) fn video_record_completion_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoRecordCompletionApplicationPort {
-        self.video_record_completion_application.as_ref()
+        self.video.record_completion_application.as_ref()
     }
 
     pub(crate) fn video_tail_frame_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoTailFrameApplicationPort {
-        self.video_tail_frame_application.as_ref()
+        self.video.tail_frame_application.as_ref()
     }
 
     pub(crate) fn video_record_failure_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoRecordFailureApplicationPort {
-        self.video_record_failure_application.as_ref()
+        self.video.record_failure_application.as_ref()
     }
 
     pub(crate) fn video_canvas_media_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoCanvasMediaApplicationPort {
-        self.video_canvas_media_application.as_ref()
+        self.video.canvas_media_application.as_ref()
     }
 
     pub(crate) fn chapter_visual_plan_read_application(
@@ -163,25 +163,25 @@ impl AppState {
     pub(crate) fn video_prompt_read_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoPromptReadApplicationPort {
-        self.video_prompt_read_application.as_ref()
+        self.video.prompt_read_application.as_ref()
     }
 
     pub(crate) fn video_prompt_mutation_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoPromptMutationApplicationPort {
-        self.video_prompt_mutation_application.as_ref()
+        self.video.prompt_mutation_application.as_ref()
     }
 
     pub(crate) fn video_prompt_timeline_application(
         &self,
     ) -> &dyn a4n_api_contract::video::VideoPromptTimelineApplicationPort {
-        self.video_prompt_timeline_application.as_ref()
+        self.video.prompt_timeline_application.as_ref()
     }
 
-    pub(crate) fn video_prompt_draft_application(
+    pub(crate) fn video_segment_plan_application(
         &self,
-    ) -> &dyn a4n_api_contract::video::VideoPromptDraftApplicationPort {
-        self.video_prompt_draft_application.as_ref()
+    ) -> &dyn a4n_api_contract::video::VideoSegmentPlanApplicationPort {
+        self.video.segment_plan_application.as_ref()
     }
 
     pub fn image_record_read_application(
@@ -276,7 +276,7 @@ impl AppState {
     pub(crate) fn galgame_image_generation_application(
         &self,
     ) -> &dyn a4n_image_host_contract::GalgameImageGenerationApplicationPort {
-        self.galgame_image_generation_application.as_ref()
+        self.galgame.image_generation_application.as_ref()
     }
 
     pub(crate) fn image_canvas_request_preview_application(
@@ -384,50 +384,56 @@ impl AppState {
 
     pub(crate) fn galgame_pipeline_execution_application(
         &self,
-    ) -> &dyn a4n_api_contract::galgame::GalgamePipelineExecutionApplicationPort {
-        self.galgame_pipeline_execution_application.as_ref()
+    ) -> &dyn a4n_galgame_host_contract::pipeline::GalgamePipelineExecutionApplicationPort {
+        self.galgame.pipeline_execution_application.as_ref()
     }
 
     pub(crate) fn galgame_pipeline_preview_application(
         &self,
-    ) -> &dyn a4n_api_contract::galgame::GalgamePipelinePreviewApplicationPort {
-        self.galgame_pipeline_preview_application.as_ref()
+    ) -> &dyn a4n_galgame_host_contract::pipeline::GalgamePipelinePreviewApplicationPort {
+        self.galgame.pipeline_preview_application.as_ref()
     }
 
     pub(crate) fn galgame_pipeline_read_application(
         &self,
     ) -> &dyn a4n_api_contract::galgame::GalgamePipelineReadApplicationPort {
-        self.galgame_pipeline_read_application.as_ref()
+        self.galgame.pipeline_read_application.as_ref()
     }
 
     pub(crate) fn galgame_pipeline_cancellation_application(
         &self,
     ) -> &dyn a4n_api_contract::galgame::GalgamePipelineCancellationApplicationPort {
-        self.galgame_pipeline_cancellation_application.as_ref()
+        self.galgame.pipeline_cancellation_application.as_ref()
     }
 
     pub(crate) fn galgame_asset_generation_application(
         &self,
     ) -> &dyn a4n_galgame_host_contract::GalgameAssetGenerationApplicationPort {
-        self.galgame_asset_generation_application.as_ref()
+        self.galgame.asset_generation_application.as_ref()
     }
 
     pub(crate) fn galgame_asset_plan_application(
         &self,
     ) -> &dyn a4n_api_contract::galgame::GalgameAssetPlanApplicationPort {
-        self.galgame_asset_plan_application.as_ref()
+        self.galgame_pipeline_records()
     }
 
-    pub(crate) fn galgame_record_mutation_application(
+    pub(crate) fn galgame_script_application(
         &self,
-    ) -> &dyn a4n_api_contract::galgame::GalgameRecordMutationApplicationPort {
-        self.galgame_record_mutation_application.as_ref()
+    ) -> &dyn a4n_api_contract::galgame::GalgameScriptApplicationPort {
+        self.galgame_pipeline_records()
+    }
+
+    pub(crate) fn galgame_pipeline_records(
+        &self,
+    ) -> &dyn a4n_galgame_host_contract::pipeline::GalgamePipelineRecordsPort {
+        self.galgame.records_application.as_ref()
     }
 
     pub(crate) fn galgame_media_mutation_application(
         &self,
-    ) -> &dyn a4n_api_contract::galgame::GalgameMediaMutationApplicationPort {
-        self.galgame_media_mutation_application.as_ref()
+    ) -> &dyn a4n_galgame_host_contract::records::GalgameMediaMutationApplicationPort {
+        self.galgame.media_mutation_application.as_ref()
     }
 
     pub(crate) fn media_authoring_application(
@@ -439,132 +445,118 @@ impl AppState {
     pub(crate) fn manga_pipeline_execution_application(
         &self,
     ) -> &dyn a4n_api_contract::manga::MangaPipelineExecutionApplicationPort {
-        self.manga_pipeline_execution_application.as_ref()
+        self.manga.pipeline_execution_application.as_ref()
     }
 
     pub(crate) fn manga_pipeline_preview_application(
         &self,
     ) -> &dyn a4n_api_contract::manga::MangaPipelinePreviewApplicationPort {
-        self.manga_pipeline_preview_application.as_ref()
+        self.manga.pipeline_preview_application.as_ref()
     }
 
     pub(crate) fn manga_pipeline_read_application(
         &self,
     ) -> &dyn a4n_api_contract::manga::MangaPipelineReadApplicationPort {
-        self.manga_pipeline_read_application.as_ref()
+        self.manga.pipeline_read_application.as_ref()
     }
 
-    pub(crate) fn manga_record_read_application(
+    pub(crate) fn manga_record_application(
         &self,
-    ) -> &dyn a4n_api_contract::manga::MangaRecordReadApplicationPort {
-        self.manga_record_read_application.as_ref()
+    ) -> &dyn a4n_api_contract::manga::MangaRecordApplicationPort {
+        self.manga.record_application.as_ref()
     }
 
-    pub(crate) fn manga_record_mutation_application(
+    pub(crate) fn manga_pipeline_worker(
         &self,
-    ) -> &dyn a4n_api_contract::manga::MangaRecordMutationApplicationPort {
-        self.manga_record_mutation_application.as_ref()
-    }
-
-    pub(crate) fn manga_pipeline_artifact_application(
-        &self,
-    ) -> &dyn a4n_api_contract::manga::MangaPipelineArtifactApplicationPort {
-        self.manga_pipeline_artifact_application.as_ref()
+    ) -> &dyn a4n_api_contract::manga::MangaPipelineWorkerPort {
+        self.manga.pipeline_worker.as_ref()
     }
 
     pub(crate) fn canvas_read_application(
         &self,
     ) -> &dyn a4n_api_contract::canvas::CanvasReadApplicationPort {
-        self.canvas_read_application.as_ref()
+        self.canvas.read_application.as_ref()
     }
 
     pub(crate) fn canvas_mutation_application(
         &self,
     ) -> &dyn a4n_api_contract::canvas::CanvasMutationApplicationPort {
-        self.canvas_mutation_application.as_ref()
+        self.canvas.mutation_application.as_ref()
     }
 
-    pub(crate) fn canvas_render_text_application(
+    pub(crate) fn canvas_text_application(
         &self,
-    ) -> &dyn a4n_canvas_contract::CanvasRenderTextNodeApplicationPort {
-        self.canvas_render_text_application.as_ref()
+    ) -> &dyn a4n_canvas_host_contract::CanvasTextNodeApplicationPort {
+        self.canvas.text_application.as_ref()
     }
 
-    pub(crate) fn canvas_llm_text_application(
-        &self,
-    ) -> &dyn a4n_canvas_host_contract::CanvasLlmTextNodeApplicationPort {
-        self.canvas_llm_text_application.as_ref()
+    pub(crate) fn canvas_node_worker(&self) -> &dyn a4n_canvas_contract::CanvasNodeWorkerPort {
+        self.canvas.node_worker.as_ref()
     }
 
     pub(crate) fn canvas_image_application(
         &self,
     ) -> &dyn a4n_canvas_host_contract::CanvasImageNodeApplicationPort {
-        self.canvas_image_application.as_ref()
+        self.canvas.image_application.as_ref()
     }
 
     pub(crate) fn canvas_video_application(
         &self,
     ) -> &dyn a4n_canvas_host_contract::CanvasVideoNodeApplicationPort {
-        self.canvas_video_application.as_ref()
+        self.canvas.video_application.as_ref()
     }
 
     pub(crate) fn canvas_preview_application(
         &self,
     ) -> &dyn a4n_canvas_host_contract::CanvasPreviewApplicationPort {
-        self.canvas_preview_application.as_ref()
+        self.canvas.preview_application.as_ref()
     }
 
     pub(crate) fn canvas_editing_application(
         &self,
     ) -> &dyn a4n_canvas_contract::CanvasEditingNodeApplicationPort {
-        self.canvas_editing_application.as_ref()
+        self.canvas.editing_application.as_ref()
     }
 
-    pub(crate) fn canvas_probe_application(
+    pub(crate) fn canvas_result_node_application(
         &self,
-    ) -> &dyn a4n_canvas_contract::CanvasProbeNodeApplicationPort {
-        self.canvas_probe_application.as_ref()
-    }
-
-    pub(crate) fn canvas_output_application(
-        &self,
-    ) -> &dyn a4n_canvas_contract::CanvasOutputNodeApplicationPort {
-        self.canvas_output_application.as_ref()
+    ) -> &dyn a4n_canvas_contract::CanvasResultNodeApplicationPort {
+        self.canvas.result_node_application.as_ref()
     }
 
     pub(crate) fn canvas_image_import_application(
         &self,
     ) -> &dyn a4n_canvas_contract::CanvasImageImportApplicationPort {
-        self.canvas_image_import_application.as_ref()
+        self.canvas.image_import_application.as_ref()
     }
 
     pub(crate) fn canvas_video_import_application(
         &self,
     ) -> &dyn a4n_canvas_contract::CanvasVideoImportApplicationPort {
-        self.canvas_video_import_application.as_ref()
+        self.canvas.video_import_application.as_ref()
     }
 
-    pub(crate) fn canvas_audio_import_application(
+    pub(crate) fn canvas_media_import_authorization(
         &self,
-    ) -> &dyn a4n_canvas_contract::CanvasAudioImportApplicationPort {
-        self.canvas_audio_import_application.as_ref()
+    ) -> &dyn a4n_canvas_contract::CanvasMediaImportAuthorizationPort {
+        self.canvas.media_import_authorization.as_ref()
     }
 
     pub(crate) fn canvas_graph_preparation_application(
         &self,
     ) -> &dyn a4n_canvas_contract::CanvasGraphPreparationApplicationPort {
-        self.canvas_graph_preparation_application.as_ref()
+        self.canvas.graph_preparation_application.as_ref()
     }
 
     pub(crate) fn canvas_graph_execution_application(
         &self,
     ) -> &dyn a4n_canvas_contract::CanvasGraphExecutionApplicationPort {
-        self.canvas_graph_execution_application.as_ref()
+        self.canvas.graph_execution_application.as_ref()
     }
 
     pub(crate) fn canvas_graph_failure_application(
         &self,
     ) -> &dyn a4n_canvas_contract::CanvasGraphFailureApplicationPort {
-        self.canvas_graph_failure_application.as_ref()
+        self.canvas.graph_failure_application.as_ref()
     }
 }

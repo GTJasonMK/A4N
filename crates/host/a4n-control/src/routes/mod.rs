@@ -21,9 +21,8 @@ use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, patch, post};
 use error::ApiError;
 
-const COMMAND_BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+use a4n_api_contract::command_manifest::COMMAND_BODY_LIMIT_BYTES;
 const TEMP_MEDIA_BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
-const VIDEO_GENERATION_BODY_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 
 fn validate_positive_id(value: Option<i64>, field: &str) -> Result<(), ApiError> {
     if value.is_some_and(|value| value <= 0) {
@@ -40,6 +39,11 @@ pub fn api_router(state: ServerState) -> Router {
         .route("/meta/commands", get(meta::commands))
         .route("/meta/commands/{command}", get(meta::command))
         .route("/meta/packages", get(meta::packages))
+        .route("/meta/frontend-modules", get(meta::frontend_modules))
+        .route(
+            "/capability-modules/{module_id}",
+            get(meta::frontend_module_file),
+        )
         .route("/agents", get(agents::list).post(agents::register))
         .route(
             "/agents/{agent_id}",
@@ -182,8 +186,9 @@ pub fn api_router(state: ServerState) -> Router {
         )
         .route(
             "/generation-tasks/video",
-            post(generation::start_video)
-                .layer(DefaultBodyLimit::max(VIDEO_GENERATION_BODY_LIMIT_BYTES)),
+            post(generation::start_video).layer(DefaultBodyLimit::max(
+                a4n_api_contract::video::VIDEO_GENERATION_BODY_LIMIT_BYTES,
+            )),
         )
         .route(
             "/generation-tasks/optimize-chat",
@@ -228,131 +233,14 @@ pub fn internal_router(state: ServerState) -> Router {
     Router::new()
         .route("/agent/claim", post(agent_runtime::claim_worker))
         .route("/agent/context", post(agent_runtime::load_agent_context))
-        .route("/agent/lease/renew", post(agent_runtime::renew_agent_lease))
-        .route(
-            "/agent/activation",
-            post(agent_runtime::activate_agent_turn),
-        )
-        .route("/agent/usage", post(agent_runtime::update_agent_usage))
-        .route("/agent/wait-run", post(agent_runtime::wait_agent_run))
-        .route(
-            "/agent/context-summary",
-            post(agent_runtime::update_agent_context_summary),
-        )
-        .route(
-            "/agent/execution/lookup",
-            post(agent_runtime::worker_execution_by_key),
-        )
-        .route(
-            "/agent/execution/prepare",
-            post(agent_runtime::create_prepared_execution),
-        )
-        .route(
-            "/agent/execution/update",
-            post(agent_runtime::update_worker_execution),
-        )
-        .route(
-            "/agent/execution/result",
-            post(agent_runtime::read_execution_result),
-        )
-        .route("/agent/memory", post(agent_runtime::read_memory))
-        .route(
-            "/agent/tools/search",
-            post(agent_runtime::search_agent_tools),
-        )
-        .route(
-            "/agent/tools/describe",
-            post(agent_runtime::describe_agent_tool),
-        )
-        .route(
-            "/agent/skills/search",
-            post(agent_runtime::search_agent_skills),
-        )
-        .route("/agent/skills/load", post(agent_runtime::load_agent_skill))
-        .route(
-            "/agent/scope/chapters",
-            post(agent_runtime::verify_agent_chapters),
-        )
-        .route("/agent/history", post(agent_runtime::read_worker_history))
         .route(
             "/agent/recovery",
             post(agent_runtime::mark_agent_worker_recovery_required),
         )
-        .route(
-            "/agent/editor/wait",
-            post(agent_runtime::wait_for_agent_editor),
-        )
-        .route(
-            "/agent/editor/expire",
-            post(agent_runtime::expire_agent_editor_waits),
-        )
-        .route(
-            "/agent/approval/expire",
-            post(agent_runtime::expire_agent_approvals),
-        )
-        .route(
-            "/agent/recovery/expired",
-            post(agent_runtime::recover_expired_agent_runs),
-        )
-        .route(
-            "/agent/wait/scan",
-            post(agent_runtime::list_agent_external_task_waits),
-        )
-        .route(
-            "/agent/wait/wake",
-            post(agent_runtime::wake_agent_external_task_wait),
-        )
-        .route("/agent/inbox/claim", post(agent_runtime::claim_agent_inbox))
-        .route(
-            "/agent/inbox/consume",
-            post(agent_runtime::consume_agent_inbox),
-        )
-        .route(
-            "/agent/inbox/persist",
-            post(agent_runtime::persist_agent_inbox),
-        )
-        .route(
-            "/agent/inbox/message",
-            post(agent_runtime::load_agent_inbox_message),
-        )
-        .route("/agent/message", post(agent_runtime::apply_message_request))
-        .route("/agent/budget", post(agent_runtime::worker_budget_snapshot))
         .route("/agent/failure", post(agent_runtime::fail_agent_worker_run))
-        .route(
-            "/agent/result-refs",
-            post(agent_runtime::result_refs_for_agent_worker_run),
-        )
         .route(
             "/agent/completion",
             post(agent_runtime::complete_agent_worker_run),
-        )
-        .route(
-            "/agent/approval/check",
-            post(agent_runtime::check_agent_worker_approval),
-        )
-        .route(
-            "/agent/approval/request",
-            post(agent_runtime::request_agent_worker_approval),
-        )
-        .route(
-            "/agent/delegation/review",
-            post(agent_runtime::review_agent_delegation),
-        )
-        .route(
-            "/agent/delegation/scope",
-            post(agent_runtime::inherit_agent_delegation_scope),
-        )
-        .route(
-            "/agent/delegation/thread",
-            post(agent_runtime::ensure_agent_canonical_subagent_thread),
-        )
-        .route(
-            "/agent/event",
-            post(agent_runtime::append_agent_worker_update),
-        )
-        .route(
-            "/agent/delegation/start",
-            post(agent_runtime::create_agent_child_run),
         )
         .route("/agent/command", post(agent_runtime::command))
         .route(
@@ -364,16 +252,8 @@ pub fn internal_router(state: ServerState) -> Router {
             post(agent_runtime::cancel_agent_generation),
         )
         .route(
-            "/agent/generation/cancel/scan",
-            post(agent_runtime::list_agent_generation_cancel_candidates),
-        )
-        .route(
             "/agent/workflow/cancel",
             post(agent_runtime::cancel_agent_workflow),
-        )
-        .route(
-            "/agent/workflow/cancel/scan",
-            post(agent_runtime::list_agent_workflow_cancel_candidates),
         )
         .route("/agent/wait", post(agent_runtime::read_agent_wait))
         .route(

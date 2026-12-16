@@ -8,7 +8,44 @@ use crate::optimize::patch::{
     optimization_content_hash, parse_content_optimization_patch_response,
 };
 
-pub(in crate::optimize) fn execute_optimization_runtime_tool(
+impl crate::OrchestratorContext {
+    pub(in crate::optimize) async fn execute_optimization_tool(
+        &self,
+        session: &a4n_domain::project::OptimizationSessionRecord,
+        turn_id: i64,
+        tool: &str,
+        arguments: Value,
+        context: &Value,
+    ) -> Result<Value, AppError> {
+        let mut result = execute_optimization_runtime_tool(
+            tool,
+            arguments,
+            context,
+            session.id,
+            session.project_id,
+            session.chapter_id,
+        )?;
+        if let Some(patch) = self
+            .persist_patch_tool_result(
+                turn_id,
+                session.id,
+                session.project_id,
+                session.chapter_id,
+                &result,
+            )
+            .await?
+        {
+            result["patch_set_id"] = json!(patch.id);
+            result["resource"] = json!({
+                "kind": "optimization_patch_set", "id": patch.id.to_string(),
+                "revision": patch.updated_at.and_utc().to_rfc3339(), "hash": patch.base_content_hash,
+            });
+        }
+        Ok(result)
+    }
+}
+
+fn execute_optimization_runtime_tool(
     tool_name: &str,
     arguments: Value,
     context: &Value,

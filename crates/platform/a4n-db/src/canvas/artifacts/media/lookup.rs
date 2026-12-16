@@ -10,12 +10,16 @@ use sea_orm::{
 
 pub async fn canvas_media_asset_by_id<C>(
     db: &C,
+    project_id: i64,
     media_asset_id: i64,
+    media_kind: &str,
 ) -> Result<Option<CanvasMediaAssetProbeRecord>, CanvasDbError>
 where
     C: ConnectionTrait,
 {
     Ok(media_asset::Entity::find_by_id(media_asset_id)
+        .filter(media_asset::Column::ProjectId.eq(project_id))
+        .filter(media_asset::Column::MediaKind.eq(media_kind))
         .select_only()
         .column(media_asset::Column::FilePath)
         .column(media_asset::Column::ThumbnailPath)

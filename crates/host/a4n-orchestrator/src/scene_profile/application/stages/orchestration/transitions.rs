@@ -55,7 +55,7 @@ pub(super) async fn run(
     Ok((request, parsed))
 }
 
-fn output_contract() -> Value {
+pub(in crate::scene_profile) fn output_contract() -> Value {
     json!({"format":"json_object","required_root_field":"transitions",
         "item_required_fields":["to_scene_ref","movement_type","route_description","participants","object_refs","source_anchor_ids"],
         "field_types":{

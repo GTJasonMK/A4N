@@ -3,6 +3,7 @@ mod contracts;
 pub(super) mod generation;
 pub(super) mod request;
 mod response;
+pub(super) use response::output_schema;
 pub(super) mod sets;
 mod validation;
 

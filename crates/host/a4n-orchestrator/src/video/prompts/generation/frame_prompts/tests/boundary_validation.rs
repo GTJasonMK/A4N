@@ -1,4 +1,5 @@
 use super::*;
+use a4n_video_host_contract::prompt_output::validate_boundary_frame_image_binding;
 
 #[test]
 fn frame_prompt_style_template_uses_prompt_output_language_sections() {
@@ -22,7 +23,7 @@ fn boundary_frame_validation_accepts_safe_rewrite_prompt() {
         "【参考图约束】无。【画面主体】林寻坐在仓库地面，手停在安全距离外，表情压抑决绝。【空间与道具】危险铁片落在地面远处，碎砖和墙角固定不变。【构图光线风格】冷色中景，侧光从左前方进入。【一致性与避免项】保持人物、服装、仓库锚点和光源方向，避免血腥喷溅。"
             .to_string();
 
-    validate_single_boundary_frame_prompt(&frame, &[segment(1)], &HashSet::new(), None)
+    validate_boundary_frame_image_binding(&frame, &HashSet::new(), None)
         .expect("safe rewrite prompt should pass");
 }
 
@@ -33,7 +34,7 @@ fn boundary_frame_validation_leaves_unsafe_wording_to_prompt_optimization() {
         "【参考图约束】无。【画面主体】林寻把铁片刺入眼睛的执行瞬间，表情痛苦。【空间与道具】铁片贴近面部。【构图光线风格】冷色近景。【一致性与避免项】保持人物一致。"
             .to_string();
 
-    validate_single_boundary_frame_prompt(&frame, &[segment(1)], &HashSet::new(), None)
+    validate_boundary_frame_image_binding(&frame, &HashSet::new(), None)
         .expect("unsafe wording is left to prompt optimization instead of hard validation");
 }
 
@@ -43,47 +44,35 @@ fn boundary_frame_validation_rejects_internal_reference_id_text() {
     frame.frame_prompt =
         "【参考图约束】参考图 #3 约束林寻外观和仓库空间。【画面主体】林寻坐在地面，表情警觉。【空间与道具】水洼、碎砖和货架保持固定。【构图光线风格】冷色中景，侧逆光从右后方进入。【一致性与避免项】保持人物服装、空间锚点和光源方向。"
             .to_string();
-    let err =
-        validate_single_boundary_frame_prompt(&frame, &[segment(1)], &HashSet::from([3]), None)
-            .expect_err("internal reference image id text should fail visibly");
+    let err = validate_boundary_frame_image_binding(&frame, &HashSet::from([3]), None)
+        .expect_err("internal reference image id text should fail visibly");
 
     assert!(err.to_string().contains("内部图片 ID"));
 }
 
 #[test]
 fn boundary_frame_validation_requires_previous_image_as_first_reference() {
-    let segment_plan = vec![segment(1), segment(2)];
     let mut frame = boundary_frame(2, vec![3, 13], vec![1, 2]);
     frame.frame_prompt =
         "【参考图约束】参考图 1 约束人物外观，参考图 2 约束上一帧连续性。【画面主体】林寻站在仓库门边，表情警觉。【空间与道具】水洼、碎砖和货架保持固定。【构图光线风格】冷色中景，侧逆光从右后方进入。【一致性与避免项】保持人物服装、空间锚点和光源方向。"
             .to_string();
 
-    let err = validate_single_boundary_frame_prompt(
-        &frame,
-        &segment_plan,
-        &HashSet::from([3, 13]),
-        Some(13),
-    )
-    .expect_err("previous frame image must be reference image 1");
+    let err = validate_boundary_frame_image_binding(&frame, &HashSet::from([3, 13]), Some(13))
+        .expect_err("previous frame image must be reference image 1");
 
     assert!(err.to_string().contains("reference_image_ids[0]"));
 }
 
 #[test]
 fn validates_reused_boundary_frames_with_previous_image_allowed() {
-    let segment_plan = vec![segment(1), segment(2)];
-    let frames = vec![
-        boundary_frame(1, vec![3, 9], vec![1]),
-        boundary_frame(2, vec![13, 3, 9], vec![1, 2]),
-        boundary_frame(3, vec![3, 9], vec![2]),
-    ];
+    let frame = boundary_frame(2, vec![13, 3, 9], vec![2]);
     let base_allowed = HashSet::from([3, 9]);
     let mut allowed_with_previous_image = base_allowed.clone();
     allowed_with_previous_image.insert(13);
 
-    let err = validate_frame_prompts(&frames, &segment_plan, &base_allowed)
+    let err = validate_boundary_frame_image_binding(&frame, &base_allowed, Some(13))
         .expect_err("previous boundary frame image must be explicitly allowed");
     assert!(err.to_string().contains("图片 ID：13"));
-    validate_frame_prompts(&frames, &segment_plan, &allowed_with_previous_image)
+    validate_boundary_frame_image_binding(&frame, &allowed_with_previous_image, Some(13))
         .expect("previous boundary frame image should be accepted as an available reference");
 }

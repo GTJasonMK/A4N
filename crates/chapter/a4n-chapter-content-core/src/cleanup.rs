@@ -9,6 +9,14 @@ pub async fn cleanup_chapter_derived_data_in(
     chapter_number: i32,
     preserve_chapter_analysis_workflow_run_id: Option<i64>,
 ) -> Result<ChapterDerivedCleanupArtifacts, AppError> {
+    a4n_db::content::retire_documents(
+        db,
+        project_id,
+        Some(chapter_id),
+        preserve_chapter_analysis_workflow_run_id,
+    )
+    .await
+    .map_err(|error| owner_error("失效旧创作资料绑定", error))?;
     let changed =
         a4n_db::fact_feedback::invalidate_feedback_sources(db, project_id, chapter_number)
             .await

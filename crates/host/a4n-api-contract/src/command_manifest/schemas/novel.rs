@@ -385,11 +385,29 @@ pub(crate) fn args_preview_sync_character_from_chapters_request() -> Value {
 pub(crate) fn args_prompt_name() -> Value {
     typed_schema::<crate::prompt::PromptNameArgs>()
 }
-pub(crate) fn args_prompt_assembly_input() -> Value {
-    strict_typed_input_schema::<crate::prompt::PromptAssemblyInput>()
+pub(crate) fn args_prompt_reset() -> Value {
+    strict_typed_input_schema::<crate::prompt::ResetPromptInput>()
 }
-pub(crate) fn args_prompt_assembly_save() -> Value {
-    strict_typed_input_schema::<crate::prompt::SavePromptAssemblyInput>()
+pub(crate) fn args_prompt_project_history() -> Value {
+    strict_typed_input_schema::<crate::prompt::ProjectPromptHistoryInput>()
+}
+pub(crate) fn result_prompt_project_history() -> Value {
+    typed_schema::<Vec<crate::prompt::ProjectPromptRevisionSummary>>()
+}
+pub(crate) fn args_content_document_list() -> Value {
+    strict_typed_input_schema::<crate::prompt::ListContentDocumentsInput>()
+}
+pub(crate) fn args_content_document_get() -> Value {
+    strict_typed_input_schema::<crate::prompt::ReadContentDocumentInput>()
+}
+pub(crate) fn args_content_document_save() -> Value {
+    strict_typed_input_schema::<crate::prompt::SaveContentDocumentInput>()
+}
+pub(crate) fn result_content_document_list() -> Value {
+    typed_schema::<Vec<crate::prompt::ContentDocumentSummary>>()
+}
+pub(crate) fn result_content_document() -> Value {
+    typed_schema::<crate::prompt::ContentDocumentRecord>()
 }
 pub(crate) fn args_prompt_remove_project_override() -> Value {
     strict_typed_input_schema::<crate::prompt::RemoveOverrideInput>()
@@ -402,6 +420,23 @@ pub(crate) fn args_prompt_set_project_override() -> Value {
 }
 pub(crate) fn args_prompt_update() -> Value {
     strict_typed_input_schema::<crate::prompt::UpdatePromptInput>()
+}
+
+pub(crate) fn args_prompt_preview_request() -> Value {
+    strict_typed_input_schema::<crate::prompt::PreviewPromptInput>()
+}
+
+pub(crate) fn result_prompt_preview() -> Value {
+    typed_schema::<crate::prompt::PromptPreview>()
+}
+pub(crate) fn args_prompt_run_trial() -> Value {
+    strict_runtime_typed_input_schema::<crate::prompt::RunPromptTrialInput>()
+}
+pub(crate) fn result_prompt_trial() -> Value {
+    typed_schema::<crate::prompt::PromptTrialResult>()
+}
+pub(crate) fn result_prompt_trial_history() -> Value {
+    typed_schema::<Vec<crate::prompt::PromptTrialResult>>()
 }
 pub(crate) fn args_prompt_validate_variables() -> Value {
     strict_typed_input_schema::<crate::prompt::ValidateVarsInput>()
@@ -745,12 +780,6 @@ pub(crate) fn result_prompt_validate_variables() -> Value {
 }
 pub(crate) fn result_prompt_list() -> Value {
     typed_schema::<Vec<crate::prompt::PromptEntrySummary>>()
-}
-pub(crate) fn result_prompt_assembly_get() -> Value {
-    typed_schema::<crate::prompt::PromptAssemblyOutput>()
-}
-pub(crate) fn result_prompt_assembly_list() -> Value {
-    typed_schema::<Vec<crate::prompt::PromptAssemblySummary>>()
 }
 pub(crate) fn result_prompt_list_categories() -> Value {
     typed_schema::<Vec<crate::prompt::CategoryInfo>>()

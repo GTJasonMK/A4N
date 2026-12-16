@@ -25,7 +25,10 @@ async fn direct_write_rejects_embedding_dimension_mismatch_without_writing_recor
     .await
     .expect_err("wrong embedding dimension should reject");
 
-    assert!(error.to_string().contains("嵌入返回维度不匹配"));
+    assert!(
+        error.to_string().contains("向量维度不匹配：返回 2，期望 3"),
+        "{error}"
+    );
     assert!(
         store
             .metadata_by_ids("1", &["rag:wrong-dimension".to_string()])
@@ -77,7 +80,10 @@ async fn batch_write_rejects_provider_count_mismatch_without_writing_records() {
     .await
     .expect_err("short provider response should reject");
 
-    assert!(error.to_string().contains("嵌入返回数量不匹配"));
+    assert!(
+        error.to_string().contains("嵌入返回 1 个向量，期望 2 个"),
+        "{error}"
+    );
     assert!(
         store
             .metadata_by_ids("1", &["rag:1".to_string(), "rag:2".to_string()])

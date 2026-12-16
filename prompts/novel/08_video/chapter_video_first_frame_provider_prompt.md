@@ -1,21 +1,17 @@
 ---
 name: chapter_video_first_frame_provider_prompt
 ---
+<!-- a4n:definition {"schema_version":1,"task":"video_generation","stage":"first_frame_provider_prompt","regions":[],"messages":[{"id":"prompt","role":"user","source":{"kind":"regions","region_ids":["goal","reference","task","method"]}}],"parameters":{},"request_kind":"video"} -->
 
-{% if has_first_frame_image %}请根据以下导演提示生成一段连续视频；本次起步输入图片是视频第 0 秒画面，必须从这张图自然推进，不生成字幕、文字叠加、水印、拼贴、画中画或背景音乐。
-{% else %}请根据以下导演提示生成一段连续视频；本段需要起步输入图片作为视频第 0 秒画面，当前请求未绑定该图片时仅可用于预览，真实生成前必须补齐；不生成字幕、文字叠加、水印、拼贴、画中画或背景音乐。
-{% endif %}
+<!-- a4n:region {"id":"goal","title":"首帧视频目标","kind":"goal","enabled":true} -->
+{% if has_first_frame_image %}以实际输入图片作为视频第 0 秒起点，按导演提示自然发展为连续视频。{% else %}当前仅预览导演提示；本段真实生成需要先绑定起步图片作为第 0 秒画面。{% endif %}
+保持主体与空间一致，不生成字幕、水印、文字叠加、拼贴、画中画或背景音乐。
 
-{% if subject_asset_bindings %}
-【输入图片顺序】
-{{ subject_asset_bindings | safe }}
-{% endif %}
+<!-- a4n:region {"id":"reference","title":"实际参考图用途","kind":"reference","enabled":true} -->
+{% if subject_asset_bindings %}{{ subject_asset_bindings | safe }}{% endif %}
 
-【视频生成主提示词】
+<!-- a4n:region {"id":"task","title":"视频主提示词","kind":"task","enabled":true} -->
 {{ visual_prompt | safe }}
 
-{% if motion_prompt %}
-
-【动作与运镜补充】
-{{ motion_prompt | safe }}
-{% endif %}
+<!-- a4n:region {"id":"method","title":"动作与运镜补充","kind":"method","enabled":true} -->
+{% if motion_prompt %}{{ motion_prompt | safe }}{% endif %}

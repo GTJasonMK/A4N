@@ -29,6 +29,7 @@ async fn delete_video_cancels_active_provider_workflow() {
         .create_video_record(video_record_input(project.id))
         .await
         .unwrap();
+    attach_provider_execution(db.as_ref(), &service, &video).await;
     let video = service
         .mark_generated_video_job_and_prompt_validated(
             video.id,

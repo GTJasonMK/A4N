@@ -9,6 +9,7 @@
 //! - 提交作者从环境/参数读取，避免依赖外部 git config
 
 mod commit;
+mod definition_upgrade;
 mod files;
 mod history;
 mod naming;

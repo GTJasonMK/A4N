@@ -22,7 +22,6 @@ mod collaboration;
 mod construction;
 mod cost;
 pub(super) mod dynamic_provider;
-mod galgame;
 pub(super) mod generation;
 pub(crate) use generation::{GenerationTaskExecution, fail_generation_workflow_execution};
 mod import_reverse;
@@ -53,14 +52,12 @@ mod video;
 
 mod workflow;
 
-use a4n_agent_application::agent::AgentApplication;
 use asset::AssetApplication;
 use auth::AuthApplication;
 use canvas::CanvasApplication;
 use chapter_content::ChapterContentApplication;
 use character::CharacterApplication;
 use collaboration::CollaborationApplication;
-use galgame::GalgameApplication;
 use generation::GenerationApplication;
 use import_reverse::ImportReverseApplication;
 use import_review::ImportReviewApplication;
@@ -94,14 +91,13 @@ use workflow::WorkflowApplication;
 pub struct OrchestratorContext {
     /// 仅供尚未迁入 application owner 的遗留领域路径；runtime 不得直连。
     pub(crate) database: DbHandle,
-    agent: Arc<AgentApplication>,
+    agent_task_accounting: Arc<dyn a4n_agent_runtime_contract::AgentTaskAccountingPort>,
     asset: AssetApplication,
     auth: AuthApplication,
     canvas: CanvasApplication,
     chapter_content: ChapterContentApplication,
     character: CharacterApplication,
     collaboration: CollaborationApplication,
-    galgame: GalgameApplication,
     generation: GenerationApplication,
     import_analysis_execution: ImportAnalysisExecutionLocks,
     import_reverse: ImportReverseApplication,
@@ -128,8 +124,12 @@ pub struct OrchestratorContext {
     source_sync: SourceSyncApplication,
     text_anchor: TextAnchorApplication,
     video: VideoApplication,
+    pub(crate) video_preparation:
+        Arc<dyn a4n_video_host_contract::preparation::VideoPreparationPort>,
+    pub(crate) video_prompt_write: Arc<dyn a4n_api_contract::video::VideoPromptWritePort>,
     workflow: WorkflowApplication,
-    prompt_client: Option<Arc<dyn PromptClient>>,
+    prompt_client: Arc<dyn PromptClient>,
+    prompt_context_source: a4n_api_contract::prompt::PromptContextSource,
     service_manager: Arc<ServiceManager>,
 
     /// 应用配置（含 data_dir）；仅 context 子树与用途方法可访问。
@@ -141,7 +141,6 @@ pub struct OrchestratorContext {
     rag_store: Arc<dyn VectorStore>,
     task_queue: Arc<PersistentTaskQueue>,
     llm: Arc<dyn a4n_llm_provider_contract::provider::LlmProvider>,
-    engine: Arc<a4n_prompt::tera_engine::TeraPromptEngine>,
     embedding: Arc<dyn a4n_embedding_provider_contract::EmbeddingProvider>,
     document_export_renderer: Arc<dyn a4n_export_contract::ExportDocumentRenderer>,
 }

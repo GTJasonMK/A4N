@@ -7,6 +7,7 @@ MANIFEST_TOOL="$PROJECT_ROOT/scripts/release_manifest.rb"
 PACKAGE_NAME="a4n-tauri"
 TARGET_PLATFORM="linux-x86_64"
 SELECTED_SERVICE="export"
+PACKAGE_SET="core"
 
 fail() {
     printf 'release installation check failed: %s\n' "$*" >&2
@@ -84,7 +85,7 @@ done <<<"$catalog_rows"
 [[ -n "$selected_binary" && "$selected_binary" != "a4n-component-host" ]] || fail "service catalog does not use an independent service binary"
 unselected_service="${unselected_service_names[0]}"
 
-tool_rows="$(ruby "$MANIFEST_TOOL" tool-rows)" || fail "unable to load release tool catalog"
+tool_rows="$(ruby "$MANIFEST_TOOL" tool-rows --package-set "$PACKAGE_SET")" || fail "unable to load Core release tool catalog"
 tool_binaries=()
 while IFS=$'\t' read -r _tool_package tool_binary; do
     [[ -n "$tool_binary" ]] && tool_binaries+=("$tool_binary")
@@ -160,7 +161,6 @@ write_fixture_package() {
         chmod +x "$package_root/bin/$tool"
     done
 
-    printf 'fixture-runtime:%s\n' "$fixture_id" >"$package_root/bin/services/libonnxruntime.so.1"
     printf 'fixture-rust-std:%s\n' "$fixture_id" >"$package_root/bin/services/libstd-fixture.so"
     printf 'fixture-database-runtime:%s\n' "$fixture_id" >"$package_root/bin/services/liba4n_db.so"
     printf 'fixture-default-config:%s\n' "$fixture_id" >"$package_root/data/config.toml"
@@ -169,7 +169,7 @@ write_fixture_package() {
         --package-root "$package_root" \
         --target "$TARGET_PLATFORM" \
         --package "$PACKAGE_NAME" \
-        --services "$SELECTED_SERVICE" \
+        --package-set "$PACKAGE_SET" \
         --runtime-files libstd-fixture.so,liba4n_db.so \
         --output "$package_root/release-manifest.json"
 
@@ -251,6 +251,7 @@ verify_selected_layout() {
 
     ruby "$MANIFEST_TOOL" verify \
         --package-root "$package_root" \
+        --package-set "$PACKAGE_SET" \
         --manifest "$manifest" || return 1
     (cd "$package_root" && sha256sum -c release-manifest.sha256 >/dev/null) || {
         printf 'fixture checksum verification failed: %s\n' "$package_root" >&2

@@ -1,9 +1,11 @@
+#[cfg(feature = "embedded-embedding")]
 use std::path::PathBuf;
 
 use a4n_error::AppError;
 use a4n_provider_contract::EmbeddingProviderConfig;
 
 use super::contracts::{positive_usize, required_text};
+#[cfg(feature = "embedded-embedding")]
 use super::factory::make_provider_from_default_model;
 use super::model_identity_from_config;
 
@@ -26,6 +28,7 @@ fn embedding_model(backend: &str) -> EmbeddingProviderConfig {
     }
 }
 
+#[cfg(feature = "embedded-embedding")]
 #[test]
 fn dynamic_embedding_requires_database_default_config() {
     let err = match make_provider_from_default_model(None, PathBuf::from("unused")) {

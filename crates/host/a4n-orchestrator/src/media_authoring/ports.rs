@@ -8,7 +8,7 @@ use super::{
     GenerateAdaptation, authoring_delete_error, authoring_error, authoring_source, records,
     references::video_reference_status_from_batch,
 };
-use crate::{OrchestratorContext, prompt_records::PromptRendererAdapter};
+use crate::OrchestratorContext;
 
 #[async_trait::async_trait]
 impl MediaAuthoringApplicationPort for OrchestratorContext {
@@ -199,7 +199,11 @@ impl MediaAuthoringApplicationPort for OrchestratorContext {
         &self,
         user_id: i64,
         input: SaveAuthoringDocumentInput,
+        galgame: &dyn GalgameBranchPlanMutationPort,
     ) -> Result<AuthoringDocumentRecord, AppError> {
+        if input.kind == AuthoringDocumentKind::GalgameBranchPlan {
+            return galgame.save_branch_plan(user_id, input).await;
+        }
         let (target, snapshot_id, sources) = self
             .authoring_sources(
                 user_id,
@@ -208,9 +212,13 @@ impl MediaAuthoringApplicationPort for OrchestratorContext {
                 ProjectAccessRole::Editor,
             )
             .await?;
-        let existing = self
-            .authoring_edit_base(input.project_id, input.record_id, input.expected_revision)
-            .await?;
+        let existing = records::authoring_edit_base(
+            self.database.executor(),
+            input.project_id,
+            input.record_id,
+            input.expected_revision,
+        )
+        .await?;
         let mut inputs = match &existing {
             Some(record)
                 if record.kind == input.kind
@@ -276,6 +284,7 @@ impl MediaAuthoringApplicationPort for OrchestratorContext {
         &self,
         user_id: i64,
         input: AdoptAuthoringDocumentInput,
+        galgame: &dyn GalgameBranchPlanMutationPort,
     ) -> Result<AuthoringDocumentRecord, AppError> {
         self.verify_project_permission(input.project_id, user_id, ProjectAccessRole::Editor)
             .await?;
@@ -286,6 +295,9 @@ impl MediaAuthoringApplicationPort for OrchestratorContext {
         )
         .await
         .map_err(authoring_error)?;
+        if record.kind == AuthoringDocumentKind::GalgameBranchPlan {
+            return galgame.adopt_branch_plan(user_id, input).await;
+        }
         let (target, _, sources) = self
             .authoring_sources(
                 user_id,
@@ -412,7 +424,8 @@ impl MediaAuthoringApplicationPort for OrchestratorContext {
                 instruction: &input.instruction,
                 workflow_run_id: run.id,
                 workflow: "media_adaptation_plan",
-                renderer: &PromptRendererAdapter(renderer),
+                source_sync: false,
+                renderer: renderer,
                 stream_reporter,
                 cancel_token: None,
             })
@@ -428,9 +441,8 @@ impl MediaAuthoringApplicationPort for OrchestratorContext {
         input: GenerateAdaptationPlanInput,
         renderer: &dyn a4n_api_contract::prompt::PromptRenderPort,
     ) -> Result<Value, AppError> {
-        let renderer = PromptRendererAdapter(renderer);
         Ok(serde_json::to_value(
-            self.preview_adaptation_plan_request(user_id, input, &renderer)
+            self.preview_adaptation_plan_request(user_id, input, renderer)
                 .await?,
         )?)
     }

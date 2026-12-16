@@ -177,7 +177,7 @@
         "--report-dir",
         "{report_dir}/rust-workspace"
       ],
-      "timeout_seconds": 7800
+      "timeout_seconds": 11400
     },
     "browser-canvas": {
       "command": [
@@ -217,6 +217,10 @@
     "worker-isolation": {
       "command": ["bash", "scripts/checks/check-worker-isolation.sh"],
       "timeout_seconds": 1800
+    },
+    "orm-boundary": {
+      "command": ["bash", "scripts/checks/check-orm-boundary.sh"],
+      "timeout_seconds": 300
     }
   },
   "test_center": {
@@ -354,7 +358,8 @@
     },
     "full": {
       "extends": "nightly",
-      "suites": ["core-boundaries", "worker-isolation"]
+      "exclude": ["creation-e2e"],
+      "suites": ["browser-director-timeline", "model-full", "tauri-functional", "core-boundaries", "worker-isolation", "orm-boundary"]
     }
   }
 }

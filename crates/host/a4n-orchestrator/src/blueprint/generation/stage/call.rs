@@ -113,6 +113,12 @@ pub(super) async fn execute_blueprint_stage_call(
         spec.output_schema,
     )?;
     (spec.validate)(&parsed)?;
+    let mut artifacts_json = None;
+    crate::structured_llm::attach_model_output_artifacts(
+        &request,
+        &output.response_content,
+        &mut artifacts_json,
+    )?;
     context
         .save_completed_llm_call_checkpoint(CompletedLlmCallCheckpointInput {
             workflow_run_id,
@@ -124,7 +130,7 @@ pub(super) async fn execute_blueprint_stage_call(
                 response_content: output.response_content,
                 usage: output.usage,
                 finish_reason: output.finish_reason,
-                artifacts_json: None,
+                artifacts_json,
             },
         })
         .await?;

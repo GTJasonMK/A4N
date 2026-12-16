@@ -1,4 +1,3 @@
-pub(in crate::optimize) mod accounting;
 mod agent_context;
 mod execution;
 mod read;
@@ -9,7 +8,6 @@ mod specs;
 pub(in crate::optimize) use agent_context::{
     inspect_project_context, read_project_context, search_project_context,
 };
-pub(in crate::optimize) use execution::execute_optimization_runtime_tool;
 pub(in crate::optimize) use read::current_chapter_source_markers;
 pub(in crate::optimize) use read::observed_evidence_context;
 pub(in crate::optimize) use read::source_hash;

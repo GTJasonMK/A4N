@@ -61,6 +61,7 @@ async fn sync_chapter_prompts_preserves_unchanged_video_prompt_identity() {
 
     let rows = service
         .sync_chapter_prompts(
+            1,
             chapter_id,
             vec![
                 new_prompt_draft(NewChapterVideoPromptInput {
@@ -166,6 +167,7 @@ async fn sync_chapter_prompts_preserving_generated_video_prompts_keeps_changed_b
 
     let rows = service
         .sync_chapter_prompts_preserving_generated_video_prompts(
+            1,
             chapter_id,
             vec![
                 new_prompt_draft(NewChapterVideoPromptInput {
@@ -310,6 +312,7 @@ async fn sync_chapter_prompts_preserving_generated_frame_prompts_keeps_changed_b
 
     let rows = service
         .sync_chapter_prompts_preserving_generated_frame_prompts(
+            1,
             chapter_id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id,

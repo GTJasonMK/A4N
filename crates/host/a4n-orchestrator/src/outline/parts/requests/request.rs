@@ -3,7 +3,7 @@ use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
 use serde_json::{Value, json};
 
 use a4n_domain::source_text_hash as source_content_sha256;
-use a4n_llm_context::context_aware_system_user_request;
+use a4n_llm_context::context_aware_prompt_request;
 
 use super::super::super::context::part_context_json;
 use super::super::super::part_contract::part_generation_manifest_user_message;
@@ -28,7 +28,7 @@ pub(in crate::outline::parts) async fn build_part_outline_request(
         variables,
     } = input;
     let prompt_content = prompt_renderer
-        .render_prompt_for_call(
+        .render_request_definition(
             prompt_assembly_call_key,
             "part_outline_single",
             variables,
@@ -52,7 +52,7 @@ pub(in crate::outline::parts) async fn build_part_outline_request(
         end_ch,
     )?;
 
-    Ok(context_aware_system_user_request(
+    Ok(context_aware_prompt_request(
         prompt_content,
         manifest,
         Some(0.7),

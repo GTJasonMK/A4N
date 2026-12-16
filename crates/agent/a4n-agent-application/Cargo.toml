@@ -21,6 +21,8 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+a4n-queue = { workspace = true }
+a4n-service-protocol = { workspace = true }
 a4n-db-models = { workspace = true }
 a4n-migration = { workspace = true }
 sea-orm = { workspace = true }

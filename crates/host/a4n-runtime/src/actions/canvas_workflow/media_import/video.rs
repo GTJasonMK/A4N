@@ -21,6 +21,7 @@ pub(super) async fn import_canvas_video_media(
         .canvas_video_import_application()
         .import_video(
             &host_port,
+            state.canvas_node_worker(),
             user_id,
             CanvasVideoImportHostInput {
                 project_id: input.project_id,

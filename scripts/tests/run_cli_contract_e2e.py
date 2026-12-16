@@ -26,6 +26,7 @@ from urllib.parse import urlsplit, urlunsplit
 ROOT = Path(__file__).resolve().parents[2]
 PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 TERMINAL_STATUSES = {"completed", "succeeded", "failed", "cancelled", "interrupted", "superseded"}
+MOCK_MODEL_KEY = "a4n-e2e-provider-key"
 
 
 class RunnerError(RuntimeError):
@@ -137,6 +138,7 @@ class Cli:
         context: Path,
         timeout: float,
         env: dict[str, str],
+        cwd: Path | None = None,
     ) -> None:
         self.executable = executable
         self.model_config_ids: dict[str, int] = {}
@@ -146,6 +148,7 @@ class Cli:
         self.context = context
         self.timeout = timeout
         self.env = env
+        self.cwd = cwd or ROOT
 
     def run(self, parts: list[str], stdin: str | None = None) -> dict[str, Any]:
         command = [self.executable, "--output", "agent-json", "--no-input"]
@@ -160,7 +163,7 @@ class Cli:
                 text=True,
                 capture_output=True,
                 timeout=self.timeout,
-                cwd=ROOT,
+                cwd=self.cwd,
                 env=self.env,
                 check=False,
             )
@@ -197,6 +200,20 @@ def checked(cli: Cli, parts: list[str], label: str, stdin: str | None = None) ->
         error = command_error(result)
         raise RunnerError(f"{label} 失败(exit={result['exit_code']}): {error.get('message', error)}")
     return envelope, result
+
+
+def wait_package_startup(cli: Cli, timeout: float = 120) -> list[dict[str, Any]]:
+    deadline = time.monotonic() + timeout
+    while True:
+        overview = checked(cli, ["call", "get_package_overview", "--args", "{}"], "package startup")[0]["data"]
+        if not isinstance(overview, list) or not overview:
+            raise RunnerError("功能包启动状态不是非空列表")
+        pending = [item["package_id"] for item in overview if item["host_state"] in {"enabling", "disabling"}]
+        if not pending:
+            return overview
+        if time.monotonic() >= deadline:
+            raise RunnerError(f"功能包启动未完成: {pending}")
+        time.sleep(0.1)
 
 
 def cli_e2e_parser(description: str) -> argparse.ArgumentParser:
@@ -734,16 +751,10 @@ def start_provider(
     return provider, request_log
 
 
-def runtime_snapshot(
+def text_model_snapshot(
     base_url: str,
     llm_provider: str = "openai",
-    embedding_dimension: int | None = None,
 ) -> dict[str, Any]:
-    if embedding_dimension is None:
-        embedding_dimension = int(os.environ.get("A4N_E2E_EMBEDDING_DIMENSION", "8"))
-    if embedding_dimension <= 0:
-        raise RunnerError("embedding dimension 必须为正整数")
-    key = "a4n-e2e-provider-key"
     llm = {
         "id": 900001,
         "name": "A4N virtual text",
@@ -753,7 +764,7 @@ def runtime_snapshot(
             else base_url.removesuffix("/v1") + "/v1beta" if llm_provider in {"gemini", "custom-gemini"}
             else base_url
         ),
-        "api_key_encrypted": key,
+        "api_key_encrypted": MOCK_MODEL_KEY,
         "model": "a4n-virtual-text",
         "max_concurrent": 4,
         "timeout_secs": 60,
@@ -762,12 +773,34 @@ def runtime_snapshot(
         "extra_body_json": None,
         "is_default": True,
     }
+    return {
+        "schema_version": 2,
+        "llm": llm,
+        "llm_configs": [llm],
+        "llm_default_source": "local",
+        "client_context": {
+            "frontend_kind": "web",
+            "backend_kind": "remote_http",
+            "execution_location": "server",
+        },
+    }
+
+
+def runtime_snapshot(
+    base_url: str,
+    llm_provider: str = "openai",
+    embedding_dimension: int | None = None,
+) -> dict[str, Any]:
+    if embedding_dimension is None:
+        embedding_dimension = int(os.environ.get("A4N_E2E_EMBEDDING_DIMENSION", "8"))
+    if embedding_dimension <= 0:
+        raise RunnerError("embedding dimension 必须为正整数")
     image = {
         "id": 900002,
         "name": "A4N virtual image",
         "backend": "openai-compatible-image-edit",
         "base_url": base_url,
-        "api_key_encrypted": key,
+        "api_key_encrypted": MOCK_MODEL_KEY,
         "model": "a4n-virtual-image",
         "max_concurrent": 4,
         "supported_sizes": [
@@ -781,7 +814,7 @@ def runtime_snapshot(
         "name": "A4N virtual video",
         "backend": "openai-compatible-video",
         "base_url": base_url,
-        "api_key_encrypted": key,
+        "api_key_encrypted": MOCK_MODEL_KEY,
         "model": "a4n-virtual-video",
         "max_concurrent": 2,
         "default_width": 1280,
@@ -799,7 +832,7 @@ def runtime_snapshot(
         "name": "A4N virtual embedding",
         "backend": "api",
         "base_url": base_url,
-        "api_key_encrypted": key,
+        "api_key_encrypted": MOCK_MODEL_KEY,
         "model": "a4n-virtual-embedding",
         "dimension": embedding_dimension,
         "batch_size": 32,
@@ -807,22 +840,14 @@ def runtime_snapshot(
         "is_default": True,
     }
     return {
-        "schema_version": 2,
-        "llm": llm,
-        "llm_configs": [llm],
+        **text_model_snapshot(base_url, llm_provider),
         "image": image,
         "image_configs": [image],
         "video": video,
         "video_configs": [video],
         "embedding": embedding,
-        "llm_default_source": "local",
         "image_default_source": "local",
         "video_default_source": "local",
-        "client_context": {
-            "frontend_kind": "web",
-            "backend_kind": "remote_http",
-            "execution_location": "server",
-        },
     }
 
 

@@ -14,6 +14,7 @@ pub(in crate::optimize) use observations::{
 };
 pub(in crate::optimize) use request::{
     agent_loop_request_payload, build_agent_loop_chat_request, build_first_agent_loop_chat_request,
+    decision_output_schema,
 };
 
 #[cfg(test)]

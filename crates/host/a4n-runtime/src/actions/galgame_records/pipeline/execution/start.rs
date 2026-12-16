@@ -17,10 +17,19 @@ pub async fn start_galgame_pipeline_with_progress(
     input: StartGalgamePipelineInput,
     progress_reporter: Option<GalgameProgressReporter>,
 ) -> Result<Option<GalgameScriptDetail>, String> {
-    let prompt_renderer = state;
+    let _call =
+        crate::actions::package::retain_command_worker_call(state, "start_galgame_pipeline")
+            .await
+            .map_err(|error| error.to_string())?;
     state
         .galgame_pipeline_execution_application()
-        .start(user_id, input, progress_reporter, prompt_renderer)
+        .start(
+            user_id,
+            input,
+            progress_reporter,
+            state,
+            state.galgame_pipeline_records(),
+        )
         .await
         .map_err(|error| error.to_string())
 }

@@ -518,7 +518,9 @@ flowchart TD
 
 单页绘图提示词通过后，图片生成才把实际提示词、尺寸和合法参考图送给图片 Provider。参考发现本身不生图；用户另行点击“生成参考图”直接复用图片任务，不额外调用文本模型。分镜、参考绑定、绘图提示词和成图各有版本及依赖，删除/修改上游会影响下游，不以当前图片仍存在就视为适配新计划。
 
-源码：[四类页面输入](../../crates/host/a4n-orchestrator/src/manga/pipeline/prompt/messages/page_pipeline.rs)、[绘图上下文投影](../../crates/host/a4n-orchestrator/src/manga/pipeline/prompt/messages/inputs.rs)、[分镜类型与枚举](../../crates/platform/a4n-domain/src/manga/contracts)、[原始参考选择与路径补充](../../crates/host/a4n-orchestrator/src/manga/reference_assets/discovery.rs)、[逐页阶段编排](../../crates/host/a4n-orchestrator/src/manga/pipeline/run/page.rs)、[优化请求](../../crates/host/a4n-orchestrator/src/manga/prompt_optimization/request.rs)、[参考图操作说明](manga-reference-generation.zh.md)。
+运行前检查和请求预览由漫画 Worker 读取已采用的来源、阶段产物和持久断点。Worker 通过同一个认证连接提交待封装的阶段上下文，Host 使用当前请求的配置渲染模板并返回请求与指纹。 [预览调度](../../crates/manga/a4n-manga-record-worker/src/manga.rs) [请求封装](../../crates/host/a4n-host-assembly/src/rpc/manga/inspection.rs)
+
+生成与预览共用页面输入、分镜类型和候选校验。漫画 Worker 执行逐页阶段编排。 [页面输入与绘图投影](../../crates/manga/a4n-manga-core/src/pipeline/prompt/messages) [分镜类型与枚举](../../crates/platform/a4n-domain/src/manga/contracts) [原始参考选择与路径补充](../../crates/manga/a4n-manga-core/src/pipeline/reference_discovery.rs) [逐页阶段编排](../../crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/page.rs) [优化请求](../../crates/host/a4n-orchestrator/src/manga/prompt_optimization/request.rs) [参考图操作说明](manga-reference-generation.zh.md)
 
 <a id="galgame"></a>
 
@@ -884,7 +886,7 @@ VideoMediaInput =
 | `fastembed` | 同一文本数组及所选本地 ONNX 模型，使用本地模型目录和批次参数。 | 本地模型输出向量，不发外部 Embedding HTTP；模型实际维度必须与配置一致。 |
 | `local_hash` | 文本与配置维度。 | 确定性哈希向量，显式开发/离线后端，不是真实语义模型，也不应把其成功结果当成语义检索质量证明。 |
 
-Sidecar 输入的完整外层为 `EmbedTextsPayload:{backend,base_url?,api_key?,model,dimension,batch_size,texts}`；输出为 `{identity:{backend,model,dimension},embeddings:number[][]}`。动态包装器和 Sidecar 转发不是各再运行一个嵌入模型。输出 identity 和向量必须来自同一次解析的模型配置。
+Sidecar 输入为 `EmbedTextsPayload {identity,base_url?,api_key?,model,dimension,batch_size,texts}`，其中 `identity.adapter` 指定后端。宿主将 API 请求发给 `embedding`，将 FastEmbed 请求发给本机 `embedding-local`。两个进程共用向量合同，分别编译和交付。输出为 `{identity:{backend,model,dimension},embeddings:number[][]}`。输出身份与向量来自同一次解析的模型配置。RAG 可以接收客户端预计算的向量。
 
 ### 12.2 什么时候会额外运行 Embedding
 

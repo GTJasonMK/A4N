@@ -38,7 +38,7 @@ function filesDigest(files) {
 }
 
 function inputDigest() {
-  const files = [script];
+  const files = [script, path.join(path.dirname(script), "frontend-shared-runtime.mjs")];
   for (const name of ["src", "public", "resources"]) files.push(...filesIn(path.join(frontend, name)));
   for (const name of fs.readdirSync(frontend)) {
     const file = path.join(frontend, name);

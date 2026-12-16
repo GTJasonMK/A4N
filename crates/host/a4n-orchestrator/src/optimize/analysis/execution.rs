@@ -42,6 +42,11 @@ impl OrchestratorContext {
             .ok_or_else(|| {
                 a4n_error::AppError::InvalidArgument("优化分析会话缺少 system 提示词".into())
             })?;
+        let analysis_prompt =
+            serde_json::from_str::<a4n_domain::prompt::PromptDefinition>(&analysis_prompt)
+                .map_err(|error| {
+                    a4n_error::AppError::InvalidArgument(format!("优化会话提示词定义无效：{error}"))
+                })?;
         let user_message = session_messages
             .iter()
             .rev()

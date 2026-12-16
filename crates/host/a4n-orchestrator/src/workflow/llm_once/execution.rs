@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use a4n_error::AppError;
 use a4n_llm_provider_contract::provider::{LlmTraceContext, is_truncated_finish_reason};
 use serde_json::{Value, json};
@@ -8,7 +10,7 @@ use crate::workflow::{CompletedLlmCallCheckpoint, CompletedLlmCallCheckpointInpu
 
 use super::{PreparedWorkflowLlmOnce, WorkflowLlmOnceInput};
 
-pub(super) async fn execute_workflow_llm_once<T, F>(
+pub(super) async fn execute_workflow_llm_once<T, F, Validation>(
     service: &OrchestratorContext,
     input: &WorkflowLlmOnceInput<'_>,
     prepared: PreparedWorkflowLlmOnce,
@@ -16,27 +18,25 @@ pub(super) async fn execute_workflow_llm_once<T, F>(
     validate: F,
 ) -> Result<(Value, T), AppError>
 where
-    T: serde::Serialize,
-    F: Fn(Value) -> Result<T, AppError>,
+    T: serde::Serialize + Send,
+    F: Fn(Value) -> Validation + Sync,
+    Validation: Future<Output = Result<T, AppError>> + Send,
 {
-    let request = super::workflow_json_request(
-        prepared.system_prompt,
-        input.user_prompt.clone(),
-        input.prompt_name,
-    )?
-    .with_prompt_assembly_key(input.prompt_assembly_call_key)
-    .with_trace_context(LlmTraceContext {
-        project_id: Some(input.project_id),
-        root_project_id: Some(input.root_project_id),
-        workflow: input.workflow.to_string(),
-        step_key: input.step_key.clone(),
-        generation_run_id: None,
-        workflow_run_id: Some(input.workflow_run_id),
-        call_key: Some(input.step_key.clone()),
-        input_fingerprint_sha256: Some(prepared.input_fingerprint_sha256),
-        context_plan_json: None,
-        context_pack_refs_json: None,
-    });
+    let request = prepared
+        .request
+        .with_prompt_assembly_key(input.prompt_assembly_call_key)
+        .with_trace_context(LlmTraceContext {
+            project_id: Some(input.project_id),
+            root_project_id: Some(input.root_project_id),
+            workflow: input.workflow.to_string(),
+            step_key: input.step_key.clone(),
+            generation_run_id: None,
+            workflow_run_id: Some(input.workflow_run_id),
+            call_key: Some(input.step_key.clone()),
+            input_fingerprint_sha256: Some(prepared.input_fingerprint_sha256),
+            context_plan_json: None,
+            context_pack_refs_json: None,
+        });
     let response = service
         .stream_complete_llm_with_sink(request.clone(), stream_reporter, input.cancel_token)
         .await?;
@@ -55,12 +55,16 @@ where
         });
     }
     let (response, parsed_output) = service
-        .validate_llm_response(
+        .validate_llm_response_using(
             &request,
             response,
             input.prompt_name,
             input.cancel_token,
-            |raw| validate(parse_strict_json_response(raw, input.prompt_name)?),
+            |raw| {
+                let parsed = parse_strict_json_response(raw, input.prompt_name);
+                let validate = &validate;
+                async move { validate(parsed?).await }
+            },
         )
         .await?;
     let raw_output = response.message.content;

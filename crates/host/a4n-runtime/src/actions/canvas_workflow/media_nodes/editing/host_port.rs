@@ -5,11 +5,10 @@ use a4n_canvas_contract::{
     CanvasGeneratedImageArtifact, CanvasGeneratedVideoArtifact, CanvasTrimVideoHostInput,
 };
 use a4n_error::AppError;
-use a4n_queue::{
-    TaskWorkflowContext,
-    priority::{TaskKind as QueueTaskKind, TaskPriority},
-};
+use a4n_provider_runtime_contract::ProviderTaskContext;
+use a4n_queue::priority::{TaskKind as QueueTaskKind, TaskPriority};
 use async_trait::async_trait;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     actions::video_records::{assemble_canvas_videos, extract_canvas_video_frame, trim_video},
@@ -35,15 +34,17 @@ impl<'a> RuntimeCanvasEditingNodeHostPort<'a> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, String>>,
     {
-        let workflow_context = TaskWorkflowContext::new(workflow_run_id)
-            .map_err(|error| AppError::Internal(anyhow::anyhow!(error)))?;
         self.state
             .provider_runtime()
-            .queue_run_tracked_with_workflow_context(
+            .queue_run_tracked_with_context(
                 QueueTaskKind::Assembly,
                 TaskPriority::Medium,
-                Some(project_id),
-                workflow_context,
+                ProviderTaskContext {
+                    project_id: Some(project_id),
+                    workflow_run_id: Some(workflow_run_id),
+                    task_scope: None,
+                },
+                CancellationToken::new(),
                 || async {
                     operation()
                         .await

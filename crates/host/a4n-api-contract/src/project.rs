@@ -111,7 +111,6 @@ pub struct ProjectStatusMutationResult {
     pub to: ProjectStatus,
     #[schemars(with = "String")]
     pub changed_at: NaiveDateTime,
-    pub needs_rag_clear: bool,
     pub post_commit_errors: Vec<String>,
 }
 

@@ -2,8 +2,6 @@ use std::collections::HashMap;
 
 use a4n_db::galgame::{
     GalgameMediaAssetReadRecord, GalgameMediaBindingReadRecord,
-    GalgamePersistValidationScopeReadModel, GalgamePersistValidationSourceSnapshotChapterRecord,
-    GalgamePersistValidationSpeakerProfileRecord, GalgamePersistValidationTextAnchorRecord,
     GalgamePipelinePromptChapterSourceRecord, GalgamePipelinePromptContextRecord,
     GalgamePipelinePromptSpeakerProfileRecord, GalgamePipelinePromptTextAnchorRecord,
     GalgameScriptDetailChoiceRecord, GalgameScriptDetailReadModel, GalgameScriptDetailSceneRecord,
@@ -20,9 +18,8 @@ use crate::media::MEDIA_BINDING_ROLE_BACKGROUND;
 
 use super::super::read_models::galgame_pipeline_status_summary;
 use super::super::{
-    GALGAME_ENTITY_SCENE, GalgameFacingV2, GalgameLinePresentationDocumentV3,
-    GalgamePersistValidationScope, GalgameStageLayerV2, GalgameStagePositionV2,
-    GalgameVisibleCastMemberV2, galgame_media_binding_summaries,
+    GALGAME_ENTITY_SCENE, GalgameFacingV2, GalgameLinePresentationDocumentV3, GalgameStageLayerV2,
+    GalgameStagePositionV2, GalgameVisibleCastMemberV2, galgame_media_binding_summaries,
     galgame_pipeline_prompt_context_from_record, galgame_script_detail_from_read_model,
 };
 use super::fixtures::{test_line_with, test_text_anchor};
@@ -320,30 +317,4 @@ fn script_detail_read_model_groups_lines_choices_refs_and_media() {
     assert_eq!(detail.scenes[0].scene.id, 30);
     assert_eq!(detail.scenes[0].lines[0].id, 10);
     assert_eq!(detail.scenes[0].choices[0].option_text, "留下");
-}
-
-#[test]
-fn persist_validation_scope_read_model_indexes_records() {
-    let read_model = GalgamePersistValidationScopeReadModel {
-        source_snapshot_chapters: vec![GalgamePersistValidationSourceSnapshotChapterRecord {
-            id: 20,
-            snapshot_id: 1,
-        }],
-        speaker_profiles: vec![GalgamePersistValidationSpeakerProfileRecord {
-            id: 7,
-            project_id: 1,
-        }],
-        text_anchors: vec![GalgamePersistValidationTextAnchorRecord {
-            id: 100,
-            project_id: 1,
-            source_snapshot_id: Some(20),
-            source_snapshot_chapter_id: Some(20),
-        }],
-    };
-
-    let scope = GalgamePersistValidationScope::from_read_model(read_model);
-
-    assert!(scope.source_snapshot_chapters.contains_key(&20));
-    assert!(scope.speaker_profiles.contains_key(&7));
-    assert!(scope.text_anchors.contains_key(&100));
 }

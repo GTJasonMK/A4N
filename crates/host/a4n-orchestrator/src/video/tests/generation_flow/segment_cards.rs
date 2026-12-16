@@ -1,3 +1,44 @@
+use a4n_video_host_contract::{
+    final_prompt::VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
+    frame_generation::VIDEO_FRAME_PROMPT_WORKFLOW_KIND,
+};
+
+async fn bind_prompt_run(
+    db: &a4n_db::DatabaseConnection,
+    project_id: i64,
+    chapter_id: i64,
+    mut options: ChapterVideoPromptOptions,
+    workflow_kind: &str,
+) -> ChapterVideoPromptOptions {
+    let source = generation_source();
+    let (run, _) = crate::video::video_prompt_workflow_run_input(
+        workflow_kind,
+        project_id,
+        chapter_id,
+        options
+            .segment_recipe
+            .as_ref()
+            .unwrap()
+            .workflow_mode
+            .as_str(),
+        "video_prompts",
+        &crate::video::ChapterVideoSource {
+            content: source.content.to_string(),
+            summary: source.summary.map(str::to_owned),
+            analysis: source.analysis.cloned(),
+        },
+        &options,
+        &uuid::Uuid::new_v4().to_string(),
+        project_id,
+    )
+    .unwrap();
+    let run = a4n_db::workflow::upsert_workflow_run_summary(db, run)
+        .await
+        .unwrap();
+    options.workflow_run_id = Some(run.id);
+    options
+}
+
 #[tokio::test]
 async fn frame_card_generation_cancels_without_writing_partial_prompts() {
     let db = Arc::new(setup_db().await);
@@ -8,7 +49,8 @@ async fn frame_card_generation_cancels_without_writing_partial_prompts() {
     let engine = TeraPromptEngine::from_directory(&prompts_dir()).unwrap();
     let project = insert_video_project(db.as_ref(), "视频项目").await;
     let chapter = insert_video_chapter(db.as_ref(), project.id, 1).await;
-    generate_shared_segment_plan_stage(&service, &llm_switch, project.id, chapter.id, &engine).await;
+    generate_shared_segment_plan_stage(&service, &llm_switch, project.id, chapter.id, &engine)
+        .await;
     set_segment_recipe_mode(
         &service,
         project.id,
@@ -21,10 +63,18 @@ async fn frame_card_generation_cancels_without_writing_partial_prompts() {
     let cancel_token = CancellationToken::new();
     let llm = CancellingLlmProvider::new(cancel_token.clone());
     let options = target_generation_options(&service, project.id, chapter.id, 1).await;
+    let options = bind_prompt_run(
+        db.as_ref(),
+        project.id,
+        chapter.id,
+        options,
+        VIDEO_FRAME_PROMPT_WORKFLOW_KIND,
+    )
+    .await;
 
     let error = tokio::time::timeout(
         Duration::from_secs(2),
-        service.generate_chapter_boundary_frame_prompts(
+        service.generate_chapter_frame_prompts_for_mode(
             prompt_stage_input(
                 &llm_switch,
                 project.id,
@@ -44,6 +94,78 @@ async fn frame_card_generation_cancels_without_writing_partial_prompts() {
     .expect_err("cancelled LLM call should fail");
 
     assert!(matches!(error, AppError::Cancelled));
+    assert_eq!(
+        chapter_video_prompt::Entity::find()
+            .filter(chapter_video_prompt::Column::PromptType.eq("frame_prompt"))
+            .count(db.as_ref())
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn frame_card_rejects_recipe_changed_after_workflow_started() {
+    use a4n_video_contract::{VideoSegmentGuidanceModeV1, VideoSegmentWorkflowModeV1};
+
+    let db = Arc::new(setup_db().await);
+    let llm_switch = SwitchableLlmProvider::new();
+    let service =
+        crate::video::test_video_orchestrator_with_llm(db.clone(), Arc::new(llm_switch.clone()))
+            .await;
+    let engine = TeraPromptEngine::from_directory(&prompts_dir()).unwrap();
+    let project = insert_video_project(db.as_ref(), "已排队的帧提示词").await;
+    let chapter = insert_video_chapter(db.as_ref(), project.id, 1).await;
+    generate_shared_segment_plan_stage(&service, &llm_switch, project.id, chapter.id, &engine)
+        .await;
+    set_segment_recipe_mode(
+        &service,
+        project.id,
+        chapter.id,
+        1,
+        VideoSegmentWorkflowModeV1::BoundaryFrames,
+        VideoSegmentGuidanceModeV1::SystemFrames,
+    )
+    .await;
+    let options = target_generation_options(&service, project.id, chapter.id, 1).await;
+    let options = bind_prompt_run(
+        db.as_ref(),
+        project.id,
+        chapter.id,
+        options,
+        VIDEO_FRAME_PROMPT_WORKFLOW_KIND,
+    )
+    .await;
+    set_segment_recipe_mode(
+        &service,
+        project.id,
+        chapter.id,
+        1,
+        VideoSegmentWorkflowModeV1::FirstFrameChain,
+        VideoSegmentGuidanceModeV1::None,
+    )
+    .await;
+
+    let error = service
+        .generate_chapter_frame_prompts_for_mode(
+            prompt_stage_input(
+                &llm_switch,
+                project.id,
+                chapter.id,
+                "boundary_frames",
+                &SequenceLlmProvider::new_owned(single_segment_frame_prompt_replies()),
+                &engine,
+                options,
+                None,
+            ),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, AppError::InvalidArgument(message) if message.contains("片段执行方案已变化"))
+    );
     assert_eq!(
         chapter_video_prompt::Entity::find()
             .filter(chapter_video_prompt::Column::PromptType.eq("frame_prompt"))
@@ -85,9 +207,17 @@ async fn boundary_frame_card_and_final_prompt_share_one_explicit_segment_identit
     let options = target_generation_options(&service, project.id, chapter.id, 1).await;
     let mut frame_options = options.clone();
     frame_options.prompt_batch_size = 2;
+    let frame_options = bind_prompt_run(
+        db.as_ref(),
+        project.id,
+        chapter.id,
+        frame_options,
+        VIDEO_FRAME_PROMPT_WORKFLOW_KIND,
+    )
+    .await;
 
     let frame_rows = service
-        .generate_chapter_boundary_frame_prompts(
+        .generate_chapter_frame_prompts_for_mode(
             prompt_stage_input(
                 &llm_switch,
                 project.id,
@@ -112,8 +242,16 @@ async fn boundary_frame_card_and_final_prompt_share_one_explicit_segment_identit
     );
 
     insert_boundary_frame_images(db.as_ref(), project.id, chapter.id).await;
+    let options = bind_prompt_run(
+        db.as_ref(),
+        project.id,
+        chapter.id,
+        options,
+        VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
+    )
+    .await;
     let rows = service
-        .generate_chapter_video_prompts(
+        .generate_chapter_video_prompts_for_mode(
             prompt_stage_input(
                 &llm_switch,
                 project.id,
@@ -153,11 +291,29 @@ async fn chat_video_card_generates_without_a_frame_stage() {
     let engine = TeraPromptEngine::from_directory(&prompts_dir()).unwrap();
     let project = insert_video_project(db.as_ref(), "视频项目").await;
     let chapter = insert_video_chapter(db.as_ref(), project.id, 1).await;
-    generate_shared_segment_plan_stage(&service, &llm_switch, project.id, chapter.id, &engine).await;
+    generate_shared_segment_plan_stage(&service, &llm_switch, project.id, chapter.id, &engine)
+        .await;
+    set_segment_recipe_mode(
+        &service,
+        project.id,
+        chapter.id,
+        1,
+        a4n_video_contract::VideoSegmentWorkflowModeV1::ChatVideo,
+        a4n_video_contract::VideoSegmentGuidanceModeV1::None,
+    )
+    .await;
     let options = target_generation_options(&service, project.id, chapter.id, 1).await;
+    let options = bind_prompt_run(
+        db.as_ref(),
+        project.id,
+        chapter.id,
+        options,
+        VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
+    )
+    .await;
 
     let rows = service
-        .generate_chapter_chat_video_prompts(
+        .generate_chapter_video_prompts_for_mode(
             prompt_stage_input(
                 &llm_switch,
                 project.id,
@@ -205,10 +361,28 @@ async fn explicit_regeneration_rejects_a_prompt_with_generated_video() {
     let engine = TeraPromptEngine::from_directory(&prompts_dir()).unwrap();
     let project = insert_video_project(db.as_ref(), "视频项目").await;
     let chapter = insert_video_chapter(db.as_ref(), project.id, 1).await;
-    generate_shared_segment_plan_stage(&service, &llm_switch, project.id, chapter.id, &engine).await;
+    generate_shared_segment_plan_stage(&service, &llm_switch, project.id, chapter.id, &engine)
+        .await;
+    set_segment_recipe_mode(
+        &service,
+        project.id,
+        chapter.id,
+        1,
+        a4n_video_contract::VideoSegmentWorkflowModeV1::ChatVideo,
+        a4n_video_contract::VideoSegmentGuidanceModeV1::None,
+    )
+    .await;
     let options = target_generation_options(&service, project.id, chapter.id, 1).await;
+    let options = bind_prompt_run(
+        db.as_ref(),
+        project.id,
+        chapter.id,
+        options,
+        VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
+    )
+    .await;
     let rows = service
-        .generate_chapter_chat_video_prompts(
+        .generate_chapter_video_prompts_for_mode(
             prompt_stage_input(
                 &llm_switch,
                 project.id,
@@ -239,9 +413,17 @@ async fn explicit_regeneration_rejects_a_prompt_with_generated_video() {
     active.update(db.as_ref()).await.unwrap();
     let mut regenerate = options;
     regenerate.regenerate_existing = true;
+    let regenerate = bind_prompt_run(
+        db.as_ref(),
+        project.id,
+        chapter.id,
+        regenerate,
+        VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
+    )
+    .await;
 
     let error = service
-        .generate_chapter_chat_video_prompts(
+        .generate_chapter_video_prompts_for_mode(
             prompt_stage_input(
                 &llm_switch,
                 project.id,

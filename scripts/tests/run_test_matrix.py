@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -175,9 +176,11 @@ def selected_suites(matrix: dict[str, Any], profile: str, requested: list[str]) 
     return names
 
 
-def run_suite(name: str, suite: dict[str, Any], report_dir: Path) -> dict[str, Any]:
+def run_suite(name: str, suite: dict[str, Any], report_dir: Path, *, worktree: bool = False) -> dict[str, Any]:
     log_path = report_dir / "logs" / f"{name}.log"
     command = [part.replace("{report_dir}", str(report_dir)) for part in suite["command"]]
+    if worktree and name == "model-full":
+        command.append("--worktree")
     started = time.monotonic()
     result: dict[str, Any] = {
         "name": name,
@@ -188,7 +191,17 @@ def run_suite(name: str, suite: dict[str, Any], report_dir: Path) -> dict[str, A
         "log": str(log_path),
     }
     process: subprocess.Popen[bytes] | None = None
+    build_lock = None
     try:
+        if name in {
+            "rust-service-protocol", "rust-workspace", "core-boundaries",
+            "worker-isolation", "orm-boundary", "frontend-parity",
+            "affected-rust-integration", "test-catalog",
+        }:
+            from run_creation_e2e import build_cache_paths
+            _, lock_path = build_cache_paths()
+            build_lock = lock_path.open("a")
+            fcntl.flock(build_lock, fcntl.LOCK_EX)
         env = os.environ.copy()
         if name.startswith("browser-"):
             env["A4N_BROWSER_E2E_ARTIFACT_DIR"] = str(report_dir / "browser-artifacts" / name)
@@ -237,6 +250,8 @@ def run_suite(name: str, suite: dict[str, Any], report_dir: Path) -> dict[str, A
             terminate_process(process, grace_seconds=SUITE_CLEANUP_GRACE_SECONDS)
         result.update(status="interrupted", exit_code=130)
     finally:
+        if build_lock is not None:
+            build_lock.close()
         result["duration_seconds"] = round(time.monotonic() - started, 3)
     return result
 
@@ -254,6 +269,7 @@ def parse_args(profiles: list[str]) -> argparse.Namespace:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--verify-model-report",type=Path)
+    parser.add_argument("--worktree", action="store_true", help="完整模型测试允许未提交工作区，报告不能用于发布")
     return parser.parse_args()
 
 
@@ -288,6 +304,7 @@ def main() -> int:
         report: dict[str, Any] = {
             "schema_version": 1,
             "profile": args.profile,
+            "worktree_only": args.worktree,
             "started_at": datetime.now(timezone.utc).isoformat(),
             "report_dir": str(report_dir),
             "suites": {},
@@ -296,7 +313,7 @@ def main() -> int:
         try:
             for name in names:
                 print(json.dumps({"suite": name, "status": "running"}, ensure_ascii=False), flush=True)
-                result = run_suite(name, matrix["suites"][name], report_dir)
+                result = run_suite(name, matrix["suites"][name], report_dir, worktree=args.worktree)
                 report["suites"][name] = result
                 print(json.dumps({"suite": name, "status": result["status"]}, ensure_ascii=False), flush=True)
                 if result["status"] == "interrupted":

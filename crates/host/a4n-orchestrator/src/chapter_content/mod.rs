@@ -5,3 +5,5 @@
 
 mod application;
 mod sync;
+#[cfg(test)]
+mod tests;

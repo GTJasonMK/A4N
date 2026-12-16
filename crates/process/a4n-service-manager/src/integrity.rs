@@ -7,7 +7,7 @@ use a4n_process_catalog::{
     ReleaseBinaryManifest, ReleaseManifest, ReleaseRuntimeFileManifest, release_tool_catalog,
     service_catalog, stateful_worker_catalog,
 };
-use a4n_service_protocol::{PROTOCOL_VERSION, RELEASE_MANIFEST_ENV};
+use a4n_service_protocol::PROTOCOL_VERSION;
 use sha2::{Digest, Sha256};
 
 use crate::ServiceManagerError;
@@ -21,14 +21,11 @@ pub(super) struct BinaryIntegrityVerifier {
 
 impl BinaryIntegrityVerifier {
     pub(super) fn from_env() -> Result<Option<Self>, ServiceManagerError> {
-        let Some(path) = std::env::var_os(RELEASE_MANIFEST_ENV).map(PathBuf::from) else {
+        let Some(path) = a4n_process_catalog::release_manifest_path()
+            .map_err(ServiceManagerError::ReleaseManifestInvalid)?
+        else {
             return Ok(None);
         };
-        if path.as_os_str().to_string_lossy().trim().is_empty() {
-            return Err(ServiceManagerError::ReleaseManifestInvalid(
-                "manifest path is blank".to_string(),
-            ));
-        }
         let bytes = std::fs::read(&path).map_err(|_| {
             ServiceManagerError::ReleaseManifestInvalid("manifest is unavailable".to_string())
         })?;
@@ -52,8 +49,14 @@ impl BinaryIntegrityVerifier {
         manifest: ReleaseManifest,
         package_root: Option<PathBuf>,
     ) -> Result<Self, ServiceManagerError> {
+        manifest
+            .selected_package_ids()
+            .map_err(ServiceManagerError::ReleaseManifestInvalid)?;
         let selected_service_names = manifest
             .selected_service_names()
+            .map_err(ServiceManagerError::ReleaseManifestInvalid)?;
+        let external_binaries = manifest
+            .external_binary_filenames()
             .map_err(ServiceManagerError::ReleaseManifestInvalid)?;
         if manifest.protocol_version != PROTOCOL_VERSION
             || !valid_catalog_identifier(&manifest.package)
@@ -67,17 +70,12 @@ impl BinaryIntegrityVerifier {
         let worker_catalog = stateful_worker_catalog().map_err(|_| {
             ServiceManagerError::ReleaseManifestInvalid("worker catalog is invalid".to_string())
         })?;
-        let expected_workers = worker_catalog
-            .iter()
-            .map(|entry| entry.name.clone())
-            .collect::<HashSet<_>>();
-        let workers = manifest.workers.iter().cloned().collect::<HashSet<_>>();
-        if workers.len() != manifest.workers.len()
-            || workers != expected_workers
-            || worker_catalog.iter().any(|entry| {
-                !valid_catalog_identifier(&entry.name) || !valid_catalog_identifier(&entry.launcher)
-            })
-        {
+        let selected_worker_names = manifest
+            .selected_worker_names()
+            .map_err(ServiceManagerError::ReleaseManifestInvalid)?;
+        if worker_catalog.iter().any(|entry| {
+            !valid_catalog_identifier(&entry.name) || !valid_catalog_identifier(&entry.launcher)
+        }) {
             return Err(ServiceManagerError::ReleaseManifestInvalid(
                 "manifest workers do not match worker catalog".to_string(),
             ));
@@ -112,7 +110,7 @@ impl BinaryIntegrityVerifier {
         })?;
         let expected_services = std::iter::once("host".to_string())
             .chain(selected_service_names.iter().cloned())
-            .chain(worker_catalog.iter().map(|entry| entry.name.clone()))
+            .chain(selected_worker_names.iter().cloned())
             .collect::<HashSet<_>>();
         if services != expected_services || by_service.len() != expected_services.len() {
             return Err(ServiceManagerError::ReleaseManifestInvalid(
@@ -151,28 +149,13 @@ impl BinaryIntegrityVerifier {
             .into_iter()
             .filter(|entry| entry.package != manifest.package)
             .collect::<Vec<_>>();
-        let expected_tool_names = tool_catalog
+        let known_tool_names = tool_catalog
             .iter()
             .map(|entry| format!("{}{extension}", entry.binary))
             .collect::<HashSet<_>>();
-        let expected_tool_packages = tool_catalog
-            .iter()
-            .map(|entry| entry.package.as_str())
-            .collect::<HashSet<_>>();
-        if tool_catalog.is_empty()
-            || expected_tool_names.len() != tool_catalog.len()
-            || expected_tool_packages.len() != tool_catalog.len()
-        {
+        if tool_catalog.is_empty() || known_tool_names.len() != tool_catalog.len() {
             return Err(ServiceManagerError::ReleaseManifestInvalid(
                 "release tool catalog is invalid".to_string(),
-            ));
-        }
-        if worker_catalog
-            .iter()
-            .any(|entry| !expected_tool_names.contains(&format!("{}{extension}", entry.launcher)))
-        {
-            return Err(ServiceManagerError::ReleaseManifestInvalid(
-                "worker catalog references an unreleased launcher".to_string(),
             ));
         }
         let mut tool_names = HashSet::new();
@@ -190,10 +173,26 @@ impl BinaryIntegrityVerifier {
                     "manifest tool entries are inconsistent".to_string(),
                 ));
             }
+            if !known_tool_names.contains(&tool.name) {
+                return Err(ServiceManagerError::ReleaseManifestInvalid(
+                    "manifest tools reference an unknown release tool".to_string(),
+                ));
+            }
         }
-        if tool_names != expected_tool_names {
+        let required_tool_names = selected_service_names
+            .iter()
+            .filter_map(|name| catalog.iter().find(|entry| &entry.name == name))
+            .map(|entry| format!("{}{extension}", entry.launcher))
+            .chain(
+                selected_worker_names
+                    .iter()
+                    .filter_map(|name| worker_catalog.iter().find(|entry| &entry.name == name))
+                    .map(|entry| format!("{}{extension}", entry.launcher)),
+            )
+            .collect::<HashSet<_>>();
+        if !required_tool_names.is_subset(&tool_names) {
             return Err(ServiceManagerError::ReleaseManifestInvalid(
-                "manifest tools do not match release tool catalog".to_string(),
+                "manifest tools omit a selected process launcher".to_string(),
             ));
         }
         if host.name != expected_host_name
@@ -228,7 +227,10 @@ impl BinaryIntegrityVerifier {
                 ));
             }
         }
-        for entry in worker_catalog {
+        for entry in worker_catalog
+            .into_iter()
+            .filter(|entry| selected_worker_names.contains(&entry.name))
+        {
             let binary_name = format!("{}{extension}", entry.binary);
             let binary = by_service
                 .get(&entry.name)
@@ -260,18 +262,33 @@ impl BinaryIntegrityVerifier {
                 "manifest must contain runtime files".to_string(),
             ));
         }
-        let expected_runtime_count = manifest.shared_libraries.len() + 1;
+        let requires_onnx =
+            selected_service_names.contains(a4n_service_protocol::EMBEDDING_LOCAL_SERVICE_NAME);
+        let onnx_count = manifest
+            .runtime_files
+            .iter()
+            .filter(|runtime| runtime.name == expected_runtime_name)
+            .count();
+        if (requires_onnx && onnx_count != 1) || (!requires_onnx && onnx_count != 0) {
+            return Err(ServiceManagerError::ReleaseManifestInvalid(
+                "manifest ONNX Runtime does not match selected embedding capability".to_string(),
+            ));
+        }
+        let expected_runtime_count =
+            manifest.shared_libraries.len() + usize::from(requires_onnx) + external_binaries.len();
         let declared_shared_libraries = manifest.shared_libraries.iter().collect::<HashSet<_>>();
         if declared_shared_libraries.len() != manifest.shared_libraries.len()
             || declared_shared_libraries.iter().any(|name| {
-                !manifest
-                    .runtime_files
-                    .iter()
-                    .any(|runtime| &runtime.name == *name)
+                external_binaries.contains(*name)
+                    || !manifest
+                        .runtime_files
+                        .iter()
+                        .any(|runtime| &runtime.name == *name)
             })
             || manifest.runtime_files.len() != expected_runtime_count
             || manifest.runtime_files.iter().any(|runtime| {
                 runtime.name != expected_runtime_name
+                    && !external_binaries.contains(&runtime.name)
                     && !declared_shared_libraries.contains(&runtime.name)
             })
         {
@@ -279,21 +296,14 @@ impl BinaryIntegrityVerifier {
                 "manifest shared libraries do not match runtime files".to_string(),
             ));
         }
-        if manifest
-            .runtime_files
-            .iter()
-            .filter(|runtime| runtime.name == expected_runtime_name)
-            .count()
-            != 1
-            || manifest.runtime_files.iter().any(|runtime| {
-                runtime.name.trim().is_empty()
-                    || !valid_catalog_identifier(&runtime.name.replace('.', "-"))
-                    || runtime.path != expected_runtime_path(tauri_app_root, &runtime.name)
-                    || !valid_manifest_path(&runtime.path)
-                    || manifest_file_name(&runtime.path) != Some(runtime.name.as_str())
-                    || !is_sha256(&runtime.sha256)
-            })
-        {
+        if manifest.runtime_files.iter().any(|runtime| {
+            runtime.name.trim().is_empty()
+                || !valid_catalog_identifier(&runtime.name.replace('.', "-"))
+                || runtime.path != expected_runtime_path(tauri_app_root, &runtime.name)
+                || !valid_manifest_path(&runtime.path)
+                || manifest_file_name(&runtime.path) != Some(runtime.name.as_str())
+                || !is_sha256(&runtime.sha256)
+        }) {
             return Err(ServiceManagerError::ReleaseManifestInvalid(
                 "manifest runtime file is inconsistent".to_string(),
             ));
@@ -519,6 +529,22 @@ mod tests {
             version: "0.1.0".to_string(),
             target: "linux-x86_64".to_string(),
             protocol_version: PROTOCOL_VERSION,
+            capability_packages: a4n_process_catalog::capability_package_catalog()
+                .unwrap()
+                .into_iter()
+                .filter(|package| package.external_binaries.is_empty())
+                .map(|package| package.id)
+                .collect(),
+            frontend: a4n_process_catalog::resolve_capability_package_set(
+                &a4n_process_catalog::capability_package_catalog()
+                    .unwrap()
+                    .into_iter()
+                    .filter(|package| package.external_binaries.is_empty())
+                    .map(|package| package.id)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap()
+            .frontend,
             workers: a4n_process_catalog::stateful_worker_catalog()
                 .unwrap()
                 .into_iter()
@@ -545,6 +571,23 @@ mod tests {
         assert!(is_sha256(&"a".repeat(64)));
         assert!(!is_sha256(&"g".repeat(64)));
         assert!(!is_sha256(&"a".repeat(63)));
+    }
+
+    #[test]
+    fn manifest_requires_external_executable_only_for_its_package() {
+        let mut manifest = valid_manifest("a".repeat(64));
+        manifest.capability_packages.push("qdrant-local".into());
+        assert!(BinaryIntegrityVerifier::new(manifest.clone(), None).is_err());
+        manifest.runtime_files.push(ReleaseRuntimeFileManifest {
+            name: "qdrant".into(),
+            path: "bin/services/qdrant".into(),
+            sha256: "b".repeat(64),
+        });
+        assert!(BinaryIntegrityVerifier::new(manifest.clone(), None).is_ok());
+        manifest
+            .capability_packages
+            .retain(|id| id != "qdrant-local");
+        assert!(BinaryIntegrityVerifier::new(manifest, None).is_err());
     }
 
     #[test]
@@ -589,7 +632,6 @@ mod tests {
     #[test]
     fn manifest_requires_explicit_valid_service_selection() {
         for services in [
-            Vec::new(),
             vec!["unknown".into()],
             vec!["prompt".into(), "prompt".into()],
         ] {
@@ -624,13 +666,23 @@ mod tests {
     }
 
     #[test]
-    fn manifest_requires_every_stateful_worker_role() {
+    fn manifest_accepts_a_declared_worker_subset() {
         let mut manifest = valid_manifest("a".repeat(64));
-        manifest.workers.pop();
+        let removed = "agent-worker".to_string();
+        manifest.workers.retain(|worker| worker != &removed);
+        manifest.binaries.retain(|entry| entry.service != removed);
+        let owner = a4n_process_catalog::capability_package_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|package| package.workers.contains(&removed))
+            .unwrap()
+            .id;
+        manifest
+            .capability_packages
+            .retain(|package| package != &owner);
 
-        let error = BinaryIntegrityVerifier::new(manifest, None)
-            .expect_err("release must include all worker roles in the shared host");
-        assert!(error.to_string().contains("manifest workers"));
+        BinaryIntegrityVerifier::new(manifest, None)
+            .expect("a manifest may omit an undeclared worker");
     }
 
     #[test]
@@ -638,6 +690,12 @@ mod tests {
         let mut manifest = valid_manifest("a".repeat(64));
         manifest.binaries.retain(|entry| entry.service != "video");
         manifest.services.retain(|service| service != "video");
+        manifest.capability_packages.retain(|package| {
+            !matches!(
+                package.as_str(),
+                "video" | "galgame" | "canvas" | "manga" | "video-provider" | "media-runtime"
+            )
+        });
         BinaryIntegrityVerifier::new(manifest, None)
             .expect("a manifest may omit an undeclared optional service");
     }
@@ -658,12 +716,11 @@ mod tests {
     }
 
     #[test]
-    fn manifest_requires_every_release_tool() {
+    fn manifest_may_omit_an_unneeded_release_tool() {
         let mut manifest = valid_manifest("a".repeat(64));
-        manifest.tools.pop();
-        let error = BinaryIntegrityVerifier::new(manifest, None)
-            .expect_err("manifest must include every release tool");
-        assert!(error.to_string().contains("release tool catalog"));
+        manifest.tools.retain(|entry| entry.name != "a4n");
+        BinaryIntegrityVerifier::new(manifest, None)
+            .expect("an unselected helper tool may be omitted");
     }
 
     #[test]

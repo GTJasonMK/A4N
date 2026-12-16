@@ -49,10 +49,7 @@ pub struct MangaChapterComicSynthesisV1 {
 
 impl MangaChapterComicSynthesisV1 {
     pub fn validate(&self) -> Result<(), String> {
-        crate::json_contract::OutputSchemaValidator::new(
-            &crate::json_contract::typed_output_schema::<Self>(),
-        )?
-        .validate(&serde_json::to_value(self).map_err(|error| error.to_string())?)
+        preprocessing_schema::validate_synthesis(self)
     }
 }
 
@@ -76,10 +73,7 @@ pub struct MangaPreprocessingV3 {
 
 impl MangaPreprocessingV3 {
     pub fn validate(&self) -> Result<(), String> {
-        crate::json_contract::OutputSchemaValidator::new(
-            &crate::json_contract::typed_output_schema::<Self>(),
-        )?
-        .validate(&serde_json::to_value(self).map_err(|error| error.to_string())?)?;
+        preprocessing_schema::validate_stored(self)?;
         let event_ids = preprocessing_event_ids(&self.source_events)?;
         validate_preprocessing_speech(&self.speech, &event_ids)?;
         validate_preprocessing_visuals(&self.visual_anchors, &self.items, &event_ids)?;

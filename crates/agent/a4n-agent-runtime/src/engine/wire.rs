@@ -75,12 +75,12 @@ pub(crate) fn worker_request_for_claimed_run(
             runtime_config_snapshot,
         },
     };
-    request
-        .validate_agent_run()
-        .map_err(|error| AppError::InvalidState {
+    a4n_agent_runtime_contract::validate_agent_run(&request).map_err(|error| {
+        AppError::InvalidState {
             current: format!("Agent worker request contract 无效: {error}"),
             operation: "校验 Agent worker request".into(),
-        })?;
+        }
+    })?;
     Ok(request)
 }
 
@@ -88,7 +88,7 @@ pub(crate) fn validate_claimed_worker_request(
     claimed: &AgentWorkerRun,
     request: &WorkerEnvelope<AgentRunPayload>,
 ) -> Result<(), AppError> {
-    request.validate_agent_run().map_err(|error| {
+    a4n_agent_runtime_contract::validate_agent_run(request).map_err(|error| {
         AppError::InvalidArgument(format!("Agent worker payload 无效: {error}"))
     })?;
     let runtime_snapshot = request

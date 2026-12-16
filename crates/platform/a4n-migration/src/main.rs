@@ -1,3 +1,4 @@
+use a4n_migration_contract::PREFLIGHT_UPDATE_COMMAND;
 use sea_orm::{ConnectOptions, Database};
 
 const MIGRATION_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
@@ -48,11 +49,24 @@ async fn run() -> Result<(), String> {
     let db = Database::connect(ConnectOptions::new(database_url))
         .await
         .map_err(|err| format!("连接数据库失败: {err}"))?;
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.first().map(String::as_str) == Some(PREFLIGHT_UPDATE_COMMAND) {
+        let data_dir = std::env::var_os("A4N_DATA_DIR")
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "数据库更新预检需要设置 A4N_DATA_DIR".to_string())?;
+        let report =
+            a4n_migration::migrator::preflight_update_migrations(&db, &data_dir, &args[1..])
+                .await
+                .map_err(|error| format!("数据库更新预检失败：{error}"))?;
+        let output = serde_json::to_string(&report)
+            .map_err(|error| format!("生成更新预检响应失败：{error}"))?;
+        println!("{output}");
+        return Ok(());
+    }
     a4n_migration::migrator::run_migrations(&db)
         .await
         .map_err(|err| format!("数据库迁移失败: {err}"))?;
 
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
     let subcommand = args.get(1).map(String::as_str);
     match args.first().map(String::as_str) {
         Some("apply-data-migrations") => {

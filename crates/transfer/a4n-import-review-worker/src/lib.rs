@@ -11,8 +11,9 @@ use a4n_import_review_worker_contract::{
     IMPORT_REVIEW_DETAIL_OPERATION, IMPORT_REVIEW_LIST_INDEX_OPERATION,
     IMPORT_REVIEW_LIST_OPERATION, IMPORT_REVIEW_MUTATION_CAPABILITY, IMPORT_REVIEW_READ_CAPABILITY,
     IMPORT_REVIEW_READ_WORKER_CONTRACT_VERSION, IMPORT_REVIEW_READ_WORKER_ID,
-    IMPORT_REVIEW_REJECT_OPERATION, ImportProjectReviewsInput, ImportReviewIdInput,
-    ImportReviewListItem, ImportReviewSummary,
+    IMPORT_REVIEW_REJECT_OPERATION, IMPORT_VALIDATE_FAMILY_MANIFEST_OPERATION,
+    ImportProjectReviewsInput, ImportReviewIdInput, ImportReviewListItem, ImportReviewSummary,
+    ProjectFamilyPackage,
 };
 use a4n_worker_contract::WORKER_AUTH_HEADER;
 use a4n_worker_contract::{
@@ -22,7 +23,7 @@ use a4n_worker_contract::{
 };
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, FromRequest, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -76,6 +77,11 @@ impl ImportReviewWorker {
             .route("/v1/commands/import_review.read.dedup", post(dedup))
             .route("/v1/commands/import_review.mutation.delete", post(delete))
             .route("/v1/commands/import_review.mutation.reject", post(reject))
+            .route(
+                &format!("/v1/commands/{IMPORT_VALIDATE_FAMILY_MANIFEST_OPERATION}"),
+                // The normalized manifest can be larger than the compressed upload.
+                post(validate_family_manifest).layer(DefaultBodyLimit::disable()),
+            )
             .with_state(self.state.clone())
     }
 
@@ -196,6 +202,33 @@ async fn reject(
     Json(request): Json<WorkerEnvelope<ImportReviewIdInput>>,
 ) -> Response {
     command_response(&state, &headers, request, |request| state.reject(request)).await
+}
+
+async fn validate_family_manifest(State(state): State<WorkerState>, request: Request) -> Response {
+    if !state.authorized(request.headers()) {
+        return unauthorized();
+    }
+    let Json(request) =
+        match Json::<WorkerEnvelope<ProjectFamilyPackage>>::from_request(request, &state).await {
+            Ok(request) => request,
+            Err(error) => return error.into_response(),
+        };
+    a4n_worker_runtime::worker_command_response(
+        true,
+        request,
+        |request| async move {
+            validate_request(&request, IMPORT_VALIDATE_FAMILY_MANIFEST_OPERATION)?;
+            request.principal.require_user_id()?;
+            tokio::task::spawn_blocking(move || {
+                a4n_import_review_core::validate_family_package_manifest(&request.payload)
+                    .map_err(WorkerFailure::invalid_request)
+            })
+            .await
+            .map_err(a4n_worker_db_adapter::map_database_error)?
+        },
+        unauthorized,
+    )
+    .await
 }
 
 async fn command_response<T, O, F, Fut>(

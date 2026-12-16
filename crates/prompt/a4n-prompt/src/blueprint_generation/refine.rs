@@ -11,7 +11,7 @@ mod tests {
     use a4n_llm_provider_contract::provider::MessageRole;
     use serde_json::json;
 
-    use crate::tera_engine::TeraPromptEngine;
+    use a4n_prompt_engine::TeraPromptEngine;
 
     use super::*;
 

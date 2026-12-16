@@ -10,21 +10,21 @@ fn chat_video_prompt_builder_leaves_input_frames_empty_when_absent() {
     let reference_ids = json!([]);
     let engine = prompt_engine();
 
-    let chat_prompt =
-        super::super::prompts::context::build_chat_video_prompt_user(final_video_context!(
-            &engine,
-            &segment_plan,
-            &json!({"frames": []}),
-            &current_segment,
-            None,
-            &available_assets,
-            "电影感写实",
-            PromptOutputLanguage::ZhCn,
-            10,
-            "16:9",
-            &reference_ids,
-        ))
-        .expect("chat video prompt builder should render");
+    let chat_prompt = final_video_context!(
+        &engine,
+        &segment_plan,
+        &json!({"frames": []}),
+        &current_segment,
+        None,
+        &available_assets,
+        "电影感写实",
+        PromptOutputLanguage::ZhCn,
+        10,
+        "16:9",
+        &reference_ids,
+    )
+    .render(FinalPromptMode::Chat)
+    .expect("chat video prompt builder should render");
 
     assert!(!chat_prompt.contains("\"frame_prompt\":"));
     assert!(!chat_prompt.contains("\"blocking_state\":"));
@@ -36,7 +36,14 @@ fn chat_video_prompt_builder_leaves_input_frames_empty_when_absent() {
     assert!(chat_prompt.contains("\"input_frame_usage\""));
     assert!(chat_prompt.contains("current_segment_end_state"));
     assert!(chat_prompt.contains("reference_image_ids"));
-    assert!(chat_prompt.contains("直接描述本段文字起点、上一段尾态或当前片段开场画面"));
+    assert_eq!(
+        payload["constraints"]["input_frame_usage"]["opening_source"],
+        "current_segment"
+    );
+    assert_eq!(
+        payload["constraints"]["input_frame_usage"]["ending_source"],
+        "current_segment_end_state"
+    );
 }
 
 #[test]
@@ -69,21 +76,21 @@ fn chat_video_prompt_builder_uses_input_frames_when_present() {
     let reference_ids = json!([]);
     let engine = prompt_engine();
 
-    let chat_prompt =
-        super::super::prompts::context::build_chat_video_prompt_user(final_video_context!(
-            &engine,
-            &segment_plan,
-            &frame_prompts,
-            &current_segment,
-            None,
-            &available_assets,
-            "电影感写实",
-            PromptOutputLanguage::ZhCn,
-            10,
-            "16:9",
-            &reference_ids,
-        ))
-        .expect("chat video prompt builder should render");
+    let chat_prompt = final_video_context!(
+        &engine,
+        &segment_plan,
+        &frame_prompts,
+        &current_segment,
+        None,
+        &available_assets,
+        "电影感写实",
+        PromptOutputLanguage::ZhCn,
+        10,
+        "16:9",
+        &reference_ids,
+    )
+    .render(FinalPromptMode::Chat)
+    .expect("chat video prompt builder should render");
 
     assert!(chat_prompt.contains("\"input_frames\""));
     assert!(chat_prompt.contains("\"start_frame\""));
@@ -118,21 +125,21 @@ fn first_frame_video_prompt_builder_uses_only_present_input_frames() {
     let reference_ids = json!([]);
     let engine = prompt_engine();
 
-    let first_frame_prompt =
-        super::super::prompts::context::build_first_frame_video_prompt_user(final_video_context!(
-            &engine,
-            &segment_plan,
-            &frame_prompts,
-            &current_segment,
-            None,
-            &available_assets,
-            "电影感写实",
-            PromptOutputLanguage::ZhCn,
-            10,
-            "16:9",
-            &reference_ids,
-        ))
-        .expect("first-frame video prompt builder should render");
+    let first_frame_prompt = final_video_context!(
+        &engine,
+        &segment_plan,
+        &frame_prompts,
+        &current_segment,
+        None,
+        &available_assets,
+        "电影感写实",
+        PromptOutputLanguage::ZhCn,
+        10,
+        "16:9",
+        &reference_ids,
+    )
+    .render(FinalPromptMode::FirstFrame)
+    .expect("first-frame video prompt builder should render");
 
     assert!(first_frame_prompt.contains("\"input_frames\""));
     assert!(first_frame_prompt.contains("\"start_frame\""));
@@ -157,21 +164,21 @@ fn first_frame_video_prompt_builder_uses_only_present_input_frames() {
             }
         ]
     });
-    let second_prompt =
-        super::super::prompts::context::build_first_frame_video_prompt_user(final_video_context!(
-            &engine,
-            &two_segment_plan,
-            &first_frame_only,
-            &second_segment,
-            None,
-            &available_assets,
-            "电影感写实",
-            PromptOutputLanguage::ZhCn,
-            10,
-            "16:9",
-            &reference_ids,
-        ))
-        .expect("first-frame second segment prompt builder should render");
+    let second_prompt = final_video_context!(
+        &engine,
+        &two_segment_plan,
+        &first_frame_only,
+        &second_segment,
+        None,
+        &available_assets,
+        "电影感写实",
+        PromptOutputLanguage::ZhCn,
+        10,
+        "16:9",
+        &reference_ids,
+    )
+    .render(FinalPromptMode::FirstFrame)
+    .expect("first-frame second segment prompt builder should render");
 
     let payload: Value = serde_json::from_str(
         a4n_prompt::request::json_user_message_payload(&second_prompt).unwrap(),

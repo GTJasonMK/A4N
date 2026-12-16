@@ -93,6 +93,8 @@ pub struct GenerateChapterSceneInput {
 /// owners only validate and persist their durable state.
 #[async_trait::async_trait]
 pub trait ChapterDerivedCleanupHostPort: Send + Sync {
+    async fn chapter_embedding_available(&self) -> Result<bool, a4n_error::AppError>;
+
     async fn finish_chapter_derived_cleanup(
         &self,
         project_id: i64,

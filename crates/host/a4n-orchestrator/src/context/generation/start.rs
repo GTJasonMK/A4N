@@ -6,13 +6,14 @@ use super::fingerprints::{
     map_video_generation_start_error,
 };
 use super::*;
+use a4n_api_contract::manga::{MangaPipelineStartInput, PreparedMangaPipelineRun};
 
 impl OrchestratorContext {
     pub(crate) async fn start_manga_pipeline_task(
         &self,
         user_id: i64,
-        input: &a4n_api_contract::manga::MangaPipelineStartInput,
-    ) -> Result<GenerationTaskStart, GenerationTaskAccessError> {
+        input: MangaPipelineStartInput,
+    ) -> Result<(GenerationTaskStart, PreparedMangaPipelineRun), GenerationTaskAccessError> {
         let image_stage_requested = match input.run_stage {
             Some(a4n_domain::manga::MangaPipelineArtifactStage::Image) => true,
             Some(_) => false,
@@ -37,30 +38,39 @@ impl OrchestratorContext {
             .manga_character_portrait_refs(input.project_id)
             .await
             .map_err(GenerationTaskAccessError::Project)?;
-        let asset_project_ids = self
-            .manga_reference_asset_project_ids(input.project_id)
-            .await
-            .map_err(GenerationTaskAccessError::Project)?;
-        let available_reference_images = self
-            .video_reference_candidate_images(&asset_project_ids, source.chapter_id)
-            .await
-            .map_err(GenerationTaskAccessError::Project)?;
+        let available_reference_images = a4n_db::manga::manga_reference_candidate_images(
+            self.database.executor(),
+            input.project_id,
+            source.chapter_id,
+        )
+        .await
+        .map_err(GenerationTaskAccessError::Project)?;
         crate::manga::ensure_manga_source_can_write(&source, "启动漫画流水线")
             .map_err(|error| GenerationTaskAccessError::InvalidArgument(error.to_string()))?;
+        let source_fingerprint = crate::manga::manga_pipeline_run_fingerprint(
+            &source.content,
+            &portraits,
+            &available_reference_images,
+            input.run_stage,
+        );
         let fingerprint = serde_json::json!({
             "pipeline_contract": "manga_page_pipeline_v2",
-            "source": crate::manga::manga_pipeline_run_fingerprint(
-                &source.content,
-                &portraits,
-                &available_reference_images,
-                input.run_stage,
-            ),
+            "source": &source_fingerprint,
             "image_size": input.image_size,
             "stop_after": input.stop_after,
         });
-        self.generation
-            .start_manga_pipeline_task(user_id, input, source.chapter_id, fingerprint)
-            .await
+        let start = self
+            .generation
+            .start_manga_pipeline_task(user_id, &input, source.chapter_id, fingerprint)
+            .await?;
+        Ok((
+            start,
+            PreparedMangaPipelineRun {
+                input,
+                chapter_id: source.chapter_id,
+                source_fingerprint,
+            },
+        ))
     }
 
     pub(crate) async fn start_shooting_script_generation_task(
@@ -141,6 +151,7 @@ impl OrchestratorContext {
         &self,
         user_id: i64,
         input: &a4n_api_contract::chapter_visual_plan::StartVisualPlanPromptGenerationInput,
+        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
     ) -> Result<GenerationTaskStart, GenerationTaskAccessError> {
         let (plan, _) = self
             .visual_plan_generation_source(
@@ -164,7 +175,7 @@ impl OrchestratorContext {
             ));
         }
         self.generation
-            .start_visual_plan_prompt_generation_task(user_id, input)
+            .start_visual_plan_prompt_generation_task(user_id, input, initiator_package_id)
             .await
     }
 
@@ -198,12 +209,13 @@ impl OrchestratorContext {
         &self,
         user_id: i64,
         input: &StartImageGenerationInput,
+        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
     ) -> Result<GenerationTaskStart, GenerationTaskAccessError> {
         self.validate_image_generation_start(user_id, input)
             .await
             .map_err(map_image_generation_start_error)?;
         self.generation
-            .start_image_generation_task(user_id, input)
+            .start_image_generation_task(user_id, input, initiator_package_id)
             .await
     }
 

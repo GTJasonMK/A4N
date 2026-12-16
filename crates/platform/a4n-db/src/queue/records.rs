@@ -1,5 +1,6 @@
 use super::QueueDbError;
 use crate::{DbExecutor, DbHandle};
+use a4n_capability_catalog::{capability_workflow_owner, capability_workload_owner};
 use a4n_db_models::models::{
     generation::{generation_task_checkpoint, workflow_run},
     task::task_queue,
@@ -55,47 +56,29 @@ pub async fn recoverable_active_task_ids(db: &DbHandle) -> Result<Vec<String>, Q
 pub async fn insert_task_queue_record(
     db: &DbHandle,
     input: PersistTaskQueueRecordInput,
-) -> Result<(), QueueDbError> {
+) -> Result<Option<String>, QueueDbError> {
     let db = db.connection();
     let now = Utc::now().naive_utc();
     let tx = DbExecutor::begin_db_transaction(db).await?;
-    if input.task_type == "llm_call"
-        && let Some(workflow_run_id) = input.workflow_run_id
-    {
-        // Serialize admission with workflow termination: cancellation must either
-        // reject this call or observe its durable queue row when signalling calls.
-        let mut query = workflow_run::Entity::find_by_id(workflow_run_id)
-            .select_only()
-            .column(workflow_run::Column::Status);
-        if tx.get_database_backend() != DbBackend::Sqlite {
-            query = query.lock_exclusive();
-        }
-        let status = query
-            .into_tuple::<String>()
-            .one(&tx)
-            .await?
-            .ok_or_else(|| QueueDbError::NotFound(format!("工作流不存在: {workflow_run_id}")))?;
-        if status == crate::workflow::WORKFLOW_STATUS_CANCELLED {
-            return Err(QueueDbError::Cancelled);
-        }
-        if crate::workflow::is_terminal_workflow_status(&status) {
-            return Err(QueueDbError::InvalidConfig(format!(
-                "工作流已结束，不能发起 LLM 调用: {status}"
-            )));
-        }
-    }
-    if let Some((package_id, reason_code)) = crate::package::package_admission_block(
-        &tx,
-        &input.task_type,
-        input.task_scope.as_deref(),
-        None,
-    )
-    .await?
+    let admitted_workflow = match input.workflow_run_id {
+        Some(id) => admitted_workflow_package(&tx, id, &input).await?,
+        None => None,
+    };
+    let package = admitted_workflow
+        .or_else(|| capability_workload_owner(&input.task_type, input.task_scope.as_deref(), None));
+    let task_scope = admitted_workflow.map(str::to_owned).or(input.task_scope);
+    if let Some(package_id) = package
+        && let Some(reason) = crate::package::package_owner_admission_block(
+            &tx,
+            package_id,
+            admitted_workflow == Some(package_id),
+        )
+        .await?
     {
         tx.rollback().await?;
         return Err(QueueDbError::AdmissionBlocked {
-            package_id,
-            reason_code,
+            package_id: package_id.to_string(),
+            reason_code: reason.to_string(),
         });
     }
     task_queue::Entity::insert(task_queue::ActiveModel {
@@ -106,7 +89,7 @@ pub async fn insert_task_queue_record(
         project_id: Set(input.project_id),
         root_project_id: Set(input.root_project_id),
         source_snapshot_id: Set(input.source_snapshot_id),
-        task_scope: Set(input.task_scope),
+        task_scope: Set(task_scope.clone()),
         workflow_run_id: Set(input.workflow_run_id),
         payload: Set(None),
         progress: Set(None),
@@ -119,7 +102,63 @@ pub async fn insert_task_queue_record(
     .exec(&tx)
     .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(task_scope)
+}
+
+async fn admitted_workflow_package<C: ConnectionTrait>(
+    tx: &C,
+    workflow_run_id: i64,
+    input: &PersistTaskQueueRecordInput,
+) -> Result<Option<&'static str>, QueueDbError> {
+    // Keep child admission and workflow termination in the same lock order.
+    let mut query = workflow_run::Entity::find_by_id(workflow_run_id)
+        .select_only()
+        .column(workflow_run::Column::Status)
+        .column(workflow_run::Column::WorkflowKind)
+        .column(workflow_run::Column::ProjectId);
+    if tx.get_database_backend() != DbBackend::Sqlite {
+        query = query.lock_exclusive();
+    }
+    let run = query
+        .into_tuple::<(String, String, Option<i64>)>()
+        .one(tx)
+        .await?;
+    let Some((status, kind, project_id)) = run else {
+        return if input.task_type == "llm_call" {
+            Err(QueueDbError::NotFound(format!(
+                "工作流不存在: {workflow_run_id}"
+            )))
+        } else {
+            Ok(None)
+        };
+    };
+    let owner = capability_workflow_owner(&kind).filter(|owner| {
+        capability_workload_owner(&input.task_type, Some(owner), None) == Some(*owner)
+    });
+    if owner.is_none() && input.task_type != "llm_call" {
+        return Ok(None);
+    }
+    if status == crate::workflow::WORKFLOW_STATUS_CANCELLED {
+        return Err(QueueDbError::Cancelled);
+    }
+    if crate::workflow::is_terminal_workflow_status(&status)
+        || (owner.is_some() && status != crate::workflow::WORKFLOW_STATUS_RUNNING)
+    {
+        let operation = if input.task_type == "llm_call" {
+            "发起 LLM 调用"
+        } else {
+            "登记子任务"
+        };
+        return Err(QueueDbError::InvalidConfig(format!(
+            "工作流已结束，不能{operation}: {status}"
+        )));
+    }
+    if owner.is_some() && input.project_id != project_id {
+        return Err(QueueDbError::InvalidConfig(
+            "子任务 project_id 与工作流不一致".into(),
+        ));
+    }
+    Ok(owner)
 }
 
 pub async fn active_workflow_llm_task_ids(

@@ -308,3 +308,65 @@ fn project_override_key_preflight_rejects_invalid_override_key_before_reload() {
 
     assert!(err.to_string().contains("提示词覆盖 key 格式无效"));
 }
+
+#[tokio::test]
+async fn project_definition_saves_are_atomic_and_reject_stale_editors() {
+    let db = a4n_migration::test_support::connect_test_database().await;
+    a4n_test_support::database::ensure_test_user(&db, 1).await;
+    let project = crate::project::create_project_record(
+        &db,
+        crate::project::CreateProjectRecordInput {
+            user_id: 1,
+            title: "项目覆盖并发".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let identity = normalize_project_override_identity(project.id, "writing").unwrap();
+    let (first, second) = tokio::join!(
+        compare_and_set_project_override(&db, &identity, Some("版本甲"), None),
+        compare_and_set_project_override(&db, &identity, Some("版本乙"), None),
+    );
+    assert_ne!(first.is_ok(), second.is_ok());
+    let saved = load_project_override_persisted_content(&db, &identity)
+        .await
+        .unwrap()
+        .unwrap();
+    let version = a4n_domain::source_text_hash(&saved);
+    compare_and_set_project_override(&db, &identity, Some("版本丙"), Some(&version))
+        .await
+        .unwrap();
+    assert!(
+        compare_and_set_project_override(&db, &identity, Some("过期写入"), Some(&version))
+            .await
+            .is_err()
+    );
+    assert!(
+        compare_and_set_project_override(&db, &identity, None, Some(&version))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        load_project_override_persisted_content(&db, &identity)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("版本丙")
+    );
+    compare_and_set_project_override(
+        &db,
+        &identity,
+        None,
+        Some(&a4n_domain::source_text_hash("版本丙")),
+    )
+    .await
+    .unwrap();
+    assert!(
+        load_project_override_persisted_content(&db, &identity)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

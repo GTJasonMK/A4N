@@ -3,15 +3,6 @@
 use super::*;
 
 impl AgentApplication {
-    /// Lifecycle shutdown uses the same durable run-tree cancellation owner as
-    /// the user-facing control path, but does not impersonate a user.
-    pub async fn cancel_run_for_package_shutdown(&self, run_id: i64) -> Result<(), AppError> {
-        agent::cancel_run_tree(self.executor(), run_id, Some("功能包停用，取消 Agent run"))
-            .await
-            .map(|_| ())
-            .map_err(agent_db_error_to_app)
-    }
-
     pub fn new(database: DbHandle) -> Self {
         Self { database }
     }

@@ -63,18 +63,15 @@ impl ProjectDuplicationApplication {
         .map_err(project_duplicate_error_to_app_error)
     }
 
-    async fn duplicate_derived<Copier>(
+    async fn duplicate_derived(
         &self,
         original: ProjectRecord,
         user_id: i64,
         new_title: &str,
-        media_file_copier: &mut Copier,
-    ) -> Result<ProjectRecord, AppError>
-    where
-        Copier: ProjectMediaFileCopier,
-    {
+        media_file_copier: &mut (dyn ProjectMediaFileCopier + Send),
+    ) -> Result<ProjectRecord, AppError> {
         a4n_db::project::duplicate_derived_project_record(
-            self.database.executor(),
+            self.database.connection(),
             original,
             user_id,
             new_title,

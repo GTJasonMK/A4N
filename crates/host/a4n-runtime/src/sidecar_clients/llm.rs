@@ -12,8 +12,10 @@ pub(crate) fn create_llm_provider(
     profile: RuntimeProfile,
     capabilities: &RuntimeCapabilities,
 ) -> Result<Arc<dyn LlmProvider>, AppError> {
-    let sidecar_client = required_sidecar_client(profile, capabilities.llm.as_ref(), "LLM")?;
-    if let Some(client) = sidecar_client {
+    if profile.uses_sidecars() {
+        let client = capabilities.llm.clone().ok_or_else(|| {
+            AppError::ConfigError("sidecar profile 缺少 LLM capability registry adapter".into())
+        })?;
         return Ok(Arc::new(
             crate::dynamic_llm::DynamicLlmProvider::new_with_sidecar_client(facade, client),
         ));
@@ -24,6 +26,7 @@ pub(crate) fn create_llm_provider(
     )))
 }
 
+#[cfg(test)]
 pub(super) fn required_sidecar_client<T: Clone>(
     profile: RuntimeProfile,
     client: Option<&T>,

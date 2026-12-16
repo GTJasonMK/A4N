@@ -6,6 +6,7 @@ async fn sync_chapter_prompts_rejects_missing_chapter_without_insert() {
 
     let err = service
         .sync_chapter_prompts(
+            1,
             404,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: project.id,
@@ -53,6 +54,7 @@ async fn sync_chapter_prompts_keeps_generated_video_prompt_when_language_changes
 
     let zh_rows = service
         .sync_chapter_prompts(
+            1,
             chapter.id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: project.id,
@@ -84,6 +86,7 @@ async fn sync_chapter_prompts_keeps_generated_video_prompt_when_language_changes
 
     let en_rows = service
         .sync_chapter_prompts(
+            1,
             chapter.id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: project.id,
@@ -148,6 +151,7 @@ async fn sync_chapter_prompts_keeps_frame_prompt_when_language_changes() {
 
     let zh_rows = service
         .sync_chapter_prompts(
+            1,
             chapter.id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: project.id,
@@ -172,6 +176,7 @@ async fn sync_chapter_prompts_keeps_frame_prompt_when_language_changes() {
 
     let en_rows = service
         .sync_chapter_prompts(
+            1,
             chapter.id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: project.id,
@@ -237,6 +242,7 @@ async fn sync_chapter_prompts_rejects_draft_for_another_chapter_without_insert()
 
     let err = service
         .sync_chapter_prompts(
+            1,
             first_chapter.id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: first_project.id,
@@ -289,6 +295,7 @@ async fn sync_chapter_prompts_rejects_draft_project_mismatch_without_insert() {
 
     let err = service
         .sync_chapter_prompts(
+            1,
             chapter.id,
             vec![
                 new_prompt_draft(NewChapterVideoPromptInput {
@@ -362,6 +369,7 @@ async fn sync_chapter_prompts_rejects_unknown_reference_image_without_insert() {
 
     let err = service
         .sync_chapter_prompts(
+            1,
             chapter.id,
             vec![new_prompt_draft(NewChapterVideoPromptInput {
                 project_id: project.id,
@@ -407,14 +415,11 @@ async fn missing_chapter_prompt_queries_return_not_found_without_touching_existi
     let chapter = insert_video_chapter(db.as_ref(), project.id, 1).await;
     let prompt = insert_video_prompt(db.as_ref(), project.id, chapter.id, None).await;
     let missing_chapter_id = chapter.id + 10_000;
-    let service = crate::video::test_video_orchestrator(db.clone()).await;
-
-    let err = service
-        .ensure_chapter_belongs_to_project(project.id, missing_chapter_id)
-        .await
-        .expect_err("missing chapter list must be visible");
+    let err = a4n_db::video::ensure_video_chapter_belongs_to_project_record(
+        db.as_ref(), project.id, missing_chapter_id,
+    ).await.expect_err("missing chapter list must be visible");
     assert!(matches!(
-        err,
+        AppError::from(err),
         AppError::NotFound(message) if message == format!("章节不存在: {missing_chapter_id}")
     ));
 

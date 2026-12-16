@@ -7,13 +7,7 @@ use serde_json::{Value, json};
 use crate::workflow::UpsertWorkflowRunInput;
 use crate::workflow::WORKFLOW_STATUS_RUNNING;
 
-/// 视频 provider job exclusive business key。
-pub fn video_provider_workflow_business_key(video_id: i64) -> Result<String, String> {
-    if video_id <= 0 {
-        return Err("generated_video_id 必须大于 0".to_string());
-    }
-    Ok(format!("video_provider_job:{video_id}"))
-}
+pub use a4n_video::video_provider_workflow_business_key;
 
 /// 视频 provider 工作流输入指纹。
 pub fn video_provider_workflow_fingerprint(video: &GeneratedVideoRecord, job_id: &str) -> Value {

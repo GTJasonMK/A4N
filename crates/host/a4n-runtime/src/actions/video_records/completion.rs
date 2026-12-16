@@ -1,7 +1,9 @@
 use crate::AppState;
 use crate::actions::app_error_message;
 use crate::actions::video_generation::media::delete_video_tail_frame_assets;
-use crate::actions::video_records::{delete_video_record_cleanup_error, probe_video_properties};
+use crate::actions::video_records::{
+    append_video_record_cleanup_error, delete_video_record_cleanup_error, probe_video_properties,
+};
 use crate::cleanup_outbox::enqueue_file_artifact_cleanup_by_project;
 use a4n_api_contract::video::{
     CompleteVideoRecordInput, GeneratedVideoSummary, VideoRecordCompletionError,
@@ -111,7 +113,12 @@ pub(in crate::actions::video_records) async fn complete_video_record(
                 cleanup_error,
                 delete_video_tail_frame_assets(state, record_id).await.err(),
             );
-            return Err(append_secondary_message(error, cleanup_error));
+            return append_video_record_cleanup_error(
+                state.video_record_lifecycle_application(),
+                record_id,
+                Err(append_secondary_message(error, cleanup_error)),
+            )
+            .await;
         }
     };
     match state

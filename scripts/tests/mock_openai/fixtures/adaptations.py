@@ -64,9 +64,20 @@ def galgame_beat_ref(scene: dict[str, Any]) -> dict[str, Any]:
 
 
 def galgame_shared_step(combined: str, name: str) -> dict[str, Any]:
-    for value in embedded_json_objects(combined):
-        step = value.get(name)
-        if isinstance(step, dict) and "$ref" not in step:
+    task_input = json_task_payload(combined)["input"]
+    for key in ("previous_step", "previous_steps"):
+        step = task_input.get(key, {}).get(name)
+        if not isinstance(step, dict):
+            continue
+        if "$ref" not in step:
+            return step
+        if step != {"$ref": f"stable_context.galgame_{name}"}:
+            raise UnhandledPromptError(f"galgame prompt contains an unknown {name} reference")
+        marker = f"\n## galgame_{name} / full_raw\n"
+        if combined.count(marker) != 1:
+            raise UnhandledPromptError(f"galgame prompt requires one shared {name}")
+        step, _ = json.JSONDecoder().raw_decode(combined.split(marker, 1)[1].lstrip())
+        if isinstance(step, dict):
             return step
     raise UnhandledPromptError(f"galgame prompt contains no shared {name}")
 

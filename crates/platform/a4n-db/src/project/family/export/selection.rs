@@ -4,16 +4,13 @@ use super::{
 };
 use crate::project::project_record_from_model;
 use a4n_db_models::models::project::novel_project;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
 
-pub async fn project_family_export_selection<C>(
-    db: &C,
+pub async fn project_family_export_selection(
+    db: &DatabaseConnection,
     root_project_id: i64,
     include_derived_projects: bool,
-) -> Result<ProjectFamilyExportSelection, ProjectFamilyExportError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<ProjectFamilyExportSelection, ProjectFamilyExportError> {
     let root = novel_project::Entity::find_by_id(root_project_id)
         .one(db)
         .await
@@ -45,13 +42,10 @@ where
     })
 }
 
-pub async fn derived_project_export_selection<C>(
-    db: &C,
+pub async fn derived_project_export_selection(
+    db: &DatabaseConnection,
     derived_project_id: i64,
-) -> Result<ProjectFamilyExportSelection, ProjectFamilyExportError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<ProjectFamilyExportSelection, ProjectFamilyExportError> {
     let derived = novel_project::Entity::find_by_id(derived_project_id)
         .one(db)
         .await

@@ -20,6 +20,7 @@ pub struct PersistGalgameSceneRecordInput {
     pub scene_index: i32,
     pub source_snapshot_chapter_id: i64,
     pub adaptation_plan_id: Option<i64>,
+    pub adaptation_plan_revision: Option<i32>,
     pub adaptation_unit_id: Option<String>,
     pub title: String,
     pub location: Option<String>,

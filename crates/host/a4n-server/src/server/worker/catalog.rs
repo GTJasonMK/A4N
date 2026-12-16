@@ -1,8 +1,13 @@
 use super::super::*;
+use std::collections::HashSet;
 
-pub(crate) fn catalog_worker_specs(control_addr: SocketAddr) -> anyhow::Result<Vec<WorkerSpec>> {
-    a4n_process_catalog::stateful_worker_catalog()?
-        .iter()
+pub(crate) fn catalog_worker_specs(
+    control_addr: SocketAddr,
+    selected_workers: Option<&HashSet<String>>,
+) -> anyhow::Result<Vec<WorkerSpec>> {
+    let catalog = a4n_process_catalog::stateful_worker_catalog()?;
+    catalog_worker_entries(&catalog, selected_workers)
+        .into_iter()
         .map(|entry| {
             let metadata = stateful_worker_catalog_entry_ref(&entry.name).ok_or_else(|| {
                 anyhow::anyhow!("进程目录缺少 {} 的 stateful worker 元数据", entry.name)
@@ -31,6 +36,16 @@ pub(crate) fn catalog_worker_specs(control_addr: SocketAddr) -> anyhow::Result<V
                 token: worker_token_for_env(&managed_worker_env(metadata, "TOKEN"))?,
             })
         })
+        .collect()
+}
+
+fn catalog_worker_entries<'a>(
+    catalog: &'a [a4n_process_catalog::StatefulWorkerCatalogEntry],
+    selected_workers: Option<&HashSet<String>>,
+) -> Vec<&'a a4n_process_catalog::StatefulWorkerCatalogEntry> {
+    catalog
+        .iter()
+        .filter(|entry| selected_workers.is_none_or(|selected| selected.contains(&entry.name)))
         .collect()
 }
 
@@ -107,6 +122,14 @@ pub(crate) fn child_binary(env_name: &str, name: &str) -> anyhow::Result<PathBuf
         anyhow::bail!("{env_name} 指向的文件不存在: {}", path.display());
     }
 
+    let config = a4n_config::app_config_from_env()?;
+    if let Some(path) = a4n_process_catalog::PackageStore::new(&config.data_dir)
+        .resolve_binary(name)
+        .map_err(anyhow::Error::msg)?
+    {
+        return Ok(path);
+    }
+
     if let Some(path) = sibling_binary(name) {
         return Ok(path);
     }
@@ -134,6 +157,13 @@ pub(crate) fn executable_name(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_catalog_selection_can_build_an_empty_core_subset() {
+        let catalog = a4n_process_catalog::stateful_worker_catalog().unwrap();
+        let selected = HashSet::new();
+        assert!(catalog_worker_entries(&catalog, Some(&selected)).is_empty());
+    }
 
     #[test]
     fn worker_environment_names_follow_catalog_entries() {

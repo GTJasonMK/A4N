@@ -4,18 +4,19 @@ fn video_user_prompt_forbids_markdown_fenced_json() {
     let user = render_strict_json_user_prompt(
         &engine,
         PROJECT_ID,
-        "测试视频 JSON 输出",
-        &json!({
-            "task": "test",
-            "output_contract": {"format": "json_object"}
-        }),
+        PreparedVideoPromptContext {
+            instruction: "测试视频 JSON 输出".into(),
+            payload: r#"{"task":"test","output_contract":{"format":"json_object"}}"#.into(),
+        },
     )
     .expect("video user prompt should render");
 
     let prefix = video_user_cache_prefix(&user);
-    assert!(prefix.contains("第一个字符必须是 `{`"));
-    assert!(prefix.contains("最后一个非空字符必须是 `}`"));
-    assert!(prefix.contains("禁止以 Markdown 代码围栏包裹 JSON"));
+    assert!(prefix.contains("JSON"));
+    assert_eq!(
+        video_user_payload(&user)["output_contract"]["format"],
+        "json_object"
+    );
 }
 
 #[test]

@@ -2,7 +2,9 @@ use std::time::Instant;
 
 use a4n_domain::cost::{ModelCapability, ModelUsageRecordStart};
 use a4n_error::AppError;
-use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
+use a4n_llm_provider_contract::{
+    ChatRequest, LlmTraceContext, prepare_output_format, request_body_preview,
+};
 use a4n_provider_runtime_contract::{ModelUsageRecordHandle, TaskLease};
 use a4n_queue::priority::TaskPriority;
 
@@ -28,7 +30,7 @@ impl DynamicLlmProvider {
         model: ResolvedLlmModel,
         mut request: ChatRequest,
     ) -> Result<(ResolvedLlmModel, ChatRequest, Option<LlmTraceContext>), AppError> {
-        request = a4n_llm_http::prepare_output_format(&model.model.identity, request)?;
+        request = prepare_output_format(&model.model.identity, request)?;
         request.max_tokens = Some(requested_max_tokens(
             request.max_tokens,
             model.capabilities.max_output_tokens,
@@ -103,7 +105,7 @@ impl DynamicLlmProvider {
                 provider: Some(model.model.provider.clone()),
                 model: Some(model.model.model.clone()),
                 pricing: model.model.pricing.clone(),
-                request_json: Some(a4n_llm_http::request_body_preview(
+                request_json: Some(request_body_preview(
                     &model.model.identity,
                     &model.model.model,
                     model.model.extra_body_json.clone(),

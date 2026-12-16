@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use a4n_error::AppError;
-use a4n_prompt::version_store::CommitInfo;
+use a4n_prompt_engine::version_store::CommitInfo;
 use git2::{ErrorCode, Oid, Sort};
 
 use crate::files::read_head_prompt_file;

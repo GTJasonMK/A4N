@@ -89,36 +89,6 @@ pub async fn chapter_video_first_frame_prompt_candidates(
         .map_err(VideoDbError::Database)
 }
 
-pub async fn chapter_video_first_frame_chain_prompt_candidates(
-    db: &impl crate::DbExecutor,
-    project_id: i64,
-    chapter_id: i64,
-) -> Result<Vec<ChapterVideoPromptCandidateRecord>, VideoDbError> {
-    validate_positive_video_i64(project_id, "project_id")?;
-    validate_positive_video_i64(chapter_id, "chapter_id")?;
-    chapter_video_prompt::Entity::find()
-        .select_only()
-        .column(chapter_video_prompt::Column::Id)
-        .column(chapter_video_prompt::Column::PromptType)
-        .column(chapter_video_prompt::Column::WorkflowMode)
-        .column(chapter_video_prompt::Column::ShotNumber)
-        .column(chapter_video_prompt::Column::MetadataJson)
-        .filter(chapter_video_prompt::Column::ProjectId.eq(project_id))
-        .filter(chapter_video_prompt::Column::ChapterId.eq(chapter_id))
-        .filter(
-            chapter_video_prompt::Column::PromptType.eq(chapter_video_prompt::PROMPT_TYPE_VIDEO),
-        )
-        .filter(
-            chapter_video_prompt::Column::WorkflowMode
-                .eq(chapter_video_prompt::WORKFLOW_MODE_FIRST_FRAME_CHAIN),
-        )
-        .order_by_desc(chapter_video_prompt::Column::Id)
-        .into_model::<ChapterVideoPromptCandidateRecord>()
-        .all(db)
-        .await
-        .map_err(VideoDbError::Database)
-}
-
 pub async fn chapter_video_storyboard_prompt_candidates(
     db: &impl crate::DbExecutor,
     project_id: i64,

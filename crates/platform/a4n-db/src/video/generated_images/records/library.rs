@@ -1,6 +1,6 @@
 use super::super::{
     VideoProfileMaterialReadModel, VideoProfilePrimaryMaterialRow, VideoProfileRelevanceRow,
-    VideoProjectContextReadModel, VideoPromptBlueprintCharacterRecord,
+    VideoProjectContextReadModel, VideoPromptBlueprintCharacterRecord, VideoPromptBlueprintRecord,
     VideoPromptProtagonistProfileRecord,
 };
 use crate::video::generated_image_record_from_model;
@@ -169,7 +169,15 @@ where
 {
     let (blueprint_result, blueprint_characters_result, protagonist_profiles_result) = futures::join!(
         novel_blueprint::Entity::find()
+            .select_only()
+            .column(novel_blueprint::Column::Title)
+            .column(novel_blueprint::Column::Genre)
+            .column(novel_blueprint::Column::Style)
+            .column(novel_blueprint::Column::Tone)
+            .column(novel_blueprint::Column::OneSentenceSummary)
+            .column(novel_blueprint::Column::WorldSetting)
             .filter(novel_blueprint::Column::ProjectId.eq(project_id))
+            .into_model::<VideoPromptBlueprintRecord>()
             .one(db),
         blueprint_character::Entity::find()
             .select_only()
@@ -201,7 +209,7 @@ where
             .into_model::<VideoPromptProtagonistProfileRecord>()
             .all(db),
     );
-    let blueprint = blueprint_result?.map(crate::project::blueprint_record);
+    let blueprint = blueprint_result?;
     let blueprint_characters = blueprint_characters_result?;
     let protagonist_profiles = protagonist_profiles_result?;
 

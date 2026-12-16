@@ -486,7 +486,9 @@ async fn custom_output_is_corrected_against_its_schema_and_passes_only_the_proje
         "schema":{"type":"object","required":["custom_id","note"],"properties":{"custom_id":{"type":"integer"},"note":{"type":"string"}},"additionalProperties":false},
         "projection":{"kind":"object","fields":{"id":{"kind":"path","path":"/custom_id"}}}
     })).unwrap();
-    let request = ChatRequest::system_user(custom.instruction().unwrap(), "source", None, None)
+    let mut definition = a4n_domain::prompt::PromptDefinition::text("处理来源资料".into());
+    definition.output_contract = Some(custom);
+    let request = ChatRequest::from_prompt_definition(definition, "source".into(), Vec::new(), None, None).unwrap()
         .with_json_schema_response_format("custom_test", serde_json::json!({"type":"object","required":["id"],"properties":{"id":{"type":"integer","minimum":1}},"additionalProperties":false}), false).unwrap();
     let expected_format = request.response_format.clone();
     let (adopted, value) = correct_llm_response(

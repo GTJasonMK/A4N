@@ -40,8 +40,9 @@ impl OrchestratorContext {
         .await
         .map_err(optimize_db_error)?;
 
+        let definition_json = serde_json::to_string(&bundle.analysis_prompt)?;
         for (role, content) in [
-            ("system", bundle.analysis_prompt.as_str()),
+            ("system", definition_json.as_str()),
             ("context", bundle.context_manifest.as_str()),
         ] {
             if let Err(err) = self.save_message(session.id, role, content).await {
@@ -103,8 +104,12 @@ impl OrchestratorContext {
             )
             .await?;
 
-        self.save_message(session.id, "system", &bundle.analysis_prompt)
-            .await?;
+        self.save_message(
+            session.id,
+            "system",
+            &serde_json::to_string(&bundle.analysis_prompt)?,
+        )
+        .await?;
         self.save_message(session.id, "context", &bundle.context_manifest)
             .await?;
         if let Some(instruction) = bundle.agent_instruction.as_deref() {

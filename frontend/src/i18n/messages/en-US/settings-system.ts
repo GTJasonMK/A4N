@@ -265,7 +265,7 @@ export const settingsAdvanced = {
   localRestored: "Device tools and model paths restored",
   exportFile: "Export configuration file",
   localBackupHint: "Includes web tools and current-account device model paths. Search service keys may be included.",
-  serverBackupHint: "Includes system providers, connections, model templates and other settings. Connection credentials remain encrypted.",
+  serverBackupHint: "Includes system providers, connections, model templates and settings. Credentials stay encrypted. Custom prompts are included when prompts are enabled.",
   lastExportLocation: "Last exported filename",
   importFile: "Import configuration file",
   importFileHint: "Restore configuration from a JSON backup",

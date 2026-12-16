@@ -2,17 +2,20 @@
 
 use std::{net::SocketAddr, sync::Arc};
 
-use a4n_api_contract::image::GeneratedImageSummary;
-use a4n_api_contract::video::GeneratedVideoSummary;
+use a4n_api_contract::video::{GeneratedVideoSummary, generated_video_summary as video_summary};
 use a4n_db::DbHandle;
 use a4n_domain::collaboration::ProjectAccessRole;
+use a4n_video_host_contract::preparation::{
+    PrepareChapterVideoInput, ValidateChapterVideosInput, VideoPreparationPort,
+};
 use a4n_video_record_worker_contract::{
-    ChapterVideosInput, LoadVideoSegmentPlanDraftInput, ReferenceImagesInput,
-    VIDEO_PROMPT_CAPABILITY, VIDEO_PROMPT_DRAFT_CAPABILITY, VIDEO_RECORD_CAPABILITY,
-    VIDEO_RECORD_LIST_OPERATION, VIDEO_RECORD_MUTATION_CAPABILITY, VIDEO_RECORD_PLAYBACK_OPERATION,
-    VIDEO_RECORD_REFERENCE_IMAGES_OPERATION, VIDEO_RECORD_SELECT_SEGMENT_OPERATION,
-    VIDEO_RECORD_UPDATE_OPERATION, VIDEO_RECORD_WORKER_CONTRACT_VERSION, VIDEO_RECORD_WORKER_ID,
-    VideoIdInput, VideoSegmentSelectionInput, VideoSourceInput, VideoUpdateInput,
+    ChapterVideosInput, LoadVideoSegmentPlanDraftInput, UpdateChapterVideoSegmentRecipeInput,
+    UpdateVideoSegmentPlanInput, VIDEO_PROMPT_CAPABILITY, VIDEO_PROMPT_DRAFT_CAPABILITY,
+    VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION, VIDEO_PROMPT_RECIPE_UPDATE_OPERATION,
+    VIDEO_PROMPT_VALIDATE_BATCH_OPERATION, VIDEO_RECORD_CAPABILITY, VIDEO_RECORD_LIST_OPERATION,
+    VIDEO_RECORD_MUTATION_CAPABILITY, VIDEO_RECORD_SELECT_SEGMENT_OPERATION,
+    VIDEO_RECORD_WORKER_CONTRACT_VERSION, VIDEO_RECORD_WORKER_ID, VIDEO_TIMELINE_CAPABILITY,
+    VideoSegmentSelectionInput, VideoSourceInput,
 };
 use a4n_worker_contract::WORKER_AUTH_HEADER;
 use a4n_worker_contract::{
@@ -28,12 +31,25 @@ use axum::{
     routing::{get, post},
 };
 
+mod assembly;
+mod chapter_generation;
+mod final_prompt;
+mod frame_generation;
 mod mutations;
+mod prompt_context;
+mod prompt_generation;
+mod prompt_materials;
+mod prompt_mutation;
+mod prompt_optimization;
+pub mod prompt_output;
 mod prompts;
 mod reads;
-mod summaries;
+mod reference_media;
+mod segment_plan;
+mod timeline;
+mod timeline_routes;
 
-use summaries::{image_summary, video_summary};
+pub use self::segment_plan::validate_video_segment_plan;
 
 const WORKER_ADDR_ENV: &str = "A4N_VIDEO_RECORD_WORKER_ADDR";
 const DATABASE_URL_ENV: &str = "A4N_DATABASE_URL";
@@ -43,6 +59,16 @@ const DEFAULT_ADDR: &str = "127.0.0.1:47675";
 #[derive(Clone)]
 pub struct VideoRecordWorker {
     state: WorkerState,
+}
+
+pub struct VideoRecordApplication {
+    database: DbHandle,
+}
+
+impl VideoRecordApplication {
+    pub fn new(database: DbHandle) -> Self {
+        Self { database }
+    }
 }
 
 #[derive(Clone)]
@@ -79,16 +105,10 @@ impl VideoRecordWorker {
         Router::new()
             .route(WORKER_HEALTH_PATH, get(health))
             .route(WORKER_CAPABILITIES_PATH, get(capabilities))
-            .route("/v1/commands/video.record.playback", post(playback_source))
             .route(
                 "/v1/commands/video.record.list_by_chapter",
                 post(list_by_chapter),
             )
-            .route(
-                "/v1/commands/video.record.reference_images",
-                post(validated_reference_images),
-            )
-            .route("/v1/commands/video.record.update", post(update_record))
             .route(
                 "/v1/commands/video.record.select_segment",
                 post(select_segment),
@@ -102,6 +122,18 @@ impl VideoRecordWorker {
                 post(update_video_segment_plan_draft_recipe),
             )
             .route(
+                "/v1/commands/video.prompt.recipe.update",
+                post(update_chapter_video_segment_recipe),
+            )
+            .route(
+                "/v1/commands/video.segment_plan.update",
+                post(update_chapter_video_segment_plan).layer(
+                    axum::extract::DefaultBodyLimit::max(
+                        a4n_api_contract::video::VIDEO_GENERATION_BODY_LIMIT_BYTES + 4 * 1024,
+                    ),
+                ),
+            )
+            .route(
                 "/v1/commands/video.prompt.list_by_chapter",
                 post(list_prompts),
             )
@@ -109,6 +141,19 @@ impl VideoRecordWorker {
                 "/v1/commands/video.prompt.validate_source",
                 post(validate_source),
             )
+            .route(
+                "/v1/commands/video.prompt.prepare_chapter",
+                post(prepare_chapter_video),
+            )
+            .route(
+                "/v1/commands/video.prompt.validate_batch",
+                post(validate_chapter_videos),
+            )
+            .merge(timeline_routes::routes())
+            .merge(assembly::routes())
+            .merge(prompt_context::routes())
+            .merge(prompt_mutation::routes())
+            .merge(reference_media::routes())
             .with_state(self.state.clone())
     }
 
@@ -185,20 +230,14 @@ async fn capabilities(State(state): State<WorkerState>, headers: HeaderMap) -> R
                 version: VIDEO_RECORD_WORKER_CONTRACT_VERSION.into(),
                 enabled: true,
             },
+            WorkerCapability {
+                name: VIDEO_TIMELINE_CAPABILITY.into(),
+                version: VIDEO_RECORD_WORKER_CONTRACT_VERSION.into(),
+                enabled: true,
+            },
         ],
     })
     .into_response()
-}
-
-async fn playback_source(
-    State(state): State<WorkerState>,
-    headers: HeaderMap,
-    Json(request): Json<WorkerEnvelope<VideoIdInput>>,
-) -> Response {
-    command_response(&state, &headers, request, |request| {
-        state.playback_source(request)
-    })
-    .await
 }
 
 async fn list_by_chapter(
@@ -208,28 +247,6 @@ async fn list_by_chapter(
 ) -> Response {
     command_response(&state, &headers, request, |request| {
         state.list_by_chapter(request)
-    })
-    .await
-}
-
-async fn validated_reference_images(
-    State(state): State<WorkerState>,
-    headers: HeaderMap,
-    Json(request): Json<WorkerEnvelope<ReferenceImagesInput>>,
-) -> Response {
-    command_response(&state, &headers, request, |request| {
-        state.validated_reference_images(request)
-    })
-    .await
-}
-
-async fn update_record(
-    State(state): State<WorkerState>,
-    headers: HeaderMap,
-    Json(request): Json<WorkerEnvelope<VideoUpdateInput>>,
-) -> Response {
-    command_response(&state, &headers, request, |request| {
-        state.update_record(request)
     })
     .await
 }
@@ -280,6 +297,42 @@ async fn list_prompts(
     .await
 }
 
+async fn prepare_chapter_video(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<PrepareChapterVideoInput>>,
+) -> Response {
+    let database = &state.database;
+    command_response(&state, &headers, request, |request| async move {
+        validate_request(&request, VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION)?;
+        validate_required_project_scope(&request, request.payload.project_id)?;
+        let user_id = request.principal.require_user_id()?;
+        VideoRecordApplication::new(database.clone())
+            .prepare_chapter_video(user_id, request.payload)
+            .await
+            .map_err(a4n_worker_db_adapter::map_app_error)
+    })
+    .await
+}
+
+async fn validate_chapter_videos(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<ValidateChapterVideosInput>>,
+) -> Response {
+    let database = &state.database;
+    command_response(&state, &headers, request, |request| async move {
+        validate_request(&request, VIDEO_PROMPT_VALIDATE_BATCH_OPERATION)?;
+        validate_required_project_scope(&request, request.payload.project_id)?;
+        let user_id = request.principal.require_user_id()?;
+        VideoRecordApplication::new(database.clone())
+            .validate_chapter_videos(user_id, request.payload)
+            .await
+            .map_err(a4n_worker_db_adapter::map_app_error)
+    })
+    .await
+}
+
 async fn validate_source(
     State(state): State<WorkerState>,
     headers: HeaderMap,
@@ -291,6 +344,28 @@ async fn validate_source(
     .await
 }
 
+async fn update_chapter_video_segment_plan(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<UpdateVideoSegmentPlanInput>>,
+) -> Response {
+    command_response(&state, &headers, request, |request| {
+        state.update_chapter_video_segment_plan(request)
+    })
+    .await
+}
+
+async fn update_chapter_video_segment_recipe(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<UpdateChapterVideoSegmentRecipeInput>>,
+) -> Response {
+    command_response(&state, &headers, request, |request| {
+        state.update_chapter_video_segment_recipe(request)
+    })
+    .await
+}
+
 async fn command_response<T, O, F, Fut>(
     state: &WorkerState,
     headers: &HeaderMap,
@@ -298,7 +373,6 @@ async fn command_response<T, O, F, Fut>(
     command: F,
 ) -> Response
 where
-    T: serde::Serialize + Clone,
     O: serde::Serialize,
     F: FnOnce(WorkerEnvelope<T>) -> Fut,
     Fut: std::future::Future<Output = Result<O, WorkerFailure>>,
@@ -365,75 +439,22 @@ async fn validate_video_source(
     operation: &str,
     writable: bool,
 ) -> Result<String, WorkerFailure> {
-    let (project, chapter) = a4n_db::video::project_and_chapter_for_video_source(
+    a4n_db::video::chapter_video_source(
         database.connection(),
         project_id,
         chapter_id,
+        operation,
+        writable,
     )
     .await
-    .map_err(video_error)?;
-    match project.project_kind.as_str() {
-        "text" => {
-            if chapter.project_id != project.id {
-                return Err(WorkerFailure::invalid_request(format!(
-                    "{operation}失败：章节不属于文本项目 {project_id}"
-                )));
-            }
-            if chapter.status == "deleted" || (writable && chapter.status == "generating") {
-                return Err(WorkerFailure::conflict(format!(
-                    "{}: {operation}",
-                    chapter.status
-                )));
-            }
-            Ok(chapter.content)
-        }
-        "video" => {
-            if project.root_project_id != Some(chapter.project_id) {
-                return Err(WorkerFailure::invalid_request(format!(
-                    "{operation}失败：章节不属于视频项目 {project_id} 绑定的根文本项目"
-                )));
-            }
-            let snapshot_id = project.source_snapshot_id.ok_or_else(|| {
-                WorkerFailure::conflict(format!("missing_source_snapshot: {operation}"))
-            })?;
-            let snapshot_chapter = a4n_db::video::source_snapshot_chapter_for_video_source(
-                database.connection(),
-                snapshot_id,
-                chapter_id,
-            )
-            .await
-            .map_err(video_error)?
-            .ok_or_else(|| {
-                WorkerFailure::not_found(format!(
-                    "{operation}失败：视频项目 {project_id} 的源快照不包含章节 {chapter_id}"
-                ))
-            })?;
-            Ok(snapshot_chapter.content)
-        }
-        other => Err(WorkerFailure::invalid_request(format!(
-            "{operation}失败：视频链路不支持项目类型 {other}: project_id={project_id}"
-        ))),
-    }
+    .map(|chapter| chapter.content)
+    .map_err(video_error)
 }
 
 #[cfg(test)]
 mod tests;
 
-fn video_error(error: a4n_db::video::VideoDbError) -> WorkerFailure {
-    match error {
-        a4n_db::video::VideoDbError::InvalidArgument(message) => {
-            WorkerFailure::invalid_request(message)
-        }
-        a4n_db::video::VideoDbError::NotFound(message) => WorkerFailure::not_found(message),
-        a4n_db::video::VideoDbError::Forbidden(message) => WorkerFailure::unauthorized(message),
-        a4n_db::video::VideoDbError::InvalidState { current, operation } => {
-            WorkerFailure::conflict(format!("{current}: {operation}"))
-        }
-        a4n_db::video::VideoDbError::Database(error) => {
-            a4n_worker_db_adapter::map_database_error(error)
-        }
-    }
-}
+use a4n_worker_db_adapter::map_video_db_error as video_error;
 
 fn unauthorized() -> Response {
     StatusCode::UNAUTHORIZED.into_response()

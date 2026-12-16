@@ -1,4 +1,5 @@
 use a4n_db_models::models::ai::{image_gen_config, llm_config, video_gen_config};
+use a4n_domain::provider_access::{ModelModality, legacy_provider_service};
 use a4n_error::AppError;
 use chrono::Utc;
 use sea_orm::{EntityTrait, Set};
@@ -10,7 +11,10 @@ use super::super::test_support::setup_db;
 async fn queue_init_rejects_invalid_default_llm_concurrency() {
     let db = setup_db().await;
     let now = Utc::now().naive_utc();
+    let (provider_id, service_id) = legacy_provider_service(ModelModality::Llm, "openai").unwrap();
     llm_config::Entity::insert(llm_config::ActiveModel {
+        provider_id: Set(Some(provider_id.to_string())),
+        service_id: Set(Some(service_id.to_string())),
         name: Set("invalid-llm".to_string()),
         provider: Set("openai".to_string()),
         base_url: Set("https://api.openai.com/v1".to_string()),
@@ -44,7 +48,11 @@ async fn queue_init_rejects_invalid_default_llm_concurrency() {
 async fn queue_init_rejects_invalid_default_image_concurrency() {
     let db = setup_db().await;
     let now = Utc::now().naive_utc();
+    let (provider_id, service_id) =
+        legacy_provider_service(ModelModality::Image, "openai-compatible-image").unwrap();
     image_gen_config::Entity::insert(image_gen_config::ActiveModel {
+        provider_id: Set(Some(provider_id.to_string())),
+        service_id: Set(Some(service_id.to_string())),
         name: Set("invalid-image".to_string()),
         backend: Set("openai-compatible-image".to_string()),
         base_url: Set(Some("https://api.openai.com/v1".to_string())),
@@ -74,7 +82,11 @@ async fn queue_init_rejects_invalid_default_image_concurrency() {
 async fn queue_init_rejects_invalid_default_video_concurrency() {
     let db = setup_db().await;
     let now = Utc::now().naive_utc();
+    let (provider_id, service_id) =
+        legacy_provider_service(ModelModality::Video, "openai-compatible-video").unwrap();
     video_gen_config::Entity::insert(video_gen_config::ActiveModel {
+        provider_id: Set(Some(provider_id.to_string())),
+        service_id: Set(Some(service_id.to_string())),
         name: Set("invalid-video".to_string()),
         backend: Set("openai-compatible-video".to_string()),
         base_url: Set(Some("https://api.example.com/v1".to_string())),

@@ -64,7 +64,7 @@ pub struct MangaPreprocessingFacts {
 
 impl MangaPreprocessingFacts {
     pub fn validate(&self) -> Result<(), String> {
-        validate_step_schema(self)?;
+        preprocessing_schema::validate_extracted_facts(&self.source_events, &self.characters)?;
         preprocessing_event_ids(&self.source_events)?;
         Ok(())
     }
@@ -79,7 +79,7 @@ pub struct MangaPreprocessingSpeech {
 
 impl MangaPreprocessingSpeech {
     pub fn validate(&self, facts: &MangaPreprocessingFacts) -> Result<(), String> {
-        validate_step_schema(self)?;
+        preprocessing_schema::validate_extracted_speech(&self.speech)?;
         validate_preprocessing_speech(
             &self.speech,
             &preprocessing_event_ids(&facts.source_events)?,
@@ -98,7 +98,7 @@ pub struct MangaPreprocessingVisuals {
 
 impl MangaPreprocessingVisuals {
     pub fn validate(&self, facts: &MangaPreprocessingFacts) -> Result<(), String> {
-        validate_step_schema(self)?;
+        preprocessing_schema::validate_extracted_visuals(&self.visual_anchors, &self.items)?;
         validate_preprocessing_visuals(
             &self.visual_anchors,
             &self.items,
@@ -115,15 +115,8 @@ pub struct MangaPreprocessingSynthesis {
 
 impl MangaPreprocessingSynthesis {
     pub fn validate(&self) -> Result<(), String> {
-        validate_step_schema(self)
+        self.comic_synthesis.validate()
     }
-}
-
-fn validate_step_schema<T: Serialize + JsonSchema>(value: &T) -> Result<(), String> {
-    crate::json_contract::OutputSchemaValidator::new(
-        &crate::json_contract::typed_output_schema::<T>(),
-    )?
-    .validate(&serde_json::to_value(value).map_err(|error| error.to_string())?)
 }
 
 #[cfg(test)]
@@ -217,5 +210,39 @@ mod tests {
                 .unwrap_err()
                 .contains("不存在的事件")
         );
+    }
+
+    #[test]
+    fn extracted_speech_uses_the_same_field_constraints_as_the_model_schema() {
+        let facts = facts();
+        let valid = json!({"speech":{"dialogues":[{
+            "index":0,"speaker":"旅人","content":"你好","source_event_id":"event-1","emotion":"平静",
+            "target":null,"is_internal":false,"bubble_type":"normal"
+        }],"narrations":[]}});
+        let validator = crate::json_contract::OutputSchemaValidator::new(
+            &MangaPreprocessingStep::Speech.output_schema(),
+        )
+        .unwrap();
+        let check = |payload: Value, accepted: bool| {
+            assert_eq!(validator.validate(&payload).is_ok(), accepted, "{payload}");
+            let actual = serde_json::from_value::<MangaPreprocessingSpeech>(payload.clone())
+                .map_err(|error| error.to_string())
+                .and_then(|speech| speech.validate(&facts));
+            assert_eq!(actual.is_ok(), accepted, "{payload}");
+        };
+        check(valid.clone(), true);
+        for (field, invalid_value) in [
+            ("index", json!(-1)),
+            ("index", json!(1.5)),
+            ("content", json!("你".repeat(31))),
+            ("target", json!(false)),
+            ("is_internal", json!(0)),
+            ("bubble_type", json!("unknown")),
+            ("extra", json!(true)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid["speech"]["dialogues"][0][field] = invalid_value;
+            check(invalid, false);
+        }
     }
 }

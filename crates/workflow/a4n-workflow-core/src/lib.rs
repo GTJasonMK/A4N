@@ -3,6 +3,20 @@
 use a4n_error::AppError;
 use a4n_video_contract::VideoSegmentExecutionRecipeV1;
 
+pub fn ensure_checkpoint_parsed_output_matches<T: PartialEq + ?Sized>(
+    checkpoint_parsed_output: &T,
+    reparsed_output: &T,
+    context: &str,
+) -> Result<(), AppError> {
+    if checkpoint_parsed_output != reparsed_output {
+        return Err(AppError::InvalidState {
+            current: "checkpoint_parsed_output_mismatch".to_string(),
+            operation: format!("校验{context} checkpoint"),
+        });
+    }
+    Ok(())
+}
+
 pub fn workflow_run_summary_to_api(
     run: a4n_db::workflow::WorkflowRunSummary,
 ) -> a4n_api_contract::workflow::WorkflowRunSummary {
