@@ -3,22 +3,27 @@ use std::sync::Arc;
 use a4n_api_contract::manga::{
     MangaPipelineArtifactStage, MangaPipelineGenerationHost, MangaPipelinePreviewApplicationPort,
     MangaPipelinePreviewStep, MangaPipelineReadApplicationPort, MangaPipelineRunInput,
-    MangaPipelineStopAfter, MangaPipelineWorkerPort, MangaRecordApplicationPort,
+    MangaPipelineStopAfter, MangaPipelineWorkerPort, MangaPromptOptimizationHost,
+    MangaRecordApplicationPort, OptimizeMangaPromptInput,
 };
 use a4n_api_contract::prompt::PromptRenderPort;
 use a4n_error::AppError;
 use a4n_manga_record_worker_contract::{
     BindMangaReferenceImageInput, DeleteMangaPageInput, DeleteMangaPipelineArtifactInput,
     DeleteMangaPromptInput, MANGA_ARTIFACT_LIST_OPERATION, MANGA_ARTIFACT_SAVE_OPERATION,
-    MANGA_DELETION_PREVIEW_OPERATION, MANGA_PIPELINE_STATUS_OPERATION,
-    MANGA_PIPELINE_STATUSES_OPERATION, MANGA_PROMPT_UPDATE_OPERATION,
-    MANGA_RECORD_DELETE_OPERATION, MANGA_RECORD_LIST_OPERATION, MANGA_RECORD_WORKER_ID,
-    MANGA_REFERENCE_BIND_OPERATION, MANGA_SOURCE_PREPARE_OPERATION, MangaChapterInput,
-    MangaInspectionKind, MangaPagePromptSummary, MangaPipelineArtifactDeletionPreview,
-    MangaPipelineArtifactRecord, MangaPipelineInspection, MangaPipelineRequest,
-    MangaPipelineResult, MangaPipelineStatusSummary, MangaPipelineStatusesInput,
-    MangaRecordDeletion, MangaRecordDeletionAck, MangaStandaloneSourceSummary,
-    PrepareStandaloneComicSourceInput, PreviewMangaPipelineArtifactDeletionInput,
+    MANGA_DELETION_PREVIEW_OPERATION, MANGA_PAGE_IMAGE_PREPARE_OPERATION,
+    MANGA_PIPELINE_CHECK_STAGE_OPERATION, MANGA_PIPELINE_SOURCE_OPERATION,
+    MANGA_PIPELINE_STATUS_OPERATION, MANGA_PIPELINE_STATUSES_OPERATION,
+    MANGA_PROMPT_UPDATE_OPERATION, MANGA_RECORD_DELETE_OPERATION, MANGA_RECORD_LIST_OPERATION,
+    MANGA_RECORD_WORKER_ID, MANGA_REFERENCE_BIND_OPERATION, MANGA_REFERENCE_PREPARE_OPERATION,
+    MANGA_REFERENCE_PUBLISH_OPERATION, MANGA_SOURCE_PREPARE_OPERATION, MangaChapterInput,
+    MangaInspectionKind, MangaPageImageInput, MangaPageImagePlan, MangaPagePromptSummary,
+    MangaPipelineArtifactDeletionPreview, MangaPipelineArtifactRecord, MangaPipelineInspection,
+    MangaPipelineRequest, MangaPipelineResult, MangaPipelineSource, MangaPipelineSourceInput,
+    MangaPipelineStageInput, MangaPipelineStatusSummary, MangaPipelineStatusesInput,
+    MangaRecordDeletion, MangaRecordDeletionAck, MangaReferenceImageInput, MangaReferenceImagePlan,
+    MangaStandaloneSourceSummary, PrepareStandaloneComicSourceInput,
+    PreviewMangaPipelineArtifactDeletionInput, PublishMangaReferenceImageInput,
     SaveMangaPipelineArtifactInput, UpdateMangaPromptInput,
 };
 use async_trait::async_trait;
@@ -127,6 +132,36 @@ impl MangaPipelinePreviewApplicationPort for MangaRpcClient {
 
 #[async_trait]
 impl MangaPipelineWorkerPort for MangaRpcClient {
+    async fn prepare_source(
+        &self,
+        user_id: i64,
+        input: MangaPipelineSourceInput,
+    ) -> Result<MangaPipelineSource, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                MANGA_PIPELINE_SOURCE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn check_new_stage(
+        &self,
+        user_id: i64,
+        input: MangaPipelineStageInput,
+    ) -> Result<(), AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                MANGA_PIPELINE_CHECK_STAGE_OPERATION,
+                input,
+            )
+            .await
+    }
+
     async fn generate(
         &self,
         user_id: i64,
@@ -153,6 +188,60 @@ impl MangaPipelineWorkerPort for MangaRpcClient {
 
 #[async_trait]
 impl MangaRecordApplicationPort for MangaRpcClient {
+    async fn prepare_page_image(
+        &self,
+        user_id: i64,
+        input: MangaPageImageInput,
+    ) -> Result<MangaPageImagePlan, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                MANGA_PAGE_IMAGE_PREPARE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn prepare_reference_image(
+        &self,
+        user_id: i64,
+        input: MangaReferenceImageInput,
+    ) -> Result<MangaReferenceImagePlan, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                MANGA_REFERENCE_PREPARE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn publish_reference_image(
+        &self,
+        user_id: i64,
+        input: PublishMangaReferenceImageInput,
+    ) -> Result<(), AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.request.project_id),
+                MANGA_REFERENCE_PUBLISH_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn optimize_prompt(
+        &self,
+        user_id: i64,
+        input: OptimizeMangaPromptInput,
+        host: &dyn MangaPromptOptimizationHost,
+    ) -> Result<MangaPagePromptSummary, AppError> {
+        self.optimize_record_prompt(user_id, input, host).await
+    }
+
     async fn save_artifact(
         &self,
         user_id: i64,

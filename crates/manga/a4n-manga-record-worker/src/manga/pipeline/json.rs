@@ -8,5 +8,3 @@ pub(crate) use page_pipeline::{
 };
 #[cfg(test)]
 pub(in crate::manga) mod tests;
-#[cfg(test)]
-pub(crate) use a4n_manga_core::pipeline::output_schema;

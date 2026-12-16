@@ -50,7 +50,7 @@ impl WorkerState {
             let input_fingerprint = a4n_domain::manga::manga_preprocessing_input_fingerprint(
                 &source_text_hash(&source.content),
                 source.chapter_number,
-                &a4n_manga_core::manga_reference_assets_json(&portraits),
+                &a4n_domain::manga::manga_reference_assets_json(&portraits),
             );
             artifact.stale |= artifact.input_fingerprint != input_fingerprint;
         }

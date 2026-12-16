@@ -33,12 +33,12 @@ pub(crate) use records::clear_generated_image_references_record;
 pub use records::delete_generated_image_record_with_cleanup_effects;
 pub(crate) use records::generated_images_for_chapter_by_id_desc;
 pub use records::{
-    delete_generated_image_record_with_cleanup, delete_manga_page_image_records,
-    generated_image_by_id, generated_image_ids_by_ids, generated_images_by_ids,
-    generated_images_for_chapter, generated_images_for_project, generated_images_for_projects,
-    generated_images_for_projects_chapter_by_id_desc, update_generated_image_record,
-    video_library_chapter_image_records, video_library_explicit_image_records,
-    video_profile_material_read_model, video_project_context_read_model,
+    delete_generated_image_record_with_cleanup, generated_image_by_id, generated_image_ids_by_ids,
+    generated_images_by_ids, generated_images_for_chapter, generated_images_for_project,
+    generated_images_for_projects, generated_images_for_projects_chapter_by_id_desc,
+    update_generated_image_record, video_library_chapter_image_records,
+    video_library_explicit_image_records, video_profile_material_read_model,
+    video_project_context_read_model,
 };
 pub(crate) use records::{
     delete_manga_chapter_image_records_in, delete_manga_page_image_records_in,

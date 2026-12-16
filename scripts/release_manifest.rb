@@ -1039,6 +1039,8 @@ def replace_capability_index_package(index, baseline, packages)
   previous.map { |entry| entry.fetch("id") == owner ? updated : entry }
 end
 
+# Shell callers consume machine-readable rows on Windows as well as Unix.
+$stdout.binmode
 command = ARGV.shift
 root = Pathname(__dir__).parent
 case command

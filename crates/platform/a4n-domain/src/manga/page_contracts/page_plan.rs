@@ -1,9 +1,8 @@
 use std::collections::HashSet;
 
-use a4n_domain::media_authoring::PreparedAdaptation;
-use a4n_domain::{
+use crate::{
     manga::MangaPagePlanV4,
-    media_authoring::{AdaptationBeatRef, AdaptationImportance},
+    media_authoring::{AdaptationBeatRef, AdaptationImportance, PreparedAdaptation},
 };
 use a4n_error::AppError;
 use serde_json::Value;

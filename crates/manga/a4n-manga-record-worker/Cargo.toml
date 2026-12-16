@@ -37,5 +37,4 @@ tracing = { workspace = true }
 a4n-db-models = { workspace = true }
 a4n-migration = { workspace = true }
 a4n-prompt = { workspace = true }
-a4n-prompt-contract = { workspace = true }
 sea-orm = { workspace = true }

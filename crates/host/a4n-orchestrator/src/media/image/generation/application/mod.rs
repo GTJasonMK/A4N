@@ -1,11 +1,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use a4n_api_contract::image::GeneratedImageSummary;
-use a4n_api_contract::manga::MangaReferenceBindingSummary;
+use a4n_api_contract::manga::{
+    MangaPageImageJob, MangaPageImagePlan, MangaReferenceBindingSummary,
+};
 use a4n_canvas_contract::GenerateCanvasImageInput;
 use a4n_config::{ensure_image_size_supported, image_sizes_from_json};
 use a4n_db::manga::MANGA_PAGE_PROMPT_TYPE;
-use a4n_domain::manga::MangaPagePromptRecord as MangaPagePrompt;
 use a4n_domain::object_profile::ObjectProfileRecord;
 use a4n_domain::source_text_hash as source_content_sha256;
 use a4n_domain::{
@@ -19,17 +20,14 @@ use a4n_domain::{
 };
 use a4n_error::AppError;
 use a4n_image_contract::{ImageGenerationRequest, ImageReference};
-use a4n_manga_core::manga_page_image_generation_layout;
 use serde_json::{Value, json};
 
 use crate::{
     OrchestratorContext,
-    manga::ensure_manga_source_can_write,
     profile_material::{
         ProfileMaterialStyleMetadata, object_profile_content, object_profile_image_prompt,
         profile_material_metadata, scene_profile_content, scene_profile_image_prompt,
     },
-    project::ChapterMangaSourceSummary,
 };
 use a4n_domain::collaboration::ProjectAccessRole;
 
@@ -85,8 +83,6 @@ struct PreparedDirectImage {
 
 struct PreparedPageImage {
     preview: PreparedImageGenerationRequest,
-    chapter: ChapterMangaSourceSummary,
-    page_prompt: MangaPagePrompt,
     panel_id: String,
     metadata_json: Value,
 }

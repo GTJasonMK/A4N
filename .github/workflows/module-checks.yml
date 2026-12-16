@@ -304,6 +304,9 @@ jobs:
           mkdir -p artifacts/linux-installer-check
           packages=(target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb)
           [[ ${#packages[@]} -eq 1 ]]
+          raw_deb="$RUNNER_TEMP/$(basename "${packages[0]}")"
+          mv -- "${packages[0]}" "$raw_deb"
+          ./scripts/dev/recompress-deb.sh "$raw_deb" "${packages[0]}"
           A4N_INSTALLER_SIZE_REPORT=artifacts/linux-installer-check/size.json \
             ./scripts/checks/check-linux-tauri-installer.sh "${packages[0]}" core \
             | tee artifacts/linux-installer-check/result.txt
@@ -509,6 +512,8 @@ jobs:
     name: Nightly quick test matrix
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -516,10 +521,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            chromium \
-            chromium-driver \
             ffmpeg \
+            minisign \
+            ripgrep \
             xvfb
+          browser="$(command -v google-chrome)"
+          driver="$(command -v chromedriver)"
+          "$browser" --version
+          "$driver" --version
+          printf 'A4N_WDIO_CHROMIUM_BINARY=%s\nA4N_WDIO_CHROMEDRIVER_BINARY=%s\n' "$browser" "$driver" >> "$GITHUB_ENV"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@f133eefe930d61f0d9371efd474daf0125ed3dd1 # 1.95.0
@@ -534,6 +544,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.14'
 
       - name: Run nightly test matrix
         run: python3 scripts/tests/run_test_matrix.py --profile nightly-quick --report-dir artifacts/nightly-test-matrix

@@ -13,6 +13,9 @@ use serde_json::Value;
 
 use crate::media_authoring::PreparedAdaptation;
 
+mod page_plan;
+pub use page_plan::parse_manga_page_plan;
+
 pub fn parse_manga_page_slots(
     value: &Value,
     adaptation: &PreparedAdaptation,

@@ -1228,6 +1228,10 @@ mod workload_tests {
             Some("manga")
         );
         assert_eq!(
+            owner("image_generation", None, Some("image_page")),
+            Some("manga")
+        );
+        assert_eq!(
             owner("embedding_call", Some("embedding-api"), None),
             Some("embedding-api")
         );

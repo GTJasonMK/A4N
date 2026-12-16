@@ -72,6 +72,46 @@ pub trait MangaModelOutputValidator: Send + Sync {
     async fn validate(&self, text: &str) -> Result<Value, a4n_error::AppError>;
 }
 
+pub const MANGA_PROMPT_OPTIMIZATION_PROMPT_NAME: &str = "manga_prompt_optimization";
+
+pub fn manga_prompt_optimization_call_key(prompt_id: i64) -> String {
+    format!("optimize_manga_prompt:prompt:{prompt_id}")
+}
+
+pub fn manga_prompt_optimization_output_schema() -> Value {
+    a4n_domain::json_contract::typed_output_schema::<OptimizedMangaPromptFields>()
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OptimizedMangaPromptFields {
+    pub image_prompt: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPromptOptimizationDraft {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub prompt_id: i64,
+    pub payload: String,
+}
+
+#[async_trait::async_trait]
+pub trait MangaPromptOptimizationHost: Send + Sync {
+    async fn prepare(
+        &self,
+        draft: &MangaPromptOptimizationDraft,
+    ) -> Result<(i64, MangaModelCall), a4n_error::AppError>;
+
+    async fn run_model(
+        &self,
+        workflow_run_id: i64,
+        call: MangaModelCall,
+        validator: &dyn MangaModelOutputValidator,
+    ) -> Result<MangaModelOutput, a4n_error::AppError>;
+}
+
 #[async_trait::async_trait]
 pub trait MangaPipelineGenerationHost: Send + Sync {
     fn cancel_token(&self) -> &CancellationToken;
@@ -88,6 +128,18 @@ pub trait MangaPipelineGenerationHost: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait MangaPipelineWorkerPort: Send + Sync {
+    async fn prepare_source(
+        &self,
+        user_id: i64,
+        input: MangaPipelineSourceInput,
+    ) -> Result<MangaPipelineSource, a4n_error::AppError>;
+
+    async fn check_new_stage(
+        &self,
+        user_id: i64,
+        input: MangaPipelineStageInput,
+    ) -> Result<(), a4n_error::AppError>;
+
     async fn generate(
         &self,
         user_id: i64,
@@ -125,10 +177,35 @@ pub trait MangaRecordApplicationPort: Send + Sync {
         input: SaveMangaPipelineArtifactInput,
     ) -> Result<MangaPipelineArtifactRecord, a4n_error::AppError>;
 
+    async fn prepare_page_image(
+        &self,
+        user_id: i64,
+        input: MangaPageImageInput,
+    ) -> Result<MangaPageImagePlan, a4n_error::AppError>;
+
+    async fn prepare_reference_image(
+        &self,
+        user_id: i64,
+        input: MangaReferenceImageInput,
+    ) -> Result<MangaReferenceImagePlan, a4n_error::AppError>;
+
+    async fn publish_reference_image(
+        &self,
+        user_id: i64,
+        input: PublishMangaReferenceImageInput,
+    ) -> Result<(), a4n_error::AppError>;
+
     async fn update_prompt(
         &self,
         user_id: i64,
         input: UpdateMangaPromptInput,
+    ) -> Result<MangaPagePromptSummary, a4n_error::AppError>;
+
+    async fn optimize_prompt(
+        &self,
+        user_id: i64,
+        input: OptimizeMangaPromptInput,
+        host: &dyn MangaPromptOptimizationHost,
     ) -> Result<MangaPagePromptSummary, a4n_error::AppError>;
 
     async fn preview_artifact_deletion(
@@ -192,6 +269,83 @@ pub struct PreparedMangaPipelineRun {
     pub input: MangaPipelineStartInput,
     pub chapter_id: i64,
     pub source_fingerprint: Value,
+}
+
+pub const MANGA_REFERENCE_IMAGE_TYPE: &str = "chapter_reference";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPageImageInput {
+    pub project_id: i64,
+    pub chapter_number: i32,
+    pub page_number: i32,
+    pub allow_existing: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPageImagePlan {
+    pub chapter_id: i64,
+    pub page_prompt_id: i64,
+    pub prompt_updated_at: chrono::NaiveDateTime,
+    pub prompt: String,
+    pub reference_bindings: Vec<MangaReferenceBindingSummary>,
+    pub system_reference_images: Vec<MangaPageReferenceImageV1>,
+    pub source: Value,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPageImageJob {
+    pub input: crate::image_generation::GeneratePageImageInput,
+    pub plan: MangaPageImagePlan,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaReferenceImageInput {
+    pub project_id: i64,
+    pub options: crate::image_generation::MangaReferenceImageOptions,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaReferenceImagePlan {
+    pub chapter_id: i64,
+    pub prompt: String,
+    pub metadata: Value,
+    pub character_references: Vec<MangaReferenceBindingSummary>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishMangaReferenceImageInput {
+    pub request: MangaReferenceImageInput,
+    pub image_id: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPipelineSourceInput {
+    pub project_id: i64,
+    pub chapter_number: i32,
+    pub run_stage: Option<MangaPipelineArtifactStage>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPipelineSource {
+    pub chapter_id: i64,
+    pub fingerprint: Value,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPipelineStageInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub stage: MangaPipelineArtifactStage,
+    pub page_number: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -399,6 +553,7 @@ pub trait MangaPipelineExecutionApplicationPort: Send + Sync {
         &self,
         user_id: i64,
         input: MangaPipelineStartInput,
+        worker: &dyn MangaPipelineWorkerPort,
     ) -> Result<(GenerationTaskStart, PreparedMangaPipelineRun), GenerationTaskStartError>;
 
     async fn run_task(
@@ -417,7 +572,7 @@ pub trait MangaPipelinePageImageGenerator: Send + Sync {
     async fn generate_page_image<'a>(
         &self,
         user_id: i64,
-        input: crate::image_generation::GeneratePageImageInput,
+        job: MangaPageImageJob,
         workflow_run_id: i64,
         progress: &'a (dyn for<'message> Fn(u32, u32, &'message str) + Send + Sync + 'a),
         cancel_token: CancellationToken,

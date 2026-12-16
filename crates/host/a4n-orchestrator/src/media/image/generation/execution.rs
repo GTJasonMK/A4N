@@ -4,6 +4,7 @@ use a4n_db::generation::{
     GenerationRunCheckpointContext, RecordCompletedGenerationRunWithCheckpointInput,
     generation_checkpoint_fingerprint_sha256,
 };
+use a4n_db::manga::MangaPromptRecordError;
 use a4n_domain::generation::RecordCompletedGenerationRunInput;
 use a4n_domain::media::{
     CreateGeneratedImageRecordDraftInput, CreateImagePublicationIntentInput, GeneratedImageRecord,
@@ -220,7 +221,7 @@ impl OrchestratorContext {
                 restored: true,
                 created_at: image.created_at,
             };
-            self.complete_image_generation_post_commit(host_port, &input, &outcome)
+            self.complete_image_generation_post_commit(&input, &outcome)
                 .await?;
             return Ok(outcome);
         }
@@ -396,7 +397,7 @@ impl OrchestratorContext {
                 created_at
             },
         };
-        self.complete_image_generation_post_commit(host_port, &input, &outcome)
+        self.complete_image_generation_post_commit(&input, &outcome)
             .await?;
         Ok(outcome)
     }
@@ -575,7 +576,6 @@ impl OrchestratorContext {
 
     async fn complete_image_generation_post_commit(
         &self,
-        host_port: &dyn ImageGenerationHostPort,
         input: &ImageGenerationExecutionInput,
         outcome: &ImageGenerationExecutionOutcome,
     ) -> Result<(), AppError> {
@@ -590,37 +590,33 @@ impl OrchestratorContext {
         let chapter_id = input.chapter_id.ok_or_else(|| {
             AppError::InvalidArgument("漫画页图片完成缺少 chapter_id".to_string())
         })?;
-        if let Err(error) = self
-            .mark_manga_page_prompt_image_completed_with_image(
-                *page_prompt_id,
-                outcome.summary.id,
-                *expected_prompt_updated_at,
-                outcome.created_at,
-            )
-            .await
+        let result = a4n_db::manga::publish_manga_page_image(
+            self.database.executor(),
+            (input.project_id, chapter_id, *page_number),
+            *page_prompt_id,
+            outcome.summary.id,
+            *expected_prompt_updated_at,
+            outcome.created_at,
+        )
+        .await;
+        if let Err(
+            error @ (MangaPromptRecordError::Conflict(_) | MangaPromptRecordError::NotFound(_)),
+        ) = &result
         {
-            self.delete_generated_image_record_with_cleanup(outcome.summary.id)
+            match self
+                .delete_generated_image_record_with_cleanup(outcome.summary.id)
                 .await
-                .map_err(|cleanup_error| AppError::InvalidState {
-                    current: format!("{error}；未绑定漫画页图片回收登记失败：{cleanup_error}"),
-                    operation: "回收未绑定的漫画页图片".into(),
-                })?;
-            return Err(error);
+            {
+                Ok(_) | Err(AppError::NotFound(_)) => {}
+                Err(cleanup_error) => {
+                    return Err(AppError::InvalidState {
+                        current: format!("{error}；未绑定漫画页图片回收登记失败：{cleanup_error}"),
+                        operation: "回收未绑定的漫画页图片".into(),
+                    });
+                }
+            }
         }
-        let old_paths = self
-            .delete_manga_page_image_records(
-                input.project_id,
-                chapter_id,
-                *page_number,
-                Some(outcome.summary.id),
-            )
-            .await?;
-        for path in old_paths {
-            host_port
-                .remove_generated_image_file(&path, "旧漫画页图片")
-                .await?;
-        }
-        Ok(())
+        result.map_err(AppError::from)
     }
 }
 

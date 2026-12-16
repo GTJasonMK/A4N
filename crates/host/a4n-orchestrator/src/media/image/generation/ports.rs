@@ -7,6 +7,7 @@ use a4n_api_contract::{
         ObjectProfileImagePromptOutput, SceneProfileImageInput, SceneProfileImagePromptOutput,
         StartImageGenerationInput,
     },
+    manga::{MangaPageImageInput, MangaPageImageJob, MangaRecordApplicationPort},
 };
 use a4n_canvas_contract::GenerateCanvasImageInput;
 use a4n_error::AppError;
@@ -69,8 +70,20 @@ impl ImagePageRequestPreviewApplicationPort for OrchestratorContext {
         host_port: &dyn ImageGenerationHostPort,
         user_id: i64,
         input: GeneratePageImageInput,
+        records: &dyn MangaRecordApplicationPort,
     ) -> Result<PreparedImageGenerationRequest, AppError> {
-        self.prepare_page_image_request_validated(host_port, user_id, input)
+        let plan = records
+            .prepare_page_image(
+                user_id,
+                MangaPageImageInput {
+                    project_id: input.project_id,
+                    chapter_number: input.chapter_number,
+                    page_number: input.page_number,
+                    allow_existing: true,
+                },
+            )
+            .await?;
+        self.prepare_page_image_request_validated(host_port, input, plan)
             .await
     }
 }
@@ -108,13 +121,20 @@ impl ImageGenerationTaskApplicationPort for OrchestratorContext {
         user_id: i64,
         input: &StartImageGenerationInput,
         initiator_package_id: Option<a4n_api_contract::package::PackageId>,
+        manga_records: &dyn a4n_api_contract::manga::MangaRecordApplicationPort,
     ) -> Result<
         crate::GenerationTaskStart,
         a4n_api_contract::generation_tasks::GenerationTaskStartError,
     > {
-        OrchestratorContext::start_image_generation_task(self, user_id, input, initiator_package_id)
-            .await
-            .map_err(crate::GenerationTaskAccessError::into_start_error)
+        OrchestratorContext::start_image_generation_task(
+            self,
+            user_id,
+            input,
+            initiator_package_id,
+            manga_records,
+        )
+        .await
+        .map_err(crate::GenerationTaskAccessError::into_start_error)
     }
 
     async fn run_task(
@@ -139,7 +159,7 @@ impl ImageGenerationTaskApplicationPort for OrchestratorContext {
     async fn generate_attached_page_image(
         &self,
         user_id: i64,
-        input: GeneratePageImageInput,
+        job: MangaPageImageJob,
         workflow_run_id: i64,
         host_port: &dyn ImageGenerationHostPort,
         progress: &ImageGenerationProgress<'_>,
@@ -147,7 +167,7 @@ impl ImageGenerationTaskApplicationPort for OrchestratorContext {
         self.generate_page_image_attached_validated(
             host_port,
             user_id,
-            input,
+            job,
             workflow_run_id,
             progress,
         )

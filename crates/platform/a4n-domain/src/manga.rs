@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 mod call_keys;
 mod contracts;
 mod deletion;
+pub mod model_output;
 pub mod page_contracts;
 mod validation;
 

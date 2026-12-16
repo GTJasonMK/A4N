@@ -38,7 +38,7 @@ full_worker_rows="$(ruby scripts/release_manifest.rb worker-rows --package-set f
 optional_workers="$(comm -13 \
     <(printf '%s\n' "$core_worker_rows" | cut -f2 | sort -u) \
     <(printf '%s\n' "$full_worker_rows" | cut -f2 | sort -u) | paste -sd '|' -)"
-optional_implementation='a4n-(image-providers|video-providers|llm-(gateway|http)|embedding-(fastembed|providers)|rag-index|media-processing-core|export-core|import-core|import-review-core|galgame-core|prompt-(engine|git|service)|agent-runtime|agent-application|migration)|tera|fastembed|hf-hub|lancedb|tantivy|arrow-array|arrow-schema|git2|libgit2-sys'
+optional_implementation='a4n-(image-providers|video-providers|llm-(gateway|http)|embedding-(fastembed|providers)|rag-index|media-processing-core|export-core|import-core|import-review-core|galgame-core|manga-core|prompt-(engine|git|service)|agent-runtime|agent-application|migration)|tera|fastembed|hf-hub|lancedb|tantivy|arrow-array|arrow-schema|git2|libgit2-sys'
 if [[ -n "$optional_workers" ]]; then
     optional_implementation+="|${optional_workers}"
 fi

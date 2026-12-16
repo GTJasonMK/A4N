@@ -1,4 +1,6 @@
-use a4n_db::{DbExecutor, TransactionTrait, manga, project::ChapterMangaSourceSummary};
+use a4n_db::{
+    DatabaseTransaction, DbExecutor, TransactionTrait, manga, project::ChapterMangaSourceSummary,
+};
 use a4n_domain::{
     collaboration::ProjectAccessRole,
     manga::{
@@ -64,45 +66,88 @@ impl WorkerState {
         let input = request.payload;
         let image_prompt = required_text(&input.image_prompt, "整页漫画提示词")
             .map_err(WorkerFailure::invalid_request)?;
+        let (tx, prompt, source) = self
+            .begin_page_artifact_edit(
+                user_id,
+                request.project_id,
+                input.prompt_id,
+                &input.expected_updated_at,
+                "修改整页漫画提示词",
+            )
+            .await?;
+        let prompt = if prompt.image_prompt.trim() == image_prompt {
+            prompt
+        } else {
+            write_drawing_prompt(
+                &tx,
+                &prompt,
+                image_prompt,
+                input.expected_updated_at,
+                &source,
+            )
+            .await?
+        };
+        let summary = prompt_summary(&tx, &prompt).await?;
+        tx.commit().await.map_err(map_database_error)?;
+        Ok(summary)
+    }
+
+    pub(super) async fn begin_page_artifact_edit(
+        &self,
+        user_id: i64,
+        project_scope: Option<i64>,
+        prompt_id: i64,
+        expected_updated_at: &str,
+        operation: &str,
+    ) -> Result<
+        (
+            DatabaseTransaction,
+            MangaPagePromptRecord,
+            ChapterMangaSourceSummary,
+        ),
+        WorkerFailure,
+    > {
         let db = self.database.executor();
-        let prompt = required_prompt(db, input.prompt_id, request.project_id).await?;
+        let prompt = required_prompt(db, prompt_id, project_scope).await?;
         let (project_id, chapter_id) = (prompt.project_id, prompt.chapter_id);
         verify_manga_access(db, project_id, user_id, ProjectAccessRole::Editor).await?;
         let tx = db.begin().await.map_err(map_database_error)?;
         manga::lock_manual_manga_artifact_write(&tx, project_id, chapter_id)
             .await
             .map_err(manga_error)?;
-        let prompt = required_prompt(&tx, input.prompt_id, Some(project_id)).await?;
+        let prompt = required_prompt(&tx, prompt_id, Some(project_id)).await?;
         if prompt.chapter_id != chapter_id
-            || input.expected_updated_at.trim() != prompt.updated_at.to_string()
+            || expected_updated_at.trim() != prompt.updated_at.to_string()
         {
             return Err(WorkerFailure::invalid_request(
                 "漫画提示词已被其他操作修改，请刷新后重试",
             ));
         }
-        let source =
-            writable_manga_source(&tx, project_id, chapter_id, "修改整页漫画提示词").await?;
-        let prompt = if prompt.image_prompt.trim() == image_prompt {
-            prompt
-        } else {
-            let artifact = SaveMangaPipelineArtifactInput::drawing_prompt(
-                &prompt,
-                image_prompt.to_owned(),
-                input.expected_updated_at,
-            )
-            .map_err(map_app_error)?;
-            save_artifact(&tx, artifact, &source)
-                .await
-                .map_err(map_app_error)?;
-            required_prompt(&tx, input.prompt_id, Some(project_id)).await?
-        };
-        let summary = prompt_summary(&tx, &prompt).await?;
-        tx.commit().await.map_err(map_database_error)?;
-        Ok(summary)
+        let source = writable_manga_source(&tx, project_id, chapter_id, operation).await?;
+        Ok((tx, prompt, source))
     }
 }
 
-async fn save_artifact(
+pub(super) async fn write_drawing_prompt(
+    db: &DatabaseTransaction,
+    prompt: &MangaPagePromptRecord,
+    image_prompt: &str,
+    expected_updated_at: String,
+    source: &ChapterMangaSourceSummary,
+) -> Result<MangaPagePromptRecord, WorkerFailure> {
+    let artifact = SaveMangaPipelineArtifactInput::drawing_prompt(
+        prompt,
+        image_prompt.to_owned(),
+        expected_updated_at,
+    )
+    .map_err(map_app_error)?;
+    save_artifact(db, artifact, source)
+        .await
+        .map_err(map_app_error)?;
+    required_prompt(db, prompt.id, Some(prompt.project_id)).await
+}
+
+pub(super) async fn save_artifact(
     db: &(impl DbExecutor + a4n_db::DbTransactionExecutor),
     input: SaveMangaPipelineArtifactInput,
     source: &ChapterMangaSourceSummary,

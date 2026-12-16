@@ -24,10 +24,9 @@ pub use records::{
     delete_manga_page_by_number, delete_manga_prompts_by_chapter, manga_page_prompt_by_id,
     manga_page_prompt_for_image_generation, manga_page_prompt_statuses_by_chapter,
     manga_page_prompt_statuses_by_chapters, manga_page_prompts_by_chapter,
-    manga_page_prompts_for_update, manga_reference_bound_asset,
-    mark_manga_page_prompt_image_completed_with_image, update_manga_page_prompt_image_prompt,
-    update_manga_page_prompt_image_prompt_expected, update_manga_page_prompt_layout,
-    update_manga_page_prompt_layout_expected,
+    manga_page_prompts_for_update, manga_reference_bound_asset, publish_manga_page_image,
+    update_manga_page_prompt_image_prompt, update_manga_page_prompt_image_prompt_expected,
+    update_manga_page_prompt_layout, update_manga_page_prompt_layout_expected,
 };
 pub use sources::{
     current_manga_page_source, current_manga_preprocessing_input_fingerprint,

@@ -62,7 +62,6 @@ a4n-rag-core = { workspace = true }
 a4n-rag-contract = { workspace = true }
 a4n-import-contract = { workspace = true }
 a4n-media = { workspace = true }
-a4n-manga-core = { workspace = true }
 a4n-image-contract = { workspace = true }
 a4n-image-host-contract = { workspace = true }
 a4n-inspiration-core = { workspace = true }

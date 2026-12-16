@@ -11,7 +11,9 @@ a4n-asset-graph-worker-contract = { workspace = true }
 a4n-canvas-record-worker-contract = { workspace = true }
 a4n-import-review-worker-contract = { workspace = true }
 a4n-manga-record-worker-contract = { workspace = true }
-a4n-manga-core = { workspace = true }
+a4n-llm-context = { workspace = true }
+a4n-llm-provider-contract = { workspace = true }
+a4n-llm-trace = { workspace = true }
 a4n-source-snapshot-worker-contract = { workspace = true }
 a4n-video-record-worker-contract = { workspace = true }
 a4n-video-host-contract = { workspace = true }

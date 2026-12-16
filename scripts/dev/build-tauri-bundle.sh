@@ -158,8 +158,8 @@ if $FULL_HOST; then
     CARGO_BUILD_ARGS+=(--features embedded-capabilities)
 fi
 
-prepare_command=("$SCRIPT_DIR/prepare-tauri-external-bin.sh" "${PREPARE_ARGS[@]}" "${TOOL_LAYOUT[@]}")
-tool_binary_lines="$(release_tool_binaries "$PACKAGE_SET" "${TOOL_LAYOUT[@]}")"
+prepare_command=("$SCRIPT_DIR/prepare-tauri-external-bin.sh" "${PREPARE_ARGS[@]}" ${TOOL_LAYOUT[@]+"${TOOL_LAYOUT[@]}"})
+tool_binary_lines="$(release_tool_binaries "$PACKAGE_SET" ${TOOL_LAYOUT[@]+"${TOOL_LAYOUT[@]}"})"
 BUNDLE_BINARIES=()
 while IFS= read -r binary; do
     BUNDLE_BINARIES+=("$binary")
@@ -192,7 +192,7 @@ if [[ -n "$OFFLINE_CAPABILITIES" ]]; then
         case "$OSTYPE" in msys*|cygwin*) python_command=python ;; esac
         "$python_command" "$PROJECT_ROOT/scripts/release_capabilities.py" --target "$TARGET_TRIPLE" embed-offline \
             --assets "$OFFLINE_CAPABILITIES" --desktop-resources "$offline_work" \
-            --binaries-dir "$CARGO_TARGET_DIR/tauri-sidecars" "${OFFLINE_SELECTION[@]}"
+            --binaries-dir "$CARGO_TARGET_DIR/tauri-sidecars" ${OFFLINE_SELECTION[@]+"${OFFLINE_SELECTION[@]}"}
         OFFLINE_RESOURCES="$offline_work/capabilities"
     fi
 fi
@@ -261,9 +261,9 @@ tauri_config="$(ruby -rjson -e '
   print JSON.generate(config)
 ' "$TAURI_SIDECAR_CONFIG" "$CARGO_TARGET_DIR" "$BUNDLE_DEBUG" "$RELEASE_BUILD" "$REQUIRES_ONNX" "$REQUIRES_PROMPTS" "$TARGET_TRIPLE" "$stdlib_dir" "$DRY_RUN" "$OFFLINE_RESOURCES" "$(release_external_binary_names "$PACKAGE_SET" "$TARGET_TRIPLE")" "${BUNDLE_BINARIES[@]}")"
 if $BUNDLE_ONLY; then
-    tauri_command=(cargo tauri bundle --config "$tauri_config" "${TAURI_ARGS[@]}" "${CARGO_BUILD_ARGS[@]}")
+    tauri_command=(cargo tauri bundle --config "$tauri_config" ${TAURI_ARGS[@]+"${TAURI_ARGS[@]}"} ${CARGO_BUILD_ARGS[@]+"${CARGO_BUILD_ARGS[@]}"})
 else
-    tauri_command=(cargo tauri build --config "$tauri_config" "${TAURI_ARGS[@]}")
+    tauri_command=(cargo tauri build --config "$tauri_config" ${TAURI_ARGS[@]+"${TAURI_ARGS[@]}"})
     if [[ ${#CARGO_BUILD_ARGS[@]} -gt 0 ]]; then
         tauri_command+=(-- "${CARGO_BUILD_ARGS[@]}")
     fi

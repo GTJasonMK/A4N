@@ -8,6 +8,7 @@ use a4n_domain::manga::{
     MangaPageGenerationSchemaVersion, MangaPagePipelineStage, MangaPagePipelineStateV1,
     MangaPagePipelineStatus, MangaPagePromptArtifactMetadata, MangaPagePromptRecord,
     MangaPipelineArtifactRecord, MangaPipelineArtifactStage, MangaPortraitReference,
+    manga_reference_assets_json,
 };
 use a4n_domain::source_spans::{ChapterSourceContext, source_metadata};
 use serde_json::{Value, json};
@@ -25,8 +26,6 @@ pub fn validate_manga_source_write(
         _ => Ok(()),
     }
 }
-
-pub use a4n_domain::manga::manga_reference_assets_json;
 
 pub fn is_manga_reference_image(
     image: &a4n_domain::media::GeneratedImageRecord,
@@ -414,6 +413,19 @@ mod tests {
     use a4n_domain::manga::{MangaPagePipelineStage, MangaPagePipelineStatus};
     use chrono::NaiveDateTime;
     use serde_json::json;
+
+    #[test]
+    fn source_write_gate_preserves_deleted_and_generating_errors() {
+        assert_eq!(
+            validate_manga_source_write("deleted", 3, "生成漫画").unwrap_err(),
+            "第 3 章已删除，无法生成漫画"
+        );
+        assert_eq!(
+            validate_manga_source_write("generating", 3, "生成漫画").unwrap_err(),
+            "第 3 章正在生成中，请等待完成后再生成漫画"
+        );
+        assert!(validate_manga_source_write("draft", 3, "生成漫画").is_ok());
+    }
 
     #[test]
     fn rejects_missing_layout() {

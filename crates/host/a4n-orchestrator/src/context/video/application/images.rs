@@ -153,24 +153,6 @@ impl VideoApplication {
         .map_err(video_db_error)
     }
 
-    pub(in crate::context) async fn delete_manga_page_image_records(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-        page_number: i32,
-        preserve_image_id: Option<i64>,
-    ) -> Result<Vec<String>, AppError> {
-        a4n_db::video::delete_manga_page_image_records(
-            self.connection(),
-            project_id,
-            chapter_id,
-            page_number,
-            preserve_image_id,
-        )
-        .await
-        .map_err(video_db_error)
-    }
-
     pub(in crate::context) async fn delete_video_tail_frame_records(
         &self,
         video_id: i64,

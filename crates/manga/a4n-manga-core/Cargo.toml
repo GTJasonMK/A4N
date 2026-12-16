@@ -9,13 +9,8 @@ a4n-api-contract = { workspace = true }
 a4n-domain = { workspace = true }
 a4n-error = { workspace = true }
 a4n-llm-context = { workspace = true }
-a4n-llm-provider-contract = { workspace = true }
-a4n-llm-trace = { workspace = true }
 a4n-prompt = { workspace = true }
-a4n-prompt-contract = { workspace = true }
 
-schemars = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

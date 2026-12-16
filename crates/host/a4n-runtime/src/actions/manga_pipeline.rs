@@ -3,7 +3,7 @@ mod preview;
 
 use crate::AppState;
 use a4n_api_contract::generation_tasks::{GenerationTaskHandle, GenerationTaskStartError};
-use a4n_api_contract::manga::MangaPipelinePageImageGenerator;
+use a4n_api_contract::manga::{MangaPageImageJob, MangaPipelinePageImageGenerator};
 use a4n_error::AppError;
 use a4n_image_host_contract::ImageGenerationProgress;
 
@@ -16,7 +16,7 @@ impl MangaPipelinePageImageGenerator for RuntimeMangaPipelinePageImageGenerator<
     async fn generate_page_image<'a>(
         &self,
         user_id: i64,
-        input: a4n_api_contract::image_generation::GeneratePageImageInput,
+        job: MangaPageImageJob,
         workflow_run_id: i64,
         progress_reporter: &'a (dyn for<'message> Fn(u32, u32, &'message str) + Send + Sync + 'a),
         cancel_token: tokio_util::sync::CancellationToken,
@@ -26,7 +26,7 @@ impl MangaPipelinePageImageGenerator for RuntimeMangaPipelinePageImageGenerator<
         let progress = ImageGenerationProgress::new(Some(progress_reporter), Some(&cancel_token));
         self.state
             .image_generation_task_application()
-            .generate_attached_page_image(user_id, input, workflow_run_id, &host_port, &progress)
+            .generate_attached_page_image(user_id, job, workflow_run_id, &host_port, &progress)
             .await
     }
 }
@@ -56,7 +56,7 @@ pub async fn start_manga_pipeline_typed(
 ) -> Result<GenerationTaskHandle, GenerationTaskStartError> {
     let (start, prepared) = state
         .manga_pipeline_execution_application()
-        .start_task(user_id, input)
+        .start_task(user_id, input, state.manga_pipeline_worker())
         .await?;
     if !start.should_run {
         return Ok(start.handle);

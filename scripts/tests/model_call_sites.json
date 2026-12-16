@@ -1065,14 +1065,6 @@
       "receiver": null
     },
     {
-      "callee": "execute_manga_prompt_optimization",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/prompt_optimization/execution.rs",
-      "function": "optimize_manga_prompt_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "execute_node",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/canvas/graph_execution/execution.rs",
@@ -1825,7 +1817,7 @@
       "receiver": "self"
     },
     {
-      "callee": "generate_page_image_validated",
+      "callee": "generate_page_image_with_workflow_validated",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/media/image/generation.rs",
       "function": "execute_image_generation_operation",
@@ -1837,14 +1829,6 @@
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/media/image/generation/application/generation.rs",
       "function": "generate_page_image_attached_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "generate_page_image_with_workflow_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/media/image/generation/application/generation.rs",
-      "function": "generate_page_image_validated",
       "ordinal": 1,
       "receiver": "self"
     },
@@ -2061,30 +2045,6 @@
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/rag_ingest/client_ingest/upload.rs",
       "function": "rag_upload_ingest_embeddings_inner",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "optimize_manga_prompt_record_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
-      "function": "optimize_prompt",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "optimize_manga_prompt_validated",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
-      "function": "optimize_manga_prompt_record_validated",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "optimize_prompt",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/manga_records/optimization/mod.rs",
-      "function": "optimize_manga_prompt",
       "ordinal": 1,
       "receiver": null
     },
@@ -3057,22 +3017,6 @@
       "receiver": "self"
     },
     {
-      "callee": "run_manga_prompt_optimization_call",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/prompt_optimization/execution.rs",
-      "function": "execute_manga_prompt_optimization",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "run_model",
-      "crate": "a4n-host-assembly",
-      "file": "crates/host/a4n-host-assembly/src/rpc/manga/pipeline.rs",
-      "function": "serve_callback",
-      "ordinal": 1,
-      "receiver": "host"
-    },
-    {
       "callee": "run_node",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/agent_runtime/optimization.rs",
@@ -3619,10 +3563,10 @@
     {
       "callee": "stream_complete_llm",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/prompt_optimization/execution.rs",
-      "function": "run_manga_prompt_optimization_call",
+      "file": "crates/host/a4n-orchestrator/src/manga/prompt_optimization.rs",
+      "function": "run_model",
       "ordinal": 1,
-      "receiver": "self"
+      "receiver": "service"
     },
     {
       "callee": "stream_complete_llm",
@@ -3977,6 +3921,22 @@
       "receiver": null
     },
     {
+      "callee": "validate_and_checkpoint_manga_model",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
+      "function": "run_model",
+      "ordinal": 1,
+      "receiver": "service"
+    },
+    {
+      "callee": "validate_and_checkpoint_manga_model",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/manga/prompt_optimization.rs",
+      "function": "run_model",
+      "ordinal": 1,
+      "receiver": "service"
+    },
+    {
       "callee": "validate_llm_response",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/chapter_analysis/stages/runner.rs",
@@ -4043,14 +4003,6 @@
     {
       "callee": "validate_llm_response",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/manga/prompt_optimization/execution.rs",
-      "function": "run_manga_prompt_optimization_call",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
-      "callee": "validate_llm_response",
-      "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/object_discovery/execution.rs",
       "function": "run_object_discovery_call",
       "ordinal": 1,
@@ -4092,9 +4044,9 @@
       "callee": "validate_llm_response_using",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/manga/application.rs",
-      "function": "run_model",
+      "function": "validate_and_checkpoint_manga_model",
       "ordinal": 1,
-      "receiver": "service"
+      "receiver": "self"
     },
     {
       "callee": "validate_llm_response_using",

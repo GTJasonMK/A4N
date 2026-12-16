@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::generation_writes::GeneratedMangaPage;
-use a4n_api_contract::image_generation::GeneratePageImageInput;
+use a4n_api_contract::{image_generation::GeneratePageImageInput, manga::MangaPageImageJob};
 use a4n_db::manga::MANGA_PAGE_PROMPT_TYPE;
 use a4n_domain::{
     manga::{
@@ -1216,6 +1216,14 @@ async fn process_manga_page_stages(
         let image_size = context
             .image_size
             .ok_or_else(|| AppError::InvalidArgument("自动生成漫画图片需要选择图片尺寸".into()))?;
+        let source = crate::page_image::page_image_source(
+            context.service.database.executor(),
+            context.project_id,
+            context.chapter_number,
+        )
+        .await
+        .map_err(|failure| crate::pipeline_session::callback_app_error(failure.into()))?;
+        let plan = crate::page_image::page_image_plan(&work.row, &source)?;
         let reporter = |current: u32, total: u32, message: &str| {
             progress.subprogress(
                 context,
@@ -1227,14 +1235,15 @@ async fn process_manga_page_stages(
         let image = context
             .host
             .generate_image(
-                GeneratePageImageInput {
-                    project_id: context.project_id,
-                    chapter_number: context.chapter_number,
-                    page_number: i32::try_from(page_number).map_err(|_| {
-                        AppError::InvalidArgument(format!("漫画页码超出 i32 范围：{page_number}"))
-                    })?,
-                    width: image_size.width,
-                    height: image_size.height,
+                MangaPageImageJob {
+                    input: GeneratePageImageInput {
+                        project_id: context.project_id,
+                        chapter_number: context.chapter_number,
+                        page_number: work.row.page_number,
+                        width: image_size.width,
+                        height: image_size.height,
+                    },
+                    plan,
                 },
                 reporter,
             )

@@ -33,6 +33,9 @@ pub(super) fn output_definitions(name: &str) -> Result<Vec<PromptOutputDefinitio
     {
         return Ok(vec![definition(name, schema)]);
     }
+    if let Some(prompt) = a4n_domain::manga::model_output::manga_pipeline_prompt(name) {
+        return Ok(vec![definition(name, prompt.output_schema())]);
+    }
     if let Some((_, shape)) = [
         ("blueprint_story_core", BLUEPRINT_STORY_CORE_SHAPE),
         ("blueprint_world", BLUEPRINT_WORLD_SHAPE),
@@ -72,7 +75,9 @@ pub(super) fn output_definitions(name: &str) -> Result<Vec<PromptOutputDefinitio
         }
         "inspiration" => a4n_domain::inspiration::inspiration_output_schema(),
         "object_discovery" => crate::object_discovery::object_discovery_output_schema()?,
-        "manga_prompt_optimization" => crate::manga::manga_prompt_optimization_output_schema(),
+        "manga_prompt_optimization" => {
+            a4n_api_contract::manga::manga_prompt_optimization_output_schema()
+        }
         "chapter_video_prompt_optimization" => {
             a4n_video_host_contract::prompt_optimization::video_prompt_optimization_output_schema()
         }
@@ -109,16 +114,6 @@ pub(super) fn output_definitions(name: &str) -> Result<Vec<PromptOutputDefinitio
         | "galgame_character_staging"
         | "galgame_visual_planning"
         | "galgame_branch_design" => crate::galgame::galgame_output_schema(name)?,
-        "manga_preprocessing_facts"
-        | "manga_preprocessing_speech"
-        | "manga_preprocessing_visuals"
-        | "manga_preprocessing_synthesis"
-        | "manga_page_outline"
-        | "manga_page_content"
-        | "manga_page_adaptation_plan"
-        | "manga_page_storyboard"
-        | "manga_page_reference_discovery"
-        | "manga_page_drawing_prompt" => crate::manga::prompt_output_schema(name)?,
         "reverse_blueprint" => crate::import_reverse::prompt_output_schema(
             a4n_api_contract::import_reverse::ReverseEngineeringTarget::Blueprint,
         ),

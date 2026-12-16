@@ -12,6 +12,7 @@ use a4n_api_contract::image_generation::{
     GenerateBatchImagesInput, GenerateGalgameImageInput, GeneratePageImageInput,
     GenerateSceneImageInput, ObjectProfileImageInput,
 };
+use a4n_api_contract::manga::{MangaPageImageJob, MangaRecordApplicationPort};
 use a4n_api_contract::profile::{ProfileMaterialGroup, UploadProfileMaterialImageInput};
 use a4n_canvas_contract::GenerateCanvasImageInput;
 use a4n_domain::media::DecodedUploadedImage;
@@ -151,6 +152,7 @@ pub trait ImageGenerationTaskApplicationPort: Send + Sync {
         user_id: i64,
         input: &a4n_api_contract::image_generation::StartImageGenerationInput,
         initiator_package_id: Option<a4n_api_contract::package::PackageId>,
+        manga_records: &dyn a4n_api_contract::manga::MangaRecordApplicationPort,
     ) -> Result<GenerationTaskStart, GenerationTaskStartError>;
 
     async fn run_task(
@@ -165,7 +167,7 @@ pub trait ImageGenerationTaskApplicationPort: Send + Sync {
     async fn generate_attached_page_image(
         &self,
         user_id: i64,
-        input: GeneratePageImageInput,
+        job: MangaPageImageJob,
         workflow_run_id: i64,
         host_port: &dyn ImageGenerationHostPort,
         progress: &ImageGenerationProgress<'_>,
@@ -211,6 +213,7 @@ pub trait ImagePageRequestPreviewApplicationPort: Send + Sync {
         host_port: &dyn ImageGenerationHostPort,
         user_id: i64,
         input: GeneratePageImageInput,
+        records: &dyn MangaRecordApplicationPort,
     ) -> Result<PreparedImageGenerationRequest, AppError>;
 }
 

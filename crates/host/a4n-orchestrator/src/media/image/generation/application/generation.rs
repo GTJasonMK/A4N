@@ -152,36 +152,19 @@ impl OrchestratorContext {
     pub async fn prepare_page_image_request_validated(
         &self,
         host: &dyn ImageGenerationHostPort,
-        user_id: i64,
         input: GeneratePageImageInput,
+        plan: MangaPageImagePlan,
     ) -> Result<PreparedImageGenerationRequest, AppError> {
-        self.prepare_page_image(host, user_id, input)
+        Self::prepare_page_image(host, &input, plan)
             .await
             .map(|prepared| prepared.preview)
-    }
-
-    pub async fn generate_page_image_validated(
-        &self,
-        host: &dyn ImageGenerationHostPort,
-        user_id: i64,
-        input: GeneratePageImageInput,
-        progress: &ImageGenerationProgress<'_>,
-    ) -> Result<GeneratedImageSummary, AppError> {
-        self.generate_page_image_with_workflow_validated(
-            host,
-            user_id,
-            input,
-            ImageGenerationWorkflowBinding::Owned,
-            progress,
-        )
-        .await
     }
 
     pub(crate) async fn generate_page_image_attached_validated(
         &self,
         host: &dyn ImageGenerationHostPort,
         user_id: i64,
-        input: GeneratePageImageInput,
+        job: MangaPageImageJob,
         workflow_run_id: i64,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<GeneratedImageSummary, AppError> {
@@ -193,36 +176,28 @@ impl OrchestratorContext {
         self.generate_page_image_with_workflow_validated(
             host,
             user_id,
-            input,
+            job,
             ImageGenerationWorkflowBinding::Attached { workflow_run_id },
             progress,
         )
         .await
     }
 
-    async fn generate_page_image_with_workflow_validated(
+    pub(super) async fn generate_page_image_with_workflow_validated(
         &self,
         host: &dyn ImageGenerationHostPort,
         user_id: i64,
-        input: GeneratePageImageInput,
+        job: MangaPageImageJob,
         workflow: ImageGenerationWorkflowBinding,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<GeneratedImageSummary, AppError> {
         progress.progress(0, 4, "正在读取整页漫画提示词");
         check_progress_cancelled(progress)?;
-        let chapter_number = input.chapter_number;
-        let page_number = input.page_number;
-        let project_id = input.project_id;
-        let prepared = self.prepare_page_image(host, user_id, input).await?;
-        if prepared.page_prompt.generated_image_id.is_some() {
-            return Err(AppError::InvalidState {
-                current: "manga_page_image_exists".into(),
-                operation: format!(
-                    "第 {} 章第 {} 页已有成图，请先删除后再生成",
-                    chapter_number, page_number
-                ),
-            });
-        }
+        let MangaPageImageJob { input, plan } = job;
+        let GeneratePageImageInput { chapter_number, page_number, project_id, .. } = input;
+        let (chapter_id, page_prompt_id, expected_prompt_updated_at) =
+            (plan.chapter_id, plan.page_prompt_id, plan.prompt_updated_at);
+        let prepared = Self::prepare_page_image(host, &input, plan).await?;
         progress.progress(1, 4, "正在调用图片模型");
         let outcome = self
             .run_image_generation_validated(
@@ -230,7 +205,7 @@ impl OrchestratorContext {
                 ImageGenerationExecutionInput {
                     requested_by_user_id: user_id,
                     project_id,
-                    chapter_id: Some(prepared.chapter.chapter_id),
+                    chapter_id: Some(chapter_id),
                     image_type: "manga_page".to_string(),
                     command: "image_page".to_string(),
                     file_extra: Some(format!("ch{chapter_number:02}_pg{page_number:02}")),
@@ -244,9 +219,9 @@ impl OrchestratorContext {
                     runtime_config_snapshot: host.runtime_config_snapshot(),
                     workflow,
                     post_commit: ImageGenerationPostCommitAction::MangaPage {
-                        page_prompt_id: prepared.page_prompt.id,
+                        page_prompt_id,
                         page_number,
-                        expected_prompt_updated_at: prepared.page_prompt.updated_at,
+                        expected_prompt_updated_at,
                     },
                 },
                 progress,
@@ -483,46 +458,15 @@ impl OrchestratorContext {
     }
 
     async fn prepare_page_image(
-        &self,
         host: &dyn ImageGenerationHostPort,
-        user_id: i64,
-        input: GeneratePageImageInput,
+        input: &GeneratePageImageInput,
+        plan: MangaPageImagePlan,
     ) -> Result<PreparedPageImage, AppError> {
-        self.require_image_project_editor(user_id, input.project_id)
-            .await?;
-        let chapter = self
-            .chapter_manga_source_by_number(input.project_id, input.chapter_number, true)
-            .await?;
-        ensure_manga_source_can_write(&chapter, "生成漫画页图片")?;
-        if chapter.content.trim().is_empty() {
-            return Err(AppError::InvalidArgument(
-                "章节正文为空，无法生成漫画页图片".to_string(),
-            ));
-        }
-        let page_prompt = self
-            .manga_page_prompt_for_image_generation(
-                input.project_id,
-                chapter.chapter_id,
-                input.page_number,
-            )
-            .await?
-            .ok_or_else(|| {
-                AppError::NotFound(format!(
-                    "第 {} 章第 {} 页没有整页漫画提示词，请先运行漫画流水线",
-                    input.chapter_number, input.page_number
-                ))
-            })?;
-        let layout = ensure_manga_page_panels_match_current_source(&page_prompt, &chapter.content)?;
         let panel_id = format!("page{}", input.page_number);
-        let reference_bindings = layout.reference_bindings;
-        let system_reference_images = layout
-            .pipeline
-            .reference_discovery
-            .map_or_else(Vec::new, |discovery| discovery.references);
         let reference_images = collect_bound_reference_images(
             host,
-            &system_reference_images,
-            &reference_bindings,
+            &plan.system_reference_images,
+            &plan.reference_bindings,
         )?;
         let reference_image_count = reference_images.len();
         let config = host.resolve_image_config(None).await?;
@@ -538,15 +482,8 @@ impl OrchestratorContext {
                 config.backend
             )));
         };
-        let image_prompt = page_prompt.image_prompt.trim();
-        if image_prompt.is_empty() {
-            return Err(AppError::InvalidArgument(format!(
-                "第 {} 章第 {} 页整页漫画提示词为空，请先重新生成或补全提示词",
-                input.chapter_number, input.page_number
-            )));
-        }
         let request = ImageGenerationRequest {
-            prompt: image_prompt.to_string(),
+            prompt: plan.prompt,
             width: input.width,
             height: input.height,
             model: config.model.clone(),
@@ -559,14 +496,14 @@ impl OrchestratorContext {
             "page_number": input.page_number,
             "panel_id": panel_id,
             "prompt_type": MANGA_PAGE_PROMPT_TYPE,
-            "page_prompt_id": page_prompt.id,
-            "page_prompt_updated_at": page_prompt.updated_at.to_string(),
+            "page_prompt_id": plan.page_prompt_id,
+            "page_prompt_updated_at": plan.prompt_updated_at.to_string(),
             "generation_mode": "direct_page",
-            "reference_bindings": reference_bindings,
-            "system_reference_images": system_reference_images,
+            "reference_bindings": plan.reference_bindings,
+            "system_reference_images": plan.system_reference_images,
             "reference_image_count": reference_image_count,
             "reference_image_mode": reference_image_mode,
-            "source": image_source_metadata(&chapter.content),
+            "source": plan.source,
         });
         Ok(PreparedPageImage {
             preview: PreparedImageGenerationRequest {
@@ -580,8 +517,6 @@ impl OrchestratorContext {
                 config,
                 request,
             },
-            chapter,
-            page_prompt,
             panel_id,
             metadata_json,
         })

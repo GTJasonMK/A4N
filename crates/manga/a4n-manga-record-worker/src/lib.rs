@@ -28,12 +28,15 @@ mod artifact_writes;
 mod artifacts;
 mod generation_writes;
 mod manga;
+mod page_image;
 mod pipeline;
 mod pipeline_session;
+mod prompt_optimization;
 mod prompts;
 mod protocol;
 mod records;
 mod reference_bindings;
+mod reference_generation;
 mod routes;
 
 impl MangaRecordWorker {

@@ -1,7 +1,7 @@
 pub(crate) use a4n_db::project::family::import::ProjectFamilyImportPackage;
 pub(crate) use a4n_db::project::{
-    ChapterMangaSourceSummary, ForeshadowingAnalysisDraft, ProjectFamilyExportRows,
-    ProjectFamilyExportSelection, normalize_project_type,
+    ForeshadowingAnalysisDraft, ProjectFamilyExportRows, ProjectFamilyExportSelection,
+    normalize_project_type,
 };
 pub(crate) use a4n_db::project::{PROJECT_KIND_CANVAS, PROJECT_KIND_TEXT};
 #[cfg(test)]

@@ -5,8 +5,9 @@ use std::{
 
 use a4n_api_contract::{
     image::GeneratedImageSummary,
-    image_generation::GeneratePageImageInput,
-    manga::{MangaGenerationEvent, MangaModelOutput},
+    manga::{
+        MangaGenerationEvent, MangaModelOutput, MangaPageImageJob, MangaPromptOptimizationDraft,
+    },
 };
 use a4n_error::AppError;
 use a4n_manga_record_worker_contract::{
@@ -89,7 +90,9 @@ async fn dispatch_pipeline(
     let (identity, input) = request.replace_payload(());
     let command = async {
         validate_request(&identity, MANGA_PIPELINE_REQUEST_OPERATION)?;
-        identity.require_project_scope(input.project_id())?;
+        if let Some(project_id) = input.project_id() {
+            identity.require_project_scope(project_id)?;
+        }
         let user_id = identity.principal.require_user_id()?;
         match input {
             MangaPipelineRequest::Inspect(input) => state
@@ -101,6 +104,10 @@ async fn dispatch_pipeline(
                 .await
                 .map(MangaPipelineResult::Generated)
                 .map_err(callback_failure),
+            MangaPipelineRequest::Optimize(input) => state
+                .optimize_prompt(user_id, identity.project_id, input, &host)
+                .await
+                .map(|summary| MangaPipelineResult::Optimized(Box::new(summary))),
         }
     };
     tokio::pin!(command);
@@ -249,11 +256,41 @@ impl MangaHost {
         &self,
         draft: MangaPreviewCallRequest,
     ) -> Result<(Value, MangaPendingModel<'_>), AppError> {
-        let (id, mut replies) = self.call(MangaHostCall::PrepareCall(draft))?;
+        let (workflow_run_id, fingerprint, pending) = self
+            .pending_model(MangaHostCall::PrepareCall(draft))
+            .await?;
+        if workflow_run_id.is_some() {
+            return Err(wrong_reply());
+        }
+        Ok((fingerprint, pending))
+    }
+
+    pub(crate) async fn prepare_optimization(
+        &self,
+        draft: MangaPromptOptimizationDraft,
+    ) -> Result<(i64, Value, MangaPendingModel<'_>), AppError> {
+        let (workflow_run_id, fingerprint, pending) = self
+            .pending_model(MangaHostCall::OptimizePrompt(draft))
+            .await?;
+        Ok((
+            workflow_run_id.ok_or_else(wrong_reply)?,
+            fingerprint,
+            pending,
+        ))
+    }
+
+    async fn pending_model(
+        &self,
+        request: MangaHostCall,
+    ) -> Result<(Option<i64>, Value, MangaPendingModel<'_>), AppError> {
+        let (id, mut replies) = self.call(request)?;
         match replies.recv().await.ok_or_else(closed)? {
             MangaHostFrame::ModelPrepared {
-                input_fingerprint, ..
+                workflow_run_id,
+                input_fingerprint,
+                ..
             } => Ok((
+                workflow_run_id,
                 input_fingerprint,
                 MangaPendingModel {
                     host: self,
@@ -270,10 +307,10 @@ impl MangaHost {
 
     pub(crate) async fn generate_image(
         &self,
-        input: GeneratePageImageInput,
+        job: MangaPageImageJob,
         progress: impl Fn(u32, u32, &str),
     ) -> Result<GeneratedImageSummary, AppError> {
-        let (_, mut replies) = self.call(MangaHostCall::GenerateImage(input))?;
+        let (_, mut replies) = self.call(MangaHostCall::GenerateImage(Box::new(job)))?;
         while let Some(frame) = replies.recv().await {
             match frame {
                 MangaHostFrame::ImageProgress {
@@ -419,6 +456,7 @@ async fn model_checkpoint_reuse_closes_the_call_without_request_echo() {
         reply
             .send(MangaHostFrame::ModelPrepared {
                 id,
+                workflow_run_id: None,
                 input_fingerprint: serde_json::json!({"project_id": 3}),
             })
             .unwrap();

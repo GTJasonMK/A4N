@@ -197,7 +197,7 @@ printf 'bundle invoked\\n'
             with self.subTest(package_set=package_set):
                 selection = json.loads(self.run_script("ruby", "scripts/release_manifest.rb", "selection",
                                                        "--package-set", package_set))
-                output = self.run_script("bash", "scripts/deploy.sh", "--dry-run", "--package-set", package_set)
+                output = self.run_script("bash", "scripts/deploy.sh", "--dry-run", "--no-build", "--package-set", package_set)
                 self.assertEqual("  - prompts/" in output, "prompt" in selection["services"])
 
     def test_portable_deploy_builds_each_linkage_group_once(self):

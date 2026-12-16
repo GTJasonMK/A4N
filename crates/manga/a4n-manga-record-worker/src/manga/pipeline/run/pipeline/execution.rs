@@ -5,8 +5,9 @@ use a4n_domain::source_spans::source_spans_for_content;
 use a4n_error::AppError;
 
 use crate::manga::{
-    reference_assets::manga_reference_assets_json, require_adopted_manga_adaptation,
-    resolve_manga_source_error, validate_manga_page_scope, validate_manga_run_scope,
+    admission::manga_pipeline_references, reference_assets::manga_reference_assets_json,
+    require_adopted_manga_adaptation, resolve_manga_source_error, validate_manga_page_scope,
+    validate_manga_run_scope,
 };
 use crate::pipeline_session::callback_app_error;
 use crate::{WorkerState, pipeline_session::MangaHost};
@@ -63,9 +64,8 @@ impl WorkerState {
         if source.source_chapter_id != chapter_id || source.chapter_number != chapter_number {
             return Err(AppError::InvalidArgument("漫画章节与任务来源不一致".into()));
         }
-        let character_portraits = project::manga_character_portrait_refs(db, project_id).await?;
-        let available_reference_images =
-            manga::manga_reference_candidate_images(db, project_id, chapter_id).await?;
+        let (character_portraits, available_reference_images) =
+            manga_pipeline_references(db, project_id, chapter_id).await?;
         let input_fingerprint = a4n_manga_core::manga_pipeline_run_fingerprint(
             &writable.content,
             &character_portraits,

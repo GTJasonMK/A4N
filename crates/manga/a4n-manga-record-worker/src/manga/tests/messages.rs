@@ -1,18 +1,12 @@
-use std::collections::HashMap;
-
 use a4n_domain::manga::{
     MangaPageAdaptationV1, MangaPageContentV1, MangaPreprocessingFacts, MangaPreprocessingSpeech,
-    MangaPreprocessingStep, MangaPreprocessingVisuals,
+    MangaPreprocessingStep, MangaPreprocessingVisuals, model_output::manga_pipeline_prompt,
 };
-use a4n_error::AppError;
-use a4n_prompt_contract::rendering::PromptRenderer;
-use async_trait::async_trait;
 use serde_json::Value;
 
 use super::*;
 use crate::manga::pipeline::prompt::{
-    MangaLlmCallInput, MangaPreprocessingMessages, manga_page_storyboard_user_message,
-    prepare_manga_llm_call,
+    MangaPreprocessingMessages, manga_page_storyboard_user_message,
 };
 use a4n_domain::source_markers::SourceMarkerMap;
 use a4n_llm_context::{
@@ -116,7 +110,9 @@ fn preprocessing_requests_share_contracts_and_only_carry_their_real_dependencies
             .unwrap();
         assert_eq!(contract["output_schema"], step.output_schema());
         assert_eq!(
-            crate::manga::pipeline::json::output_schema(step.prompt_name()).unwrap(),
+            manga_pipeline_prompt(step.prompt_name())
+                .unwrap()
+                .output_schema(),
             step.output_schema()
         );
         let mut request = context_aware_prompt_request(
@@ -279,8 +275,6 @@ fn manga_page_storyboard_message_requires_null_speaker_for_non_dialogue_layers()
     );
 }
 
-struct TestPromptRenderer;
-
 #[test]
 fn manga_storyboard_includes_only_current_page_original_speech() {
     let raw_source = "把灯熄了。\n房间暗了下来。\n其他页面的对白";
@@ -365,79 +359,6 @@ fn manga_storyboard_includes_only_current_page_original_speech() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("来源不在当前章节"));
-}
-
-#[async_trait]
-impl PromptRenderer for TestPromptRenderer {
-    async fn render_request_definition(
-        &self,
-        call_key: &str,
-        name: &str,
-        variables: &std::collections::HashMap<String, serde_json::Value>,
-        project_id: Option<i64>,
-    ) -> Result<a4n_domain::prompt::PromptDefinition, a4n_error::AppError> {
-        Ok(a4n_domain::prompt::PromptDefinition::text(
-            self.render_prompt_for_call(call_key, name, variables, project_id)
-                .await?,
-        ))
-    }
-
-    async fn render_prompt(
-        &self,
-        template_name: &str,
-        _variables: &HashMap<String, Value>,
-        _project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        assert_eq!(template_name, "manga_preprocessing_facts");
-        Ok("system prompt".to_string())
-    }
-
-    async fn render_prompt_for_call(
-        &self,
-        _: &str,
-        template_name: &str,
-        variables: &HashMap<String, Value>,
-        project_id: Option<i64>,
-    ) -> Result<String, AppError> {
-        self.render_prompt(template_name, variables, project_id)
-            .await
-    }
-}
-
-#[tokio::test]
-async fn manga_llm_request_sends_dynamic_payload_once() {
-    let marker = "unique-manga-payload-marker";
-    let variables = HashMap::new();
-    let mut prepared = prepare_manga_llm_call(MangaLlmCallInput {
-        prompt_renderer: &TestPromptRenderer,
-        prompt_name: "manga_preprocessing_facts",
-        project_id: 7,
-        workflow_run_id: None,
-        call_key: "manga:test".to_string(),
-        call_order: 1,
-        variables: &variables,
-        user_content: build_manga_step_user_message(
-            "manga_preprocessing_facts",
-            "绑定角色",
-            json!({"chapter": marker}),
-            json!({"format": "json_object"}),
-        )
-        .unwrap(),
-        temperature: 0.3,
-    })
-    .await
-    .expect("manga request should build");
-    preview_context_aware_chat_request(&mut prepared.request, 1_000_000, 8192).unwrap();
-
-    let sent = prepared
-        .request
-        .messages
-        .iter()
-        .map(|message| message.content.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert_eq!(sent.matches(marker).count(), 1);
-    assert!(prepared.request.context_manifest_json.is_some());
 }
 
 #[test]

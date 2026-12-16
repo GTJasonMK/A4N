@@ -1,6 +1,6 @@
-use super::*;
 use a4n_db::project::MangaCharacterPortraitRefSummary;
 use a4n_domain::manga::manga_pipeline_business_key;
+use a4n_manga_core::manga_pipeline_run_fingerprint;
 
 #[test]
 fn checkpoint_fingerprints_keep_explicit_stages_separate() {

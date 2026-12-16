@@ -9,7 +9,6 @@ pub struct ImageReferenceCleanupIds {
     pub updated_video_ids: Vec<i64>,
 }
 
-pub use manga::delete_manga_page_image_records;
 pub(crate) use manga::{
     delete_manga_chapter_image_records_in, delete_manga_page_image_records_in,
     manga_page_image_ids_for_deletion,

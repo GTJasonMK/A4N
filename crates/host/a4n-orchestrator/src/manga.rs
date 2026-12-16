@@ -2,24 +2,14 @@
 
 #[cfg(test)]
 mod pipeline;
-pub(crate) use a4n_manga_core::pipeline::output_schema as prompt_output_schema;
-pub(crate) use prompt_optimization::manga_prompt_optimization_output_schema;
-
 use crate::OrchestratorContext;
 
 mod application;
 mod prompt_optimization;
 mod record_errors;
-mod source;
-
-mod workflow;
 
 pub(crate) use a4n_domain::manga::manga_pipeline_business_key;
-pub(crate) use a4n_manga_core::pipeline::parse_manga_page_plan;
-pub(in crate::manga) use prompt_optimization::MangaPromptOptimizationInput;
 pub(crate) use record_errors::manga_prompt_record_error;
-pub use source::ensure_manga_source_can_write;
-pub(crate) use workflow::manga_pipeline_run_fingerprint;
 
 use crate::workflow::{
     UpsertWorkflowRunInput, WORKFLOW_STATUS_INTERRUPTED, WORKFLOW_STATUS_RUNNING,
@@ -28,26 +18,6 @@ use a4n_domain::workflow::WorkflowRunSummary;
 use a4n_error::AppError;
 
 impl OrchestratorContext {
-    pub(crate) async fn ensure_manga_pipeline_not_running(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-        operation: &str,
-    ) -> Result<(), AppError> {
-        let business_key = manga_pipeline_business_key(project_id, chapter_id);
-        if self
-            .latest_workflow_run_by_business_key(&business_key)
-            .await?
-            .is_some_and(|run| run.status == a4n_domain::workflow::WORKFLOW_STATUS_RUNNING)
-        {
-            return Err(AppError::InvalidState {
-                current: "manga_pipeline_running".to_string(),
-                operation: format!("{operation}：漫画流水线正在运行"),
-            });
-        }
-        Ok(())
-    }
-
     /// 漫画流水线：校验后创建 workflow_run（RUNNING）。
     pub(crate) async fn begin_manga_pipeline_workflow_validated(
         &self,

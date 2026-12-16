@@ -160,7 +160,7 @@ pub(super) fn validate_authoring_manifest(package: &ProjectFamilyPackage) -> Res
                     plan: serde_json::from_value(parent.document.clone())
                         .map_err(|error| error.to_string())?,
                 };
-                a4n_manga_core::pipeline::parse_manga_page_plan(
+                a4n_domain::manga::page_contracts::parse_manga_page_plan(
                     &record.document,
                     &adaptation,
                     "导入分页分镜",

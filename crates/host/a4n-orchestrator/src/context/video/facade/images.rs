@@ -104,18 +104,6 @@ impl OrchestratorContext {
             .await
     }
 
-    pub(crate) async fn delete_manga_page_image_records(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-        page_number: i32,
-        preserve_image_id: Option<i64>,
-    ) -> Result<Vec<String>, AppError> {
-        self.video
-            .delete_manga_page_image_records(project_id, chapter_id, page_number, preserve_image_id)
-            .await
-    }
-
     pub(crate) async fn delete_video_tail_frame_records(
         &self,
         video_id: i64,

@@ -155,6 +155,7 @@ qdrant_release_metadata() {
     local platform="$1"
     local version_file="$PROJECT_ROOT/tools/qdrant/VERSION"
     local releases_file="$PROJECT_ROOT/tools/qdrant/releases.tsv"
+    local asset_pattern='^qdrant-[A-Za-z0-9._-]+\.(tar\.gz|zip)$'
     local version matches asset sha256 extra
 
     [[ -r "$version_file" ]] || die "缺少 Qdrant 版本文件: $version_file"
@@ -164,7 +165,7 @@ qdrant_release_metadata() {
     matches="$(awk -F '\t' -v platform="$platform" '$0 !~ /^#/ && $1 == platform { print $2 "\t" $3 }' "$releases_file")"
     [[ -n "$matches" && "$matches" != *$'\n'* ]] || die "Qdrant release 清单必须包含唯一平台: $platform"
     IFS=$'\t' read -r asset sha256 extra <<<"$matches"
-    [[ "$asset" =~ ^qdrant-[A-Za-z0-9._-]+\.(tar\.gz|zip)$ && "$sha256" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] \
+    [[ "$asset" =~ $asset_pattern && "$sha256" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] \
         || die "Qdrant release 清单条目无效: $platform"
     printf '%s\t%s\t%s\n' "$version" "$asset" "$sha256"
 }

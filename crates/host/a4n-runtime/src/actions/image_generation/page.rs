@@ -16,7 +16,7 @@ pub async fn preview_page_image_request(
     let host = RuntimeImageGenerationHostPort::new(state);
     let prepared = state
         .image_page_request_preview_application()
-        .prepare_page_request(&host, user_id, input)
+        .prepare_page_request(&host, user_id, input, state.manga_record_application())
         .await
         .map_err(|error| error.to_string())?;
     Ok(model_request_preview(

@@ -269,7 +269,11 @@ impl OrchestratorContext {
                 .await
                 .map_err(authoring_error)?;
                 let adaptation = parse_adaptation(record, &sources[0], target)?;
-                crate::manga::parse_manga_page_plan(value, &adaptation, "保存分页分镜")?;
+                a4n_domain::manga::page_contracts::parse_manga_page_plan(
+                    value,
+                    &adaptation,
+                    "保存分页分镜",
+                )?;
             }
             AuthoringDocumentKind::GalgameBranchPlan => {
                 return Err(AppError::InvalidArgument("当前操作不支持分支计划".into()));

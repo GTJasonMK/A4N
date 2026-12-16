@@ -419,6 +419,7 @@
     {"task_kind": "image_generation", "task_scope": "manga", "package_id": "manga"},
     {"task_kind": "image_generation", "task_scope": "canvas", "package_id": "canvas"},
     {"task_kind": "image_generation", "target_kind": "image_manga_reference", "package_id": "manga"},
+    {"task_kind": "image_generation", "target_kind": "image_page", "package_id": "manga"},
     {"task_kind": "image_generation", "package_id": "image-generation"},
     {"task_kind": "source_sync", "package_id": "novel-management"}
   ],

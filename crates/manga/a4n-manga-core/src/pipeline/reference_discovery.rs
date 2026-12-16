@@ -2,66 +2,28 @@ use std::collections::{HashMap, HashSet};
 
 use a4n_domain::{
     manga::{
-        MANGA_PAGE_REFERENCE_DISCOVERY_V1, MANGA_PAGE_REFERENCE_IMAGE_LIMIT,
-        MANGA_PAGE_REFERENCE_REQUIREMENT_LIMIT,
+        MANGA_PAGE_REFERENCE_DISCOVERY_V1,
         MANGA_REFERENCE_DESCRIPTION_MAX_CHARS as MAX_REFERENCE_DESCRIPTION_CHARS,
-        MANGA_REFERENCE_TARGET_NAME_MAX_CHARS,
-        MANGA_REFERENCE_USAGE_MAX_CHARS as MAX_REFERENCE_USAGE_CHARS,
-        MangaPageReferenceDiscoveryV1, MangaPageReferenceImageV1, MangaPageReferenceNeedV1,
-        MangaPageReferenceTargetKind, MangaReferenceAssetKind, MangaReferenceBindingSummary,
+        MangaPageReferenceDiscoveryV1, MangaPageReferenceImageV1, MangaReferenceAssetKind,
+        MangaReferenceBindingSummary, model_output::ReferenceDiscoveryResponse,
     },
     media::GeneratedImageRecord,
 };
 use a4n_error::AppError;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 const MAX_REFERENCE_CANDIDATES: usize = 48;
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ReferenceDiscoveryResponse {
-    #[schemars(extend("const"=MANGA_PAGE_REFERENCE_DISCOVERY_V1))]
-    schema_version: String,
-    #[schemars(range(min = 1))]
-    page_number: u32,
-    /// 同类型、同名称的需求只能出现一次，视觉描述与连续性用途合并到同一项。
-    #[schemars(length(max=MANGA_PAGE_REFERENCE_REQUIREMENT_LIMIT))]
-    requirements: Vec<MangaPageReferenceNeedV1>,
-    #[schemars(length(max=MANGA_PAGE_REFERENCE_IMAGE_LIMIT))]
-    references: Vec<ReferenceSelection>,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ReferenceSelection {
-    target_kind: MangaPageReferenceTargetKind,
-    #[schemars(length(min=1,max=MANGA_REFERENCE_TARGET_NAME_MAX_CHARS),regex(pattern=r"\S"))]
-    target_name: String,
-    asset_kind: MangaReferenceAssetKind,
-    #[schemars(range(min = 1))]
-    asset_id: i64,
-    #[schemars(length(min=1,max=MAX_REFERENCE_USAGE_CHARS),regex(pattern=r"\S"))]
-    usage: String,
-}
-
-pub fn manga_reference_discovery_output_schema() -> Value {
-    a4n_domain::json_contract::typed_output_schema::<ReferenceDiscoveryResponse>()
-}
 
 #[cfg(test)]
 #[test]
 fn model_contract_matrix_raw_reference_response() {
     let raw = json!({"schema_version":MANGA_PAGE_REFERENCE_DISCOVERY_V1,"page_number":1,"requirements":[],"references":[]});
     let parsed = parse_manga_page_reference_discovery(&raw, 1, &HashMap::new()).unwrap();
-    let validator = a4n_domain::json_contract::OutputSchemaValidator::new(
-        &manga_reference_discovery_output_schema(),
-    )
-    .unwrap();
-    assert_eq!(
-        crate::pipeline::output_schema("manga_page_reference_discovery").unwrap(),
-        manga_reference_discovery_output_schema()
-    );
+    let schema =
+        a4n_domain::manga::model_output::manga_pipeline_prompt("manga_page_reference_discovery")
+            .unwrap()
+            .output_schema();
+    let validator = a4n_domain::json_contract::OutputSchemaValidator::new(&schema).unwrap();
     validator.validate(&raw).unwrap();
     assert!(
         validator

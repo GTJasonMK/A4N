@@ -87,7 +87,7 @@ impl MediaAuthoringApplicationPort for OrchestratorContext {
             HashMap::new()
         };
         let reference_assets = if needs_manga_fingerprints {
-            Some(a4n_manga_core::manga_reference_assets_json(
+            Some(a4n_domain::manga::manga_reference_assets_json(
                 &self.manga_character_portrait_refs(input.project_id).await?,
             ))
         } else {

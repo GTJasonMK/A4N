@@ -35,8 +35,9 @@ fn manga_page_with_participants(participants: &[&str]) -> MangaPageV4 {
 
 #[test]
 fn storyboard_request_schema_and_parser_reject_the_same_placement_aliases() {
-    use crate::manga::pipeline::json::{output_schema, parse_manga_page_storyboard};
+    use crate::manga::pipeline::json::parse_manga_page_storyboard;
     use a4n_domain::json_contract::OutputSchemaValidator;
+    use a4n_domain::manga::model_output::manga_pipeline_prompt;
     let mut page = serde_json::to_value(manga_page_with_participants(&["林岚"])).unwrap();
     let refs = json!([{"unit_id":"station", "beat_id":"clue"}]);
     page["beat_refs"] = refs.clone();
@@ -53,8 +54,12 @@ fn storyboard_request_schema_and_parser_reject_the_same_placement_aliases() {
     let adaptation = serde_json::from_value(json!({
         "visual_intent":"揭示线索", "continuity_requirements":[], "retained_details":[], "omitted_details":[], "beat_refs":refs
     })).unwrap();
-    let validator =
-        OutputSchemaValidator::new(&output_schema("manga_page_storyboard").unwrap()).unwrap();
+    let validator = OutputSchemaValidator::new(
+        &manga_pipeline_prompt("manga_page_storyboard")
+            .unwrap()
+            .output_schema(),
+    )
+    .unwrap();
     validator.validate(&page).unwrap();
     parse_manga_page_storyboard(&page, 2, &content, &adaptation, "test").unwrap();
     for alias in [

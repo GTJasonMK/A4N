@@ -518,9 +518,9 @@ flowchart TD
 
 单页绘图提示词通过后，图片生成才把实际提示词、尺寸和合法参考图送给图片 Provider。参考发现本身不生图；用户另行点击“生成参考图”直接复用图片任务，不额外调用文本模型。分镜、参考绑定、绘图提示词和成图各有版本及依赖，删除/修改上游会影响下游，不以当前图片仍存在就视为适配新计划。
 
-运行前检查和请求预览由漫画 Worker 读取已采用的来源、阶段产物和持久断点。Worker 通过同一个认证连接提交待封装的阶段上下文，Host 使用当前请求的配置渲染模板并返回请求与指纹。 [预览调度](../../crates/manga/a4n-manga-record-worker/src/manga.rs) [请求封装](../../crates/host/a4n-host-assembly/src/rpc/manga/inspection.rs)
+运行前检查和请求预览由漫画 Worker 读取已采用的来源、阶段产物和持久断点。Worker 通过同一个认证连接提交阶段上下文，Host 使用当前请求的配置渲染模板并返回请求与指纹。模型调用和提示词设置共用同一输出合同。 [预览调度](../../crates/manga/a4n-manga-record-worker/src/manga.rs) [请求封装](../../crates/host/a4n-host-assembly/src/rpc/manga/pipeline/model_request.rs) [模型输出合同](../../crates/platform/a4n-domain/src/manga/model_output.rs)
 
-生成与预览共用页面输入、分镜类型和候选校验。漫画 Worker 执行逐页阶段编排。 [页面输入与绘图投影](../../crates/manga/a4n-manga-core/src/pipeline/prompt/messages) [分镜类型与枚举](../../crates/platform/a4n-domain/src/manga/contracts) [原始参考选择与路径补充](../../crates/manga/a4n-manga-core/src/pipeline/reference_discovery.rs) [逐页阶段编排](../../crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/page.rs) [优化请求](../../crates/host/a4n-orchestrator/src/manga/prompt_optimization/request.rs) [参考图操作说明](manga-reference-generation.zh.md)
+生成与预览共用页面输入、分镜类型和候选校验。 [页面输入与绘图投影](../../crates/manga/a4n-manga-core/src/pipeline/prompt/messages) [分镜类型与枚举](../../crates/platform/a4n-domain/src/manga/contracts) [原始参考选择与路径补充](../../crates/manga/a4n-manga-core/src/pipeline/reference_discovery.rs) [逐页阶段编排](../../crates/manga/a4n-manga-record-worker/src/manga/pipeline/run/page.rs) [优化请求](../../crates/host/a4n-orchestrator/src/manga/prompt_optimization/request.rs) [参考图操作说明](manga-reference-generation.zh.md)
 
 <a id="galgame"></a>
 

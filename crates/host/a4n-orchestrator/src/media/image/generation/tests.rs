@@ -35,7 +35,9 @@ use a4n_image_host_contract::{
 use a4n_provider_contract::ImageProviderConfig;
 use async_trait::async_trait;
 use base64::Engine as _;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -1430,7 +1432,7 @@ async fn insert_manga_page_fixture(
     let old_image = generated_image::ActiveModel {
         project_id: Set(project_id),
         image_type: Set("manga_page".to_string()),
-        file_path: Set("generated/old-page1.png".to_string()),
+        file_path: Set(format!("projects/{project_id}/images/old-page1.png")),
         prompt: Set("旧漫画页提示词".to_string()),
         model: Set("old-model".to_string()),
         width: Set(1024),
@@ -1578,14 +1580,93 @@ async fn manga_page_post_commit_binds_empty_page_and_removes_orphan_image() {
     assert_eq!(updated_prompt.status, "completed");
     assert!(old_image_row.is_none());
     assert!(new_image_row.is_some());
-    assert_eq!(host.remove_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        host.removed_paths
-            .lock()
-            .expect("removed paths lock")
-            .last()
-            .map(String::as_str),
-        Some("generated/old-page1.png")
+    assert_eq!(host.remove_calls.load(Ordering::SeqCst), 1);
+    let cleanup = cleanup_outbox::Entity::find()
+        .all(database.as_ref())
+        .await
+        .unwrap();
+    assert!(cleanup.iter().any(|record| {
+        record.dedupe_key.starts_with(&format!(
+            "manga-page-image-replacement:{}:",
+            outcome.summary.id
+        )) && record.payload_json["paths"] == json!([old_image.file_path])
+    }));
+}
+
+#[tokio::test]
+async fn manga_page_retries_cleanup_without_regenerating() {
+    let (database, context, user_id) = setup_context().await;
+    let (project_id, chapter, page_prompt, old_image) =
+        insert_manga_page_fixture(database.as_ref()).await;
+    let mut empty: chapter_manga_prompt::ActiveModel = page_prompt.into();
+    empty.generated_image_id = Set(None);
+    let empty = empty.update(database.as_ref()).await.unwrap();
+    database
+        .execute_unprepared(
+            r#"
+        CREATE FUNCTION fixture_reject_manga_image_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'fixture rejects old image cleanup';
+        END;
+        $$;
+        CREATE TRIGGER fixture_reject_manga_image_cleanup BEFORE DELETE ON generated_image
+        FOR EACH ROW WHEN (OLD.model = 'old-model')
+        EXECUTE FUNCTION fixture_reject_manga_image_cleanup();
+    "#,
+        )
+        .await
+        .unwrap();
+
+    let host = TestImageGenerationHost::default();
+    let input =
+        manga_page_execution_input(project_id, user_id, chapter.id, empty.id, empty.updated_at);
+    let result = context
+        .run_image_generation_validated(&host, input.clone(), &ImageGenerationProgress::none())
+        .await;
+    database
+        .execute_unprepared("DROP FUNCTION fixture_reject_manga_image_cleanup() CASCADE")
+        .await
+        .unwrap();
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("fixture rejects old image cleanup")
+    );
+    let current = chapter_manga_prompt::Entity::find_by_id(empty.id)
+        .one(database.as_ref())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current, empty);
+    let saved = generated_image::Entity::find()
+        .filter(generated_image::Column::ProjectId.eq(project_id))
+        .filter(generated_image::Column::Id.ne(old_image.id))
+        .one(database.as_ref())
+        .await
+        .unwrap()
+        .expect("provider image remains available to resume");
+    assert_eq!(host.generate_calls.load(Ordering::SeqCst), 1);
+
+    let resumed = context
+        .run_image_generation_validated(&host, input, &ImageGenerationProgress::none())
+        .await
+        .unwrap();
+    assert!(resumed.restored);
+    assert_eq!(resumed.summary.id, saved.id);
+    assert_eq!(host.generate_calls.load(Ordering::SeqCst), 1);
+    let page = chapter_manga_prompt::Entity::find_by_id(empty.id)
+        .one(database.as_ref())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.generated_image_id, Some(saved.id));
+    assert!(
+        generated_image::Entity::find_by_id(old_image.id)
+            .one(database.as_ref())
+            .await
+            .unwrap()
+            .is_none()
     );
 }
 
@@ -1644,22 +1725,11 @@ async fn manga_page_old_request_cannot_restore_an_image_after_the_prompt_was_cle
 }
 
 #[tokio::test]
-async fn manga_page_existing_image_is_rejected_and_late_conflict_only_cleans_loser() {
+async fn manga_page_late_conflict_only_cleans_loser() {
     let (database, context, user_id) = setup_context().await;
     let (project_id, chapter, page_prompt, old_image) =
         insert_manga_page_fixture(database.as_ref()).await;
     let host = TestImageGenerationHost::default();
-    let start_input = serde_json::from_value(json!({
-        "meta": {"start_request_id": Uuid::new_v4().to_string()},
-        "project_id": project_id,
-        "operation": {"kind": "page", "chapter_number": 1, "page_number": 1, "width": 1024, "height": 1536}
-    })).unwrap();
-    let error = context
-        .validate_image_generation_start(user_id, &start_input)
-        .await
-        .expect_err("已有成图必须在请求 Provider 前拒绝");
-    assert!(error.to_string().contains("请先删除"));
-
     let error = context
         .run_image_generation_validated(
             &host,

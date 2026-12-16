@@ -454,7 +454,12 @@ def main():
                 "expected_updated_at": page_before_optimization["updated_at"],
             }
             model("manga-optimization")
+            before_optimization = len(calls())
             reject("optimize_manga_prompt", value, "image_prompt")
+            rejected_optimization = detail(project_id, "manga_prompt_optimization")
+            assert rejected_optimization["run"]["status"] == "failed", rejected_optimization
+            assert not any(row["status"] == "completed" for row in rejected_optimization["checkpoints"])
+            assert len(calls()) - before_optimization == 2
             model()
             optimized_page = call("optimize_manga_prompt", value)
             assert optimized_page["generated_image_id"] == generated_image_id, optimized_page

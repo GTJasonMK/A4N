@@ -23,6 +23,7 @@ pub(crate) async fn start_image_generation_with_origin(
             user_id,
             &input,
             origin.map(|_| a4n_api_contract::package::PackageId::Agent),
+            state.manga_record_application(),
         )
         .await?;
     crate::actions::agent_runtime::bind_generation_before_dispatch(state, &start, origin).await?;

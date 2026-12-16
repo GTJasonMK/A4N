@@ -29,6 +29,10 @@ use a4n_api_contract::{
         ImageGenerationOperation, ObjectProfileImageInput, SceneProfileImageInput,
         StartImageGenerationInput,
     },
+    manga::{
+        MangaPageImageInput, MangaPageImageJob, MangaRecordApplicationPort,
+        MangaReferenceImageInput,
+    },
 };
 use a4n_error::AppError;
 use a4n_progress::ProgressPhaseKind;
@@ -60,6 +64,7 @@ impl OrchestratorContext {
         &self,
         user_id: i64,
         input: &StartImageGenerationInput,
+        manga_records: &dyn MangaRecordApplicationPort,
     ) -> Result<(), AppError> {
         if input.project_id <= 0 {
             return Err(AppError::InvalidArgument(
@@ -72,7 +77,14 @@ impl OrchestratorContext {
             ImageGenerationOperation::MangaReference { options } => {
                 require_positive_dimension(options.width, "width")?;
                 require_positive_dimension(options.height, "height")?;
-                self.manga_reference_image_material(user_id, input.project_id, options)
+                manga_records
+                    .prepare_reference_image(
+                        user_id,
+                        MangaReferenceImageInput {
+                            project_id: input.project_id,
+                            options: options.clone(),
+                        },
+                    )
                     .await?;
             }
             ImageGenerationOperation::VisualPlanPoint { options } => {
@@ -97,51 +109,19 @@ impl OrchestratorContext {
                 width,
                 height,
             } => {
-                if *chapter_number <= 0 || *page_number <= 0 {
-                    return Err(AppError::InvalidArgument(
-                        "chapter_number 和 page_number 必须大于 0".to_string(),
-                    ));
-                }
                 require_positive_dimension(*width, "width")?;
                 require_positive_dimension(*height, "height")?;
-                let chapter = self
-                    .chapter_manga_source_by_number(input.project_id, *chapter_number, true)
+                manga_records
+                    .prepare_page_image(
+                        user_id,
+                        MangaPageImageInput {
+                            project_id: input.project_id,
+                            chapter_number: *chapter_number,
+                            page_number: *page_number,
+                            allow_existing: false,
+                        },
+                    )
                     .await?;
-                if self
-                    .manga_page_prompt_for_image_generation(
-                        input.project_id,
-                        chapter.chapter_id,
-                        *page_number,
-                    )
-                    .await?
-                    .is_some_and(|prompt| prompt.generated_image_id.is_some())
-                {
-                    return Err(AppError::InvalidState {
-                        current: "manga_page_image_exists".into(),
-                        operation: format!(
-                            "第 {} 章第 {} 页已有成图，请先删除后再生成",
-                            chapter_number, page_number
-                        ),
-                    });
-                }
-                if self
-                    .manga_pipeline_artifact(
-                        input.project_id,
-                        chapter.chapter_id,
-                        a4n_domain::manga::MangaPipelineArtifactStage::Image,
-                        Some(*page_number as u32),
-                    )
-                    .await?
-                    .is_some()
-                {
-                    return Err(AppError::InvalidState {
-                        current: "manga_page_image_exists".into(),
-                        operation: format!(
-                            "第 {} 章第 {} 页已有成图产物，请先删除后再生成",
-                            chapter_number, page_number
-                        ),
-                    });
-                }
             }
             ImageGenerationOperation::Batch { requests } => {
                 if requests.is_empty() {
@@ -224,7 +204,7 @@ impl OrchestratorContext {
         input: StartImageGenerationInput,
         handle: GenerationTaskHandle,
         host_port: &dyn ImageGenerationHostPort,
-        manga_records: &dyn a4n_api_contract::manga::MangaRecordApplicationPort,
+        manga_records: &dyn MangaRecordApplicationPort,
     ) -> Result<(), String> {
         let Some(execution) = self
             .acquire_generation_task_execution(&handle)
@@ -334,7 +314,7 @@ impl OrchestratorContext {
         user_id: i64,
         input: StartImageGenerationInput,
         host_port: &dyn ImageGenerationHostPort,
-        manga_records: &dyn a4n_api_contract::manga::MangaRecordApplicationPort,
+        manga_records: &dyn MangaRecordApplicationPort,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<ImageGenerationResult, AppError> {
         let project_id = input.project_id;
@@ -382,17 +362,32 @@ impl OrchestratorContext {
                 width,
                 height,
             } => {
-                let summary = self
-                    .generate_page_image_validated(
-                        host_port,
+                let plan = manga_records
+                    .prepare_page_image(
                         user_id,
-                        GeneratePageImageInput {
+                        MangaPageImageInput {
                             project_id,
                             chapter_number,
                             page_number,
-                            width,
-                            height,
+                            allow_existing: false,
                         },
+                    )
+                    .await?;
+                let summary = self
+                    .generate_page_image_with_workflow_validated(
+                        host_port,
+                        user_id,
+                        MangaPageImageJob {
+                            input: GeneratePageImageInput {
+                                project_id,
+                                chapter_number,
+                                page_number,
+                                width,
+                                height,
+                            },
+                            plan,
+                        },
+                        ImageGenerationWorkflowBinding::Owned,
                         progress,
                     )
                     .await?;

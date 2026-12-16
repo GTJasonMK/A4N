@@ -10,6 +10,7 @@ use a4n_manga_record_worker_contract::{
 
 use crate::{WorkerState, access::verify_manga_access, protocol::WorkerFailure};
 
+mod admission;
 mod layout_rules;
 mod output_sync;
 mod pipeline;
@@ -267,29 +268,21 @@ impl WorkerState {
         validate_manga_page_scope(input.page_number, input.stop_after)?;
         validate_manga_run_scope(input.run_stage, input.stop_after, input.page_number)?;
         let db = self.database.executor();
-        let (source_result, character_portraits_result) = futures::join!(
-            a4n_db::project::chapter_manga_source_by_number(
-                db,
-                input.project_id,
-                input.chapter_number,
-                true
-            ),
-            a4n_db::project::manga_character_portrait_refs(db, input.project_id),
-        );
-        let source = source_result?;
+        let source = a4n_db::project::chapter_manga_source_by_number(
+            db,
+            input.project_id,
+            input.chapter_number,
+            true,
+        )
+        .await?;
         a4n_manga_core::validate_manga_source_write(
             &source.status,
             source.chapter_number,
             "预览漫画流水线提示词",
         )
         .map_err(AppError::InvalidArgument)?;
-        let character_portraits = character_portraits_result?;
-        let available_reference_images = a4n_db::manga::manga_reference_candidate_images(
-            db,
-            input.project_id,
-            source.chapter_id,
-        )
-        .await?;
+        let (character_portraits, available_reference_images) =
+            admission::manga_pipeline_references(db, input.project_id, source.chapter_id).await?;
         let workflow_fingerprint = a4n_manga_core::manga_pipeline_run_fingerprint(
             &source.content,
             &character_portraits,

@@ -1,12 +1,5 @@
 use super::super::OrchestratorContext;
 use crate::project::{
-    ChapterMangaSourceSummary, ProjectFamilyContext, ProjectFamilyExportRows,
-    ProjectFamilyExportSelection, ProjectFamilyImportPackage,
-    ProjectGeneratedDataResetApplicationResult, ensure_positive_project_id,
-    project_family_error_to_app_error, project_family_export_error_to_app_error,
-    project_family_import_error_to_app_error, project_reset_error_to_app_error,
-};
-use crate::project::{
     ExportDerivedProjectPackageApplicationInput, ExportProjectFamilyPackageApplicationInput,
     ExportedProjectPackage, ImportProjectPackageApplicationInput, ProjectFamilyPackage,
     ProjectPackageMediaWriter, ProjectPackageTransferError, ProjectPackageTransferHostPort,
@@ -14,6 +7,13 @@ use crate::project::{
     import_result_with_file_rollback, index_import_media_payload, into_family_import_package,
     project_family_export_media_files, project_package_export_input,
     validate_family_media_manifest,
+};
+use crate::project::{
+    ProjectFamilyContext, ProjectFamilyExportRows, ProjectFamilyExportSelection,
+    ProjectFamilyImportPackage, ProjectGeneratedDataResetApplicationResult,
+    ensure_positive_project_id, project_family_error_to_app_error,
+    project_family_export_error_to_app_error, project_family_import_error_to_app_error,
+    project_reset_error_to_app_error,
 };
 use a4n_db::project::family::import::{
     ProjectFamilyImportMappings, ProjectFamilyMediaFileImporter,
@@ -72,38 +72,6 @@ impl ProjectFamilyApplication {
         a4n_db::project::manga_character_portrait_refs(self.database.executor(), project_id)
             .await
             .map_err(project_family_error_to_app_error)
-    }
-
-    async fn chapter_manga_source_by_id(
-        &self,
-        chapter_id: i64,
-        project_id: i64,
-        require_content: bool,
-    ) -> Result<ChapterMangaSourceSummary, AppError> {
-        a4n_db::project::chapter_manga_source_by_id(
-            self.database.executor(),
-            chapter_id,
-            project_id,
-            require_content,
-        )
-        .await
-        .map_err(project_family_error_to_app_error)
-    }
-
-    async fn chapter_manga_source_by_number(
-        &self,
-        project_id: i64,
-        chapter_number: i32,
-        require_content: bool,
-    ) -> Result<ChapterMangaSourceSummary, AppError> {
-        a4n_db::project::chapter_manga_source_by_number(
-            self.database.executor(),
-            project_id,
-            chapter_number,
-            require_content,
-        )
-        .await
-        .map_err(project_family_error_to_app_error)
     }
 
     pub(in crate::context) async fn export_selection(
@@ -451,28 +419,6 @@ impl OrchestratorContext {
     ) -> Result<Vec<MangaCharacterPortraitRefSummary>, AppError> {
         self.project_family
             .manga_character_portrait_refs(project_id)
-            .await
-    }
-
-    pub(crate) async fn chapter_manga_source_by_id(
-        &self,
-        chapter_id: i64,
-        project_id: i64,
-        require_content: bool,
-    ) -> Result<ChapterMangaSourceSummary, AppError> {
-        self.project_family
-            .chapter_manga_source_by_id(chapter_id, project_id, require_content)
-            .await
-    }
-
-    pub(crate) async fn chapter_manga_source_by_number(
-        &self,
-        project_id: i64,
-        chapter_number: i32,
-        require_content: bool,
-    ) -> Result<ChapterMangaSourceSummary, AppError> {
-        self.project_family
-            .chapter_manga_source_by_number(project_id, chapter_number, require_content)
             .await
     }
 

@@ -5,35 +5,18 @@ use a4n_api_contract::generation_tasks::{
 use a4n_api_contract::manga::{
     MangaGenerationEvent, MangaModelCall, MangaModelOutput, MangaModelOutputValidator,
     MangaPagePromptSummary, MangaPipelineArtifactStage, MangaPipelineGenerationHost,
-    MangaPipelinePageImageGenerator, MangaPipelineRunInput, MangaPipelineStartInput,
-    MangaPipelineWorkerPort, MangaRecordApplicationPort, OptimizeMangaPromptInput,
-    PreparedMangaPipelineRun, SaveMangaPipelineArtifactInput,
+    MangaPipelinePageImageGenerator, MangaPipelineRunInput, MangaPipelineStageInput,
+    MangaPipelineStartInput, MangaPipelineWorkerPort, MangaRecordApplicationPort,
+    OptimizeMangaPromptInput, PreparedMangaPipelineRun,
 };
 use a4n_db::workflow::{CompletedLlmCallCheckpoint, CompletedLlmCallCheckpointInput};
-use a4n_domain::manga::MangaPagePromptRecord;
 use a4n_error::AppError;
+use a4n_llm_provider_contract::provider::ChatResponse;
 use a4n_prompt::rendering::PromptRenderer;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::MangaPromptOptimizationInput;
 use crate::OrchestratorContext;
-use a4n_domain::collaboration::ProjectAccessRole;
-use a4n_manga_core::manga_page_prompt_summary;
-
-async fn manga_page_prompt_summary_with_stale_stages(
-    context: &OrchestratorContext,
-    prompt: &MangaPagePromptRecord,
-) -> Result<MangaPagePromptSummary, AppError> {
-    let mut summary = manga_page_prompt_summary(prompt).map_err(AppError::InvalidArgument)?;
-    let artifacts = context
-        .manga_pipeline_artifacts_by_chapter(prompt.project_id, prompt.chapter_id)
-        .await?;
-    summary.stale_stages =
-        a4n_manga_core::manga_page_prompt_stale_stages(prompt.id, prompt.page_number, &artifacts)
-            .map_err(AppError::InvalidArgument)?;
-    Ok(summary)
-}
 
 impl OrchestratorContext {
     async fn run_manga_pipeline_worker(
@@ -50,14 +33,21 @@ impl OrchestratorContext {
             chapter_id,
             source_fingerprint,
         } = prepared;
-        if !input.resume_from_checkpoint {
-            self.ensure_manga_requested_stage_output_absent(
-                input.project_id,
-                chapter_id,
-                input.run_stage,
-                input.page_number,
-            )
-            .await?;
+        if !input.resume_from_checkpoint
+            && let Some(stage) = input.run_stage
+            && stage != MangaPipelineArtifactStage::ReferenceBindings
+        {
+            worker
+                .check_new_stage(
+                    user_id,
+                    MangaPipelineStageInput {
+                        project_id: input.project_id,
+                        chapter_id,
+                        stage,
+                        page_number: input.page_number,
+                    },
+                )
+                .await?;
         }
         let (workflow, restore_from_checkpoint) = self
             .begin_manga_pipeline_workflow_validated(
@@ -92,78 +82,49 @@ impl OrchestratorContext {
             .map(|rows| (workflow.id, rows))
     }
 
-    pub async fn optimize_manga_prompt_record_validated(
+    pub(super) async fn validate_and_checkpoint_manga_model(
         &self,
-        user_id: i64,
-        input: OptimizeMangaPromptInput,
-        prompt_renderer: &dyn PromptRenderer,
-        records: &dyn MangaRecordApplicationPort,
-    ) -> Result<MangaPagePromptRecord, AppError> {
-        let page_prompt = self.required_manga_page_prompt(input.prompt_id).await?;
-        self.verify_manga_permission(user_id, page_prompt.project_id, ProjectAccessRole::Editor)
-            .await?;
-        self.ensure_manga_pipeline_not_running(
-            page_prompt.project_id,
-            page_prompt.chapter_id,
-            "优化整页漫画提示词",
-        )
-        .await?;
-        if input.expected_updated_at.trim() != page_prompt.updated_at.to_string() {
-            return Err(AppError::InvalidArgument(
-                "漫画提示词已被其他操作修改，请刷新后重试".to_string(),
-            ));
-        }
-        let prompt_id = page_prompt.id;
-        let expected_updated_at = input.expected_updated_at.clone();
-        let optimized = self
-            .optimize_manga_prompt_validated(
-                MangaPromptOptimizationInput {
-                    page_prompt,
-                    instruction: input.instruction.clone(),
-                    expected_updated_at: expected_updated_at.clone(),
+        workflow_run_id: i64,
+        call: MangaModelCall,
+        initial: ChatResponse,
+        validator: &dyn MangaModelOutputValidator,
+        cancellation: Option<&CancellationToken>,
+    ) -> Result<MangaModelOutput, AppError> {
+        let (response, parsed_output) = self
+            .validate_llm_response_using(
+                &call.request,
+                initial,
+                &call.prompt_name,
+                cancellation,
+                |raw| {
+                    let raw = raw.to_owned();
+                    async move { validator.validate(&raw).await }
                 },
-                prompt_renderer,
             )
             .await?;
-        records
-            .save_artifact(
-                user_id,
-                SaveMangaPipelineArtifactInput::drawing_prompt(
-                    &optimized,
-                    optimized.image_prompt.clone(),
-                    expected_updated_at,
-                )?,
-            )
-            .await?;
-        self.required_manga_page_prompt(prompt_id).await
-    }
-
-    async fn required_manga_page_prompt(
-        &self,
-        prompt_id: i64,
-    ) -> Result<MangaPagePromptRecord, AppError> {
-        if prompt_id <= 0 {
-            return Err(AppError::InvalidArgument(
-                "漫画提示词 ID 必须大于 0".to_string(),
-            ));
-        }
-        let page_prompt = self
-            .manga_page_prompt_by_id(prompt_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound("整页漫画提示词不存在".to_string()))?;
-        Ok(page_prompt)
-    }
-
-    async fn verify_manga_permission(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        required: ProjectAccessRole,
-    ) -> Result<(), AppError> {
-        self.verify_project_or_derived_family_access_for_role_validated(
-            user_id, project_id, required,
-        )
-        .await
+        let response_text = response.message.content;
+        self.save_completed_llm_call_checkpoint(CompletedLlmCallCheckpointInput {
+            workflow_run_id,
+            call_key: call.call_key,
+            call_order: call.call_order,
+            input_fingerprint_json: call.input_fingerprint,
+            checkpoint: CompletedLlmCallCheckpoint {
+                parsed_output,
+                response_content: response_text.clone(),
+                usage: response
+                    .usage
+                    .as_ref()
+                    .map(serde_json::to_value)
+                    .transpose()?,
+                finish_reason: response.finish_reason,
+                artifacts_json: None,
+            },
+        })
+        .await?;
+        Ok(MangaModelOutput {
+            response_text,
+            usage: response.usage,
+        })
     }
 }
 
@@ -176,18 +137,17 @@ impl a4n_api_contract::manga::MangaPipelineExecutionApplicationPort for Orchestr
         prompt_renderer: &dyn a4n_api_contract::prompt::PromptRenderPort,
         records: &dyn MangaRecordApplicationPort,
     ) -> Result<MangaPagePromptSummary, AppError> {
-        let prompt = self
-            .optimize_manga_prompt_record_validated(user_id, input, prompt_renderer, records)
-            .await?;
-        manga_page_prompt_summary_with_stale_stages(self, &prompt).await
+        self.optimize_manga_record_prompt(user_id, input, prompt_renderer, records)
+            .await
     }
 
     async fn start_task(
         &self,
         user_id: i64,
         input: MangaPipelineStartInput,
+        worker: &dyn MangaPipelineWorkerPort,
     ) -> Result<(GenerationTaskStart, PreparedMangaPipelineRun), GenerationTaskStartError> {
-        self.start_manga_pipeline_task(user_id, input)
+        self.start_manga_pipeline_task(user_id, input, worker)
             .await
             .map_err(crate::GenerationTaskAccessError::into_start_error)
     }
@@ -214,46 +174,6 @@ impl a4n_api_contract::manga::MangaPipelineExecutionApplicationPort for Orchestr
 }
 
 impl OrchestratorContext {
-    async fn ensure_manga_requested_stage_output_absent(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-        run_stage: Option<MangaPipelineArtifactStage>,
-        page_number: Option<u32>,
-    ) -> Result<(), AppError> {
-        let Some(stage) = run_stage else {
-            return Ok(());
-        };
-        if stage == MangaPipelineArtifactStage::ReferenceBindings {
-            return Ok(());
-        }
-        if self
-            .manga_pipeline_artifact(project_id, chapter_id, stage, page_number)
-            .await?
-            .is_some()
-        {
-            return Err(super::record_errors::manga_stage_output_exists_error(
-                stage,
-                page_number,
-            ));
-        }
-        if stage == MangaPipelineArtifactStage::Image {
-            let page = page_number
-                .ok_or_else(|| AppError::InvalidArgument("页级漫画步骤必须指定页码".into()))?;
-            if self
-                .manga_page_prompt_for_image_generation(project_id, chapter_id, page as i32)
-                .await?
-                .is_some_and(|prompt| prompt.generated_image_id.is_some())
-            {
-                return Err(AppError::InvalidState {
-                    current: "manga_page_image_exists".into(),
-                    operation: format!("第 {page} 页已有成图，请先删除后再生成"),
-                });
-            }
-        }
-        Ok(())
-    }
-
     pub async fn run_manga_pipeline_generation_task(
         &self,
         user_id: i64,
@@ -376,11 +296,10 @@ impl MangaPipelineGenerationHost for MangaTaskHost<'_> {
         if self.cancel_token.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        let request = call.request;
         let cancellation = Some(self.cancel_token);
         let initial = self
             .service
-            .stream_complete_llm_with_sink(request.clone(), Some(on_delta), cancellation)
+            .stream_complete_llm_with_sink(call.request.clone(), Some(on_delta), cancellation)
             .await?;
         if a4n_llm_provider_contract::provider::is_truncated_finish_reason(
             initial.finish_reason.as_deref(),
@@ -390,43 +309,15 @@ impl MangaPipelineGenerationHost for MangaTaskHost<'_> {
                 call.prompt_name,
             )));
         }
-        let (response, parsed_output) = self
-            .service
-            .validate_llm_response_using(
-                &request,
-                initial,
-                &call.prompt_name,
-                cancellation,
-                |raw| {
-                    let raw = raw.to_owned();
-                    async move { validator.validate(&raw).await }
-                },
-            )
-            .await?;
-        let response_text = response.message.content;
         self.service
-            .save_completed_llm_call_checkpoint(CompletedLlmCallCheckpointInput {
-                workflow_run_id: scope.workflow_run_id,
-                call_key: call.call_key,
-                call_order: call.call_order,
-                input_fingerprint_json: call.input_fingerprint,
-                checkpoint: CompletedLlmCallCheckpoint {
-                    parsed_output,
-                    response_content: response_text.clone(),
-                    usage: response
-                        .usage
-                        .as_ref()
-                        .map(serde_json::to_value)
-                        .transpose()?,
-                    finish_reason: response.finish_reason.clone(),
-                    artifacts_json: None,
-                },
-            })
-            .await?;
-        Ok(MangaModelOutput {
-            response_text,
-            usage: response.usage,
-        })
+            .validate_and_checkpoint_manga_model(
+                scope.workflow_run_id,
+                call,
+                initial,
+                validator,
+                cancellation,
+            )
+            .await
     }
 
     fn image_generator(&self) -> &dyn MangaPipelinePageImageGenerator {

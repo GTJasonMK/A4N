@@ -1,8 +1,8 @@
 use a4n_api_contract::image::GeneratedImageSummary;
-use a4n_api_contract::image_generation::GeneratePageImageInput;
 use a4n_api_contract::manga::{
-    MangaGenerationEvent, MangaModelOutput, MangaPipelineArtifactStage, MangaPipelinePreviewStep,
-    MangaPipelineRunInput, MangaPipelineStopAfter,
+    MangaGenerationEvent, MangaModelOutput, MangaPageImageJob, MangaPagePromptSummary,
+    MangaPipelineArtifactStage, MangaPipelinePreviewStep, MangaPipelineRunInput,
+    MangaPipelineStopAfter, MangaPromptOptimizationDraft, OptimizeMangaPromptInput,
 };
 use a4n_llm_context::LlmContextManifest;
 use a4n_worker_contract::{WorkerError, WorkerResponse};
@@ -21,13 +21,15 @@ pub const MANGA_PIPELINE_REQUEST_OPERATION: &str = "manga.pipeline.request";
 pub enum MangaPipelineRequest {
     Inspect(MangaPipelineInspection),
     Run(MangaPipelineRunInput),
+    Optimize(OptimizeMangaPromptInput),
 }
 
 impl MangaPipelineRequest {
-    pub fn project_id(&self) -> i64 {
+    pub fn project_id(&self) -> Option<i64> {
         match self {
-            Self::Inspect(input) => input.project_id,
-            Self::Run(input) => input.project_id,
+            Self::Inspect(input) => Some(input.project_id),
+            Self::Run(input) => Some(input.project_id),
+            Self::Optimize(_) => None,
         }
     }
 }
@@ -91,6 +93,8 @@ pub enum MangaHostFrame {
     },
     ModelPrepared {
         id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workflow_run_id: Option<i64>,
         input_fingerprint: Value,
     },
     Validate {
@@ -120,8 +124,9 @@ pub enum MangaHostFrame {
 pub enum MangaHostCall {
     ValidatePrompt(MangaPromptRequest),
     PrepareCall(MangaPreviewCallRequest),
+    OptimizePrompt(MangaPromptOptimizationDraft),
     PromptFingerprint,
-    GenerateImage(GeneratePageImageInput),
+    GenerateImage(Box<MangaPageImageJob>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -135,6 +140,7 @@ pub enum MangaPipelineResult {
     PreflightAccepted,
     Preview(Vec<MangaPipelinePreviewStep>),
     Generated(Vec<(i64, i32, Option<i64>)>),
+    Optimized(Box<MangaPagePromptSummary>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

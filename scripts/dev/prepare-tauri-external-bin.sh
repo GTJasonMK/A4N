@@ -93,7 +93,7 @@ if [[ -z "$PACKAGE_SET" ]]; then
     PACKAGE_SET="core"
 fi
 
-tool_rows="$(release_tool_rows "$PACKAGE_SET" "${TOOL_LAYOUT[@]}")"
+tool_rows="$(release_tool_rows "$PACKAGE_SET" ${TOOL_LAYOUT[@]+"${TOOL_LAYOUT[@]}"})"
 TOOL_SPECS=()
 while IFS=$'\t' read -r package binary; do
     TOOL_SPECS+=("$package:$binary")

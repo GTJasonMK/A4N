@@ -633,16 +633,29 @@ async fn page_image_completion_preserves_the_winner_and_reclaims_only_the_loser(
             .unwrap(),
         );
     }
+    let wrong_page = crate::manga::publish_manga_page_image(
+        &db,
+        (project_id, chapter_id, rows[0].page_number + 1),
+        prompt_id,
+        images[0].id,
+        fixed_time(1),
+        fixed_time(1),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(wrong_page, MangaPromptRecordError::NotFound(_)));
     let (left, right) = tokio::join!(
-        crate::manga::mark_manga_page_prompt_image_completed_with_image(
+        crate::manga::publish_manga_page_image(
             &db,
+            (project_id, chapter_id, rows[0].page_number),
             prompt_id,
             images[0].id,
             fixed_time(1),
             fixed_time(1)
         ),
-        crate::manga::mark_manga_page_prompt_image_completed_with_image(
+        crate::manga::publish_manga_page_image(
             &db,
+            (project_id, chapter_id, rows[0].page_number),
             prompt_id,
             images[1].id,
             fixed_time(1),
@@ -655,8 +668,9 @@ async fn page_image_completion_preserves_the_winner_and_reclaims_only_the_loser(
         other => panic!("exactly one image completion must succeed: {other:?}"),
     };
     assert!(matches!(loser_error, MangaPromptRecordError::Conflict(_)));
-    crate::manga::mark_manga_page_prompt_image_completed_with_image(
+    crate::manga::publish_manga_page_image(
         &db,
+        (project_id, chapter_id, rows[0].page_number),
         prompt_id,
         winner.id,
         fixed_time(1),

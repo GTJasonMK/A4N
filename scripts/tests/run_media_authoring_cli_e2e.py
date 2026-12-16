@@ -597,15 +597,33 @@ def main():
             assert len(call("list_manga_page_prompts", artifact_scope)) == 2
             passed("删除已采用改编计划清理章节分页和全部页级产物，保留预处理，重新采用计划后可以完整生成")
 
+            page_image = {"chapter_number": 1, "page_number": 1, "width": 1024, "height": 1024}
+            page_request = {"project_id": audited_project, **page_image}
             for _ in range(2):
                 request_offset = len(provider_log_entries(args.provider_log))
-                handle = call("start_image_generation", {"project_id": audited_project,
+                preview = call("preview_page_image_request", page_request)
+                assert len(provider_log_entries(args.provider_log)) == request_offset
+                page_generation = {"project_id": audited_project,
                     "meta": {"start_request_id": str(uuid.uuid4())},
-                    "operation": {"kind": "page", "chapter_number": 1, "page_number": 1, "width": 1024, "height": 1024}})
+                    "operation": {"kind": "page", **page_image}}
+                handle = call("start_image_generation", page_generation)
                 checked(cli, ["task", "watch", handle["task_id"], "--attempt", str(handle["attempt"])], "standalone page image")
                 generated = call("list_manga_page_prompts", artifact_scope)
                 assert generated[0]["generated_image_id"]
-                assert any("/images/" in row.get("path", "") for row in provider_log_entries(args.provider_log)[request_offset:])
+                image_requests = [row for row in provider_log_entries(args.provider_log)[request_offset:] if "/images/" in row.get("path", "")]
+                assert len(image_requests) == 1, image_requests
+                images = call("list_images_by_project", {"project_id": audited_project})
+                page_result = next(image for image in images if image["id"] == generated[0]["generated_image_id"])
+                provider_prompt = preview["steps"][0]["user_prompt"]
+                if image_requests[0]["path"].endswith("/images/edits"):
+                    assert image_requests[0]["body"]["has_reference_image"]
+                    assert provider_prompt.startswith(page_result["prompt"] + "\n\n参考图绑定：")
+                else:
+                    assert page_result["prompt"] == provider_prompt == image_requests[0]["body"]["prompt"]
+                assert call("preview_page_image_request", page_request) == preview
+                page_generation["meta"]["start_request_id"] = str(uuid.uuid4())
+                call("start_image_generation", page_generation, reject="请先删除")
+                assert len(provider_log_entries(args.provider_log)) == request_offset + 1
                 assert not any(item["stage"] == "image" for item in call("list_manga_pipeline_artifacts", artifact_scope))
                 image_scope = {**artifact_scope, "stage": "image", "page_number": 1}
                 image_impact = call("preview_delete_manga_pipeline_artifact", image_scope)
@@ -614,7 +632,7 @@ def main():
                 cleared = call("list_manga_page_prompts", artifact_scope)
                 assert cleared[0]["generated_image_id"] is None and cleared[0]["drawing_prompt"]
                 assert cleared[1] == generated[1]
-            passed("独立单页生图没有流水线 artifact 也可预览和删除；连续两次生成与删除都真实调用图片模型，不恢复已删图片")
+            passed("单页成图与只读预览使用同一提示词，重复生成在派发前拒绝；删除后重新调用模型")
 
             placement_project = planning_project("分镜位置合同一致性")
             manga_run(placement_project, stop_after="page_adaptation")
@@ -648,8 +666,12 @@ def main():
 
             before_image_rerun = len(llm_calls())
             before_image_requests = len(provider_log_entries(args.provider_log))
+            workflow_scope = {"project_id": comic, "chapter_id": chapter_id,
+                              "workflow_kind": "manga_pipeline", "resumable_only": False, "limit": 50}
+            existing_runs = [run["id"] for run in call("list_workflow_runs", workflow_scope)]
             manga_run(comic, stop_after="image", page_number=1, run_stage="image", expected_error="请先删除")
             assert len(provider_log_entries(args.provider_log)) == before_image_requests
+            assert [run["id"] for run in call("list_workflow_runs", workflow_scope)] == existing_runs
             preserved_pages = call("list_manga_page_prompts", {"project_id": comic, "chapter_id": chapter_id})
             assert next(page for page in preserved_pages if page["page_number"] == 1)["generated_image_id"] == next(page for page in pages if page["page_number"] == 1)["generated_image_id"]
             delete_input = {"project_id": comic, "chapter_id": chapter_id, "stage": "image", "page_number": 1}

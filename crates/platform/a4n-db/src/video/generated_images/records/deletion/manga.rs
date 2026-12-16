@@ -3,10 +3,7 @@ use super::locking::generated_images_for_delete;
 use super::references::clear_generated_image_references_record;
 use crate::video::VideoDbError;
 use a4n_db_models::models::{ai::generated_image, chapter::chapter_manga_prompt};
-use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
-    TransactionTrait,
-};
+use sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use std::collections::HashSet;
 
 pub(crate) async fn delete_manga_page_image_records_in<C>(
@@ -154,28 +151,5 @@ where
             .exec(db)
             .await?;
     }
-    Ok(file_paths)
-}
-
-pub async fn delete_manga_page_image_records<C>(
-    db: &C,
-    project_id: i64,
-    chapter_id: i64,
-    page_number: i32,
-    preserve_image_id: Option<i64>,
-) -> Result<Vec<String>, VideoDbError>
-where
-    C: ConnectionTrait + TransactionTrait,
-{
-    let txn = db.begin().await.map_err(VideoDbError::Database)?;
-    let file_paths = delete_manga_page_image_records_in(
-        &txn,
-        project_id,
-        chapter_id,
-        page_number,
-        preserve_image_id,
-    )
-    .await?;
-    txn.commit().await.map_err(VideoDbError::Database)?;
     Ok(file_paths)
 }

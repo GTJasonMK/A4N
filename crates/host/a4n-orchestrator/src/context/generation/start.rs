@@ -6,13 +6,17 @@ use super::fingerprints::{
     map_video_generation_start_error,
 };
 use super::*;
-use a4n_api_contract::manga::{MangaPipelineStartInput, PreparedMangaPipelineRun};
+use a4n_api_contract::manga::{
+    MangaPipelineSource, MangaPipelineSourceInput, MangaPipelineStartInput,
+    MangaPipelineWorkerPort, MangaRecordApplicationPort, PreparedMangaPipelineRun,
+};
 
 impl OrchestratorContext {
     pub(crate) async fn start_manga_pipeline_task(
         &self,
         user_id: i64,
         input: MangaPipelineStartInput,
+        worker: &dyn MangaPipelineWorkerPort,
     ) -> Result<(GenerationTaskStart, PreparedMangaPipelineRun), GenerationTaskAccessError> {
         let image_stage_requested = match input.run_stage {
             Some(a4n_domain::manga::MangaPipelineArtifactStage::Image) => true,
@@ -27,32 +31,20 @@ impl OrchestratorContext {
                 "自动成图需要指定图片尺寸".into(),
             ));
         }
-        self.verify_project_or_derived_family_editor_validated(user_id, input.project_id)
+        let MangaPipelineSource {
+            chapter_id,
+            fingerprint: source_fingerprint,
+        } = worker
+            .prepare_source(
+                user_id,
+                MangaPipelineSourceInput {
+                    project_id: input.project_id,
+                    chapter_number: input.chapter_number,
+                    run_stage: input.run_stage,
+                },
+            )
             .await
             .map_err(GenerationTaskAccessError::Project)?;
-        let source = self
-            .chapter_manga_source_by_number(input.project_id, input.chapter_number, true)
-            .await
-            .map_err(GenerationTaskAccessError::Project)?;
-        let portraits = self
-            .manga_character_portrait_refs(input.project_id)
-            .await
-            .map_err(GenerationTaskAccessError::Project)?;
-        let available_reference_images = a4n_db::manga::manga_reference_candidate_images(
-            self.database.executor(),
-            input.project_id,
-            source.chapter_id,
-        )
-        .await
-        .map_err(GenerationTaskAccessError::Project)?;
-        crate::manga::ensure_manga_source_can_write(&source, "启动漫画流水线")
-            .map_err(|error| GenerationTaskAccessError::InvalidArgument(error.to_string()))?;
-        let source_fingerprint = crate::manga::manga_pipeline_run_fingerprint(
-            &source.content,
-            &portraits,
-            &available_reference_images,
-            input.run_stage,
-        );
         let fingerprint = serde_json::json!({
             "pipeline_contract": "manga_page_pipeline_v2",
             "source": &source_fingerprint,
@@ -61,13 +53,13 @@ impl OrchestratorContext {
         });
         let start = self
             .generation
-            .start_manga_pipeline_task(user_id, &input, source.chapter_id, fingerprint)
+            .start_manga_pipeline_task(user_id, &input, chapter_id, fingerprint)
             .await?;
         Ok((
             start,
             PreparedMangaPipelineRun {
                 input,
-                chapter_id: source.chapter_id,
+                chapter_id,
                 source_fingerprint,
             },
         ))
@@ -210,8 +202,9 @@ impl OrchestratorContext {
         user_id: i64,
         input: &StartImageGenerationInput,
         initiator_package_id: Option<a4n_api_contract::package::PackageId>,
+        manga_records: &dyn MangaRecordApplicationPort,
     ) -> Result<GenerationTaskStart, GenerationTaskAccessError> {
-        self.validate_image_generation_start(user_id, input)
+        self.validate_image_generation_start(user_id, input, manga_records)
             .await
             .map_err(map_image_generation_start_error)?;
         self.generation

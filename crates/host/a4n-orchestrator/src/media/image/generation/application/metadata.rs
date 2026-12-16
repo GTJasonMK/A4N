@@ -1,29 +1,3 @@
-fn ensure_manga_page_panels_match_current_source(
-    page_prompt: &MangaPagePrompt,
-    current_content: &str,
-) -> Result<a4n_domain::manga::MangaPageGenerationLayoutV4, AppError> {
-    let current_hash = source_content_sha256(current_content);
-    let layout = manga_page_image_generation_layout(
-        page_prompt.id,
-        page_prompt.page_number,
-        page_prompt.layout.as_ref(),
-    )
-    .map_err(AppError::InvalidArgument)?;
-    if layout.source.content_sha256.trim().is_empty() {
-        return Err(AppError::InvalidArgument(format!(
-            "漫画提示词 #{} 缺少章节正文指纹，请重新生成漫画提示词",
-            page_prompt.id
-        )));
-    }
-    if layout.source.content_sha256 != current_hash {
-        return Err(AppError::InvalidArgument(format!(
-            "漫画提示词 #{} 基于旧章节正文，请重新生成漫画提示词",
-            page_prompt.id
-        )));
-    }
-    Ok(layout)
-}
-
 fn image_source_metadata(content: &str) -> Value {
     source_metadata(ChapterSourceContext { content })
 }
