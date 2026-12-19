@@ -10,13 +10,10 @@ use a4n_video_contract::{
 };
 use a4n_video_host_contract::prompt_output as contracts;
 use contracts::{
-    FinalVideoPromptKind, FramePromptOutputKind, GeneratedVideoPromptShot,
-    ValidateVideoPromptOutputInput, VideoFramePrompt, VideoFramePromptDefaults,
-    VideoPromptOutputValidation, VideoPromptShot, VideoPromptSource,
-    ensure_video_reference_ids_known, validate_boundary_frame_image_binding,
-    validate_storyboard_frame,
+    FinalVideoPromptKind, FramePromptOutputKind, GeneratedVideoPromptShot, VideoFramePrompt,
+    VideoFramePromptDefaults, VideoPromptShot, ensure_video_reference_ids_known,
+    validate_boundary_frame_image_binding, validate_storyboard_frame,
 };
-use serde_json::Value;
 
 mod chat_prompts;
 mod derived_fields;
@@ -40,67 +37,37 @@ use validation::{
     validate_frame_prompt, validate_model_shot as validate_model_video_prompt_shot_against_segment,
 };
 
-pub fn validate_video_prompt_output(
-    input: ValidateVideoPromptOutputInput<'_>,
-) -> Result<Value, AppError> {
-    let language = PromptOutputLanguage::from_code(&input.prompt_output_language)
-        .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
-    match input.validation {
-        VideoPromptOutputValidation::Frame {
-            kind,
-            output,
-            defaults,
-            allowed_reference_ids,
-        } => {
-            let frame = validate_generated_frame(
-                kind,
-                &output,
-                defaults,
-                &allowed_reference_ids,
-                language,
+pub(super) fn validate_generated_video(
+    kind: FinalVideoPromptKind,
+    output: &str,
+    shot_number: i32,
+    segment: &VideoSegmentPlan,
+    allowed_reference_ids: &HashSet<i64>,
+    label: &str,
+    language: PromptOutputLanguage,
+) -> Result<GeneratedVideoPromptShot, AppError> {
+    let segments = HashMap::from([(shot_number, segment)]);
+    match kind {
+        FinalVideoPromptKind::Api => {
+            let prompts = parse_video_prompt_shots(output, &segments, language)?;
+            Ok(GeneratedVideoPromptShot::Api(Box::new(take_single_shot(
+                prompts, label,
+            )?)))
+        }
+        FinalVideoPromptKind::Chat => {
+            let prompts = parse_chat_video_prompt_shots(output, &segments, language)?;
+            let prompt = take_single_shot(prompts, label)?;
+            ensure_video_reference_ids_known(
+                &prompt.reference_image_ids,
+                allowed_reference_ids,
+                &format!("{label} #{}", prompt.shot_number),
             )?;
-            serde_json::to_value(frame).map_err(AppError::Serialization)
-        }
-        VideoPromptOutputValidation::GeneratedVideo {
-            kind,
-            output,
-            shot_number,
-            segment,
-            allowed_reference_ids,
-            label,
-        } => {
-            let segments = HashMap::from([(shot_number, segment.as_ref())]);
-            let prompt = match kind {
-                FinalVideoPromptKind::Api => {
-                    let prompts = parse_video_prompt_shots(&output, &segments, language)?;
-                    GeneratedVideoPromptShot::Api(Box::new(take_single_shot(prompts, &label)?))
-                }
-                FinalVideoPromptKind::Chat => {
-                    let prompts = parse_chat_video_prompt_shots(&output, &segments, language)?;
-                    let prompt = take_single_shot(prompts, &label)?;
-                    ensure_video_reference_ids_known(
-                        &prompt.reference_image_ids,
-                        &allowed_reference_ids,
-                        &format!("{label} #{}", prompt.shot_number),
-                    )?;
-                    GeneratedVideoPromptShot::Chat(prompt)
-                }
-            };
-            serde_json::to_value(prompt).map_err(AppError::Serialization)
-        }
-        VideoPromptOutputValidation::SavedVideos {
-            kind,
-            prompts,
-            sources,
-            label,
-        } => {
-            validate_saved_videos(kind, prompts, &sources, language, &label)?;
-            Ok(Value::Null)
+            Ok(GeneratedVideoPromptShot::Chat(prompt))
         }
     }
 }
 
-fn validate_generated_frame(
+pub(super) fn validate_generated_frame(
     kind: FramePromptOutputKind<'_>,
     output: &str,
     defaults: VideoFramePromptDefaults<'_>,
@@ -191,10 +158,10 @@ fn take_single_shot<T>(prompts: Vec<T>, label: &str) -> Result<T, AppError> {
     Ok(prompt)
 }
 
-fn validate_saved_videos(
+pub fn validate_saved_video(
     kind: FinalVideoPromptKind,
-    prompts: Vec<Cow<'_, GeneratedVideoPromptShot>>,
-    sources: &HashMap<i32, VideoPromptSource<'_>>,
+    prompt: GeneratedVideoPromptShot,
+    segment: &VideoSegmentPlan,
     language: PromptOutputLanguage,
     label: &str,
 ) -> Result<(), AppError> {
@@ -202,43 +169,35 @@ fn validate_saved_videos(
         FinalVideoPromptKind::Api => "视频提示词",
         FinalVideoPromptKind::Chat => "Chat 视频提示词",
     };
-    let mut seen = HashSet::new();
-    for prompt in prompts {
-        let shot_number = prompt.shot_number();
-        let source = sources.get(&shot_number).ok_or_else(|| {
-            AppError::InvalidArgument(format!(
-                "{description} shot_number {shot_number} 必须对应已有片段编号"
-            ))
-        })?;
-        let checked = match (kind, prompt.into_owned()) {
-            (FinalVideoPromptKind::Api, GeneratedVideoPromptShot::Api(prompt)) => {
-                validate_video_prompt_shot_against_segment(*prompt, source, language).map(drop)
-            }
-            (FinalVideoPromptKind::Chat, GeneratedVideoPromptShot::Chat(prompt)) => {
-                validate_chat_video_prompt_shot_against_segment(prompt, source, language).map(drop)
-            }
-            (FinalVideoPromptKind::Chat, GeneratedVideoPromptShot::Api(_)) => {
-                return Err(AppError::InvalidArgument(format!(
-                    "{label}链路收到 API 视频提示词 #{shot_number}，输出类型不匹配"
-                )));
-            }
-            (FinalVideoPromptKind::Api, GeneratedVideoPromptShot::Chat(_)) => {
-                return Err(AppError::InvalidArgument(format!(
-                    "{label}链路收到 Chat 视频提示词 #{shot_number}，输出类型不匹配"
-                )));
-            }
-        };
-        checked.map_err(|error| match error {
-            AppError::InvalidArgument(message) => AppError::InvalidArgument(format!(
-                "{description} shot_number {shot_number} 无效：{message}"
-            )),
-            other => other,
-        })?;
-        if !seen.insert(shot_number) {
+    let shot_number = prompt.shot_number();
+    if shot_number != segment.segment_number {
+        return Err(AppError::InvalidArgument(format!(
+            "{description} shot_number {shot_number} 必须对应已有片段编号"
+        )));
+    }
+    let source = segment.into();
+    let checked = match (kind, prompt) {
+        (FinalVideoPromptKind::Api, GeneratedVideoPromptShot::Api(prompt)) => {
+            validate_video_prompt_shot_against_segment(*prompt, &source, language).map(drop)
+        }
+        (FinalVideoPromptKind::Chat, GeneratedVideoPromptShot::Chat(prompt)) => {
+            validate_chat_video_prompt_shot_against_segment(prompt, &source, language).map(drop)
+        }
+        (FinalVideoPromptKind::Chat, GeneratedVideoPromptShot::Api(_)) => {
             return Err(AppError::InvalidArgument(format!(
-                "{description} shot_number {shot_number} 重复"
+                "{label}链路收到 API 视频提示词 #{shot_number}，输出类型不匹配"
             )));
         }
-    }
-    Ok(())
+        (FinalVideoPromptKind::Api, GeneratedVideoPromptShot::Chat(_)) => {
+            return Err(AppError::InvalidArgument(format!(
+                "{label}链路收到 Chat 视频提示词 #{shot_number}，输出类型不匹配"
+            )));
+        }
+    };
+    checked.map_err(|error| match error {
+        AppError::InvalidArgument(message) => AppError::InvalidArgument(format!(
+            "{description} shot_number {shot_number} 无效：{message}"
+        )),
+        other => other,
+    })
 }

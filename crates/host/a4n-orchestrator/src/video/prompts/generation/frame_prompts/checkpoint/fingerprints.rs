@@ -7,16 +7,6 @@ use a4n_llm_context::LlmContextManifest;
 
 use super::super::{VideoSegmentPlan, VideoShootingScriptProjection};
 
-pub(in crate::video::prompts::generation::frame_prompts) fn serialize_video_value<
-    T: serde::Serialize,
->(
-    value: &T,
-    context: &str,
-) -> Result<Value, AppError> {
-    serde_json::to_value(value)
-        .map_err(|err| AppError::InvalidArgument(format!("{context} 序列化失败: {err}")))
-}
-
 pub(in crate::video::prompts::generation::frame_prompts) fn video_stage_fingerprint(
     prompt_name: &str,
     context_manifest: &LlmContextManifest,

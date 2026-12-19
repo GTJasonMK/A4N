@@ -1065,6 +1065,14 @@
       "receiver": null
     },
     {
+      "callee": "execute_model",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "optimize_video_prompt",
+      "ordinal": 1,
+      "receiver": "self"
+    },
+    {
       "callee": "execute_node",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/canvas/graph_execution/execution.rs",
@@ -2049,6 +2057,14 @@
       "receiver": null
     },
     {
+      "callee": "optimize_video_prompt",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "optimize_chapter_video_prompt",
+      "ordinal": 1,
+      "receiver": "self"
+    },
+    {
       "callee": "outline_material_sync_warnings",
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/import_reverse/api.rs",
@@ -2393,22 +2409,6 @@
       "receiver": null
     },
     {
-      "callee": "render_or_restore_frame_prompt",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/frame_model.rs",
-      "function": "model",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "render_or_restore_json_using",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/final_model.rs",
-      "function": "model",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "render_or_restore_json_using",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/inserted_segment.rs",
@@ -2419,8 +2419,24 @@
     {
       "callee": "render_or_restore_json_using",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/prompt_output.rs",
-      "function": "render_or_restore_frame_prompt",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
+      "function": "render_or_restore_worker_model",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "render_or_restore_worker_model",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/final_model.rs",
+      "function": "model",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "render_or_restore_worker_model",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/frame_chain/frame_model.rs",
+      "function": "model",
       "ordinal": 1,
       "receiver": null
     },
@@ -3514,6 +3530,14 @@
     },
     {
       "callee": "stream_complete_llm",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "execute_model",
+      "ordinal": 1,
+      "receiver": "orchestrator"
+    },
+    {
+      "callee": "stream_complete_llm",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/chapter_scene/execution.rs",
       "function": "run_chapter_scene_llm_call",
@@ -3583,14 +3607,6 @@
       "function": "run_trial",
       "ordinal": 1,
       "receiver": "self"
-    },
-    {
-      "callee": "stream_complete_llm",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/ports.rs",
-      "function": "model",
-      "ordinal": 1,
-      "receiver": "service"
     },
     {
       "callee": "stream_complete_llm_with_sink",
@@ -4034,6 +4050,14 @@
     },
     {
       "callee": "validate_llm_response_using",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "execute_model",
+      "ordinal": 1,
+      "receiver": "orchestrator"
+    },
+    {
+      "callee": "validate_llm_response_using",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/context/providers.rs",
       "function": "validate_llm_response",
@@ -4061,14 +4085,6 @@
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
       "function": "validate_video_trace",
-      "ordinal": 1,
-      "receiver": "service"
-    },
-    {
-      "callee": "validate_llm_response_using",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/ports.rs",
-      "function": "model",
       "ordinal": 1,
       "receiver": "service"
     },

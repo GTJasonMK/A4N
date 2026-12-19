@@ -1,4 +1,4 @@
-use std::{borrow::Cow, ops::RangeInclusive};
+use std::{borrow::Cow, collections::HashMap, ops::RangeInclusive};
 
 use a4n_domain::video_prompt::{
     PROMPT_TYPE_FIRST_FRAME, PROMPT_TYPE_FRAME, PROMPT_TYPE_STORYBOARD,
@@ -9,9 +9,8 @@ use a4n_error::AppError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::preparation::{PreparedVideoPromptMaterials, VideoPromptMaterialSource};
-use super::prompt_context::PreparedVideoPromptContext;
-use super::prompt_output::VideoFramePrompt;
+use super::model_call::{VideoModelCall, VideoModelValidator};
+use super::preparation::VideoPromptMaterialSource;
 
 pub const VIDEO_FRAME_PROMPT_WORKFLOW_KIND: &str = "video_frame_prompts";
 
@@ -55,6 +54,14 @@ impl FramePromptKind {
             Self::Boundary => 1..=2,
         }
     }
+
+    pub fn call_key(self, frame_number: i32) -> String {
+        let name = self.prompt_name();
+        match self {
+            Self::FirstFrame => format!("{name}:batch:first_frame"),
+            Self::Storyboard | Self::Boundary => format!("{name}:frame:{frame_number}"),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -69,8 +76,10 @@ pub struct GenerateFramePromptInput<'a> {
     pub reference_image_ids: Cow<'a, [i64]>,
     pub video_library_image_ids: Cow<'a, [i64]>,
     pub style: Cow<'a, str>,
+    pub variables: Cow<'a, HashMap<String, Value>>,
     pub prompt_output_language: Cow<'a, str>,
     pub aspect_ratio: Cow<'a, str>,
+    pub duration_secs: i32,
     pub source_metadata: Cow<'a, Value>,
     pub rendered_rules: String,
     pub regenerate_existing: bool,
@@ -79,21 +88,12 @@ pub struct GenerateFramePromptInput<'a> {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FramePromptModelOutput {
-    pub frame: VideoFramePrompt,
-    pub trace: PreparedVideoPromptGenerationTrace,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FramePromptModelRequest<'a> {
     pub frame_number: i32,
     pub segment_number: i32,
     pub duration_secs: i32,
-    pub aspect_ratio: Cow<'a, str>,
-    pub source_span_ids: Cow<'a, [String]>,
     pub previous_frame_image_id: Option<i64>,
-    pub context: PreparedVideoPromptContext,
+    pub call: VideoModelCall,
     pub message: Cow<'a, str>,
 }
 
@@ -124,8 +124,8 @@ pub trait FramePromptHost: Send {
     async fn model(
         &mut self,
         request: FramePromptModelRequest<'_>,
-        materials: &PreparedVideoPromptMaterials,
-    ) -> Result<FramePromptModelOutput, AppError>;
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<PreparedVideoPromptGenerationTrace, AppError>;
 
     async fn progress(&mut self, update: FramePromptProgress) -> Result<(), AppError>;
 }

@@ -17,7 +17,6 @@ use super::VideoProviderValidationMode;
 use super::final_prompt::{FinalVideoPromptHost, GenerateFinalVideoPromptInput};
 use super::frame_generation::{FramePromptHost, GenerateFramePromptInput};
 use super::prompt_context::{PrepareVideoPromptContextInput, PreparedVideoPromptContext};
-use super::prompt_output::ValidateVideoPromptOutputInput;
 use super::segment_plan::{GenerateVideoSegmentPlanInput, SegmentPlanHost};
 use super::timeline::{
     PrepareInsertedSegmentDraftInput, PreparedInsertedSegmentDraft,
@@ -231,11 +230,6 @@ pub trait VideoPreparationPort: Send + Sync {
         &self,
         input: ValidateVideoSegmentPlanInput<'_>,
     ) -> Result<Vec<VideoSegmentPlanV2>, AppError>;
-
-    async fn validate_video_prompt_output(
-        &self,
-        input: ValidateVideoPromptOutputInput<'_>,
-    ) -> Result<Value, AppError>;
 
     async fn prepare_assembly_insert(
         &self,

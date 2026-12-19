@@ -1,7 +1,7 @@
-use super::validation::available_video_image_ids;
 use super::{is_video_reference_image_candidate, resolve_video_reference_image_project_ids};
 use a4n_domain::image::IMAGE_TYPE_SCENE_MATERIAL;
 use a4n_domain::media::GeneratedImageRecord;
+use a4n_video_host_contract::prompt_context::available_video_image_ids;
 use serde_json::json;
 
 #[test]

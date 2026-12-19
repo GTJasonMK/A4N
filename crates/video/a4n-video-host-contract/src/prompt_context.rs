@@ -395,6 +395,10 @@ pub enum FinalPromptMode {
 }
 
 impl FinalPromptMode {
+    pub fn call_key(self, shot_number: i32) -> String {
+        format!("{}:shot:{shot_number}:draft", self.prompt_name())
+    }
+
     pub fn from_workflow(
         mode: a4n_video_contract::VideoSegmentWorkflowModeV1,
     ) -> Result<Self, AppError> {

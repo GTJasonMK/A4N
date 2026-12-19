@@ -3419,6 +3419,7 @@ dependencies = [
  "a4n-domain",
  "a4n-error",
  "a4n-llm-context",
+ "a4n-llm-provider-contract",
  "a4n-migration",
  "a4n-progress",
  "a4n-prompt",
@@ -3450,6 +3451,7 @@ version = "0.1.0"
 dependencies = [
  "a4n-api-contract",
  "a4n-domain",
+ "a4n-llm-context",
  "a4n-video-host-contract",
  "a4n-worker-contract",
  "serde",

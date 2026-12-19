@@ -1,11 +1,48 @@
+use std::collections::HashMap;
+
 use a4n_domain::source_text_hash;
+use a4n_error::AppError;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::super::{
     COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, LlmContextLedgerPackInput,
+    LlmContextManifest,
 };
 use super::context_aware_prompt_request;
 use a4n_llm_provider_contract::provider::{ChatRequest, LlmTraceContext};
+
+/// Business-owned parameters for a JSON model call rendered by the Host.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextAwareJsonPromptDraft {
+    pub prompt_name: String,
+    pub assembly_call_key: String,
+    pub variables: HashMap<String, Value>,
+    pub context_manifest: LlmContextManifest,
+    pub temperature: Option<f32>,
+    pub output_schema: Value,
+    pub trace_context: LlmTraceContext,
+}
+
+impl ContextAwareJsonPromptDraft {
+    pub fn into_request(
+        self,
+        definition: a4n_domain::prompt::PromptDefinition,
+    ) -> Result<ChatRequest, AppError> {
+        Ok(
+            context_aware_prompt_request(
+                definition,
+                self.context_manifest,
+                self.temperature,
+                None,
+            )?
+            .with_prompt_assembly_key(self.assembly_call_key)
+            .with_json_schema_response_format(self.prompt_name, self.output_schema, false)?
+            .with_trace_context(self.trace_context),
+        )
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ContextAwareJsonLlmRequestInput {
@@ -189,6 +226,37 @@ mod tests {
                 .as_ref()
                 .and_then(|trace| trace.workflow_run_id),
             Some(29)
+        );
+    }
+
+    #[test]
+    fn worker_json_draft_preserves_the_prepared_request_contract() {
+        let definition = a4n_domain::prompt::PromptDefinition::text("system".into());
+        let request = context_aware_system_user_llm_request(definition.clone(), request_input())
+            .expect("request should build");
+        let manifest =
+            serde_json::from_value(request.context_manifest_json.clone().unwrap()).unwrap();
+        let trace = request.trace_context.clone().unwrap();
+        let schema = json!({"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"], "additionalProperties": false});
+        let draft = ContextAwareJsonPromptDraft {
+            prompt_name: "extract".into(),
+            assembly_call_key: "profile_sync::extract".into(),
+            variables: HashMap::new(),
+            context_manifest: manifest,
+            temperature: request.temperature,
+            output_schema: schema.clone(),
+            trace_context: trace,
+        };
+        let decoded: ContextAwareJsonPromptDraft =
+            serde_json::from_slice(&serde_json::to_vec(&draft).unwrap()).unwrap();
+        let actual = decoded.into_request(definition).unwrap();
+        let expected = request
+            .with_prompt_assembly_key("profile_sync::extract")
+            .with_json_schema_response_format("extract", schema, false)
+            .unwrap();
+        assert_eq!(
+            actual.snapshot_value().unwrap(),
+            expected.snapshot_value().unwrap()
         );
     }
 }

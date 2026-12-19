@@ -79,6 +79,7 @@ mod manga;
 mod video;
 pub(crate) use galgame::GalgameRpcClient;
 pub(crate) use manga::MangaRpcClient;
+pub(crate) use video::VideoPromptMutationApplicationAdapter;
 
 #[derive(Clone, Debug)]
 enum WorkerTransport {

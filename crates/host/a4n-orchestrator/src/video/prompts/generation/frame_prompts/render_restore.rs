@@ -5,8 +5,13 @@ use a4n_error::AppError;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace;
 use a4n_llm_context::LlmContextManifest;
 use a4n_prompt::rendering::PromptRenderer;
+use a4n_video_host_contract::model_call::{VideoModelCall, VideoModelValidator};
+
+use crate::video::prompts::context::{record_prompt_dependencies, render_strict_json_user_prompt};
+use crate::video::prompts::store::prepare_generation_trace;
 
 use crate::structured_llm::{ensure_checkpoint_parsed_output_matches, is_output_error};
 
@@ -18,6 +23,7 @@ use super::{
     render_and_chat_trace_with_context, report_video_prompt_progress,
     save_completed_video_llm_checkpoint, save_failed_video_llm_checkpoint,
     video_llm_call_trace_context, video_llm_validation_error_with_diagnostic,
+    video_stage_fingerprint,
 };
 
 async fn validate_video_trace<T, V>(
@@ -153,6 +159,92 @@ pub(super) struct RenderOrRestoreJsonWithValidationInput<'a, 'step, 'progress, '
     pub chunks: &'a mut Option<VideoPromptChunk<'chunk>>,
     pub structured_progress: Option<StructuredJsonProgressSpec>,
     pub checkpoint_context: &'a str,
+}
+
+pub(super) struct WorkerModelExecution<'a, 'step, 'progress, 'chunk> {
+    pub service: &'a OrchestratorContext,
+    pub workflow_run_id: i64,
+    pub project_id: i64,
+    pub prompt_renderer: &'a dyn PromptRenderer,
+    pub cancel_token: Option<&'a CancellationToken>,
+    pub step: VideoPromptStepProgress<'step>,
+    pub progress: &'a mut Option<VideoPromptProgress<'progress>>,
+    pub chunks: &'a mut Option<VideoPromptChunk<'chunk>>,
+    pub structured_progress: StructuredJsonProgressSpec,
+}
+
+pub(super) async fn render_or_restore_worker_model(
+    input: WorkerModelExecution<'_, '_, '_, '_>,
+    call: VideoModelCall,
+    validator: &mut dyn VideoModelValidator,
+) -> Result<PreparedVideoPromptGenerationTrace, AppError> {
+    let VideoModelCall {
+        prompt_name,
+        variables,
+        mut context_manifest,
+        user_context,
+        prompt_dependencies,
+        fingerprint_extra,
+        call_key,
+        call_order,
+        temperature,
+        checkpoint_context,
+    } = call;
+    context_manifest.dynamic_user_content =
+        render_strict_json_user_prompt(input.prompt_renderer, input.project_id, user_context)
+            .await?;
+    let dependencies = prompt_dependencies
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    record_prompt_dependencies(
+        &mut context_manifest,
+        input.prompt_renderer,
+        input.project_id,
+        &variables,
+        &dependencies,
+    )
+    .await?;
+    let fingerprint = video_stage_fingerprint(&prompt_name, &context_manifest, fingerprint_extra);
+    let validator = tokio::sync::Mutex::new(validator);
+    let (trace, _) = render_or_restore_json_using(
+        RenderOrRestoreJsonWithValidationInput {
+            service: input.service,
+            workflow_run_id: input.workflow_run_id,
+            call_key,
+            call_order,
+            input_fingerprint_json: fingerprint,
+            prompt_renderer: input.prompt_renderer,
+            prompt_name: &prompt_name,
+            project_id: input.project_id,
+            variables: &variables,
+            context_manifest,
+            temperature,
+            cancel_token: input.cancel_token,
+            step: input.step,
+            progress: input.progress,
+            chunks: input.chunks,
+            structured_progress: Some(input.structured_progress),
+            checkpoint_context: &checkpoint_context,
+        },
+        |raw| {
+            let validator = &validator;
+            let raw = raw.to_owned();
+            async move { validator.lock().await.validate(&raw).await }
+        },
+        |parsed| Ok(parsed.clone()),
+    )
+    .await?;
+    if input
+        .cancel_token
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Err(AppError::Cancelled);
+    }
+    prepare_generation_trace(video_prompt_generation_trace(
+        trace,
+        Some(input.workflow_run_id),
+    ))
 }
 
 pub(super) async fn render_or_restore_json_using<T, V>(

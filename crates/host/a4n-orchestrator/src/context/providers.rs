@@ -17,6 +17,42 @@ use crate::{
 };
 
 impl OrchestratorContext {
+    /// Prepare a Worker-owned model call with the caller's existing project renderer.
+    pub async fn prepare_worker_json_call(
+        &self,
+        user_id: i64,
+        renderer: &dyn a4n_api_contract::prompt::PromptRenderPort,
+        draft: a4n_llm_context::ContextAwareJsonPromptDraft,
+    ) -> Result<ChatRequest, AppError> {
+        let trace = &draft.trace_context;
+        trace
+            .validate_business_trace()
+            .map_err(AppError::InvalidArgument)?;
+        let project_id = trace
+            .project_id
+            .ok_or_else(|| AppError::InvalidArgument("Worker 模型请求缺少项目".into()))?;
+        if trace.workflow_run_id.is_some() || trace.generation_run_id.is_some() {
+            return Err(AppError::InvalidArgument(
+                "新 Worker 模型请求不能指定已有运行记录".into(),
+            ));
+        }
+        self.verify_project_permission(
+            project_id,
+            user_id,
+            a4n_domain::collaboration::ProjectAccessRole::Editor,
+        )
+        .await?;
+        let definition = renderer
+            .render_request_definition(
+                &draft.assembly_call_key,
+                &draft.prompt_name,
+                &draft.variables,
+                Some(project_id),
+            )
+            .await?;
+        draft.into_request(definition)
+    }
+
     pub(crate) async fn validate_llm_response<T>(
         &self,
         request: &ChatRequest,
@@ -31,7 +67,7 @@ impl OrchestratorContext {
         .await
     }
 
-    pub(crate) async fn validate_llm_response_using<T, V>(
+    pub async fn validate_llm_response_using<T, V>(
         &self,
         request: &ChatRequest,
         response: ChatResponse,
@@ -107,7 +143,7 @@ impl OrchestratorContext {
     }
 
     /// 生产 LLM 完整结果入口：只走统一 stream driver，禁止 provider `chat()`。
-    pub(crate) async fn stream_complete_llm(
+    pub async fn stream_complete_llm(
         &self,
         request: ChatRequest,
     ) -> Result<ChatResponse, AppError> {

@@ -78,6 +78,19 @@ impl From<anyhow::Error> for AppError {
     }
 }
 
+pub fn llm_step_error(step: &str, error: AppError) -> AppError {
+    match error {
+        AppError::Timeout(message) => AppError::Timeout(format!("{step} 超时：{message}")),
+        AppError::Internal(error) => {
+            AppError::Internal(anyhow::anyhow!("{step} 调用 LLM 失败：{error}"))
+        }
+        AppError::LlmError(message) => {
+            AppError::LlmError(format!("{step} 调用 LLM 失败：{message}"))
+        }
+        other => other,
+    }
+}
+
 #[cfg(feature = "database")]
 impl AppError {
     pub fn database(error: impl std::error::Error + Send + Sync + 'static) -> Self {

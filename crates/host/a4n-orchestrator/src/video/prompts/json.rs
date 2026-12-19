@@ -65,6 +65,7 @@ pub(in crate::video) use a4n_video_record_worker::prompt_output::{
 };
 #[cfg(test)]
 pub(in crate::video) use contracts::{ChatVideoPromptShot, VideoPromptShot};
+#[cfg(test)]
 pub(in crate::video) use contracts::{VideoFramePrompt, VideoFramePromptDefaults};
 
 #[cfg(test)]

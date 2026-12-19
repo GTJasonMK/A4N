@@ -1,17 +1,14 @@
-use std::borrow::Cow;
-
+use a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace;
+use a4n_domain::workflow::UpsertWorkflowRunInput;
 use a4n_error::AppError;
+use a4n_llm_context::ContextAwareJsonPromptDraft;
 use a4n_video_host_contract::{
-    final_prompt::{
-        FinalVideoPromptHost, FinalVideoPromptModelOutput, FinalVideoPromptModelRequest,
-    },
-    frame_generation::{
-        FramePromptHost, FramePromptModelOutput, FramePromptModelRequest, FramePromptProgress,
-    },
-    preparation::{PreparedVideoPromptMaterials, VideoPreparationPort},
+    final_prompt::{FinalVideoPromptHost, FinalVideoPromptModelRequest},
+    frame_generation::{FramePromptHost, FramePromptModelRequest, FramePromptProgress},
+    model_call::VideoModelValidator,
+    preparation::VideoPreparationPort,
     prompt_optimization::{
-        BeginVideoPromptOptimization, VideoPromptOptimizationHost,
-        VideoPromptOptimizationModelOutput, VideoPromptOptimizationRequest,
+        VideoPromptOptimizationHost, VideoPromptOptimizationModelOutput,
         VideoPromptOptimizationRun, VideoPromptOptimizationValidator,
     },
     segment_plan::{SegmentPlanHost, SegmentPlanHostReply, SegmentPlanHostRequest},
@@ -19,7 +16,7 @@ use a4n_video_host_contract::{
 use a4n_video_record_worker_contract::{
     OptimizeVideoPromptInput, VIDEO_PROMPT_GENERATE_OPERATION, VIDEO_PROMPT_OPTIMIZE_OPERATION,
     VideoOptimizationHostFrame, VideoOptimizationWorkerFrame, VideoPromptGenerationRequest,
-    VideoPromptWorkerFrame, WorkerResponse,
+    VideoPromptModelHostReply, VideoPromptWorkerFrame, WorkerResponse,
 };
 use a4n_worker_contract::{WorkerError, WorkerFailure};
 use a4n_worker_db_adapter::map_app_error;
@@ -53,7 +50,6 @@ pub(super) async fn generate(State(state): State<WorkerState>, request: Request)
             let (identity, input) = request.replace_payload(());
             let mut host = StreamHost {
                 frames: worker_frames(stream),
-                sent_materials: false,
             };
             let result = async {
                 validate_request(&identity, VIDEO_PROMPT_GENERATE_OPERATION)?;
@@ -114,7 +110,6 @@ pub(super) async fn optimize(State(state): State<WorkerState>, request: Request)
                 request.replace_payload(());
             let mut host = StreamHost {
                 frames: worker_frames(stream),
-                sent_materials: false,
             };
             let result = async {
                 validate_request(&identity, VIDEO_PROMPT_OPTIMIZE_OPERATION)
@@ -152,7 +147,6 @@ pub(super) async fn optimize(State(state): State<WorkerState>, request: Request)
 
 struct StreamHost<S> {
     frames: Framed<S, LengthDelimitedCodec>,
-    sent_materials: bool,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> StreamHost<S> {
@@ -172,11 +166,36 @@ impl<S: AsyncRead + AsyncWrite + Unpin> StreamHost<S> {
             .map_err(stream_error)?;
         Ok(serde_json::from_slice(&frame)?)
     }
+
+    async fn validated_model(
+        &mut self,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<PreparedVideoPromptGenerationTrace, AppError> {
+        let mut validations = 0;
+        let mut validated = false;
+        loop {
+            match self.model_output().await? {
+                VideoPromptModelHostReply::Validate(raw) if validations < 2 => {
+                    validations += 1;
+                    let result = validator.validate(&raw).await.map_err(callback_failure);
+                    validated = result.is_ok();
+                    self.send(VideoPromptWorkerFrame::Validation(result))
+                        .await?;
+                }
+                VideoPromptModelHostReply::Completed(trace) if validated => return Ok(*trace),
+                _ => {
+                    return Err(AppError::ConfigError(
+                        "视频提示词 Host 返回了不匹配的模型消息".into(),
+                    ));
+                }
+            }
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> VideoPromptOptimizationHost for StreamHost<S> {
-    async fn prepare(&mut self, input: VideoPromptOptimizationRequest) -> Result<Value, AppError> {
+    async fn prepare(&mut self, input: ContextAwareJsonPromptDraft) -> Result<Value, AppError> {
         self.send(VideoOptimizationWorkerFrame::Prepare(Box::new(input)))
             .await?;
         match self.model_output().await? {
@@ -187,7 +206,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> VideoPromptOptimizationHost for S
 
     async fn begin(
         &mut self,
-        input: BeginVideoPromptOptimization,
+        input: UpsertWorkflowRunInput,
     ) -> Result<VideoPromptOptimizationRun, AppError> {
         self.send(VideoOptimizationWorkerFrame::Begin(Box::new(input)))
             .await?;
@@ -227,16 +246,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> FramePromptHost for StreamHost<S>
     async fn model(
         &mut self,
         request: FramePromptModelRequest<'_>,
-        materials: &PreparedVideoPromptMaterials,
-    ) -> Result<FramePromptModelOutput, AppError> {
-        let initial_materials = (!self.sent_materials).then_some(Cow::Borrowed(materials));
-        self.send(VideoPromptWorkerFrame::Model {
-            request,
-            materials: initial_materials,
-        })
-        .await?;
-        self.sent_materials = true;
-        self.model_output().await
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<PreparedVideoPromptGenerationTrace, AppError> {
+        self.send(VideoPromptWorkerFrame::Model(request)).await?;
+        self.validated_model(validator).await
     }
 
     async fn progress(&mut self, update: FramePromptProgress) -> Result<(), AppError> {
@@ -249,10 +262,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> FinalVideoPromptHost for StreamHo
     async fn model(
         &mut self,
         request: FinalVideoPromptModelRequest<'_>,
-    ) -> Result<FinalVideoPromptModelOutput, AppError> {
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<PreparedVideoPromptGenerationTrace, AppError> {
         self.send(VideoPromptWorkerFrame::FinalModel(request))
             .await?;
-        self.model_output().await
+        self.validated_model(validator).await
     }
 }
 
@@ -270,4 +284,79 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SegmentPlanHost for StreamHost<S>
 
 fn stream_error(error: std::io::Error) -> AppError {
     AppError::ConfigError(format!("视频提示词跨进程连接失败：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn completed_trace() -> VideoPromptModelHostReply {
+        VideoPromptModelHostReply::Completed(Box::new(PreparedVideoPromptGenerationTrace {
+            prompt_name: "chapter_video_frame_prompts".into(),
+            request_json: serde_json::json!({}),
+            response_text: "corrected".into(),
+            workflow_run_id: Some(1),
+            usage_json: None,
+        }))
+    }
+
+    #[tokio::test]
+    async fn model_completion_requires_successful_worker_validation() {
+        let (worker, host) = tokio::io::duplex(4096);
+        let mut worker = StreamHost {
+            frames: worker_frames(worker),
+        };
+        let mut host = worker_frames(host);
+        let mut validator = |raw: &str| {
+            if raw == "corrected" {
+                Ok(serde_json::json!({"frame": 1}))
+            } else {
+                Err(AppError::InvalidArgument("invalid frame".into()))
+            }
+        };
+        let send = async {
+            host.send(
+                serde_json::to_vec(&VideoPromptModelHostReply::Validate("invalid".into()))
+                    .unwrap()
+                    .into(),
+            )
+            .await
+            .unwrap();
+            let reply = host.next().await.unwrap().unwrap();
+            assert!(matches!(
+                serde_json::from_slice::<VideoPromptWorkerFrame<'_>>(&reply).unwrap(),
+                VideoPromptWorkerFrame::Validation(Err(_))
+            ));
+            host.send(
+                serde_json::to_vec(&VideoPromptModelHostReply::Validate("corrected".into()))
+                    .unwrap()
+                    .into(),
+            )
+            .await
+            .unwrap();
+            let reply = host.next().await.unwrap().unwrap();
+            assert!(matches!(
+                serde_json::from_slice::<VideoPromptWorkerFrame<'_>>(&reply).unwrap(),
+                VideoPromptWorkerFrame::Validation(Ok(_))
+            ));
+            host.send(serde_json::to_vec(&completed_trace()).unwrap().into())
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(worker.validated_model(&mut validator), send);
+        assert_eq!(result.unwrap().response_text, "corrected");
+
+        let (worker, host) = tokio::io::duplex(4096);
+        let mut worker = StreamHost {
+            frames: worker_frames(worker),
+        };
+        let mut host = worker_frames(host);
+        host.send(serde_json::to_vec(&completed_trace()).unwrap().into())
+            .await
+            .unwrap();
+        assert!(matches!(
+            worker.validated_model(&mut validator).await,
+            Err(AppError::ConfigError(_))
+        ));
+    }
 }

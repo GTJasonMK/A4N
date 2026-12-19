@@ -390,6 +390,7 @@ pub trait ReferenceMediaVideoPreviewHostPort: Send + Sync {
 pub mod execution_unit;
 pub mod final_prompt;
 pub mod frame_generation;
+pub mod model_call;
 pub mod preparation;
 pub mod prompt_context;
 pub mod prompt_optimization;

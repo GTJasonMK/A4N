@@ -128,21 +128,3 @@ pub struct VideoPromptMutationOutcome {
 }
 
 pub const VIDEO_PROMPT_DEPENDENCY_VIDEO_DELETION_REASON: &str = "关联视频已删除";
-
-#[async_trait::async_trait]
-pub trait VideoPromptWritePort: Send + Sync {
-    async fn optimize_video_prompt(
-        &self,
-        user_id: i64,
-        prompt_id: i64,
-        input: OptimizeChapterVideoPromptInput,
-        host: &mut dyn a4n_video_host_contract::prompt_optimization::VideoPromptOptimizationHost,
-    ) -> Result<VideoPromptMutationOutcome, a4n_error::AppError>;
-
-    async fn mutate_video_prompt(
-        &self,
-        user_id: i64,
-        prompt_id: i64,
-        mutation: VideoPromptMutation,
-    ) -> Result<VideoPromptMutationOutcome, a4n_error::AppError>;
-}

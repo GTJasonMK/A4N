@@ -7,7 +7,7 @@ use super::{LlmContextManifest, PromptRenderer, source_content_sha256};
 use crate::video::prompts::generation::VIDEO_PROMPT_ASSEMBLY_CALL_KEY;
 
 /// 模板版本参与断点指纹，但 hash 和其他阶段的模板不是模型输入。
-pub(super) async fn record_prompt_dependencies(
+pub(in crate::video) async fn record_prompt_dependencies(
     manifest: &mut LlmContextManifest,
     renderer: &dyn PromptRenderer,
     project_id: i64,

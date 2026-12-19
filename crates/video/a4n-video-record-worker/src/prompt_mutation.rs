@@ -2,7 +2,7 @@ use a4n_api_contract::{
     video::{
         ChapterVideoPromptSummary, OptimizeChapterVideoPromptInput, UpdateChapterVideoPromptInput,
         VIDEO_PROMPT_DEPENDENCY_VIDEO_DELETION_REASON, VideoPromptDeletionEffects,
-        VideoPromptMutation, VideoPromptMutationOutcome, VideoPromptWritePort,
+        VideoPromptMutation, VideoPromptMutationOutcome,
     },
     workflow::WorkflowCancellationResult,
 };
@@ -19,7 +19,6 @@ use a4n_domain::{
     workflow::{WORKFLOW_STATUS_RUNNING, is_video_status_final_for_cancel_interrupt},
 };
 use a4n_error::AppError;
-use a4n_video_host_contract::prompt_optimization::VideoPromptOptimizationHost;
 use a4n_video_record_worker_contract::{VIDEO_PROMPT_MUTATE_OPERATION, VideoPromptMutationInput};
 use a4n_worker_contract::{WorkerEnvelope, WorkerFailure, validate_optional_project_scope};
 use a4n_worker_db_adapter::map_app_error;
@@ -65,30 +64,6 @@ fn map_mutation_error(error: AppError) -> WorkerFailure {
     match error {
         AppError::Database(source) => WorkerFailure::internal(format!("数据库错误：{source}")),
         error => map_app_error(error),
-    }
-}
-
-#[async_trait::async_trait]
-impl VideoPromptWritePort for VideoRecordApplication {
-    async fn optimize_video_prompt(
-        &self,
-        user_id: i64,
-        prompt_id: i64,
-        input: OptimizeChapterVideoPromptInput,
-        host: &mut dyn VideoPromptOptimizationHost,
-    ) -> Result<VideoPromptMutationOutcome, AppError> {
-        self.optimize_video_prompt_with_host(user_id, None, prompt_id, input, host)
-            .await
-    }
-
-    async fn mutate_video_prompt(
-        &self,
-        user_id: i64,
-        prompt_id: i64,
-        mutation: VideoPromptMutation,
-    ) -> Result<VideoPromptMutationOutcome, AppError> {
-        self.mutate_prompt(user_id, None, prompt_id, mutation, None)
-            .await
     }
 }
 

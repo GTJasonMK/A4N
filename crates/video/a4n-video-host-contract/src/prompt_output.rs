@@ -1,7 +1,4 @@
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet},
-};
+use std::{borrow::Cow, collections::HashSet};
 
 use a4n_domain::{prompt_language::PromptOutputLanguage, video_prompt::ChapterVideoPromptRecord};
 use a4n_error::AppError;
@@ -267,8 +264,7 @@ pub struct StoryboardVideoFramePromptResponse {
     pub frames: Vec<StoryboardVideoFramePromptInput>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct VideoFramePromptDefaults<'a> {
     pub frame_number: i32,
     pub duration_secs: i32,
@@ -305,8 +301,7 @@ pub struct ChatVideoPromptResponse {
     pub shots: Vec<ChatVideoPromptShotInput>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone)]
 pub enum GeneratedVideoPromptShot {
     Api(Box<VideoPromptShot>),
     Chat(ChatVideoPromptShot),
@@ -329,41 +324,7 @@ impl GeneratedVideoPromptShot {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ValidateVideoPromptOutputInput<'a> {
-    pub project_id: i64,
-    pub prompt_output_language: Cow<'a, str>,
-    pub validation: VideoPromptOutputValidation<'a>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum VideoPromptOutputValidation<'a> {
-    Frame {
-        kind: FramePromptOutputKind<'a>,
-        output: Cow<'a, str>,
-        defaults: VideoFramePromptDefaults<'a>,
-        allowed_reference_ids: Cow<'a, HashSet<i64>>,
-    },
-    GeneratedVideo {
-        kind: FinalVideoPromptKind,
-        output: Cow<'a, str>,
-        shot_number: i32,
-        segment: Cow<'a, VideoSegmentPlanV2>,
-        allowed_reference_ids: Cow<'a, HashSet<i64>>,
-        label: Cow<'a, str>,
-    },
-    SavedVideos {
-        kind: FinalVideoPromptKind,
-        prompts: Vec<Cow<'a, GeneratedVideoPromptShot>>,
-        sources: HashMap<i32, VideoPromptSource<'a>>,
-        label: Cow<'a, str>,
-    },
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 pub struct VideoPromptSource<'a> {
     pub source_span_ids: Cow<'a, [String]>,
     pub director_source: bool,
@@ -378,8 +339,7 @@ impl<'a> From<&'a VideoSegmentPlanV2> for VideoPromptSource<'a> {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub enum FramePromptOutputKind<'a> {
     FirstFrame,
     Boundary {
@@ -393,8 +353,7 @@ pub enum FramePromptOutputKind<'a> {
     },
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy)]
 pub enum FinalVideoPromptKind {
     Api,
     Chat,

@@ -152,7 +152,6 @@ impl TestOrchestratorBuilder {
             Arc::new(a4n_export_core::LocalDocumentExportRenderer),
             shooting_script_publication,
             agent_task_accounting,
-            video_preparation.clone(),
             video_preparation,
             move |_| Ok((llm, embedding)),
         )

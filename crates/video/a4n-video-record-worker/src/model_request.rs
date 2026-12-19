@@ -1,20 +1,25 @@
 use std::collections::HashSet;
 
-use a4n_domain::source_spans::SourceSpan;
+use a4n_domain::source_spans::{SourceSpan, source_span_context_excerpt, source_spans_for_content};
+use a4n_error::AppError;
 
-use super::super::{AppError, VideoSegmentPlan};
-
-pub(in crate::video::prompts::generation::frame_prompts) fn source_spans_for_segments<'a>(
-    source_spans: &[SourceSpan],
-    segments: impl Iterator<Item = &'a VideoSegmentPlan>,
-) -> Result<Vec<SourceSpan>, AppError> {
-    let ids = segments
-        .flat_map(|segment| segment.source_span_ids.iter().map(String::as_str))
-        .collect();
-    select_source_spans(source_spans, &ids)
+pub(super) fn scoped_source(
+    content: &str,
+    chapter_id: i64,
+    chapter_number: i32,
+    source_span_ids: &[String],
+) -> Result<(String, Vec<SourceSpan>), AppError> {
+    let spans = source_spans_for_content(chapter_id, chapter_number, content);
+    let selected = select_source_spans(
+        &spans,
+        &source_span_ids.iter().map(String::as_str).collect(),
+    )?;
+    let text =
+        source_span_context_excerpt(content, &selected).map_err(AppError::InvalidArgument)?;
+    Ok((text, selected))
 }
 
-pub(in crate::video::prompts::generation::frame_prompts) fn select_source_spans(
+fn select_source_spans(
     source_spans: &[SourceSpan],
     ids: &HashSet<&str>,
 ) -> Result<Vec<SourceSpan>, AppError> {

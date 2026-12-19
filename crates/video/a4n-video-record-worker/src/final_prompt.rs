@@ -23,6 +23,7 @@ use a4n_video_host_contract::{
         FinalVideoPromptHost, FinalVideoPromptModelRequest, GenerateFinalVideoPromptInput,
         VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
     },
+    model_call::{VideoModelCall, build_video_context_packs, video_prompt_variables},
     preparation::{
         PrepareVideoPromptMaterialsInput, PublishChapterVideoPromptsInput, VideoPreparationPort,
         VideoPromptMaterialScope,
@@ -33,6 +34,7 @@ use a4n_video_host_contract::{
         available_video_image_ids, prompt_matches_generation_context_for_workflow,
         video_generation_asset_fingerprint,
     },
+    prompt_output::FinalVideoPromptKind,
 };
 use serde_json::{Value, json};
 
@@ -270,14 +272,89 @@ impl VideoRecordApplication {
                     mode,
                 },
             })?;
-        let model = host
-            .model(FinalVideoPromptModelRequest {
-                context,
-                chapter_number: materials.chapter_number,
-                segment: Cow::Borrowed(&segment),
-                available_assets: Cow::Borrowed(&available_assets),
-            })
+        let prompt_name = mode.prompt_name();
+        let shot_number = segment.segment_number;
+        let (source_text, _) = crate::model_request::scoped_source(
+            &input.source.content,
+            input.chapter_id,
+            materials.chapter_number,
+            &segment.source_span_ids,
+        )?;
+        let mut variables = video_prompt_variables(
+            &input.variables,
+            recipe.style.trim(),
+            language,
+            recipe.duration_secs,
+            &recipe.aspect_ratio,
+            &reference_ids,
+            &available_assets,
+        );
+        if recipe.guidance_mode == VideoSegmentGuidanceModeV1::Continuity {
+            variables.insert(
+                "continuity_source_video_id".into(),
+                json!(recipe.continuity_source_video_id),
+            );
+        }
+        let call = VideoModelCall {
+            prompt_name: prompt_name.into(),
+            fingerprint_extra: json!({
+                "project_id": input.project_id,
+                "chapter_id": input.chapter_id,
+                "shot_number": shot_number,
+                "source_span_ids": segment.source_span_ids,
+                "continuity_source_video_id": variables.get("continuity_source_video_id"),
+                "prompt_type": "video_prompt_draft",
+                "output_contract_version": "final_video_prompt_strict_canonical_checkpoint_v2",
+            }),
+            variables,
+            context_manifest: build_video_context_packs(&source_text, &[], None, String::new())?,
+            user_context: context,
+            prompt_dependencies: vec![
+                "chapter_video_segment_plan".into(),
+                mode.frame_kind().prompt_name().into(),
+                prompt_name.into(),
+            ],
+            call_key: mode.call_key(shot_number),
+            call_order: 400_i32
+                .checked_add(shot_number)
+                .ok_or_else(|| AppError::InvalidArgument("片段编号超过模型调用顺序范围".into()))?,
+            temperature: 0.45,
+            checkpoint_context: "视频提示词初稿断点".into(),
+        };
+        let allowed_refs =
+            available_video_image_ids(&available_assets, &segment.reference_image_ids)?;
+        let kind = if mode == FinalPromptMode::Chat {
+            FinalVideoPromptKind::Chat
+        } else {
+            FinalVideoPromptKind::Api
+        };
+        let mut validated = None;
+        let trace = host
+            .model(
+                FinalVideoPromptModelRequest {
+                    segment_number: shot_number,
+                    duration_secs: segment.duration_secs,
+                    aspect_ratio: Cow::Borrowed(&segment.aspect_ratio),
+                    call,
+                },
+                &mut |raw: &str| {
+                    let prompt = crate::prompt_output::validate_generated_video(
+                        kind,
+                        raw,
+                        shot_number,
+                        &segment,
+                        &allowed_refs,
+                        mode.label(),
+                        language,
+                    )?;
+                    let checkpoint = prompt.to_json_value()?;
+                    validated = Some(prompt);
+                    Ok(checkpoint)
+                },
+            )
             .await?;
+        let prompt = validated
+            .ok_or_else(|| AppError::ConfigError("Host 未校验最终视频提示词输出".into()))?;
         let draft = drafts::final_prompt_draft(drafts::FinalPromptDraft {
             input: &input,
             mode,
@@ -288,7 +365,8 @@ impl VideoRecordApplication {
             assets: &available_assets,
             asset_fingerprint,
             identity,
-            model,
+            prompt,
+            trace,
         })?;
         let rows = self
             .publish_chapter_prompts(

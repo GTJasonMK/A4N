@@ -57,7 +57,6 @@ impl OrchestratorContext {
         >,
         agent_task_accounting: Arc<dyn a4n_agent_runtime_contract::AgentTaskAccountingPort>,
         video_preparation: Arc<dyn a4n_video_host_contract::preparation::VideoPreparationPort>,
-        video_prompt_write: Arc<dyn a4n_api_contract::video::VideoPromptWritePort>,
         provider_factory: impl FnOnce(
             Arc<dyn ProviderRuntimePort>,
         ) -> Result<
@@ -148,7 +147,6 @@ impl OrchestratorContext {
             text_anchor,
             video,
             video_preparation,
-            video_prompt_write,
             workflow,
             prompt_client,
             prompt_context_source,

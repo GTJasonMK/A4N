@@ -126,7 +126,6 @@ pub struct OrchestratorContext {
     video: VideoApplication,
     pub(crate) video_preparation:
         Arc<dyn a4n_video_host_contract::preparation::VideoPreparationPort>,
-    pub(crate) video_prompt_write: Arc<dyn a4n_api_contract::video::VideoPromptWritePort>,
     workflow: WorkflowApplication,
     prompt_client: Arc<dyn PromptClient>,
     prompt_context_source: a4n_api_contract::prompt::PromptContextSource,

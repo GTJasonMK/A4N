@@ -17,7 +17,7 @@ use a4n_video_host_contract::{
     ImportedVideoProperties,
     final_prompt::{FinalVideoPromptModelRequest, GenerateFinalVideoPromptInput},
     frame_generation::{FramePromptModelRequest, FramePromptProgress, GenerateFramePromptInput},
-    preparation::{PreparedVideoPromptMaterials, ReferenceMediaVideoTarget},
+    preparation::ReferenceMediaVideoTarget,
     segment_plan::{GenerateVideoSegmentPlanInput, SegmentPlanHostRequest},
 };
 pub use a4n_worker_contract::{WorkerEnvelope, WorkerResponse};
@@ -26,7 +26,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 pub const VIDEO_RECORD_WORKER_ID: &str = "video-record-worker";
-pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v30";
+pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v32";
 pub const VIDEO_RECORD_CAPABILITY: &str = "video.record.read";
 pub const VIDEO_RECORD_MUTATION_CAPABILITY: &str = "video.record.mutation";
 pub const VIDEO_PROMPT_CAPABILITY: &str = "video.prompt.read";
@@ -40,7 +40,6 @@ pub const VIDEO_PROMPT_GENERATE_OPERATION: &str = "video.prompt.generate";
 pub const VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION: &str = "video.prompt.prepare_materials";
 pub const VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION: &str = "video.prompt.prepare_context";
 pub const VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION: &str = "video.prompt.validate_segment_plan";
-pub const VIDEO_PROMPT_VALIDATE_OUTPUT_OPERATION: &str = "video.prompt.validate_output";
 pub const VIDEO_PROMPT_VALIDATE_SOURCE_OPERATION: &str = "video.prompt.validate_source";
 pub const VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION: &str = "video.prompt.prepare_chapter";
 pub const VIDEO_REFERENCE_MEDIA_PREPARE_OPERATION: &str = "video.reference_media.prepare";
@@ -88,13 +87,18 @@ pub enum VideoPromptGenerationRequest<'a> {
 #[serde(rename_all = "snake_case")]
 pub enum VideoPromptWorkerFrame<'a> {
     Progress(FramePromptProgress),
-    Model {
-        request: FramePromptModelRequest<'a>,
-        materials: Option<Cow<'a, PreparedVideoPromptMaterials>>,
-    },
+    Model(FramePromptModelRequest<'a>),
     FinalModel(FinalVideoPromptModelRequest<'a>),
+    Validation(Result<serde_json::Value, a4n_worker_contract::WorkerError>),
     SegmentPlan(SegmentPlanHostRequest<'a>),
     Result(WorkerResponse<Vec<ChapterVideoPromptRecord>>),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum VideoPromptModelHostReply {
+    Validate(String),
+    Completed(Box<a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

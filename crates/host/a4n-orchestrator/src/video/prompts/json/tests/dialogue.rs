@@ -61,11 +61,9 @@ fn derives_dialogue_source_span_ids_from_current_segment() {
 #[test]
 fn revalidates_internal_dialogue_source_span_ids_from_stored_prompt() {
     use a4n_video_host_contract::prompt_output::{
-        FinalVideoPromptKind, GeneratedVideoPromptShot, ValidateVideoPromptOutputInput,
-        VideoPromptOutputValidation,
+        FinalVideoPromptKind, GeneratedVideoPromptShot,
     };
-    use a4n_video_record_worker::prompt_output::validate_video_prompt_output;
-    use std::borrow::Cow;
+    use a4n_video_record_worker::prompt_output::validate_saved_video;
 
     let raw = response_from_shots(vec![valid_shot_value(1)]);
     let mut shots = parse_with_valid_segments(&raw)
@@ -87,20 +85,9 @@ fn revalidates_internal_dialogue_source_span_ids_from_stored_prompt() {
     );
 
     let validate = |shot| {
-        let input = ValidateVideoPromptOutputInput {
-            project_id: 1,
-            prompt_output_language: "zh_cn".into(),
-            validation: VideoPromptOutputValidation::SavedVideos {
-                kind: FinalVideoPromptKind::Api,
-                prompts: vec![Cow::Owned(GeneratedVideoPromptShot::Api(Box::new(shot)))],
-                sources: HashMap::from([(1, (*segment).into())]),
-                label: "视频提示词".into(),
-            },
-        };
-        let wire_value = serde_json::to_value(input).unwrap();
-        validate_video_prompt_output(serde_json::from_value(wire_value).unwrap())
+        validate_saved_video(FinalVideoPromptKind::Api, GeneratedVideoPromptShot::Api(Box::new(shot)), segment, PromptOutputLanguage::ZhCn, "视频提示词")
     };
-    assert_eq!(validate(shot.clone()).unwrap(), Value::Null);
+    validate(shot.clone()).unwrap();
     let mut stale = shot;
     stale.dialogue_beats[0]["source_span_ids"] = json!(["ch1:s1:f2"]);
     let error = validate(stale).expect_err("saved dialogue must refer to its current segment");

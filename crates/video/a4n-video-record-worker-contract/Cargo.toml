@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 a4n-api-contract = { workspace = true }
 a4n-domain = { workspace = true }
+a4n-llm-context = { workspace = true }
 a4n-video-host-contract = { workspace = true }
 a4n-worker-contract = { workspace = true }
 

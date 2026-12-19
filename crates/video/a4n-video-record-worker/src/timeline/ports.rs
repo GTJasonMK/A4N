@@ -19,7 +19,6 @@ use a4n_video_host_contract::preparation::{
 use a4n_video_host_contract::prompt_context::{
     PrepareVideoPromptContextInput, PreparedVideoPromptContext,
 };
-use a4n_video_host_contract::prompt_output::ValidateVideoPromptOutputInput;
 use a4n_video_host_contract::timeline::{
     PrepareInsertedSegmentDraftInput, PreparedInsertedSegmentDraft,
     ValidateInsertedSegmentOutputInput,
@@ -119,13 +118,6 @@ impl VideoPreparationPort for VideoRecordApplication {
         input: ValidateVideoSegmentPlanInput<'_>,
     ) -> Result<Vec<a4n_video_contract::VideoSegmentPlanV2>, AppError> {
         crate::validate_video_segment_plan(input.validation)
-    }
-
-    async fn validate_video_prompt_output(
-        &self,
-        input: ValidateVideoPromptOutputInput<'_>,
-    ) -> Result<Value, AppError> {
-        crate::prompt_output::validate_video_prompt_output(input)
     }
 
     async fn prepare_assembly_insert(

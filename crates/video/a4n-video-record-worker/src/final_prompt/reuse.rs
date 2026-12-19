@@ -1,13 +1,10 @@
-use std::{borrow::Cow, collections::HashMap};
-
 use a4n_domain::{prompt_language::PromptOutputLanguage, video_prompt::ChapterVideoPromptRecord};
 use a4n_error::AppError;
 use a4n_video_contract::VideoSegmentPlanV2;
 use a4n_video_host_contract::{
     prompt_context::FinalPromptMode,
     prompt_output::{
-        ChatVideoPromptShot, FinalVideoPromptKind, GeneratedVideoPromptShot,
-        ValidateVideoPromptOutputInput, VideoPromptOutputValidation, VideoPromptShot,
+        ChatVideoPromptShot, FinalVideoPromptKind, GeneratedVideoPromptShot, VideoPromptShot,
     },
 };
 
@@ -80,15 +77,5 @@ pub(super) fn validate_saved_prompt(
             })),
         )
     };
-    crate::prompt_output::validate_video_prompt_output(ValidateVideoPromptOutputInput {
-        project_id: row.project_id,
-        prompt_output_language: language.as_str().into(),
-        validation: VideoPromptOutputValidation::SavedVideos {
-            kind,
-            prompts: vec![Cow::Owned(prompt)],
-            sources: HashMap::from([(shot_number, segment.into())]),
-            label: label.into(),
-        },
-    })?;
-    Ok(())
+    crate::prompt_output::validate_saved_video(kind, prompt, segment, language, label)
 }

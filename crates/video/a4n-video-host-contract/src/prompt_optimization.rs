@@ -1,5 +1,6 @@
+use a4n_domain::workflow::UpsertWorkflowRunInput;
 use a4n_error::AppError;
-use a4n_llm_context::LlmContextManifest;
+use a4n_llm_context::ContextAwareJsonPromptDraft;
 use a4n_llm_provider_contract::provider::UsageInfo;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -15,23 +16,6 @@ pub fn video_prompt_optimization_call_key(prompt_id: i64) -> String {
 
 pub fn video_prompt_optimization_output_schema() -> Value {
     a4n_domain::json_contract::typed_output_schema::<OptimizedVideoPromptFields>()
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VideoPromptOptimizationRequest {
-    pub project_id: i64,
-    pub payload: String,
-    pub context_manifest: LlmContextManifest,
-    pub source_fingerprint_sha256: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BeginVideoPromptOptimization {
-    pub chapter_id: i64,
-    pub mode: String,
-    pub input_fingerprint_json: Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -77,11 +61,11 @@ pub trait VideoPromptOptimizationValidator: Send {
 #[async_trait::async_trait]
 pub trait VideoPromptOptimizationHost: Send {
     /// Return the audit of the prepared request for the workflow fingerprint.
-    async fn prepare(&mut self, input: VideoPromptOptimizationRequest) -> Result<Value, AppError>;
+    async fn prepare(&mut self, input: ContextAwareJsonPromptDraft) -> Result<Value, AppError>;
 
     async fn begin(
         &mut self,
-        input: BeginVideoPromptOptimization,
+        input: UpsertWorkflowRunInput,
     ) -> Result<VideoPromptOptimizationRun, AppError>;
 
     async fn model(

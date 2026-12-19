@@ -22,9 +22,10 @@ use a4n_video_contract::{
 use a4n_video_host_contract::{
     execution_unit::content_video_unit,
     frame_generation::{
-        FramePromptHost, FramePromptKind, FramePromptModelOutput, FramePromptModelRequest,
-        FramePromptProgress, GenerateFramePromptInput, VIDEO_FRAME_PROMPT_WORKFLOW_KIND,
+        FramePromptHost, FramePromptKind, FramePromptModelRequest, FramePromptProgress,
+        GenerateFramePromptInput, VIDEO_FRAME_PROMPT_WORKFLOW_KIND, frame_reference_image_ids,
     },
+    model_call::{VideoModelCall, build_video_context_packs, video_prompt_variables},
     preparation::{
         PrepareVideoPromptMaterialsInput, PreparedVideoPromptMaterials,
         PublishChapterVideoPromptsInput, VideoPreparationPort, VideoPromptMaterialScope,
@@ -36,7 +37,10 @@ use a4n_video_host_contract::{
         frame_prompts_for_execution, prompt_matches_generation_context_for_workflow,
         reference_slots_for_frame, video_generation_asset_fingerprint,
     },
-    prompt_output::{VideoFramePrompt, saved_frame_prompt, validate_storyboard_frame},
+    prompt_output::{
+        FramePromptOutputKind, VideoFramePrompt, VideoFramePromptDefaults, saved_frame_prompt,
+        validate_storyboard_frame,
+    },
 };
 use serde_json::{Value, json};
 
@@ -118,6 +122,7 @@ impl VideoRecordApplication {
             || input.source_metadata["content_sha256"].as_str() != Some(source_hash.as_str())
             || number <= 0
             || options["target_shot_number"].as_i64() != Some(i64::from(number))
+            || options["duration_secs"].as_i64() != Some(i64::from(input.duration_secs))
             || options["regenerate_existing"].as_bool() != Some(input.regenerate_existing)
             || options["prompt_batch_size"].as_i64() != Some(i64::from(input.prompt_batch_size))
         {
@@ -422,21 +427,137 @@ impl FrameGeneration<'_> {
         previous_frame_image_id: Option<i64>,
         message: &str,
     ) -> Result<ChapterVideoPromptSyncDraft, AppError> {
-        let FramePromptModelOutput { frame, trace } = host
+        let input = &self.input;
+        let duration_secs = self.unit.duration_secs;
+        let segment_number = self.unit.unit_number;
+        let prompt_name = input.kind.prompt_name();
+        let (source_text, selected_spans) = crate::model_request::scoped_source(
+            &input.source.content,
+            input.chapter_id,
+            self.materials.chapter_number,
+            &self.unit.prompt_segment.source_span_ids,
+        )?;
+        let variables = video_prompt_variables(
+            &input.variables,
+            &input.style,
+            self.language,
+            duration_secs,
+            &input.aspect_ratio,
+            &self.reference_ids,
+            &self.materials.available_assets,
+        );
+        let mut fingerprint_extra = json!({
+            "project_id": input.project_id,
+            "chapter_id": input.chapter_id,
+            "source_span_ids": selected_spans.iter().map(|span| &span.id).collect::<Vec<_>>(),
+            "frame_prompt_type": input.kind.prompt_type(),
+        });
+        let (output_kind, call_order, checkpoint_context) = match input.kind {
+            FramePromptKind::FirstFrame => {
+                fingerprint_extra["expected_frame_count"] = json!(1);
+                (FramePromptOutputKind::FirstFrame, 300, "首帧提示词断点")
+            }
+            FramePromptKind::Storyboard => {
+                fingerprint_extra["frame_number"] = json!(frame_number);
+                (
+                    FramePromptOutputKind::Storyboard {
+                        style: input.style.as_ref().into(),
+                        required_aspect_ratio: self
+                            .unit
+                            .prompt_segment
+                            .aspect_ratio
+                            .as_str()
+                            .into(),
+                    },
+                    300_i32.checked_add(frame_number).ok_or_else(|| {
+                        AppError::InvalidArgument("分镜提示词编号超过调用顺序范围".into())
+                    })?,
+                    "分镜提示词断点",
+                )
+            }
+            FramePromptKind::Boundary => {
+                fingerprint_extra["frame_number"] = json!(frame_number);
+                (
+                    FramePromptOutputKind::Boundary {
+                        style: input.style.as_ref().into(),
+                        required_aspect_ratios: vec![
+                            self.unit.prompt_segment.aspect_ratio.as_str().into(),
+                        ],
+                        previous_frame_image_id,
+                    },
+                    300 + frame_number,
+                    "边界帧提示词断点",
+                )
+            }
+        };
+        let defaults = VideoFramePromptDefaults {
+            frame_number,
+            duration_secs,
+            aspect_ratio: input.aspect_ratio.as_ref().into(),
+            segment_numbers: vec![segment_number],
+            reference_image_ids: frame_reference_image_ids(
+                &input.reference_image_ids,
+                previous_frame_image_id,
+            ),
+        };
+        let mut allowed_reference_ids = available_video_image_ids(
+            &self.materials.available_assets,
+            &input.reference_image_ids,
+        )?;
+        allowed_reference_ids.extend(previous_frame_image_id);
+        let call = VideoModelCall {
+            prompt_name: prompt_name.into(),
+            variables,
+            context_manifest: build_video_context_packs(
+                &source_text,
+                &[],
+                self.materials.project_context.as_ref(),
+                String::new(),
+            )?,
+            user_context: context,
+            prompt_dependencies: vec!["chapter_video_segment_plan".into(), prompt_name.into()],
+            fingerprint_extra,
+            call_key: input.kind.call_key(frame_number),
+            call_order,
+            temperature: 0.45,
+            checkpoint_context: checkpoint_context.into(),
+        };
+        let mut validated = None;
+        let trace = host
             .model(
                 FramePromptModelRequest {
                     frame_number,
-                    segment_number: self.unit.unit_number,
-                    duration_secs: self.unit.duration_secs,
-                    aspect_ratio: Cow::Borrowed(&self.unit.prompt_segment.aspect_ratio),
-                    source_span_ids: Cow::Borrowed(&self.unit.prompt_segment.source_span_ids),
+                    segment_number,
+                    duration_secs,
                     previous_frame_image_id,
-                    context,
+                    call,
                     message: Cow::Borrowed(message),
                 },
-                &self.materials,
+                &mut |raw: &str| {
+                    let frame = crate::prompt_output::validate_generated_frame(
+                        output_kind.clone(),
+                        raw,
+                        defaults.clone(),
+                        &allowed_reference_ids,
+                        self.language,
+                    )?;
+                    let checkpoint = if input.kind == FramePromptKind::FirstFrame {
+                        serde_json::to_value([&frame])
+                    } else {
+                        serde_json::to_value(&frame)
+                    }
+                    .map_err(|error| {
+                        AppError::InvalidArgument(format!(
+                            "{checkpoint_context} 序列化失败: {error}"
+                        ))
+                    })?;
+                    validated = Some(frame);
+                    Ok(checkpoint)
+                },
             )
             .await?;
+        let frame =
+            validated.ok_or_else(|| AppError::ConfigError("Host 未校验帧提示词输出".into()))?;
         if trace.workflow_run_id != Some(self.input.workflow_run_id)
             || trace.prompt_name != self.input.kind.prompt_name()
             || frame.frame_number != frame_number

@@ -237,8 +237,10 @@ if rg -n 'a4n_orchestrator::video::VideoPrompt(Timeline|Draft)ApplicationPort|Vi
     exit 1
 fi
 
-if ! rg -n 'impl VideoPromptWritePort for VideoRpcClient' \
-    crates/host/a4n-host-assembly/src/rpc/video.rs; then
+if ! rg -n 'impl a4n_api_contract::video::VideoPromptMutationApplicationPort' \
+    crates/host/a4n-host-assembly/src/rpc/video.rs \
+    || rg -n 'VideoPromptWritePort|impl VideoPromptMutationApplicationPort for OrchestratorContext' \
+    crates/host/a4n-api-contract/src crates/host/a4n-orchestrator/src; then
     printf 'Host video prompt writes must route to the Video Worker\n' >&2
     exit 1
 fi

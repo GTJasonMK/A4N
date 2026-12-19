@@ -9,11 +9,10 @@ use a4n_video_host_contract::preparation::{
 use a4n_video_host_contract::prompt_context::{
     FramePromptMode, PrepareVideoPromptContextInput, PreparedVideoPromptContext, VideoPromptContext,
 };
-use a4n_video_host_contract::prompt_output::ValidateVideoPromptOutputInput;
 use a4n_video_record_worker_contract::{
     VIDEO_PROMPT_GENERATE_OPERATION, VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION,
     VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION, VIDEO_PROMPT_PUBLISH_OPERATION,
-    VIDEO_PROMPT_VALIDATE_OUTPUT_OPERATION, VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION,
+    VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION,
 };
 use a4n_worker_contract::{WorkerEnvelope, WorkerFailure, WorkerPrincipalKind, WorkerResponse};
 use a4n_worker_runtime::worker_command_response;
@@ -78,10 +77,6 @@ pub(super) fn routes() -> Router<WorkerState> {
         .route(
             &format!("/v1/commands/{VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION}"),
             post(validate_segment_plan),
-        )
-        .route(
-            &format!("/v1/commands/{VIDEO_PROMPT_VALIDATE_OUTPUT_OPERATION}"),
-            post(validate_output),
         )
         .route(
             &format!("/v1/commands/{VIDEO_PROMPT_PUBLISH_OPERATION}"),
@@ -208,32 +203,6 @@ async fn validate_segment_plan(State(state): State<WorkerState>, request: Reques
                 request.payload.project_id,
             )?;
             crate::validate_video_segment_plan(request.payload.validation)
-                .map_err(a4n_worker_db_adapter::map_app_error)
-        },
-        unauthorized,
-    )
-    .await
-}
-
-async fn validate_output(State(state): State<WorkerState>, request: Request) -> Response {
-    let request = match validation_request::<ValidateVideoPromptOutputInput<'static>>(
-        &state, request,
-    )
-    .await
-    {
-        Ok(request) => request,
-        Err(response) => return response,
-    };
-    worker_command_response(
-        true,
-        request,
-        |request| async move {
-            validate_preparation_request(
-                &request,
-                VIDEO_PROMPT_VALIDATE_OUTPUT_OPERATION,
-                request.payload.project_id,
-            )?;
-            crate::prompt_output::validate_video_prompt_output(request.payload)
                 .map_err(a4n_worker_db_adapter::map_app_error)
         },
         unauthorized,

@@ -2,7 +2,7 @@ use a4n_domain::{
     prompt_language::{PromptOutputLanguage, with_prompt_output_language_metadata},
     video_prompt::{
         ChapterVideoPromptRecordFields, ChapterVideoPromptSyncDraft,
-        PROMPT_TYPE_FRAME_SEGMENT_PLAN, PROMPT_TYPE_VIDEO,
+        PROMPT_TYPE_FRAME_SEGMENT_PLAN, PROMPT_TYPE_VIDEO, PreparedVideoPromptGenerationTrace,
     },
 };
 use a4n_error::AppError;
@@ -11,7 +11,7 @@ use a4n_video_contract::{
     chapter_generation::expected_contract_version,
 };
 use a4n_video_host_contract::{
-    final_prompt::{FinalVideoPromptModelOutput, GenerateFinalVideoPromptInput},
+    final_prompt::GenerateFinalVideoPromptInput,
     prompt_context::FinalPromptMode,
     prompt_output::{GeneratedVideoPromptShot, VideoFramePrompt},
 };
@@ -27,7 +27,8 @@ pub(super) struct FinalPromptDraft<'a> {
     pub(super) assets: &'a Value,
     pub(super) asset_fingerprint: Value,
     pub(super) identity: Value,
-    pub(super) model: FinalVideoPromptModelOutput,
+    pub(super) prompt: GeneratedVideoPromptShot,
+    pub(super) trace: PreparedVideoPromptGenerationTrace,
 }
 
 pub(super) fn final_prompt_draft(
@@ -43,13 +44,12 @@ pub(super) fn final_prompt_draft(
         assets,
         asset_fingerprint,
         identity,
-        model,
+        prompt,
+        trace,
     } = input;
     let recipe = &input.recipe;
     let shot = unit.unit_number;
-    if model.prompt.shot_number() != shot
-        || model.trace.workflow_run_id != Some(input.workflow_run_id)
-    {
+    if prompt.shot_number() != shot || trace.workflow_run_id != Some(input.workflow_run_id) {
         return Err(AppError::InvalidArgument(
             "最终视频提示词结果与目标片段或工作流不一致".into(),
         ));
@@ -67,118 +67,116 @@ pub(super) fn final_prompt_draft(
         "source_prompt_type": PROMPT_TYPE_FRAME_SEGMENT_PLAN,
         "source": input.source_metadata,
     });
-    let (title, summary, visual, motion, negative, duration, aspect_ratio) =
-        match (mode, model.prompt) {
-            (FinalPromptMode::Chat, GeneratedVideoPromptShot::Chat(prompt)) => {
-                metadata["chat_video"] = prompt.chat_video;
-                metadata["generation_reference_image_ids"] = json!(segment.reference_image_ids);
+    let (title, summary, visual, motion, negative, duration, aspect_ratio) = match (mode, prompt) {
+        (FinalPromptMode::Chat, GeneratedVideoPromptShot::Chat(prompt)) => {
+            metadata["chat_video"] = prompt.chat_video;
+            metadata["generation_reference_image_ids"] = json!(segment.reference_image_ids);
+            (
+                prompt.title,
+                prompt.scene_summary,
+                prompt.chat_prompt,
+                None,
+                prompt.negative_prompt,
+                prompt.duration_secs,
+                prompt.aspect_ratio,
+            )
+        }
+        (mode, GeneratedVideoPromptShot::Api(prompt)) if mode != FinalPromptMode::Chat => {
+            let fields = metadata
+                .as_object_mut()
+                .expect("metadata starts as an object");
+            fields.extend(serde_json::Map::from_iter([
                 (
-                    prompt.title,
-                    prompt.scene_summary,
-                    prompt.chat_prompt,
-                    None,
-                    prompt.negative_prompt,
-                    prompt.duration_secs,
-                    prompt.aspect_ratio,
-                )
-            }
-            (mode, GeneratedVideoPromptShot::Api(prompt)) if mode != FinalPromptMode::Chat => {
-                let fields = metadata
-                    .as_object_mut()
-                    .expect("metadata starts as an object");
-                fields.extend(serde_json::Map::from_iter([
-                    (
-                        "shot".into(),
-                        json!({
-                            "shot_number": prompt.shot_number,
-                            "title": prompt.title,
-                            "scene_summary": prompt.scene_summary,
-                            "self_contained_context": prompt.self_contained_context,
-                            "start_state": prompt.start_state,
-                            "end_state": prompt.end_state,
-                            "transition_in": prompt.transition_in,
-                        }),
-                    ),
-                    (
-                        "self_contained_context".into(),
-                        prompt.self_contained_context,
-                    ),
-                    ("start_state".into(), prompt.start_state),
-                    ("end_state".into(), prompt.end_state),
-                    ("transition_in".into(), prompt.transition_in),
-                    ("blocking_plan".into(), prompt.blocking_plan),
-                    ("lighting_plan".into(), prompt.lighting_plan),
-                    ("emotion_action_beats".into(), prompt.emotion_action_beats),
-                    ("dialogue_beats".into(), prompt.dialogue_beats),
-                    ("cinematography_plan".into(), prompt.cinematography_plan),
-                    ("temporal_beats".into(), prompt.temporal_beats),
-                    ("reference_binding".into(), prompt.reference_binding),
-                    ("continuity_check".into(), prompt.continuity_check),
-                ]));
-                let by_number = |number| frames.iter().find(|frame| frame.frame_number == number);
-                match mode {
-                    FinalPromptMode::Boundary => {
-                        let (start, end) = unit
-                            .start_frame_number
-                            .zip(unit.end_frame_number)
-                            .ok_or_else(|| {
-                                AppError::InvalidArgument(format!(
-                                    "视频提示词 #{shot} 对应视频单元缺少边界帧编号"
-                                ))
-                            })?;
-                        let (first, last) = (by_number(start), by_number(end));
-                        if segment.director_constraints.is_none()
-                            && (first.is_none() || last.is_none())
-                        {
-                            return Err(AppError::InvalidArgument(format!(
-                                "视频提示词 #{shot} 缺少对应边界帧"
-                            )));
-                        }
-                        metadata["start_boundary_frame"] = json!(first);
-                        metadata["end_boundary_frame"] = json!(last);
-                    }
-                    FinalPromptMode::FirstFrame => {
-                        metadata["start_first_frame"] =
-                            if recipe.guidance_mode == VideoSegmentGuidanceModeV1::SystemFrames {
-                                json!(by_number(shot).ok_or_else(|| {
-                                    AppError::InvalidArgument(format!(
-                                        "视频提示词缺少片段 {shot} 的独立首帧提示词"
-                                    ))
-                                })?)
-                            } else {
-                                Value::Null
-                            };
-                    }
-                    FinalPromptMode::Storyboard => {
-                        metadata["storyboard_frame"] = json!(by_number(shot).ok_or_else(|| {
+                    "shot".into(),
+                    json!({
+                        "shot_number": prompt.shot_number,
+                        "title": prompt.title,
+                        "scene_summary": prompt.scene_summary,
+                        "self_contained_context": prompt.self_contained_context,
+                        "start_state": prompt.start_state,
+                        "end_state": prompt.end_state,
+                        "transition_in": prompt.transition_in,
+                    }),
+                ),
+                (
+                    "self_contained_context".into(),
+                    prompt.self_contained_context,
+                ),
+                ("start_state".into(), prompt.start_state),
+                ("end_state".into(), prompt.end_state),
+                ("transition_in".into(), prompt.transition_in),
+                ("blocking_plan".into(), prompt.blocking_plan),
+                ("lighting_plan".into(), prompt.lighting_plan),
+                ("emotion_action_beats".into(), prompt.emotion_action_beats),
+                ("dialogue_beats".into(), prompt.dialogue_beats),
+                ("cinematography_plan".into(), prompt.cinematography_plan),
+                ("temporal_beats".into(), prompt.temporal_beats),
+                ("reference_binding".into(), prompt.reference_binding),
+                ("continuity_check".into(), prompt.continuity_check),
+            ]));
+            let by_number = |number| frames.iter().find(|frame| frame.frame_number == number);
+            match mode {
+                FinalPromptMode::Boundary => {
+                    let (start, end) = unit
+                        .start_frame_number
+                        .zip(unit.end_frame_number)
+                        .ok_or_else(|| {
                             AppError::InvalidArgument(format!(
-                                "分镜视频提示词 #{shot} 缺少对应分镜提示词"
+                                "视频提示词 #{shot} 对应视频单元缺少边界帧编号"
                             ))
-                        })?);
-                        metadata["storyboard"] = json!({
-                            "prompt_number": shot,
-                            "image_id": prompt.reference_image_ids.first(),
-                        });
+                        })?;
+                    let (first, last) = (by_number(start), by_number(end));
+                    if segment.director_constraints.is_none() && (first.is_none() || last.is_none())
+                    {
+                        return Err(AppError::InvalidArgument(format!(
+                            "视频提示词 #{shot} 缺少对应边界帧"
+                        )));
                     }
-                    FinalPromptMode::Chat => unreachable!("Chat output handled above"),
+                    metadata["start_boundary_frame"] = json!(first);
+                    metadata["end_boundary_frame"] = json!(last);
                 }
-                (
-                    prompt.title,
-                    prompt.scene_summary,
-                    prompt.visual_prompt,
-                    Some(prompt.motion_prompt),
-                    prompt.negative_prompt,
-                    prompt.duration_secs,
-                    prompt.aspect_ratio,
-                )
+                FinalPromptMode::FirstFrame => {
+                    metadata["start_first_frame"] =
+                        if recipe.guidance_mode == VideoSegmentGuidanceModeV1::SystemFrames {
+                            json!(by_number(shot).ok_or_else(|| {
+                                AppError::InvalidArgument(format!(
+                                    "视频提示词缺少片段 {shot} 的独立首帧提示词"
+                                ))
+                            })?)
+                        } else {
+                            Value::Null
+                        };
+                }
+                FinalPromptMode::Storyboard => {
+                    metadata["storyboard_frame"] = json!(by_number(shot).ok_or_else(|| {
+                        AppError::InvalidArgument(format!(
+                            "分镜视频提示词 #{shot} 缺少对应分镜提示词"
+                        ))
+                    })?);
+                    metadata["storyboard"] = json!({
+                        "prompt_number": shot,
+                        "image_id": prompt.reference_image_ids.first(),
+                    });
+                }
+                FinalPromptMode::Chat => unreachable!("Chat output handled above"),
             }
-            _ => {
-                return Err(AppError::InvalidArgument(format!(
-                    "{}输出类型不匹配",
-                    mode.label()
-                )));
-            }
-        };
+            (
+                prompt.title,
+                prompt.scene_summary,
+                prompt.visual_prompt,
+                Some(prompt.motion_prompt),
+                prompt.negative_prompt,
+                prompt.duration_secs,
+                prompt.aspect_ratio,
+            )
+        }
+        _ => {
+            return Err(AppError::InvalidArgument(format!(
+                "{}输出类型不匹配",
+                mode.label()
+            )));
+        }
+    };
     let negative = negative.trim();
     Ok(ChapterVideoPromptSyncDraft {
         fields: ChapterVideoPromptRecordFields {
@@ -200,6 +198,6 @@ pub(super) fn final_prompt_draft(
             reference_image_ids_json: Some(json!(recipe.provider_reference_image_ids())),
             metadata_json: Some(with_prompt_output_language_metadata(metadata, language)),
         },
-        generation_trace: Some(model.trace),
+        generation_trace: Some(trace),
     })
 }

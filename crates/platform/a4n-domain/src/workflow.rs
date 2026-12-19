@@ -13,6 +13,26 @@ pub use status::*;
 pub use validation::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertWorkflowRunInput {
+    pub business_key: String,
+    pub workflow_kind: String,
+    pub project_id: Option<i64>,
+    pub root_project_id: Option<i64>,
+    pub source_snapshot_id: Option<i64>,
+    pub scope_table: Option<String>,
+    pub scope_id: Option<i64>,
+    pub chapter_id: Option<i64>,
+    pub mode: Option<String>,
+    pub input_fingerprint_json: Option<Value>,
+    pub status: String,
+    pub current_step_key: Option<String>,
+    pub active_task_id: Option<String>,
+    pub can_resume: bool,
+    pub resume_block_reason: Option<String>,
+    pub error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowRunProgressSummary {
     pub current: u32,
     pub total: u32,

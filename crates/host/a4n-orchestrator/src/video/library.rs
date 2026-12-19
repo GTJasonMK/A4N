@@ -8,12 +8,9 @@ use a4n_domain::image::{
 use a4n_domain::media::GeneratedImageRecord;
 use std::collections::HashSet;
 
-mod validation;
-
 pub(super) use a4n_video_host_contract::preparation::{
     MAX_VIDEO_LIBRARY_IMAGE_IDS, MAX_VIDEO_PROMPT_REFERENCE_IMAGE_IDS as MAX_REFERENCE_IMAGE_IDS,
 };
-pub(super) use validation::available_video_image_ids;
 
 pub fn resolve_video_reference_image_project_ids(
     requested_project_ids: Vec<i64>,

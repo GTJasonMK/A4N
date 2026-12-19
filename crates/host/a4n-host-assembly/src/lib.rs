@@ -22,7 +22,8 @@ use a4n_runtime::{
 use a4n_task_runtime::persistent::PersistentTaskQueue;
 use rpc::{
     AgentRpcClient, AssetGraphRpcClient, CanvasRpcClient, GalgameRpcClient, ImportReviewRpcClient,
-    MangaRpcClient, SourceSnapshotRpcClient, VideoMediaRpcClient, VideoRpcClient,
+    MangaRpcClient, SourceSnapshotRpcClient, VideoMediaRpcClient,
+    VideoPromptMutationApplicationAdapter, VideoRpcClient,
 };
 macro_rules! selected_port {
     ($client:expr, $trait:path, $capability:literal) => {{
@@ -99,13 +100,16 @@ pub async fn initialize_runtime_with_ports(
         novel_planning_publication,
         agent_rpc.clone(),
         video_rpc.clone(),
-        video_rpc.clone(),
         |provider_port| {
             let (provider_facade, llm, embedding) = bootstrap.create_provider(provider_port)?;
             provider_runtime = Some(provider_facade);
             Ok((llm, embedding))
         },
     )?);
+    let video_prompt_mutation_application = Arc::new(VideoPromptMutationApplicationAdapter::new(
+        video_rpc.clone(),
+        orchestrator.clone(),
+    ));
     let auth_application = Arc::new(orchestrator.auth_application());
 
     let prompt_read_application = orchestrator.clone();
@@ -673,7 +677,7 @@ pub async fn initialize_runtime_with_ports(
             record_lifecycle_application: orchestrator.clone(),
             canvas_media_application: orchestrator.clone(),
             prompt_read_application: video_rpc.clone(),
-            prompt_mutation_application: orchestrator.clone(),
+            prompt_mutation_application: video_prompt_mutation_application,
             prompt_timeline_application: video_rpc.clone(),
             segment_plan_application: video_rpc,
             provider_config: orchestrator.clone(),

@@ -333,7 +333,7 @@ impl OrchestratorContext {
         self.upsert_workflow_run(input).await
     }
 
-    pub(crate) async fn begin_or_resume_workflow_run_validated(
+    pub async fn begin_or_resume_workflow_run_validated(
         &self,
         input: UpsertWorkflowRunInput,
     ) -> Result<WorkflowRunSummary, AppError> {
@@ -354,7 +354,7 @@ impl OrchestratorContext {
             .await
     }
 
-    pub(crate) async fn finalize_workflow_result<T>(
+    pub async fn finalize_workflow_result<T>(
         &self,
         workflow_run_id: i64,
         result: Result<T, AppError>,

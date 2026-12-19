@@ -18,11 +18,11 @@ pub use self::ledger::LlmContextLedger;
 pub use self::manifest::{render_context_manifest_user_content, validate_context_manifest};
 pub use self::planner::ContextBudgetPlanner;
 pub use self::request::{
-    ContextAwareJsonLlmRequestInput, chat_request_with_workflow_run_id,
-    context_aware_prompt_request, context_aware_prompt_request_with_history,
-    context_aware_system_user_json_llm_request, context_aware_system_user_llm_request,
-    context_manifest_dynamic_messages, preview_context_aware_chat_request,
-    replace_request_user_content_from_manifest,
+    ContextAwareJsonLlmRequestInput, ContextAwareJsonPromptDraft,
+    chat_request_with_workflow_run_id, context_aware_prompt_request,
+    context_aware_prompt_request_with_history, context_aware_system_user_json_llm_request,
+    context_aware_system_user_llm_request, context_manifest_dynamic_messages,
+    preview_context_aware_chat_request, replace_request_user_content_from_manifest,
 };
 pub use a4n_llm_provider_contract::estimate_context_tokens;
 

@@ -5,7 +5,7 @@ use std::path::Path;
 use a4n_prompt_engine::TeraPromptEngine;
 use serde_json::{Value, json};
 
-use super::{ChapterVideoSourceContext, build_final_video_context_manifest};
+use super::{ChapterVideoSourceContext, VideoContextManifestInput, build_video_context_manifest};
 
 const PROJECT_ID: i64 = 1;
 
@@ -62,14 +62,16 @@ fn final_video_context_manifest_excludes_internal_source_fields() {
         summary: Some("窗边对白"),
         analysis: Some(&analysis),
     };
-    let manifest = build_final_video_context_manifest(
-        &engine,
-        PROJECT_ID,
-        &HashMap::new(),
-        &source,
-        &["chapter_video_prompt"],
-        "请根据以下 JSON 输入生成视频提示词".to_string(),
-    )
+    let manifest = build_video_context_manifest(VideoContextManifestInput {
+        prompt_renderer: &engine,
+        project_id: PROJECT_ID,
+        variables: &HashMap::new(),
+        source: &source,
+        prompt_names: &["chapter_video_prompt"],
+        previous_outputs: &[],
+        project_context: None,
+        dynamic_user_content: "请根据以下 JSON 输入生成视频提示词".into(),
+    })
     .expect("final video context manifest should build");
     let manifest_json = serde_json::to_value(&manifest).expect("manifest should serialize");
     let manifest_text = serde_json::to_string(&manifest_json).expect("manifest text");

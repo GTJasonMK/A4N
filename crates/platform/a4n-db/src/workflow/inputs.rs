@@ -2,6 +2,8 @@ use a4n_progress::ProgressMeta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use a4n_domain::workflow::UpsertWorkflowRunInput;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ListWorkflowRunsInput {
@@ -29,26 +31,6 @@ pub struct GetWorkflowRunInput {
 
 fn include_checkpoint_details_by_default() -> bool {
     true
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpsertWorkflowRunInput {
-    pub business_key: String,
-    pub workflow_kind: String,
-    pub project_id: Option<i64>,
-    pub root_project_id: Option<i64>,
-    pub source_snapshot_id: Option<i64>,
-    pub scope_table: Option<String>,
-    pub scope_id: Option<i64>,
-    pub chapter_id: Option<i64>,
-    pub mode: Option<String>,
-    pub input_fingerprint_json: Option<Value>,
-    pub status: String,
-    pub current_step_key: Option<String>,
-    pub active_task_id: Option<String>,
-    pub can_resume: bool,
-    pub resume_block_reason: Option<String>,
-    pub error_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

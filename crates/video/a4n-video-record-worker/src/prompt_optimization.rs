@@ -22,7 +22,10 @@ use a4n_domain::{
     source_text_hash as source_content_sha256,
 };
 use a4n_error::AppError;
-use a4n_llm_context::{COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft};
+use a4n_llm_context::{
+    COMPRESSION_FULL_RAW, ContextAwareJsonPromptDraft, LlmContextLedger, LlmContextLedgerPackDraft,
+};
+use a4n_llm_provider_contract::provider::LlmTraceContext;
 use a4n_video_contract::{
     chapter_generation::expected_contract_version,
     prompt_text::{
@@ -33,10 +36,10 @@ use a4n_video_contract::{
 };
 use a4n_video_host_contract::{
     prompt_optimization::{
-        BeginVideoPromptOptimization, OPTIMIZATION_PROMPT_NAME, OPTIMIZATION_USER_PROMPT_NAME,
-        OptimizedVideoPromptFields, VideoPromptOptimizationHost, VideoPromptOptimizationRequest,
-        VideoPromptOptimizationRun, VideoPromptOptimizationValidator,
-        video_prompt_optimization_call_key,
+        OPTIMIZATION_PROMPT_NAME, OPTIMIZATION_USER_PROMPT_NAME, OptimizedVideoPromptFields,
+        VIDEO_PROMPT_OPTIMIZATION_ASSEMBLY_CALL_KEY, VideoPromptOptimizationHost,
+        VideoPromptOptimizationValidator, video_prompt_optimization_call_key,
+        video_prompt_optimization_output_schema,
     },
     prompt_output::validate_chat_video_prompt_text,
 };
@@ -118,14 +121,36 @@ impl VideoRecordApplication {
             .prepare_video_prompt_optimization(target, input, host)
             .await?;
         let run = host
-            .begin(BeginVideoPromptOptimization {
-                chapter_id: prepared.prompt.chapter_id,
-                mode: prepared.prompt.workflow_mode.clone(),
-                input_fingerprint_json: prepared.input_fingerprint_json.clone(),
+            .begin(a4n_domain::workflow::UpsertWorkflowRunInput {
+                business_key: format!(
+                    "video_prompt_optimization:{}:{}",
+                    prepared.prompt.project_id, prepared.prompt.id
+                ),
+                workflow_kind: a4n_video::VIDEO_PROMPT_OPTIMIZATION_WORKFLOW_KIND.into(),
+                project_id: Some(prepared.prompt.project_id),
+                root_project_id: None,
+                source_snapshot_id: None,
+                scope_table: Some("chapter_video_prompt".into()),
+                scope_id: Some(prepared.prompt.id),
+                chapter_id: Some(prepared.prompt.chapter_id),
+                mode: Some(prepared.prompt.workflow_mode.clone()),
+                input_fingerprint_json: Some(prepared.input_fingerprint_json.clone()),
+                status: a4n_domain::workflow::WORKFLOW_STATUS_RUNNING.into(),
+                current_step_key: Some(prepared.call_key.clone()),
+                active_task_id: None,
+                can_resume: true,
+                resume_block_reason: None,
+                error_message: None,
             })
             .await?;
-        self.execute_video_prompt_optimization(user_id, run, prepared, host)
-            .await
+        self.execute_video_prompt_optimization(
+            user_id,
+            run.workflow_run_id,
+            run.input_fingerprint_sha256,
+            prepared,
+            host,
+        )
+        .await
     }
 
     async fn prepare_video_prompt_optimization(
@@ -231,16 +256,13 @@ impl VideoRecordApplication {
     async fn execute_video_prompt_optimization(
         &self,
         user_id: i64,
-        run: VideoPromptOptimizationRun,
+        workflow_run_id: i64,
+        input_fingerprint_sha256: String,
         prepared: PreparedVideoPromptOptimization,
         host: &mut dyn VideoPromptOptimizationHost,
     ) -> Result<VideoPromptMutationOutcome, AppError> {
         let generation_input_fingerprint_sha256 =
             generation_checkpoint_fingerprint_sha256(&prepared.input_fingerprint_json)?;
-        let VideoPromptOptimizationRun {
-            workflow_run_id,
-            input_fingerprint_sha256,
-        } = run;
         let mut request_audit_json = prepared.input_fingerprint_json["request"].clone();
         let trace = request_audit_json
             .get_mut("trace_context")
@@ -462,7 +484,7 @@ fn build_video_prompt_optimization_request(
     instruction: &str,
     prompt_output_language: PromptOutputLanguage,
     prompt_kind: VideoPromptOptimizationKind,
-) -> Result<VideoPromptOptimizationRequest, AppError> {
+) -> Result<ContextAwareJsonPromptDraft, AppError> {
     let payload = serde_json::to_string(&build_video_prompt_optimization_contract(
         prompt_output_language,
         prompt_kind,
@@ -500,11 +522,25 @@ fn build_video_prompt_optimization_request(
         "prompt_output_language": prompt_output_language.as_str(),
         "prompt_names": [OPTIMIZATION_PROMPT_NAME, OPTIMIZATION_USER_PROMPT_NAME],
     }))?);
-    Ok(VideoPromptOptimizationRequest {
-        project_id: prompt.project_id,
-        payload,
+    Ok(ContextAwareJsonPromptDraft {
+        prompt_name: OPTIMIZATION_PROMPT_NAME.into(),
+        assembly_call_key: VIDEO_PROMPT_OPTIMIZATION_ASSEMBLY_CALL_KEY.into(),
+        variables: std::collections::HashMap::from([("payload".into(), json!(payload))]),
         context_manifest,
-        source_fingerprint_sha256,
+        temperature: Some(0.25),
+        output_schema: video_prompt_optimization_output_schema(),
+        trace_context: LlmTraceContext {
+            project_id: Some(prompt.project_id),
+            root_project_id: None,
+            workflow: a4n_video::VIDEO_PROMPT_OPTIMIZATION_WORKFLOW_KIND.into(),
+            step_key: "optimize_chapter_video_prompt".into(),
+            generation_run_id: None,
+            workflow_run_id: None,
+            call_key: Some(video_prompt_optimization_call_key(prompt.id)),
+            input_fingerprint_sha256: Some(source_fingerprint_sha256),
+            context_plan_json: None,
+            context_pack_refs_json: None,
+        },
     })
 }
 
@@ -883,7 +919,7 @@ mod tests {
             json!({"instruction": "让镜头动作更具体，但不要改变空间关系"})
         );
         for term in INTERNAL_VIDEO_PROMPT_TERMS {
-            assert!(first.payload.contains(term));
+            assert!(first.variables["payload"].as_str().unwrap().contains(term));
         }
         let second = build_video_prompt_optimization_request(
             &prompt,
@@ -892,11 +928,11 @@ mod tests {
             VideoPromptOptimizationKind::ProviderVideo,
         )
         .unwrap();
-        assert_eq!(first.payload, second.payload);
+        assert_eq!(first.variables, second.variables);
         assert_eq!(first.context_manifest.packs, second.context_manifest.packs);
         assert_ne!(
-            first.source_fingerprint_sha256,
-            second.source_fingerprint_sha256
+            first.trace_context.input_fingerprint_sha256,
+            second.trace_context.input_fingerprint_sha256
         );
     }
 }

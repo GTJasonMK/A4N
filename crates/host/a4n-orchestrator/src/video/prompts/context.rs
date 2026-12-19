@@ -20,7 +20,7 @@ pub(in crate::video) use self::builders::{
 };
 pub(in crate::video) use self::ledger::{
     VIDEO_PREVIOUS_OUTPUT_SHOOTING_SCRIPT, VideoContextManifestInput, VideoContextPreviousOutput,
-    build_final_video_context_manifest, build_video_context_manifest,
+    build_video_context_manifest, record_prompt_dependencies,
 };
 pub(in crate::video) use self::validation::validate_prompt_options;
 pub(in crate::video) use self::validation::validate_prompt_options_with_reference_limit;

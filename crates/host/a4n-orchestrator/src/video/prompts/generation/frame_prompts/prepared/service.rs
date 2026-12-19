@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use a4n_domain::source_spans::source_spans_for_content;
+use a4n_video_host_contract::model_call::video_prompt_variables;
 use a4n_video_host_contract::preparation::{
     PrepareVideoPromptMaterialsInput, PreparedVideoPromptMaterials, VideoPromptMaterialScope,
 };
@@ -10,7 +11,7 @@ use super::super::{
     AppError, ChapterVideoPromptOptions, ChapterVideoSourceContext, OrchestratorContext,
     video_source_metadata,
 };
-use super::{PreparedVideoPromptInputs, video_prompt_variables};
+use super::PreparedVideoPromptInputs;
 
 impl OrchestratorContext {
     pub(in crate::video) async fn prepare_video_prompt_inputs(
@@ -46,7 +47,15 @@ impl OrchestratorContext {
             .await?;
         let source_spans = source_spans_for_content(chapter_id, chapter_number, source.content);
         let reference_ids = json!(options.reference_image_ids);
-        let vars = video_prompt_variables(variables, &options, &reference_ids, &available_assets);
+        let vars = video_prompt_variables(
+            variables,
+            &options.style,
+            options.prompt_output_language,
+            options.duration_secs,
+            &options.aspect_ratio,
+            &reference_ids,
+            &available_assets,
+        );
         let ChapterVideoPromptOptions {
             style,
             prompt_output_language,

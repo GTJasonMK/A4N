@@ -12,6 +12,7 @@ a4n-db-models = { workspace = true }
 a4n-domain = { workspace = true }
 a4n-error = { workspace = true }
 a4n-llm-context = { workspace = true }
+a4n-llm-provider-contract = { workspace = true }
 a4n-progress = { workspace = true }
 a4n-prompt = { workspace = true }
 a4n-video = { workspace = true }

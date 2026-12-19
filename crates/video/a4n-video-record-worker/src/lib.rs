@@ -35,6 +35,7 @@ mod assembly;
 mod chapter_generation;
 mod final_prompt;
 mod frame_generation;
+mod model_request;
 mod mutations;
 mod prompt_context;
 mod prompt_generation;
