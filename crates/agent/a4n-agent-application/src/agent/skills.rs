@@ -304,7 +304,7 @@ fn skill_descriptor(skill: &BuiltinSkill, enabled: bool) -> AgentSkillDescriptor
         description: skill.description.into(),
         version: skill.version.into(),
         source: "builtin".into(),
-        content_hash: a4n_db::agent::sha256_hex(skill.content),
+        content_hash: a4n_domain::source_text_hash(skill.content),
         capabilities: skill
             .capabilities
             .iter()
@@ -339,7 +339,7 @@ mod tests {
             assert_eq!(descriptor.source, "builtin");
             assert_eq!(
                 descriptor.content_hash,
-                a4n_db::agent::sha256_hex(skill.content)
+                a4n_domain::source_text_hash(skill.content)
             );
         }
         assert_eq!(applicable_skills("director").len(), 2);

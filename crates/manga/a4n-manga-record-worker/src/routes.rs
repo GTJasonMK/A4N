@@ -1,10 +1,10 @@
 use a4n_manga_record_worker_contract::{
     MANGA_ARTIFACT_LIST_OPERATION, MANGA_ARTIFACT_SAVE_OPERATION, MANGA_DELETION_PREVIEW_OPERATION,
-    MANGA_PAGE_IMAGE_PREPARE_OPERATION, MANGA_PIPELINE_CAPABILITY,
-    MANGA_PIPELINE_CHECK_STAGE_OPERATION, MANGA_PIPELINE_SOURCE_OPERATION,
-    MANGA_PIPELINE_STATUS_OPERATION, MANGA_PIPELINE_STATUSES_OPERATION,
-    MANGA_PROMPT_UPDATE_OPERATION, MANGA_RECORD_CAPABILITY, MANGA_RECORD_DELETE_OPERATION,
-    MANGA_RECORD_LIST_OPERATION, MANGA_RECORD_MUTATION_CAPABILITY,
+    MANGA_PAGE_IMAGE_PREPARE_OPERATION, MANGA_PAGE_IMAGE_PUBLISH_OPERATION,
+    MANGA_PIPELINE_BEGIN_WORKFLOW_OPERATION, MANGA_PIPELINE_CAPABILITY,
+    MANGA_PIPELINE_SOURCE_OPERATION, MANGA_PIPELINE_STATUS_OPERATION,
+    MANGA_PIPELINE_STATUSES_OPERATION, MANGA_PROMPT_UPDATE_OPERATION, MANGA_RECORD_CAPABILITY,
+    MANGA_RECORD_DELETE_OPERATION, MANGA_RECORD_LIST_OPERATION, MANGA_RECORD_MUTATION_CAPABILITY,
     MANGA_RECORD_WORKER_CONTRACT_VERSION, MANGA_REFERENCE_BIND_OPERATION,
     MANGA_REFERENCE_PREPARE_OPERATION, MANGA_REFERENCE_PUBLISH_OPERATION,
     MANGA_SOURCE_PREPARE_OPERATION,
@@ -119,8 +119,8 @@ pub(super) fn router(state: WorkerState) -> axum::Router {
             command(|state, request| async move { state.prepare_pipeline_source(request).await }),
         )
         .route(
-            &format!("/v1/commands/{MANGA_PIPELINE_CHECK_STAGE_OPERATION}"),
-            command(|state, request| async move { state.check_new_stage(request).await }),
+            &format!("/v1/commands/{MANGA_PIPELINE_BEGIN_WORKFLOW_OPERATION}"),
+            command(|state, request| async move { state.begin_pipeline_workflow(request).await }),
         )
         .route(
             &format!("/v1/commands/{MANGA_SOURCE_PREPARE_OPERATION}"),
@@ -157,6 +157,10 @@ pub(super) fn router(state: WorkerState) -> axum::Router {
         .route(
             &format!("/v1/commands/{MANGA_PAGE_IMAGE_PREPARE_OPERATION}"),
             command(|state, request| async move { state.prepare_page_image(request).await }),
+        )
+        .route(
+            &format!("/v1/commands/{MANGA_PAGE_IMAGE_PUBLISH_OPERATION}"),
+            command(|state, request| async move { state.publish_page_image(request).await }),
         )
         .route(
             &format!("/v1/commands/{MANGA_REFERENCE_PUBLISH_OPERATION}"),

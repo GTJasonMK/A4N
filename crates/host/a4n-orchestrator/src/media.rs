@@ -16,7 +16,7 @@ pub(crate) use image::batch::application::{
 };
 pub(crate) use image::generation::generated_image_record_summary;
 pub(crate) use image::generation::{
-    ImageGenerationExecutionInput, ImageGenerationPostCommitAction, ImageGenerationWorkflowBinding,
+    ImageGenerationExecutionInput, ImageGenerationWorkflowBinding,
     image_generation_request_trace_json,
 };
 

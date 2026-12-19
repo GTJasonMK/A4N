@@ -935,6 +935,17 @@ def generate_bundle_manifest(options)
       "sha256" => sha256(file)
     }
   end.sort_by { |entry| entry.fetch("path") }
+  if options[:capability_only]
+    core = capability_package_selection(root, "core", service_catalog, worker_catalog, tool_catalog)
+    extension = binary_extension(target)
+    core_process_paths = core.fetch(:tools).map { |binary| "bin/#{binary}#{extension}" }
+    core_runtime = %r{\Abin/services/(?:liba4n_db\.(?:so|dylib)|a4n_db\.dll|(?:lib)?std-[0-9a-f]+\.(?:so|dylib|dll))\z}i
+    duplicated_core = files.filter_map do |entry|
+      path = entry.fetch("path")
+      path if core_process_paths.include?(path) || path.match?(core_runtime)
+    end
+    fail_with("capability bundle contains Core artifacts: #{duplicated_core.join(", ")}") unless duplicated_core.empty?
+  end
   manifest = {
     "schema_version" => catalog_schema_version(root, "installation.rs", "PACKAGE_BUNDLE_MANIFEST_SCHEMA_VERSION"),
     "package_ids" => package_ids,

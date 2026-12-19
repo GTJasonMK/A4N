@@ -2,7 +2,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use a4n_api_contract::image::GeneratedImageSummary;
 use a4n_api_contract::manga::{
-    MangaPageImageJob, MangaPageImagePlan, MangaReferenceBindingSummary,
+    MangaPageImageJob, MangaPageImagePlan, MangaRecordApplicationPort,
+    MangaReferenceBindingSummary, PublishMangaPageImageInput,
 };
 use a4n_canvas_contract::GenerateCanvasImageInput;
 use a4n_config::{ensure_image_size_supported, image_sizes_from_json};
@@ -43,10 +44,11 @@ use super::{
     contracts::{
         GenerateBatchImagesInput, GenerateGalgameImageInput, GeneratePageImageInput,
         GenerateSceneImageInput, ImageGenerationExecutionInput, ImageGenerationHostPort,
-        ImageGenerationPostCommitAction, ImageGenerationProgress, ImageGenerationWorkflowBinding,
-        ObjectProfileImageInput, ObjectProfileImagePromptOutput, PreparedImageGenerationRequest,
-        SceneProfileImageInput, SceneProfileImagePromptOutput,
+        ImageGenerationProgress, ImageGenerationWorkflowBinding, ObjectProfileImageInput,
+        ObjectProfileImagePromptOutput, PreparedImageGenerationRequest, SceneProfileImageInput,
+        SceneProfileImagePromptOutput,
     },
+    execution::{PublishImage, image_generation_publication_id},
 };
 
 const IMAGE_METADATA_SCHEMA_VERSION: u64 = 1;

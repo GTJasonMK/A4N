@@ -1,6 +1,7 @@
 use a4n_api_contract::manga::{MangaGenerationEvent, MangaPagePromptSourceSummary};
 use a4n_domain::media::GeneratedImageRecord;
 use a4n_error::AppError;
+use a4n_manga_record_worker_contract::PublishMangaPageImageInput;
 use a4n_progress::{ProgressPhaseKind, ProgressSeverity};
 use a4n_service_protocol::ProgressEvent;
 use serde_json::Value;
@@ -70,6 +71,7 @@ impl MangaRunContext<'_> {
         &self,
         page_slots: Option<GeneratedMangaPageSlots>,
         pages: Vec<GeneratedMangaPage>,
+        image: Option<PublishMangaPageImageInput>,
     ) -> Result<Vec<MangaPagePromptRecord>, AppError> {
         self.service
             .commit_pages(
@@ -81,6 +83,7 @@ impl MangaRunContext<'_> {
                     task_id: self.task_id,
                     page_slots,
                     pages,
+                    image,
                 },
             )
             .await

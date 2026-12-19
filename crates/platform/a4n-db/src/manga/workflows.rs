@@ -1,5 +1,7 @@
 use a4n_db_models::models::generation::{workflow_checkpoint, workflow_run};
-use a4n_domain::manga::{MangaPipelineArtifactStage, manga_deleted_checkpoint_keys};
+use a4n_domain::manga::{
+    MangaPipelineArtifactStage, manga_deleted_checkpoint_keys, manga_pipeline_business_key,
+};
 use a4n_error::AppError;
 use chrono::Utc;
 use sea_orm::{
@@ -9,13 +11,130 @@ use sea_orm::{
 
 use super::{MangaPromptRecordError, manga_record_database};
 
+#[cfg(feature = "manga-workflow")]
+pub async fn begin_manga_pipeline_workflow(
+    db: &impl crate::DbExecutor,
+    user_id: i64,
+    project_id: i64,
+    chapter_id: i64,
+    fingerprint: serde_json::Value,
+    task_id: &str,
+    resume: bool,
+) -> Result<i64, AppError> {
+    use a4n_db_models::models::{generation::generation_task_checkpoint, task::task_queue};
+    use a4n_domain::task_queue::TaskKind;
+
+    use crate::workflow::{
+        self, UpsertWorkflowRunInput, WORKFLOW_STATUS_INTERRUPTED, WORKFLOW_STATUS_RUNNING,
+        WorkflowWriteError,
+    };
+
+    let tx = db.begin().await?;
+    crate::generation::require_project_lifecycle_active_for_update(&tx, user_id, project_id)
+        .await
+        .map_err(WorkflowWriteError::from)?;
+    // Terminal task writes lock the same checkpoint before reading the queue binding.
+    let eligible = generation_task_checkpoint::Entity::find_by_id(task_id.to_owned())
+        .filter(generation_task_checkpoint::Column::RequestedByUserId.eq(user_id))
+        .filter(generation_task_checkpoint::Column::ProjectId.eq(project_id))
+        .filter(generation_task_checkpoint::Column::TaskKind.eq(TaskKind::MangaGeneration.as_str()))
+        .filter(generation_task_checkpoint::Column::TargetKind.eq("manga_pipeline"))
+        .filter(generation_task_checkpoint::Column::TargetId.eq(format!("chapter:{chapter_id}")))
+        .filter(generation_task_checkpoint::Column::Status.eq("running"))
+        .select_only()
+        .column(generation_task_checkpoint::Column::TaskId)
+        .lock_exclusive()
+        .into_tuple::<String>()
+        .one(&tx)
+        .await?;
+    if eligible.is_none() {
+        return Err(AppError::InvalidState {
+            current: "manga_pipeline_task_mismatch".into(),
+            operation: "登记漫画流水线".into(),
+        });
+    }
+    let task = task_queue::Entity::find_by_id(task_id.to_owned())
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("漫画任务不存在: {task_id}")))?;
+    let business_key = manga_pipeline_business_key(project_id, chapter_id);
+    let previous =
+        workflow::latest_workflow_run_by_business_key_for_update(&tx, &business_key).await?;
+    if let Some(previous) = previous
+        .as_ref()
+        .filter(|run| run.status == WORKFLOW_STATUS_RUNNING)
+    {
+        return if previous.active_task_id.as_deref() == Some(task_id)
+            && task.workflow_run_id == Some(previous.id)
+            && previous.input_fingerprint_json.as_ref() == Some(&fingerprint)
+        {
+            tx.commit().await?;
+            Ok(previous.id)
+        } else {
+            Err(AppError::InvalidState {
+                current: previous.status.clone(),
+                operation: "当前章节已有漫画流水线正在运行".into(),
+            })
+        };
+    }
+
+    let run = if resume {
+        workflow::require_workflow_package_admission(&tx, "manga_pipeline").await?;
+        let candidate = resumable_manga_workflow(&tx, project_id, chapter_id, &fingerprint).await?;
+        let run = workflow::locked_workflow_run_by_id(&tx, candidate.id).await?;
+        workflow::resume_locked_workflow_run(&tx, run, Some(task_id), None).await?
+    } else {
+        let input = UpsertWorkflowRunInput {
+            business_key,
+            workflow_kind: "manga_pipeline".into(),
+            project_id: Some(project_id),
+            root_project_id: None,
+            source_snapshot_id: None,
+            scope_table: Some("chapter".into()),
+            scope_id: Some(chapter_id),
+            chapter_id: Some(chapter_id),
+            mode: None,
+            input_fingerprint_json: Some(fingerprint),
+            status: WORKFLOW_STATUS_RUNNING.into(),
+            current_step_key: None,
+            active_task_id: Some(task_id.into()),
+            can_resume: true,
+            resume_block_reason: None,
+            error_message: None,
+        };
+        if let Some(previous) = previous.filter(|run| {
+            run.workflow_kind == "manga_pipeline"
+                && run.status == WORKFLOW_STATUS_INTERRUPTED
+                && run.input_fingerprint_json == input.input_fingerprint_json
+        }) {
+            workflow::restart_interrupted_workflow_run(&tx, previous.id, input).await?
+        } else {
+            workflow::upsert_workflow_run_in_transaction(&tx, input).await?
+        }
+    };
+    crate::queue::bind_locked_task_queue_row_to_workflow(&tx, task, run.id)
+        .await
+        .map_err(|error| match error {
+            crate::queue::TaskWorkflowBindingError::Conflict { current } => {
+                AppError::InvalidState {
+                    current: format!("task_queue.workflow_run_id={current}"),
+                    operation: "登记漫画流水线".into(),
+                }
+            }
+            crate::queue::TaskWorkflowBindingError::Database(error) => AppError::database(error),
+        })?;
+    tx.commit().await?;
+    Ok(run.id)
+}
+
 pub async fn resumable_manga_workflow(
     db: &impl crate::DbExecutor,
     project_id: i64,
     chapter_id: i64,
     input_fingerprint: &serde_json::Value,
 ) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError> {
-    let business_key = a4n_domain::manga::manga_pipeline_business_key(project_id, chapter_id);
+    let business_key = manga_pipeline_business_key(project_id, chapter_id);
     use crate::workflow::{
         self, ListWorkflowRunsInput, WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_COMPLETED,
         WORKFLOW_STATUS_FAILED, WORKFLOW_STATUS_INTERRUPTED,

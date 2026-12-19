@@ -43,11 +43,15 @@ if [[ -n "$optional_workers" ]]; then
     optional_implementation+="|${optional_workers}"
 fi
 
-for package in a4n-server a4n-control a4n-tauri a4n-runtime; do
+for package in a4n-server a4n-control a4n-tauri a4n-runtime a4n-orchestrator; do
     graph="$(cargo tree --locked -p "$package" --edges normal,build --prefix none --format '{p} [{f}]')"
     forbidden="$(printf '%s\n' "$graph" | rg "^($optional_implementation) v" || true)"
     if [[ -n "$forbidden" ]]; then
         printf '%s default graph contains process-owned implementation:\n%s\n' "$package" "$forbidden" >&2
+        exit 1
+    fi
+    if rg -q '^a4n-db v.*\b(agent-storage|manga-workflow)\b' <<<"$graph"; then
+        printf '%s default graph includes optional Worker storage\n' "$package" >&2
         exit 1
     fi
     if rg -q '^zip v2\..*\[[^]]*\b(aes-crypto|bzip2|deflate64|lzma|xz)\b' <<<"$graph"; then
@@ -59,12 +63,12 @@ done
 worker_args=(-p a4n-migration)
 while IFS= read -r package; do
     worker_args+=(-p "$package")
-done < <(stateful_worker_packages)
+done <<<"$(cut -f2 <<<"$core_worker_rows")"
 worker_graph="$(cargo tree --locked "${worker_args[@]}" \
     --features a4n-migration/desktop-shared-runtime --edges normal,build \
     --prefix none --format '{p} [{f}]')"
-if rg -q '^a4n-db v.*\bproject-family-transfer\b' <<<"$worker_graph"; then
-    printf 'Shared Release database graph includes Host project family transfer\n' >&2
+if rg -q '^a4n-db v.*\b(agent-storage|manga-workflow|project-family-transfer)\b' <<<"$worker_graph"; then
+    printf 'Shared Release database graph includes storage outside the Core worker closure\n' >&2
     exit 1
 fi
 if rg -q '^reqwest v' <<<"$worker_graph"; then

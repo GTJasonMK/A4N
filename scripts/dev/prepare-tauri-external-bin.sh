@@ -172,7 +172,7 @@ build_external_binaries() {
     local -a cargo_base=(cargo build --locked)
     [[ "$BUILD_MODE" == "release" ]] && cargo_base+=(--release)
     [[ -n "$TARGET_TRIPLE" ]] && cargo_base+=(--target "$TARGET_TRIPLE")
-    local -a packages=() all_args=() host_args=() worker_args=() core_service_args=() service_args=() import_args=()
+    local -a packages=() all_args=() host_args=() worker_args=() optional_worker_args=() core_service_args=() service_args=() import_args=()
     for spec in "${TOOL_SPECS[@]}"; do
         package="${spec%%:*}"
         packages+=("$package")
@@ -190,6 +190,7 @@ build_external_binaries() {
             case "$group" in
                 host) host_args+=(-p "$package") ;;
                 worker) worker_args+=(-p "$package") ;;
+                optional-worker) optional_worker_args+=(-p "$package") ;;
                 core-service) core_service_args+=(-p "$package") ;;
                 service) service_args+=(-p "$package") ;;
                 import) import_args+=(-p "$package") ;;
@@ -199,50 +200,36 @@ build_external_binaries() {
             worker_args+=(--features a4n-migration/desktop-shared-runtime)
         fi
     fi
-    local -a dynamic_build=("${cargo_base[@]}" --config 'profile.release.lto="off"')
     if $DRY_RUN; then
         log_info "build externalBin:"
-        if [[ "$BUILD_MODE" == "release" ]]; then
-            if (( ${#host_args[@]} )); then
-                print_command "${cargo_base[@]}" "${host_args[@]}"
-            fi
-            log_info "Host retains fat LTO; Core Services, optional Services and database Workers build separately"
-            if (( ${#import_args[@]} )); then
-                print_command "${dynamic_build[@]}" "${import_args[@]}"
-            fi
-            if (( ${#core_service_args[@]} )); then
-                print_command "${dynamic_build[@]}" "${core_service_args[@]}"
-            fi
-            if (( ${#service_args[@]} )); then
-                print_command "${dynamic_build[@]}" "${service_args[@]}"
-            fi
-            print_command "${dynamic_build[@]}" "${worker_args[@]}"
-        else
-            print_command "${cargo_base[@]}" "${all_args[@]}"
-        fi
-    else
-        (
-            cd "$PROJECT_ROOT"
-            if [[ "$BUILD_MODE" != "release" ]]; then
-                "${cargo_base[@]}" "${all_args[@]}"
-            else
-                if (( ${#host_args[@]} )); then
-                    "${cargo_base[@]}" "${host_args[@]}"
-                fi
-                export CARGO_ENCODED_RUSTFLAGS="$(runtime_component_encoded_rustflags "$TARGET_TRIPLE" tauri)"
-                if (( ${#import_args[@]} )); then
-                    "${dynamic_build[@]}" "${import_args[@]}"
-                fi
-                if (( ${#core_service_args[@]} )); then
-                    "${dynamic_build[@]}" "${core_service_args[@]}"
-                fi
-                if (( ${#service_args[@]} )); then
-                    "${dynamic_build[@]}" "${service_args[@]}"
-                fi
-                "${dynamic_build[@]}" "${worker_args[@]}"
-            fi
-        )
+        cargo_base=(print_command "${cargo_base[@]}")
     fi
+    (
+        cd "$PROJECT_ROOT"
+        if [[ "$BUILD_MODE" != "release" ]]; then
+            "${cargo_base[@]}" "${all_args[@]}"
+            return
+        fi
+        if (( ${#host_args[@]} )); then
+            "${cargo_base[@]}" "${host_args[@]}"
+        fi
+        if (( ${#import_args[@]} )); then
+            "${cargo_base[@]}" --config "$OPTIONAL_COMPONENT_RELEASE_CONFIG" "${import_args[@]}"
+        fi
+        if (( ${#service_args[@]} )); then
+            "${cargo_base[@]}" --config "$OPTIONAL_COMPONENT_RELEASE_CONFIG" "${service_args[@]}"
+        fi
+        if (( ${#optional_worker_args[@]} )); then
+            "${cargo_base[@]}" --config "$OPTIONAL_COMPONENT_RELEASE_CONFIG" "${optional_worker_args[@]}"
+        fi
+        # The installer ships one matched Rust runtime for the Core processes.
+        export CARGO_ENCODED_RUSTFLAGS="$(runtime_component_encoded_rustflags "$TARGET_TRIPLE" tauri)"
+        local -a dynamic_build=("${cargo_base[@]}" --config 'profile.release.lto="off"')
+        if (( ${#core_service_args[@]} )); then
+            "${dynamic_build[@]}" "${core_service_args[@]}"
+        fi
+        "${dynamic_build[@]}" "${worker_args[@]}"
+    )
 }
 
 prepare_external_binary() {

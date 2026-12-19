@@ -98,9 +98,9 @@ Linux RPM 使用 `python scripts/dev/recompress-rpm.py <Tauri .rpm> <输出 .rpm
 
 ## 更新单个在线能力包
 
-以现有签名索引为基线。暂存目录提供这个 owner 的发行程序，以及它实际链接的现有 Core 库。`stage --owned-package` 读取该 owner 的文件和依赖库。Linux 同时检查程序能否从指定目录加载依赖及解析符号。
+以现有签名索引为基线。桌面和便携发行的可选 Worker、Service 随各自程序静态链接 Rust 依赖。由能力目录筛出的基础进程继续使用同批 Core 的共享库。独立构建时，暂存目录只放入该能力归属的发行程序和专用运行文件。`stage --owned-package` 从实际二进制读取链接依赖，再生成包清单。
 
-复用已发布 Core 的共享 Rust 库时，使用对应 Core 的源码、目标、工具链、编译参数及数据库依赖特性。Cargo 按一次构建中选择的包合并依赖特性。Linux 桌面可以将一个可选 Worker 与开启 `desktop-shared-runtime` 的迁移器一起构建，使数据库特性与该版 Core 一致。暂存时将新程序和从目标 Core 安装器解包的运行库放在 `--binaries-dir`。构建路径变化可能单独改变 ELF Build ID，暂存应以用户实际安装的库进行符号检查，并将其原始文件哈希写入索引。历史 Core 按各自的发布构建配置重建。
+更新前核对 Core 版本、Worker 或 Service 协议以及数据库迁移要求。旧签名归档中已声明的共享库指纹仍会校验，历史归档回滚时也使用原指纹。云端增量部署通过部署清单更新整机产物，沿用该部署版本配套的共享运行库。
 
 ```bash
 target=x86_64-unknown-linux-gnu
@@ -108,6 +108,11 @@ repo=a4n/project
 core_tag=v0.1.0
 update_tag=capability-v0.1.0-video-0.1.1-linux
 expires_at="$(( $(date +%s) + 86400 ))"
+cargo build --locked --release --target "$target" --config 'profile.release.opt-level="z"' \
+  -p a4n-video-record-worker
+mkdir -p target/video-update-input
+cp "${CARGO_TARGET_DIR:-target}/$target/release/a4n-video-record-worker" \
+  "target/video-update-input/a4n-video-record-worker-$target"
 curl --fail --silent --show-error \
   "https://raw.githubusercontent.com/$repo/refs/heads/a4n-capability-registry/$core_tag/capabilities-$target.signed.json" \
   --output target/video-base.signed.json

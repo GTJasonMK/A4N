@@ -53,6 +53,11 @@ class CapabilityRuntimePackagingTest(unittest.TestCase):
         self.assertEqual({Path(path).name for path in set(with_http) - set(native)}, HTTP_TOOLS)
         self.assertFalse(set(native) - set(with_http))
 
+    def test_host_database_boundary_runs_with_an_empty_cargo_cache(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="cargo-home-") as directory:
+            env = dict(os.environ, CARGO_HOME=directory, CARGO_NET_OFFLINE="true")
+            self.run_script("bash", "scripts/checks/check-host-no-business-db.sh", env=env)
+
     def test_linux_release_migrator_builds_with_the_database_workers(self):
         for layout, host_group in [("--native-desktop", False), ("--with-local-server", True)]:
             with self.subTest(layout=layout):
@@ -74,7 +79,7 @@ class CapabilityRuntimePackagingTest(unittest.TestCase):
                     self.assertIn("a4n-server", builds[0])
                     self.assertNotIn("a4n-migration", builds[0])
 
-    def test_full_release_builds_services_and_database_workers_separately(self):
+    def test_full_release_limits_the_shared_rust_runtime_to_core_processes(self):
         output = self.run_script(
             "bash", "scripts/dev/prepare-tauri-external-bin.sh", "--dry-run", "--release",
             "--target", "x86_64-unknown-linux-gnu", "--package-set", "full", "--native-desktop",
@@ -86,11 +91,17 @@ class CapabilityRuntimePackagingTest(unittest.TestCase):
         service_rows = self.run_script("ruby", "scripts/release_manifest.rb", "service-rows", "--package-set", "full")
         core_rows = self.run_script("ruby", "scripts/release_manifest.rb", "service-rows", "--package-set", "core")
         worker_rows = self.run_script("ruby", "scripts/release_manifest.rb", "worker-rows", "--package-set", "full")
+        core_worker_rows = self.run_script("ruby", "scripts/release_manifest.rb", "worker-rows", "--package-set", "core")
         services = {row.split("\t")[1] for row in service_rows.splitlines()}
         core = {row.split("\t")[1] for row in core_rows.splitlines()}
         workers = {row.split("\t")[1] for row in worker_rows.splitlines()}
-        self.assertEqual(roots, [{"a4n-import-service"}, core, services - core - {"a4n-import-service"},
-                                 workers | {"a4n-migration"}])
+        core_workers = {row.split("\t")[1] for row in core_worker_rows.splitlines()}
+        self.assertEqual(roots, [{"a4n-import-service"}, services - core - {"a4n-import-service"},
+                                 workers - core_workers, core, core_workers | {"a4n-migration"}])
+        self.assertEqual(['profile.release.lto="off"' in command for command in builds],
+                         [False, False, False, True, True])
+        self.assertEqual(['profile.release.opt-level="z"' in command for command in builds],
+                         [True, True, True, False, False])
 
     def test_offline_bundle_attaches_only_the_capability_archive_directory_to_native_core(self):
         for target in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"):
@@ -206,7 +217,11 @@ printf 'bundle invoked\\n'
             cargo = root / "cargo"
             cargo.write_text("""#!/usr/bin/env bash
 if [[ "$1" == --version ]]; then printf 'cargo fixture\\n'; exit; fi
-printf '%s\\t%s\\t%s\\n' "$RUSTFLAGS" "${CARGO_ENCODED_RUSTFLAGS:-}" "$*" >> "$A4N_TEST_BUILD_CALLS"
+{
+    printf '%s\\t%s\\t' "$RUSTFLAGS" "${CARGO_ENCODED_RUSTFLAGS:-}"
+    printf '%q ' "$@"
+    printf '\\n'
+} >> "$A4N_TEST_BUILD_CALLS"
 if [[ " $* " == *" -p a4n-admin-worker "* ]]; then exit 73; fi
 """)
             npm = root / "npm"
@@ -222,11 +237,14 @@ if [[ " $* " == *" -p a4n-admin-worker "* ]]; then exit 73; fi
                                      "--package-set", package_set],
                                     cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
-            host, imports, core_services, optional_services, workers = (
+            host, imports, optional_services, optional_workers, core_services, core_workers = (
                 line.split("\t", 2) for line in calls.read_text().splitlines()
             )
-            self.assertEqual(host[:2], ["-C debuginfo=0", ""])
-            for components in (imports, core_services, optional_services, workers):
+            for components in (host, imports, optional_services, optional_workers):
+                self.assertEqual(components[:2], ["-C debuginfo=0", ""])
+            for components in (imports, optional_services, optional_workers):
+                self.assertIn('profile.release.opt-level="z"', shlex.split(components[2]))
+            for components in (core_services, core_workers):
                 self.assertEqual(components[1].split("\x1f"),
                                  ["-C", "debuginfo=0", "-C", "prefer-dynamic",
                                   f"--remap-path-prefix={ROOT}=/a4n"])
@@ -240,9 +258,9 @@ if [[ " $* " == *" -p a4n-admin-worker "* ]]; then exit 73; fi
             self.assertEqual(packages(imports[2]), ["a4n-import-service"])
             self.assertEqual(packages(core_services[2]), ["a4n-export-service"])
             self.assertCountEqual(packages(optional_services[2]), ["a4n-prompt-service", "a4n-llm-gateway"])
-            rows = self.run_script("ruby", "scripts/release_manifest.rb", "worker-rows", "--package-set", package_set)
-            expected = [row.split("\t")[1] for row in rows.splitlines()]
-            self.assertCountEqual(packages(workers[2]), expected)
+            core_rows = self.run_script("ruby", "scripts/release_manifest.rb", "worker-rows", "--package-set", "core")
+            self.assertCountEqual(packages(core_workers[2]), [row.split("\t")[1] for row in core_rows.splitlines()])
+            self.assertEqual(packages(optional_workers[2]), ["a4n-import-review-worker"])
 
     def test_core_prepare_dry_run_preserves_existing_vector_runtime(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="runtime-dry-run-") as directory:
@@ -269,7 +287,7 @@ if [[ " $* " == *" -p a4n-admin-worker "* ]]; then exit 73; fi
                 executable.parent.mkdir(parents=True, exist_ok=True)
                 executable.write_text("#!/bin/sh\nexit 0\n")
                 executable.chmod(0o755)
-            source, result = root / "original.deb", root / "release.deb"
+            source = root / "original.deb"
             for architecture, flags, dictionary, use_x86 in [
                 ("amd64", [], "64MiB", True),
                 ("amd64", ["--full-offline"], "128MiB", True),
@@ -281,9 +299,13 @@ if [[ " $* " == *" -p a4n-admin-worker "* ]]; then exit 73; fi
                         "Maintainer: A4N tests <tests@example.invalid>\nDescription: compression fixture\n"
                     )
                     self.run_script("dpkg-deb", "--root-owner-group", "-Zgzip", "--build", str(package), str(source))
+                    members = {
+                        member: subprocess.check_output(["ar", "p", source, f"{member}.tar.gz"])
+                        for member in ("control", "data")
+                    }
+                    result = root / "release.deb" if flags else source
                     self.run_script("bash", "scripts/dev/recompress-deb.sh", *flags, str(source), str(result))
-                    for member in ["control", "data"]:
-                        original = subprocess.check_output(["ar", "p", source, f"{member}.tar.gz"])
+                    for member, original in members.items():
                         compressed = subprocess.check_output(["ar", "p", result, f"{member}.tar.xz"])
                         self.assertEqual(gzip.decompress(original), lzma.decompress(compressed))
                         stream = root / f"{member}.tar.xz"

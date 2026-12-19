@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -19,8 +21,11 @@ class DeployPlanTest(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory(prefix="a4n-deploy-plan-")
         self.root = Path(self.temp_dir.name)
         package_dirs = {
+            "a4n-admin-worker": self.root / "crates/admin/a4n-admin-worker",
             "a4n-agent-worker": self.root / "crates/agent/a4n-agent-worker",
             "a4n-control": self.root / "crates/host/a4n-control",
+            "a4n-server": self.root / "crates/host/a4n-server",
+            "a4n-theme-read-worker": self.root / "crates/theme/a4n-theme-read-worker",
             "a4n-worker-contract": self.root / "crates/process/a4n-worker-contract",
         }
         for path in [
@@ -29,22 +34,27 @@ class DeployPlanTest(unittest.TestCase):
         ]:
             path.mkdir(parents=True)
 
+        members = [directory.relative_to(self.root).as_posix() for directory in package_dirs.values()]
         (self.root / "Cargo.toml").write_text(
-            '[workspace]\nmembers = ["crates/*/a4n-*"]\n'
+            f'[workspace]\nresolver = "3"\nmembers = {json.dumps(members)}\n'
             '[workspace.dependencies]\n'
             'a4n-worker-contract = { path = "crates/process/a4n-worker-contract" }\n'
             'a4n-agent-worker = { path = "crates/agent/a4n-agent-worker" }\n',
             encoding="utf-8",
         )
-        (self.root / "Cargo.lock").write_text("# fixture\n", encoding="utf-8")
         (self.root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.95.0"\n', encoding="utf-8")
         (self.root / ".gitignore").write_text("metadata.json\nstate.json\nplan.json\n", encoding="utf-8")
         for package, package_dir in package_dirs.items():
             dependencies = (
                 "\n[dependencies]\na4n-worker-contract = { workspace = true }\n"
-                if package in {"a4n-agent-worker", "a4n-control"}
+                if package in {"a4n-agent-worker", "a4n-control", "a4n-server"}
                 else ""
             )
+            if package == "a4n-server":
+                dependencies += ('a4n-agent-worker = { workspace = true, optional = true }\n'
+                                 '\n[features]\ntest-embedded = ["dep:a4n-agent-worker"]\n')
+            if package == "a4n-control":
+                dependencies += '\n[dev-dependencies]\na4n-agent-worker = { workspace = true }\n'
             package_dir.joinpath("Cargo.toml").write_text(
                 f'[package]\nname = "{package}"\nversion = "0.1.0"\nedition = "2024"\n{dependencies}',
                 encoding="utf-8",
@@ -55,20 +65,29 @@ class DeployPlanTest(unittest.TestCase):
             json.dumps(
                 [
                     {
-                        "name": "agent-worker",
-                        "binary": "a4n-agent-worker",
-                        "launcher": "a4n-agent-worker",
+                        "name": name,
+                        "binary": f"a4n-{name}",
+                        "launcher": f"a4n-{name}",
                         "kind": "stateful_worker",
                         "contract_version": "worker-v1",
-                        "capability_version": "agent-v1",
-                        "addr_env": "A4N_AGENT_WORKER_ADDR",
-                        "default_addr": "127.0.0.1:47650",
+                        "capability_version": "fixture-v1",
+                        "addr_env": "A4N_" + name.upper().replace("-", "_") + "_ADDR",
+                        "default_addr": f"127.0.0.1:{port}",
                     }
+                    for name, port in (("agent-worker", 47650), ("admin-worker", 47651), ("theme-read-worker", 47652))
                 ]
             ),
             encoding="utf-8",
         )
-        (self.root / "crates/process/a4n-process-catalog/service-catalog.json").write_text("[]\n", encoding="utf-8")
+        services = [
+            {
+                "name": name, "binary": f"a4n-{name}-service", "launcher": f"a4n-{name}-service",
+                "capability_version": "fixture-v1", "addr_env": f"A4N_{key}_ADDR",
+                "url_env": f"A4N_{key}_URL", "default_addr": f"127.0.0.1:{port}",
+            }
+            for name, key, port in (("prompt", "PROMPT", 4001), ("embedding-local", "EMBEDDING_LOCAL", 4002))
+        ]
+        (self.root / "crates/process/a4n-process-catalog/service-catalog.json").write_text(json.dumps(services))
         (self.root / "crates/process/a4n-process-catalog/release-tools.json").write_text(
             json.dumps(
                 [
@@ -77,7 +96,31 @@ class DeployPlanTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        packages = [
+            {"id": "platform", "required": True, "tools": ["a4n-control"],
+             "workers": ["admin-worker", "theme-read-worker"]},
+            {"id": "agent", "workers": ["agent-worker"]},
+            {"id": "prompt-llm-provider", "services": ["prompt"]},
+            {"id": "embedding-local", "services": ["embedding-local"]},
+            {"id": "qdrant-local", "external_binaries": ["qdrant"]},
+        ]
+        catalog = self.root / "crates/process/a4n-capability-catalog"
+        catalog.mkdir()
+        catalog.joinpath("capability-package-catalog.json").write_text(json.dumps({
+            "schema_version": 3,
+            "packages": [
+                dict({"kind": "user", "required": False, "dependencies": [], "workers": [],
+                      "services": [], "tools": [], "frontend": []}, **package)
+                for package in packages
+            ],
+            "frontend_modules": [],
+        }))
+        (self.root / "scripts/lib").mkdir(parents=True)
+        for script in ("scripts/release_manifest.rb", "scripts/lib/release-tools.rb", "scripts/lib/common.sh"):
+            shutil.copy2(ROOT / script, self.root / script)
 
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root, check=True,
+                       capture_output=True)
         self.run_git("init", "-q")
         self.run_git("config", "user.email", "test@example.invalid")
         self.run_git("config", "user.name", "Deploy Plan Test")
@@ -85,22 +128,13 @@ class DeployPlanTest(unittest.TestCase):
         self.run_git("commit", "-qm", "fixture")
 
         self.metadata = self.root / "metadata.json"
-        packages = []
-        for package in ["a4n-agent-worker", "a4n-control", "a4n-worker-contract"]:
-            dependencies = []
-            if package in {"a4n-agent-worker", "a4n-control"}:
-                dependencies.append({"name": "a4n-worker-contract"})
-            packages.append(
-                {
-                    "name": package,
-                    "manifest_path": str(package_dirs[package] / "Cargo.toml"),
-                    "dependencies": dependencies,
-                }
-            )
-        self.metadata.write_text(json.dumps({"packages": packages}), encoding="utf-8")
+        self.metadata.write_bytes(subprocess.check_output(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked", "--offline"],
+            cwd=self.root,
+        ))
         self.state = self.root / "state.json"
         self.state.write_text("{}\n", encoding="utf-8")
-        self.record_deployment(self.plan("--mode", "full"))
+        self.record_deployment(self.plan("--mode", "full", "--package-set", "agent"))
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
@@ -148,16 +182,19 @@ class DeployPlanTest(unittest.TestCase):
         )
         return json.loads(output.read_text(encoding="utf-8"))
 
-    def delta_manifest(self, plan: dict, manifest: dict) -> dict:
+    def delta_manifest(self, plan: dict, previous: dict, manifest: dict) -> dict:
         plan_path = self.root / "delta-plan.json"
         manifest_path = self.root / "release-manifest.json"
         output = self.root / "delta.json"
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.state.write_text(json.dumps({
+            "release_id": plan["base_release_id"], "release_manifest": previous,
+        }))
         subprocess.run(
             [
                 "ruby", str(PLAN), "delta", "--plan", str(plan_path),
-                "--manifest", str(manifest_path), "--output", str(output),
+                "--manifest", str(manifest_path), "--state", str(self.state), "--output", str(output),
             ],
             check=True,
             stdout=subprocess.PIPE,
@@ -178,31 +215,86 @@ class DeployPlanTest(unittest.TestCase):
         self.assertEqual(plan["components"][0]["role"], "stateful_worker")
         self.assertEqual(plan["components"][0]["restart"], "component")
 
-    def test_delta_includes_database_runtime_only_when_db_package_is_affected(self) -> None:
-        manifest = {
-            "runtime_files": [
-                {"name": "libonnxruntime.so.1", "path": "bin/services/libonnxruntime.so.1"},
-                {"name": "liba4n_db.so", "path": "bin/services/liba4n_db.so"},
-                {"name": "libstd-d1237ef7159db0a2.so", "path": "bin/services/libstd-d1237ef7159db0a2.so"},
-            ],
-            "shared_libraries": ["liba4n_db.so", "libstd-d1237ef7159db0a2.so"],
-        }
+    def test_delta_compares_actual_file_hashes_and_rejects_cache_drift(self) -> None:
+        database = "bin/services/liba4n_db.so"
+        worker = "bin/a4n-agent-worker"
+        def manifest(worker_hash, database_hash):
+            return {"binaries": [{"path": worker, "sha256": worker_hash}], "tools": [],
+                    "runtime_files": [{"path": database, "sha256": database_hash}]}
+
         plan = {
-            "artifact_paths": ["bin/a4n-agent-worker"],
-            "affected_packages": ["a4n-agent-worker"],
+            "artifact_paths": [worker],
+            "replaceable_runtime_paths": [],
             "payloads": [],
             "base_release_id": "base",
         }
+        previous = manifest("a" * 64, "a" * 64)
+        unchanged_db = self.delta_manifest(plan, previous, manifest("b" * 64, "a" * 64))
+        self.assertEqual([entry["path"] for entry in unchanged_db["files"]], [worker])
 
-        unchanged_db = self.delta_manifest(plan, manifest)
-        self.assertEqual([entry["path"] for entry in unchanged_db["files"]], ["bin/a4n-agent-worker"])
-
-        plan["affected_packages"].append("a4n-db")
-        changed_db = self.delta_manifest(plan, manifest)
+        candidate = manifest("a" * 64, "b" * 64)
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.delta_manifest(plan, previous, candidate)
+        self.assertIn(b"outside the delta plan", raised.exception.stderr)
+        plan["replaceable_runtime_paths"] = [database]
+        changed_db = self.delta_manifest(plan, previous, candidate)
         self.assertEqual(
-            {entry["path"] for entry in changed_db["files"]},
-            {"bin/a4n-agent-worker", "bin/services/liba4n_db.so"},
+            changed_db["files"], [{"kind": "file", "path": database}],
         )
+
+    def test_delta_file_list_is_the_complete_payload_selection(self) -> None:
+        manifest = {"binaries": [], "tools": [], "runtime_files": []}
+        plan = {"artifact_paths": [], "replaceable_runtime_paths": [], "payloads": ["static"],
+                "base_release_id": "base"}
+        delta = self.delta_manifest(plan, manifest, manifest)
+        self.assertEqual(delta["files"], [{"kind": "directory", "path": "static"}])
+
+    def test_old_linkage_requires_one_full_rebuild(self) -> None:
+        state = json.loads(self.state.read_text())
+        state.pop("runtime_layout_version")
+        self.state.write_text(json.dumps(state))
+        migrated = self.plan()
+        self.assertEqual(migrated["mode"], "full")
+        self.assertEqual(migrated["fallback_reason"], "cloud Rust runtime layout changed")
+        self.record_deployment(migrated)
+        self.assertEqual(self.plan()["mode"], "noop")
+
+    def test_delta_cache_checks_only_artifacts_that_will_be_reused(self) -> None:
+        state = json.loads(self.state.read_text())
+        programs = self.plan()["release_paths"]
+        paths = programs + ["bin/services/liba4n_db.so", "bin/services/libstd-fixture.so", "bin/services/qdrant"]
+        entries = [{"path": path, "sha256": hashlib.sha256(path.encode()).hexdigest()} for path in paths]
+        state["release_manifest"] = {"capability_packages": ["platform", "agent", "qdrant-local"],
+                                     "binaries": entries[:len(programs)], "tools": [],
+                                     "runtime_files": entries[len(programs):]}
+        self.state.write_text(json.dumps(state))
+        cache = self.root / "build-cache"
+        (cache / "bin/services").mkdir(parents=True)
+        (self.root / ".git/info/exclude").write_text("/build-cache/\n")
+        for path in paths:
+            if path != "bin/a4n-agent-worker":
+                (cache / path).write_text(path)
+
+        (self.root / "crates/agent/a4n-agent-worker/src/lib.rs").write_text("pub fn updated() {}\n")
+        plan = self.plan("--build-cache", str(cache))
+        self.assertEqual(plan["mode"], "delta")
+        self.assertEqual(plan["build_packages"], ["a4n-agent-worker"])
+        for path in ("bin/services/liba4n_db.so", "bin/services/qdrant"):
+            with self.subTest(path=path):
+                (cache / path).write_text("unexpected runtime bytes")
+                plan = self.plan("--build-cache", str(cache))
+                self.assertEqual(plan["mode"], "full")
+                self.assertEqual(plan["fallback_reason"], "local build cache does not match the active release")
+                (cache / path).write_text(path)
+
+    def test_core_worker_change_keeps_the_shared_database_build_roots(self) -> None:
+        worker_source = self.root / "crates/admin/a4n-admin-worker/src/lib.rs"
+        worker_source.write_text("pub fn updated() {}\n")
+
+        plan = self.plan()
+        self.assertEqual(plan["mode"], "delta")
+        self.assertEqual(plan["build_packages"], ["a4n-admin-worker", "a4n-theme-read-worker"])
+        self.assertEqual(plan["replaceable_runtime_paths"], ["bin/services/liba4n_db.so"])
 
     def test_shared_worker_contract_change_is_full_for_protocol_compatibility(self) -> None:
         contract = self.root / "crates/process/a4n-worker-contract/src/lib.rs"
@@ -340,6 +432,46 @@ class DeployPlanTest(unittest.TestCase):
 
         self.assertEqual(plan["mode"], "full")
         self.assertEqual(plan["fallback_reason"], "remote deployment state is missing")
+        self.assertEqual(plan["capability_packages"], ["platform"])
+        self.assertEqual(plan["release_paths"], ["bin/a4n-admin-worker", "bin/a4n-control",
+                                                 "bin/a4n-server", "bin/a4n-theme-read-worker"])
+        self.assertEqual(plan["payloads"], ["static"])
+
+    def test_existing_site_inherits_the_live_manifest_and_can_narrow_the_selection(self) -> None:
+        state = json.loads(self.state.read_text())
+        state["release_manifest"] = {"capability_packages": ["platform", "agent"]}
+        state["capability_packages"] = ["platform"]
+        state["installed_release_id"] = state["release_id"]
+        self.state.write_text(json.dumps(state))
+
+        self.assertEqual(self.plan()["mode"], "noop")
+        narrowed = self.plan("--package-set", "core")
+        self.assertEqual(narrowed["mode"], "full")
+        self.assertEqual(narrowed["fallback_reason"], "capability package selection changed")
+        self.assertNotIn("bin/a4n-agent-worker", narrowed["release_paths"])
+
+    def test_legacy_site_keeps_processes_without_adding_unbundled_qdrant(self) -> None:
+        state = json.loads(self.state.read_text())
+        state["installed_release_id"] = state["release_id"]
+        state["release_manifest"] = {"runtime_files": [{"name": "libonnxruntime.so.1"}]}
+        self.state.write_text(json.dumps(state))
+
+        plan = self.plan()
+
+        self.assertEqual(plan["mode"], "full")
+        self.assertEqual(plan["capability_packages"], ["platform", "agent", "prompt-llm-provider", "embedding-local"])
+        self.assertEqual(plan["payloads"], ["static", "prompts", "onnxruntime"])
+
+    def test_unselected_worker_and_runtime_inputs_do_not_trigger_a_deployment(self) -> None:
+        self.record_deployment(self.plan("--package-set", "core"))
+        for relative in ("crates/agent/a4n-agent-worker/src/lib.rs", "prompts/_registry.yaml",
+                         "tools/onnxruntime/VERSION", "tools/qdrant/VERSION"):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed\n")
+
+        self.assertEqual(self.plan()["mode"], "noop")
+        self.assertEqual(self.plan("--package-set", "embedding-local")["payloads"], ["static", "onnxruntime"])
 
     def test_public_origin_change_is_full(self) -> None:
         self.state.write_text(

@@ -12,6 +12,7 @@ use a4n_domain::{
     source_text_hash,
 };
 use a4n_error::AppError;
+use a4n_manga_record_worker_contract::PublishMangaPageImageInput;
 use chrono::{NaiveDateTime, Utc};
 use serde_json::Value;
 
@@ -35,13 +36,14 @@ pub(super) struct CommitMangaPagesInput<'a> {
     pub task_id: &'a str,
     pub page_slots: Option<GeneratedMangaPageSlots>,
     pub pages: Vec<GeneratedMangaPage>,
+    pub image: Option<PublishMangaPageImageInput>,
 }
 
 impl WorkerState {
     pub(super) async fn commit_pages(
         &self,
         user_id: i64,
-        input: CommitMangaPagesInput<'_>,
+        mut input: CommitMangaPagesInput<'_>,
     ) -> Result<Vec<MangaPagePromptRecord>, AppError> {
         let (project_id, chapter_id) = (input.project_id, input.chapter_id);
         if !(1..=MANGA_PAGE_SLOT_LIMIT).contains(&input.pages.len()) || chapter_id <= 0 {
@@ -61,6 +63,30 @@ impl WorkerState {
             input.task_id,
         )
         .await?;
+        if let Some(image) = input.image.take() {
+            let [page] = input.pages.as_mut_slice() else {
+                return Err(AppError::InvalidArgument("成图发布必须对应单页".into()));
+            };
+            match manga::publish_manga_page_image_in_transaction(
+                &tx,
+                (project_id, chapter_id, page.draft.page_number),
+                image.page_prompt_id,
+                image.image_id,
+                image.expected_prompt_updated_at,
+                Utc::now().naive_utc(),
+            )
+            .await?
+            {
+                manga::MangaPageImagePublication::Bound(updated_at) => {
+                    page.expected_updated_at = Some(updated_at);
+                }
+                manga::MangaPageImagePublication::AlreadyBound => {}
+                manga::MangaPageImagePublication::Rejected(error) => {
+                    tx.commit().await?;
+                    return Err(error.into());
+                }
+            }
+        }
         let rows = commit_pages(&tx, input).await?;
         tx.commit().await?;
         Ok(rows)

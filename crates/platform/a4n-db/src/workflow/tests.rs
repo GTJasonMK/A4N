@@ -1,4 +1,5 @@
 use super::*;
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 
 #[tokio::test]
 async fn workflow_creation_keeps_initiator_before_optional_binding_and_rejects_rebinding() {
@@ -17,7 +18,11 @@ async fn workflow_creation_keeps_initiator_before_optional_binding_and_rejects_r
         Some("agent")
     );
     assert!(
-        crate::agent::workflow_owner(&db, run.id)
+        db.query_one(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT 1 FROM agent_execution WHERE resource_preconditions_json->>'workflow_run_id' = $1 LIMIT 1",
+            [run.id.to_string().into()],
+        ))
             .await
             .unwrap()
             .is_none()

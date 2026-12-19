@@ -1,4 +1,5 @@
 mod contracts;
+#[cfg(feature = "project-family-transfer")]
 mod duplicate;
 mod errors;
 mod execution;
@@ -11,6 +12,7 @@ use contracts::{DatabaseProjectFamilyImportPackage, ImportIdMaps};
 pub use contracts::{
     ProjectFamilyImportMappings, ProjectFamilyImportPackage, ProjectFamilyMediaFileImporter,
 };
+#[cfg(feature = "project-family-transfer")]
 pub(crate) use duplicate::copy_derived_media_rows;
 pub use errors::{ProjectFamilyImportError, ProjectFamilyMediaImportError};
 pub use execution::{

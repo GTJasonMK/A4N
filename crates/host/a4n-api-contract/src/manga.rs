@@ -134,11 +134,11 @@ pub trait MangaPipelineWorkerPort: Send + Sync {
         input: MangaPipelineSourceInput,
     ) -> Result<MangaPipelineSource, a4n_error::AppError>;
 
-    async fn check_new_stage(
+    async fn begin_workflow(
         &self,
         user_id: i64,
-        input: MangaPipelineStageInput,
-    ) -> Result<(), a4n_error::AppError>;
+        input: MangaPipelineWorkflowInput,
+    ) -> Result<i64, a4n_error::AppError>;
 
     async fn generate(
         &self,
@@ -182,6 +182,12 @@ pub trait MangaRecordApplicationPort: Send + Sync {
         user_id: i64,
         input: MangaPageImageInput,
     ) -> Result<MangaPageImagePlan, a4n_error::AppError>;
+
+    async fn publish_page_image(
+        &self,
+        user_id: i64,
+        input: PublishMangaPageImageInput,
+    ) -> Result<(), a4n_error::AppError>;
 
     async fn prepare_reference_image(
         &self,
@@ -271,6 +277,18 @@ pub struct PreparedMangaPipelineRun {
     pub source_fingerprint: Value,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MangaPipelineWorkflowInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub source_fingerprint: Value,
+    pub task_id: String,
+    pub resume_from_checkpoint: bool,
+    pub run_stage: Option<MangaPipelineArtifactStage>,
+    pub page_number: Option<u32>,
+}
+
 pub const MANGA_REFERENCE_IMAGE_TYPE: &str = "chapter_reference";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -296,9 +314,22 @@ pub struct MangaPageImagePlan {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct PublishMangaPageImageInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub page_number: i32,
+    pub page_prompt_id: i64,
+    pub image_id: i64,
+    pub expected_prompt_updated_at: chrono::NaiveDateTime,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MangaPageImageJob {
     pub input: crate::image_generation::GeneratePageImageInput,
     pub plan: MangaPageImagePlan,
+    pub resume_from_checkpoint: bool,
+    pub bound_image_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -337,15 +368,6 @@ pub struct MangaPipelineSourceInput {
 pub struct MangaPipelineSource {
     pub chapter_id: i64,
     pub fingerprint: Value,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MangaPipelineStageInput {
-    pub project_id: i64,
-    pub chapter_id: i64,
-    pub stage: MangaPipelineArtifactStage,
-    pub page_number: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

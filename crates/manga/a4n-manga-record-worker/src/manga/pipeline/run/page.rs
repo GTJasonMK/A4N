@@ -18,6 +18,7 @@ use a4n_domain::{
     source_text_hash,
 };
 use a4n_error::AppError;
+use a4n_manga_record_worker_contract::PublishMangaPageImageInput;
 use a4n_progress::ProgressPhaseKind;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -1198,12 +1199,18 @@ async fn process_manga_page_stages(
             && work.pipeline.stage_fingerprints.get("image") == Some(&image_fingerprint)
     });
     let image_requested = run_stage == Some(MangaPipelineArtifactStage::Image);
+    let bound_image_id = if context.resume_from_checkpoint && work.pipeline.image.is_none() {
+        work.row.generated_image_id
+    } else {
+        None
+    };
     let generate_image = should_generate_manga_stage(
         MangaPipelineArtifactStage::Image,
         page_number,
         !image_matches || image_requested,
         image_requested,
-        work.pipeline.image.is_some() || work.row.generated_image_id.is_some(),
+        work.pipeline.image.is_some()
+            || (work.row.generated_image_id.is_some() && bound_image_id.is_none()),
         image_matches,
         context.resume_from_checkpoint,
     )?;
@@ -1224,6 +1231,8 @@ async fn process_manga_page_stages(
         .await
         .map_err(|failure| crate::pipeline_session::callback_app_error(failure.into()))?;
         let plan = crate::page_image::page_image_plan(&work.row, &source)?;
+        let page_prompt_id = plan.page_prompt_id;
+        let expected_prompt_updated_at = plan.prompt_updated_at;
         let reporter = |current: u32, total: u32, message: &str| {
             progress.subprogress(
                 context,
@@ -1244,30 +1253,45 @@ async fn process_manga_page_stages(
                         height: image_size.height,
                     },
                     plan,
+                    resume_from_checkpoint: context.resume_from_checkpoint,
+                    bound_image_id,
                 },
                 reporter,
             )
             .await?;
-        work.pipeline.image = Some(MangaPageImageArtifactV1 {
+        let mut completed = work.pipeline.clone();
+        completed.image = Some(MangaPageImageArtifactV1 {
             workflow_run_id: Some(context.workflow_run_id),
             generated_image_id: image.id,
             width: image.width,
             height: image.height,
         });
-        work.stale_stages.remove(&MangaPipelineArtifactStage::Image);
-        work.pipeline
+        completed
             .stage_fingerprints
             .insert("image".into(), image_fingerprint);
-        work.pipeline.status = MangaPagePipelineStatus::Completed;
-        work.pipeline.error = None;
-        work.row = a4n_db::manga::manga_page_prompt_by_id(
-            context.service.database.executor(),
-            work.row.id,
+        completed.status = MangaPagePipelineStatus::Completed;
+        completed.error = None;
+        let layout = manga_page_pipeline_layout(&work.row).map_err(AppError::InvalidArgument)?;
+        let draft = pipeline_page_draft(persist, page_number, completed.clone(), Some(&layout))?;
+        work.row = commit_page(
+            context,
+            GeneratedMangaPage {
+                draft,
+                expected_updated_at: Some(expected_prompt_updated_at),
+                new_stage: Some(MangaPipelineArtifactStage::Image),
+            },
+            Some(PublishMangaPageImageInput {
+                project_id: context.project_id,
+                chapter_id: context.chapter_id,
+                page_number: work.row.page_number,
+                page_prompt_id,
+                image_id: image.id,
+                expected_prompt_updated_at,
+            }),
         )
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("漫画第 {page_number} 页提示词已删除")))?;
-        work.changed_stage = Some(MangaPipelineArtifactStage::Image);
-        persist_page_state(context, persist, work, None).await?;
+        .await?;
+        work.pipeline = completed;
+        work.stale_stages.remove(&MangaPipelineArtifactStage::Image);
     }
     progress
         .advance(
@@ -1299,23 +1323,16 @@ async fn persist_page_state(
         work.pipeline.clone(),
         existing_layout.as_ref(),
     )?;
-    let rows = context
-        .commit_pages(
-            None,
-            vec![GeneratedMangaPage {
-                draft,
-                expected_updated_at: (work.row.id > 0).then_some(work.row.updated_at),
-                new_stage: work.changed_stage,
-            }],
-        )
-        .await?;
-    let [row] = rows
-        .try_into()
-        .map_err(|rows: Vec<_>| AppError::InvalidState {
-            current: format!("saved_rows={}", rows.len()),
-            operation: "保存漫画单页产物".into(),
-        })?;
-    work.row = row;
+    work.row = commit_page(
+        context,
+        GeneratedMangaPage {
+            draft,
+            expected_updated_at: (work.row.id > 0).then_some(work.row.updated_at),
+            new_stage: work.changed_stage,
+        },
+        None,
+    )
+    .await?;
     work.changed_stage = None;
     if let Some(trace) = trace {
         context
@@ -1324,6 +1341,21 @@ async fn persist_page_state(
             .await?;
     }
     Ok(())
+}
+
+async fn commit_page(
+    context: &MangaRunContext<'_>,
+    page: GeneratedMangaPage,
+    image: Option<PublishMangaPageImageInput>,
+) -> Result<MangaPagePromptRecord, AppError> {
+    let rows = context.commit_pages(None, vec![page], image).await?;
+    let [row] = rows
+        .try_into()
+        .map_err(|rows: Vec<_>| AppError::InvalidState {
+            current: format!("saved_rows={}", rows.len()),
+            operation: "保存漫画单页产物".into(),
+        })?;
+    Ok(row)
 }
 
 fn stop_after_page_stage(

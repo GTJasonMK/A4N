@@ -179,6 +179,7 @@ impl OrchestratorContext {
             job,
             ImageGenerationWorkflowBinding::Attached { workflow_run_id },
             progress,
+            None,
         )
         .await
     }
@@ -190,42 +191,101 @@ impl OrchestratorContext {
         job: MangaPageImageJob,
         workflow: ImageGenerationWorkflowBinding,
         progress: &ImageGenerationProgress<'_>,
+        records: Option<&dyn MangaRecordApplicationPort>,
     ) -> Result<GeneratedImageSummary, AppError> {
         progress.progress(0, 4, "正在读取整页漫画提示词");
         check_progress_cancelled(progress)?;
-        let MangaPageImageJob { input, plan } = job;
-        let GeneratePageImageInput { chapter_number, page_number, project_id, .. } = input;
-        let (chapter_id, page_prompt_id, expected_prompt_updated_at) =
-            (plan.chapter_id, plan.page_prompt_id, plan.prompt_updated_at);
+        let MangaPageImageJob {
+            input,
+            plan,
+            resume_from_checkpoint,
+            bound_image_id,
+        } = job;
+        let GeneratePageImageInput {
+            chapter_number,
+            page_number,
+            project_id,
+            ..
+        } = input;
+        let MangaPageImagePlan {
+            chapter_id,
+            page_prompt_id,
+            prompt_updated_at,
+            ..
+        } = plan;
         let prepared = Self::prepare_page_image(host, &input, plan).await?;
+        let mut execution = ImageGenerationExecutionInput {
+            requested_by_user_id: user_id,
+            project_id,
+            chapter_id: Some(chapter_id),
+            image_type: "manga_page".into(),
+            command: "image_page".into(),
+            file_extra: Some(format!("ch{chapter_number:02}_pg{page_number:02}")),
+            file_context: "漫画页图片".into(),
+            width: prepared.preview.request.width,
+            height: prepared.preview.request.height,
+            config: prepared.preview.config,
+            request: prepared.preview.request,
+            panel_id: Some(prepared.panel_id),
+            metadata_json: Some(prepared.metadata_json),
+            runtime_config_snapshot: host.runtime_config_snapshot(),
+            workflow,
+        };
+        if let ImageGenerationWorkflowBinding::Attached { workflow_run_id } = execution.workflow {
+            let request =
+                super::image_generation_request_trace_json(&execution.config, &execution.request);
+            let fingerprint_json = crate::media::image_generation_workflow_fingerprint(
+                project_id,
+                Some(chapter_id),
+                &execution.command,
+                &execution.image_type,
+                execution.panel_id.as_deref(),
+                &request,
+                execution.metadata_json.as_ref(),
+            );
+            let step_key = crate::media::image_generation_step_key(&execution.command);
+            if let Some(image_id) = bound_image_id {
+                let summary = self
+                    .restore_bound_manga_page_image(
+                        host,
+                        &execution,
+                        workflow_run_id,
+                        &step_key,
+                        image_id,
+                        fingerprint_json,
+                    )
+                    .await?;
+                progress.progress(4, 4, "整页漫画已从已保存图片恢复");
+                return Ok(summary);
+            }
+            execution.workflow = self
+                .manga_page_image_workflow_item(
+                    workflow_run_id,
+                    step_key,
+                    page_number,
+                    fingerprint_json,
+                    resume_from_checkpoint,
+                )
+                .await?;
+        }
+        let publish = records.map(|records| -> PublishImage<'_> {
+            Box::new(move |image_id| {
+                Box::pin(records.publish_page_image(
+                    user_id,
+                    PublishMangaPageImageInput {
+                        project_id,
+                        chapter_id,
+                        page_number,
+                        page_prompt_id,
+                        image_id,
+                        expected_prompt_updated_at: prompt_updated_at,
+                    },
+                ))
+            })
+        });
         progress.progress(1, 4, "正在调用图片模型");
         let outcome = self
-            .run_image_generation_validated(
-                host,
-                ImageGenerationExecutionInput {
-                    requested_by_user_id: user_id,
-                    project_id,
-                    chapter_id: Some(chapter_id),
-                    image_type: "manga_page".to_string(),
-                    command: "image_page".to_string(),
-                    file_extra: Some(format!("ch{chapter_number:02}_pg{page_number:02}")),
-                    file_context: "漫画页图片".to_string(),
-                    width: prepared.preview.request.width,
-                    height: prepared.preview.request.height,
-                    config: prepared.preview.config,
-                    request: prepared.preview.request,
-                    panel_id: Some(prepared.panel_id),
-                    metadata_json: Some(prepared.metadata_json),
-                    runtime_config_snapshot: host.runtime_config_snapshot(),
-                    workflow,
-                    post_commit: ImageGenerationPostCommitAction::MangaPage {
-                        page_prompt_id,
-                        page_number,
-                        expected_prompt_updated_at,
-                    },
-                },
-                progress,
-            )
+            .run_image_generation_with_publication(host, execution, progress, publish)
             .await?;
         progress.progress(
             4,
@@ -237,6 +297,95 @@ impl OrchestratorContext {
             },
         );
         Ok(outcome.summary)
+    }
+
+    async fn restore_bound_manga_page_image(
+        &self,
+        host: &dyn ImageGenerationHostPort,
+        input: &ImageGenerationExecutionInput,
+        workflow_run_id: i64,
+        legacy_step: &str,
+        image_id: i64,
+        mut fingerprint: Value,
+    ) -> Result<GeneratedImageSummary, AppError> {
+        self.require_image_project_editor(input.requested_by_user_id, input.project_id)
+            .await?;
+        let _guard = self.lock_image_publications().await;
+        let mismatch = || AppError::InvalidState {
+            current: format!("图片 #{image_id} 的发布记录与此次漫画成图请求不一致"),
+            operation: "恢复已绑定的漫画图片".into(),
+        };
+        let publication =
+            a4n_db::video::image_publication_record_by_image_id(self.database.executor(), image_id)
+                .await
+                .map_err(crate::video::video_db_error)?
+                .filter(|record| {
+                    record.project_id == input.project_id
+                        && record.status == a4n_domain::media::IMAGE_PUBLICATION_STATUS_PUBLISHED
+                })
+                .ok_or_else(mismatch)?;
+        let saved_version = publication
+            .metadata_json
+            .as_ref()
+            .and_then(|metadata| metadata["page_prompt_updated_at"].as_str())
+            .ok_or_else(mismatch)?;
+        // Older workflows shared one checkpoint across pages. Each publication keeps its own request identity.
+        fingerprint["metadata"]["page_prompt_updated_at"] = Value::String(saved_version.to_owned());
+        if publication.publication_id
+            != image_generation_publication_id(workflow_run_id, legacy_step, &fingerprint)?
+        {
+            return Err(mismatch());
+        }
+        let image = self
+            .restore_published_image(host, input, &publication)
+            .await?;
+        if image.id != image_id {
+            return Err(mismatch());
+        }
+        Ok(super::generated_image_record_summary(&image))
+    }
+
+    async fn manga_page_image_workflow_item(
+        &self,
+        workflow_run_id: i64,
+        legacy_step: String,
+        page_number: i32,
+        mut fingerprint_json: Value,
+        resume_from_checkpoint: bool,
+    ) -> Result<ImageGenerationWorkflowBinding, AppError> {
+        // Pipeline status writes advance this version even when the model input is unchanged.
+        if let Some(metadata) = fingerprint_json["metadata"].as_object_mut() {
+            metadata.remove("page_prompt_updated_at");
+        }
+        if resume_from_checkpoint
+            && let Some(checkpoint) = a4n_db::workflow::workflow_checkpoint_summary_by_step_in(
+                self.database.executor(),
+                workflow_run_id,
+                &legacy_step,
+            )
+            .await?
+            && checkpoint.status == a4n_domain::workflow::WORKFLOW_STATUS_COMPLETED
+            && let Some(mut previous) = checkpoint.input_fingerprint_json
+        {
+            let original = previous.clone();
+            if let Some(metadata) = previous["metadata"].as_object_mut() {
+                metadata.remove("page_prompt_updated_at");
+            }
+            if previous == fingerprint_json {
+                return Ok(ImageGenerationWorkflowBinding::ExistingItem {
+                    workflow_run_id,
+                    step_key: legacy_step,
+                    step_order: checkpoint.step_order,
+                    fingerprint_json: original,
+                });
+            }
+        }
+        Ok(ImageGenerationWorkflowBinding::ExistingItem {
+            workflow_run_id,
+            step_key: format!("{legacy_step}.page.{page_number}"),
+            step_order: page_number,
+            fingerprint_json,
+        })
     }
 
     pub async fn prepare_batch_images_request_validated(
@@ -450,7 +599,6 @@ impl OrchestratorContext {
                 metadata_json: prepared.metadata_json,
                 runtime_config_snapshot: host.runtime_config_snapshot(),
                 workflow: prepared.plan.workflow,
-                post_commit: ImageGenerationPostCommitAction::None,
             },
             progress,
         )
@@ -528,7 +676,9 @@ impl OrchestratorContext {
         input: &ObjectProfileImageInput,
     ) -> Result<ProfileImageMaterial, AppError> {
         require_positive(input.object_profile_id, "object_profile_id")?;
-        let profile = self.object_profile_record_by_id(input.object_profile_id).await?;
+        let profile = self
+            .object_profile_record_by_id(input.object_profile_id)
+            .await?;
         self.require_image_project_editor(user_id, profile.project_id)
             .await?;
         Ok(object_profile_material(profile, input))

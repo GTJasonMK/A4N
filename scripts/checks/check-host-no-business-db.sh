@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
-for command in cargo rg sed; do
+for command in cargo rg ruby sed; do
     if ! command -v "$command" >/dev/null 2>&1; then
         echo "Required command not found: $command" >&2
         exit 127
@@ -22,10 +22,19 @@ packages=(
 )
 violations=0
 
-tree_has_package() {
-    local tree="$1"
-    local package="$2"
-    rg -q --pcre2 "(^|[[:space:]])${package} v[0-9]" <<<"$tree"
+normal_dependencies="$(cargo metadata --locked --offline --no-deps --format-version 1 |
+    ruby -rjson -e '
+      JSON.parse(STDIN.read).fetch("packages").each do |crate|
+        name = crate.fetch("name")
+        puts name
+        crate.fetch("dependencies").each do |dependency|
+          puts "#{name}\t#{dependency.fetch("name")}" if dependency["kind"].nil?
+        end
+      end
+    ')"
+
+has_normal_dependency() {
+    rg --fixed-strings --line-regexp --quiet -- "$1"$'\t'"$2" <<<"$normal_dependencies"
 }
 
 source_hits() {
@@ -105,29 +114,28 @@ for package in "${packages[@]}"; do
     # Composition roots may include business-owner crates whose normal closure
     # uses the database. This gate rejects direct Host DB dependencies; source
     # scans below reject Host code reaching across that owner boundary.
-    if ! tree="$(cargo tree --locked --offline --edges normal --depth 1 -p "$package" 2>&1)"; then
-        echo "Unable to inspect direct normal dependencies for $package (offline):" >&2
-        echo "$tree" >&2
+    if ! rg --fixed-strings --line-regexp --quiet -- "$package" <<<"$normal_dependencies"; then
+        echo "Required Host crate is missing from workspace metadata: $package" >&2
         exit 2
     fi
 
-    if tree_has_package "$tree" a4n-db; then
+    if has_normal_dependency "$package" a4n-db; then
         echo "FAIL: $package direct normal dependencies contain business repository crate a4n-db" >&2
         violations=$((violations + 1))
     fi
 
-    if tree_has_package "$tree" a4n-db-models; then
+    if has_normal_dependency "$package" a4n-db-models; then
         models_allowed=false
         case "$package" in
             a4n-runtime)
-                if tree_has_package "$tree" a4n-migration \
-                    && tree_has_package "$tree" sea-orm; then
+                if has_normal_dependency "$package" a4n-migration \
+                    && has_normal_dependency "$package" sea-orm; then
                     models_allowed=true
                 fi
                 ;;
             a4n-tauri)
-                if tree_has_package "$tree" a4n-runtime \
-                    && tree_has_package "$tree" a4n-migration; then
+                if has_normal_dependency "$package" a4n-runtime \
+                    && has_normal_dependency "$package" a4n-migration; then
                     models_allowed=true
                 fi
                 ;;

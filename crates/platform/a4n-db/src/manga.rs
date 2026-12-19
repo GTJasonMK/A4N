@@ -20,11 +20,15 @@ pub use artifacts::{
     manga_pipeline_artifacts_by_chapters, save_manga_pipeline_artifact_with_projection,
     upsert_manga_pipeline_artifact,
 };
+#[cfg(any(feature = "manga-workflow", test))]
+pub use records::{
+    MangaPageImagePublication, publish_manga_page_image, publish_manga_page_image_in_transaction,
+};
 pub use records::{
     delete_manga_page_by_number, delete_manga_prompts_by_chapter, manga_page_prompt_by_id,
     manga_page_prompt_for_image_generation, manga_page_prompt_statuses_by_chapter,
     manga_page_prompt_statuses_by_chapters, manga_page_prompts_by_chapter,
-    manga_page_prompts_for_update, manga_reference_bound_asset, publish_manga_page_image,
+    manga_page_prompts_for_update, manga_reference_bound_asset,
     update_manga_page_prompt_image_prompt, update_manga_page_prompt_image_prompt_expected,
     update_manga_page_prompt_layout, update_manga_page_prompt_layout_expected,
 };
@@ -39,6 +43,8 @@ pub(in crate::manga) use types::{
     manga_record_database, manga_video_error, require_manga_text, require_positive_manga_id,
     validate_manga_page_number, validate_manga_page_prompt_layout,
 };
+#[cfg(feature = "manga-workflow")]
+pub use workflows::begin_manga_pipeline_workflow;
 pub use workflows::{
     lock_generated_manga_artifact_write, lock_manual_manga_artifact_write, resumable_manga_workflow,
 };

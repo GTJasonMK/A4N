@@ -38,15 +38,14 @@ where
         .map(|_| ())
 }
 
-pub async fn delete_generated_image_record_with_cleanup_effects<C>(
+pub(crate) async fn delete_generated_image_record_with_cleanup_in<C>(
     db: &C,
     image_id: i64,
 ) -> Result<super::ImageReferenceCleanupIds, VideoDbError>
 where
-    C: ConnectionTrait + TransactionTrait,
+    C: ConnectionTrait,
 {
-    let txn = db.begin().await.map_err(VideoDbError::Database)?;
-    let image = generated_image_for_delete(&txn, image_id).await?;
+    let image = generated_image_for_delete(db, image_id).await?;
     let paths = [image.file_path.trim()]
         .into_iter()
         .filter(|path| !path.is_empty())
@@ -56,13 +55,24 @@ where
         crate::cleanup_outbox::validated_file_artifact_cleanup_payload(image.project_id, paths)?;
     if !payload.paths.is_empty() {
         crate::cleanup_outbox::insert_file_artifact_cleanup_intent(
-            &txn,
+            db,
             format!("generated-image-delete:{}", image.id),
             payload,
         )
         .await?;
     }
-    let cleanup = delete_locked_generated_image_record_in(&txn, &image).await?;
+    delete_locked_generated_image_record_in(db, &image).await
+}
+
+pub async fn delete_generated_image_record_with_cleanup_effects<C>(
+    db: &C,
+    image_id: i64,
+) -> Result<super::ImageReferenceCleanupIds, VideoDbError>
+where
+    C: ConnectionTrait + TransactionTrait,
+{
+    let txn = db.begin().await.map_err(VideoDbError::Database)?;
+    let cleanup = delete_generated_image_record_with_cleanup_in(&txn, image_id).await?;
     txn.commit().await.map_err(VideoDbError::Database)?;
     Ok(cleanup)
 }

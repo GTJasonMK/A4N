@@ -15,8 +15,8 @@ use crate::{
     OrchestratorContext,
     canvas::CanvasNodeRunHandle,
     media::{
-        ImageGenerationExecutionInput, ImageGenerationHostPort, ImageGenerationPostCommitAction,
-        ImageGenerationProgress, ImageGenerationWorkflowBinding,
+        ImageGenerationExecutionInput, ImageGenerationHostPort, ImageGenerationProgress,
+        ImageGenerationWorkflowBinding,
     },
 };
 
@@ -128,7 +128,6 @@ impl CanvasImageNodeApplicationPort for OrchestratorContext {
                         workflow: ImageGenerationWorkflowBinding::Attached {
                             workflow_run_id: lifecycle.run.workflow_run_id,
                         },
-                        post_commit: ImageGenerationPostCommitAction::None,
                     },
                     progress,
                 )

@@ -11,7 +11,8 @@
 #     --public-origin https://app.example.com
 #   ./scripts/deploy/deploy-cloud.sh --online          # 容器内允许 cargo 联网拉取缺失依赖
 #   ./scripts/deploy/deploy-cloud.sh --full            # 强制全量构建、上传和重启
-#   ./scripts/deploy/deploy-cloud.sh --skip-build      # 使用已有 Host/独立组件/共享运行库/ONNX Runtime 和 frontend/dist
+#   ./scripts/deploy/deploy-cloud.sh --package-set video # 只交付所选能力及其依赖
+#   ./scripts/deploy/deploy-cloud.sh --skip-build      # 复用已暂存的云端发布产物
 #   ./scripts/deploy/deploy-cloud.sh --rebuild-builder # 重建本地 Ubuntu 24 构建镜像
 #   ./scripts/deploy/deploy-cloud.sh --no-smoke        # 跳过公网 smoke test
 #   ./scripts/deploy/deploy-cloud.sh --help
@@ -21,7 +22,7 @@
 #
 # 约束:
 #   - 后端只在本地 Ubuntu 24 / glibc 2.39 Docker 容器中构建，不在 2G 云服务器上构建。
-#   - 默认按部署计划上传变化组件；全量模式上传 Host、工具、sidecar、ONNX Runtime、static 和 prompts，不覆盖远端 .env 与 data。
+#   - 新站点默认 Core，已有站点沿用发布清单。--full 重建当前选择。部署保留远端 .env 与 data。
 #   - 部署 Host、SSH key 和公网 origin 必须显式提供，根路径默认期望 404。
 #
 # 常用环境变量覆盖:
@@ -42,7 +43,6 @@ source "$SCRIPT_DIR/../lib/common.sh"
 load_dotenv "${A4N_DEPLOY_ENV_FILE:-$PROJECT_ROOT/.deploy.env}"
 
 FRONTEND_DIR="$PROJECT_ROOT/frontend"
-FRONTEND_PACKAGE_DIST="$FRONTEND_DIR/dist"
 PROMPTS_DIR="$PROJECT_ROOT/prompts"
 
 DEPLOY_HOST="${A4N_DEPLOY_HOST:-}"
@@ -61,18 +61,21 @@ BUILDER_IMAGE="${A4N_DEPLOY_BUILDER_IMAGE:-a4n-rust-noble:1.95}"
 RUST_BASE_IMAGE="${A4N_DEPLOY_RUST_BASE:-docker.m.daocloud.io/library/rust:1.95-bookworm}"
 UBUNTU_BASE_IMAGE="${A4N_DEPLOY_UBUNTU_BASE:-docker.m.daocloud.io/library/ubuntu:24.04}"
 CACHE_ROOT="$CARGO_TARGET_DIR/deploy-cloud"
+FRONTEND_PACKAGE_DIST="$CACHE_ROOT/frontend-dist"
 BUILD_TARGET_DIR="$CARGO_TARGET_DIR"
+BUILD_RELEASE_DIR="$CACHE_ROOT/release"
 BUILD_CARGO_HOME="$CACHE_ROOT/cargo-home"
-BINARY_PATH="$BUILD_TARGET_DIR/release/a4n-server"
 HOST_PACKAGE="a4n-server"
 TARGET_PLATFORM="linux-x86_64"
 RELEASE_MANIFEST_TOOL="$PROJECT_ROOT/scripts/release_manifest.rb"
 DEPLOY_PLAN_TOOL="$PROJECT_ROOT/scripts/deploy/deploy-plan.rb"
-SERVICE_NAMES=()
-WORKER_NAMES=()
-TOOL_SPECS=()
+REQUESTED_PACKAGE_SET=""
+PACKAGE_SET=""
 BUILD_PACKAGES=()
-PLAN_ARTIFACT_PATHS=()
+BUILD_PATHS=()
+RELEASE_PATHS=()
+REQUIRED_PROCESSES=()
+RELEASE_PAYLOADS=()
 PLAN_PAYLOADS=()
 
 CARGO_OFFLINE="${A4N_DEPLOY_CARGO_OFFLINE:-true}"

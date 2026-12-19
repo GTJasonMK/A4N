@@ -31,6 +31,8 @@ pub use mutations::{
     upsert_workflow_run_summary, upsert_workflow_run_summary_in_transaction,
     upsert_workflow_run_summary_with_initiator,
 };
+#[cfg(feature = "manga-workflow")]
+pub(crate) use mutations::{require_workflow_package_admission, resume_locked_workflow_run};
 pub use progress::{
     persist_workflow_progress_snapshot, persist_workflow_progress_snapshot_summary,
     record_workflow_progress_event, record_workflow_progress_phase, workflow_progress_events,

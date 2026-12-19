@@ -69,18 +69,23 @@ stateful_worker_packages() {
     ' "$PROJECT_ROOT/crates/process/a4n-process-catalog/worker-catalog.json"
 }
 
+OPTIONAL_COMPONENT_RELEASE_CONFIG='profile.release.opt-level="z"'
+
 release_build_group_rows() {
-    local shared_migrator="$1" workers services core_services package group
+    local shared_migrator="$1" workers core_workers services core_services package group
     shift
     workers="$(stateful_worker_packages)" || return
+    core_workers="$(ruby "$PROJECT_ROOT/scripts/release_manifest.rb" worker-rows --package-set core | cut -f2)" || return
     services="$(sidecar_catalog_binaries)" || return
     core_services="$(sidecar_catalog_binaries core)" || return
     for package in "$@"; do
         if [[ "$package" == a4n-import-service ]]; then
             # Isolate the external ZIP decoders from ZIP writers.
             group=import
-        elif [[ $'\n'$workers$'\n' == *$'\n'"$package"$'\n'* || ( "$package" == a4n-migration && "$shared_migrator" == true ) ]]; then
+        elif [[ $'\n'$core_workers$'\n' == *$'\n'"$package"$'\n'* || ( "$package" == a4n-migration && "$shared_migrator" == true ) ]]; then
             group=worker
+        elif [[ $'\n'$workers$'\n' == *$'\n'"$package"$'\n'* ]]; then
+            group=optional-worker
         elif [[ $'\n'$core_services$'\n' == *$'\n'"$package"$'\n'* ]]; then
             group=core-service
         elif [[ $'\n'$services$'\n' == *$'\n'"$package"$'\n'* ]]; then

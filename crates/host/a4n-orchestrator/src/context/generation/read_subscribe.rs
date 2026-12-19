@@ -3,6 +3,32 @@
 use super::*;
 
 impl OrchestratorContext {
+    pub(crate) async fn bind_workflow_session(
+        &self,
+        session: &GenerationTaskSession,
+        workflow_run_id: i64,
+    ) -> Result<(), AppError> {
+        let _guard = session.checkpoint_write_guard().await;
+        let snapshot = session.snapshot();
+        if snapshot.status != GenerationTaskStatus::Running {
+            return Err(AppError::Cancelled);
+        }
+        let tx = self.database.begin().await?;
+        a4n_db::generation::bind_generation_task_to_workflow(
+            &tx,
+            &snapshot.task_id,
+            workflow_run_id,
+        )
+        .await
+        .map_err(|error| AppError::Internal(error.into()))?;
+        let committed = tx.commit().await;
+        self.generation
+            .reload_bound_session(session, &snapshot.task_id)
+            .await
+            .map_err(|error| AppError::Internal(error.into()))?;
+        committed.map_err(AppError::database)
+    }
+
     pub(crate) async fn generation_task_initiator_package_id(
         &self,
         task_id: &str,
@@ -233,6 +259,14 @@ impl GenerationApplication {
             return Ok(());
         };
         let _guard = session.checkpoint_write_guard().await;
+        self.reload_bound_session(&session, task_id).await
+    }
+
+    async fn reload_bound_session(
+        &self,
+        session: &GenerationTaskSession,
+        task_id: &str,
+    ) -> Result<(), GenerationTaskAccessError> {
         let loaded = a4n_db::generation::load_generation_task(self.connection(), task_id).await?;
         let Some(snapshot) = loaded.public_snapshot else {
             return Ok(());

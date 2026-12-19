@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use crate::OrchestratorContext;
 
 use super::super::super::{
-    ImageGenerationExecutionInput, ImageGenerationHostPort, ImageGenerationPostCommitAction,
-    ImageGenerationProgress, ImageGenerationWorkflowBinding, batch_image_item_step_key,
-    batch_image_workflow_run_input, image_generation_request_trace_json,
+    ImageGenerationExecutionInput, ImageGenerationHostPort, ImageGenerationProgress,
+    ImageGenerationWorkflowBinding, batch_image_item_step_key, batch_image_workflow_run_input,
+    image_generation_request_trace_json,
 };
 
 #[derive(Debug)]
@@ -232,7 +232,6 @@ impl OrchestratorContext {
                                     step_order,
                                     fingerprint_json,
                                 },
-                                post_commit: ImageGenerationPostCommitAction::None,
                             },
                             &item_progress,
                         )

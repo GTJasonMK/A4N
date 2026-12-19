@@ -311,7 +311,7 @@ do_build() {
     echo -e "${CYAN}━━━ 构建 Release ━━━${NC}"
     cd "$PROJECT_ROOT"
     local spec package groups group
-    local -a packages=("$PACKAGE_NAME") host_args=() worker_args=() core_service_args=() service_args=() import_args=()
+    local -a packages=("$PACKAGE_NAME") host_args=() worker_args=() optional_worker_args=() core_service_args=() service_args=() import_args=()
     for spec in "${TOOL_SPECS[@]}"; do
         package="${spec%%:*}"
         [[ "$package" == "$PACKAGE_NAME" ]] || packages+=("$package")
@@ -321,23 +321,28 @@ do_build() {
         case "$group" in
             host) host_args+=(-p "$package") ;;
             worker) worker_args+=(-p "$package") ;;
+            optional-worker) optional_worker_args+=(-p "$package") ;;
             core-service) core_service_args+=(-p "$package") ;;
             service) service_args+=(-p "$package") ;;
             import) import_args+=(-p "$package") ;;
         esac
     done <<<"$groups"
-    cargo build --release --locked "${host_args[@]}" 2>&1
+    local -a cargo_base=(cargo build --release --locked)
+    "${cargo_base[@]}" "${host_args[@]}" 2>&1
+    if (( ${#import_args[@]} )); then
+        "${cargo_base[@]}" --config "$OPTIONAL_COMPONENT_RELEASE_CONFIG" "${import_args[@]}" 2>&1
+    fi
+    if (( ${#service_args[@]} )); then
+        "${cargo_base[@]}" --config "$OPTIONAL_COMPONENT_RELEASE_CONFIG" "${service_args[@]}" 2>&1
+    fi
+    if (( ${#optional_worker_args[@]} )); then
+        "${cargo_base[@]}" --config "$OPTIONAL_COMPONENT_RELEASE_CONFIG" "${optional_worker_args[@]}" 2>&1
+    fi
     (
         export CARGO_ENCODED_RUSTFLAGS="$(runtime_component_encoded_rustflags "$TARGET_PLATFORM" portable)"
-        local -a dynamic_build=(cargo build --release --locked --config 'profile.release.lto="off"')
-        if (( ${#import_args[@]} )); then
-            "${dynamic_build[@]}" "${import_args[@]}"
-        fi
+        local -a dynamic_build=("${cargo_base[@]}" --config 'profile.release.lto="off"')
         if (( ${#core_service_args[@]} )); then
             "${dynamic_build[@]}" "${core_service_args[@]}"
-        fi
-        if (( ${#service_args[@]} )); then
-            "${dynamic_build[@]}" "${service_args[@]}"
         fi
         "${dynamic_build[@]}" "${worker_args[@]}"
     ) 2>&1

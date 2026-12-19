@@ -610,29 +610,33 @@ async fn page_image_completion_preserves_the_winner_and_reclaims_only_the_loser(
             .await
             .unwrap();
     let prompt_id = rows[0].id;
-    let mut images = Vec::new();
-    for label in ["left", "right"] {
-        images.push(
-            generated_image::ActiveModel {
-                project_id: Set(project_id),
-                chapter_id: Set(Some(chapter_id)),
-                image_type: Set("manga_page".into()),
-                prompt: Set(format!("page {} {label}", rows[0].page_number)),
-                model: Set("test".into()),
-                width: Set(768),
-                height: Set(1024),
-                is_favorite: Set(false),
-                file_path: Set(format!(
-                    "projects/{project_id}/images/manga-race-{label}.png"
-                )),
-                created_at: Set(fixed_time(1)),
-                ..Default::default()
-            }
-            .insert(&db)
-            .await
-            .unwrap(),
-        );
-    }
+    let insert_image = |label: &str| {
+        generated_image::ActiveModel {
+            project_id: Set(project_id),
+            chapter_id: Set(Some(chapter_id)),
+            image_type: Set("manga_page".into()),
+            prompt: Set(format!("page {} {label}", rows[0].page_number)),
+            model: Set("test".into()),
+            width: Set(768),
+            height: Set(1024),
+            is_favorite: Set(false),
+            file_path: Set(format!(
+                "projects/{project_id}/images/manga-race-{label}.png"
+            )),
+            metadata_json: Set(Some(json!({
+                "page_number": rows[0].page_number,
+                "page_prompt_id": prompt_id,
+                "page_prompt_updated_at": fixed_time(1).to_string(),
+            }))),
+            created_at: Set(fixed_time(1)),
+            ..Default::default()
+        }
+        .insert(&db)
+    };
+    let images = [
+        insert_image("left").await.unwrap(),
+        insert_image("right").await.unwrap(),
+    ];
     let wrong_page = crate::manga::publish_manga_page_image(
         &db,
         (project_id, chapter_id, rows[0].page_number + 1),
@@ -643,7 +647,10 @@ async fn page_image_completion_preserves_the_winner_and_reclaims_only_the_loser(
     )
     .await
     .unwrap_err();
-    assert!(matches!(wrong_page, MangaPromptRecordError::NotFound(_)));
+    assert!(matches!(
+        wrong_page,
+        MangaPromptRecordError::InvalidArgument(_)
+    ));
     let (left, right) = tokio::join!(
         crate::manga::publish_manga_page_image(
             &db,
@@ -663,11 +670,12 @@ async fn page_image_completion_preserves_the_winner_and_reclaims_only_the_loser(
         ),
     );
     let (winner, loser, loser_error) = match (left, right) {
-        (Ok(()), Err(error)) => (&images[0], &images[1], error),
-        (Err(error), Ok(())) => (&images[1], &images[0], error),
+        (Ok(_), Err(error)) => (&images[0], &images[1], error),
+        (Err(error), Ok(_)) => (&images[1], &images[0], error),
         other => panic!("exactly one image completion must succeed: {other:?}"),
     };
     assert!(matches!(loser_error, MangaPromptRecordError::Conflict(_)));
+    let late = insert_image("late").await.unwrap();
     crate::manga::publish_manga_page_image(
         &db,
         (project_id, chapter_id, rows[0].page_number),
@@ -678,9 +686,26 @@ async fn page_image_completion_preserves_the_winner_and_reclaims_only_the_loser(
     )
     .await
     .expect("replaying the adopted image is idempotent");
-    crate::video::delete_generated_image_record_with_cleanup(&db, loser.id)
-        .await
-        .unwrap();
+    assert!(
+        generated_image::Entity::find_by_id(late.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let late_publish = crate::manga::publish_manga_page_image(
+        &db,
+        (project_id, chapter_id, rows[0].page_number),
+        prompt_id,
+        late.id,
+        fixed_time(1),
+        fixed_time(2),
+    )
+    .await;
+    assert!(matches!(
+        late_publish,
+        Err(MangaPromptRecordError::Conflict(_))
+    ));
     let stored = chapter_manga_prompt::Entity::find_by_id(prompt_id)
         .one(&db)
         .await
@@ -694,16 +719,24 @@ async fn page_image_completion_preserves_the_winner_and_reclaims_only_the_loser(
             .unwrap()
             .is_some()
     );
-    assert!(
-        generated_image::Entity::find_by_id(loser.id)
-            .one(&db)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    for removed in [loser, &late] {
+        assert!(
+            generated_image::Entity::find_by_id(removed.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
     let cleanup = cleanup_outbox::Entity::find().all(&db).await.unwrap();
-    assert_eq!(cleanup.len(), 1);
-    assert_eq!(cleanup[0].payload_json["paths"], json!([loser.file_path]));
+    assert_eq!(cleanup.len(), 2);
+    for removed in [loser, &late] {
+        assert!(
+            cleanup
+                .iter()
+                .any(|entry| entry.payload_json["paths"] == json!([removed.file_path]))
+        );
+    }
 }
 
 #[tokio::test]

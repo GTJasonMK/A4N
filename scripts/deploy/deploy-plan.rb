@@ -5,9 +5,11 @@ require "json"
 require "open3"
 require "optparse"
 require "pathname"
+require "rbconfig"
 require_relative "../lib/release-tools"
 
 SCHEMA_VERSION = 1
+CLOUD_RUNTIME_LAYOUT_VERSION = 1
 IGNORED_DEPLOY_PATHS = [
   %r{\A\.github/},
   %r{\A\.codex/},
@@ -33,6 +35,7 @@ FINGERPRINT_PATHS = [
   %r{\Afrontend/package(?:-lock)?\.json\z},
   %r{\Aprompts/},
   %r{\Atools/onnxruntime/},
+  %r{\Atools/qdrant/},
 ].freeze
 FULL_CHANGE_PACKAGES = %w[
   a4n-migration
@@ -54,12 +57,14 @@ def options_for(argv)
   parser = OptionParser.new do |opts|
     opts.on("--root PATH", String) { |value| options[:root] = value }
     opts.on("--metadata PATH", String) { |value| options[:metadata] = value }
+    opts.on("--build-cache PATH", String) { |value| options[:build_cache] = value }
     opts.on("--state PATH", String) { |value| options[:state] = value }
     opts.on("--plan PATH", String) { |value| options[:plan] = value }
     opts.on("--manifest PATH", String) { |value| options[:manifest] = value }
     opts.on("--release-id VALUE", String) { |value| options[:release_id] = value }
     opts.on("--output PATH", String) { |value| options[:output] = value }
     opts.on("--mode MODE", String) { |value| options[:mode] = value }
+    opts.on("--package-set IDS", String) { |value| options[:package_set] = value }
     opts.on("--target TARGET", String) { |value| options[:target] = value }
     opts.on("--builder IMAGE", String) { |value| options[:builder] = value }
     opts.on("--cargo-offline VALUE", String) { |value| options[:cargo_offline] = value }
@@ -164,24 +169,43 @@ def fingerprint(files)
   digest.hexdigest
 end
 
-def package_graph(root, metadata)
-  packages = metadata.fetch("packages").select do |package|
-    normalize_path(Pathname(package.fetch("manifest_path")).expand_path.relative_path_from(root).to_s)
-      .start_with?("crates/")
-  end
-  names = packages.map { |package| package.fetch("name") }.to_h { |name| [name, true] }
-  reverse = Hash.new { |hash, key| hash[key] = [] }
-  packages.each do |package|
-    package.fetch("dependencies", []).each do |dependency|
-      dependency_name = dependency.fetch("name")
-      reverse[dependency_name] << package.fetch("name") if names[dependency_name]
+def package_roots(root, metadata)
+  metadata.fetch("packages").filter_map do |package|
+    directory = Pathname(package.fetch("manifest_path")).expand_path.dirname
+    [package.fetch("name"), directory] if directory.relative_path_from(root).to_s.start_with?("crates/")
+  end.to_h
+end
+
+def release_dependents(root, packages, changed, offline)
+  return [] if changed.empty?
+
+  groups, error, status = Open3.capture3(
+    "bash", "-euc", 'source scripts/lib/common.sh; release_build_group_rows false "$@"',
+    "release-groups", *packages, chdir: root.to_s,
+  )
+  fail_with("cannot group release packages: #{error.strip}") unless status.success?
+  groups.lines.map(&:split).group_by(&:first).values.flat_map do |rows|
+    group = rows.map(&:last)
+    args = %w[tree --locked --edges normal,build --prefix depth --color never --target x86_64-unknown-linux-gnu]
+    args << "--offline" if offline
+    group.each { |package| args.concat(["-p", package]) }
+    tree, error, status = Open3.capture3("cargo", *args, chdir: root.to_s)
+    fail_with("cannot resolve release dependency graph: #{error.strip}") unless status.success?
+
+    reverse = Hash.new { |hash, key| hash[key] = [] }
+    parents = []
+    tree.each_line do |line|
+      next if line.strip.empty?
+
+      match = line.match(/\A(\d+)([a-zA-Z0-9_-]+) /)
+      fail_with("unexpected cargo tree row: #{line.strip}") unless match
+      depth = Integer(match[1])
+      name = match[2]
+      reverse[name] << parents.fetch(depth - 1) if depth.positive?
+      parents[depth] = name
     end
-  end
-  roots = packages.to_h do |package|
-    path = Pathname(package.fetch("manifest_path")).expand_path.dirname
-    [package.fetch("name"), path]
-  end
-  [reverse, roots]
+    affected_packages(changed, reverse) & group
+  end.uniq.sort
 end
 
 def package_for_path(root, package_roots, path)
@@ -214,7 +238,34 @@ def catalog(root)
   [workers, services, release_tools_for_processes(tools, services, workers)]
 end
 
-def artifact_inventory(root)
+def release_selection(root, package_set)
+  output, error, status = Open3.capture3(RbConfig.ruby, root.join("scripts/release_manifest.rb").to_s,
+                                        "selection", "--package-set", package_set)
+  fail_with(error.strip) unless status.success?
+  JSON.parse(output)
+end
+
+def deployed_packages(root, state)
+  manifest = state["release_manifest"]
+  ids = manifest ? manifest["capability_packages"] : state["capability_packages"]
+  if manifest && !manifest.key?("capability_packages")
+    # Before capability selection, the cloud script always deployed the full process inventory.
+    runtimes = manifest.fetch("runtime_files").map { |entry| entry.fetch("name") }
+    catalog = read_json(root.join("crates/process/a4n-capability-catalog/capability-package-catalog.json"))
+    return catalog.fetch("packages").filter_map do |entry|
+      entry.fetch("id") if (entry.fetch("external_binaries", []) - runtimes).empty?
+    end
+  end
+  return nil if ids.nil? && !manifest
+
+  unless ids.is_a?(Array) && !ids.empty? && ids.uniq == ids &&
+         ids.all? { |id| id.is_a?(String) && id.match?(/\A[a-z0-9][a-z0-9-]*\z/) }
+    fail_with("invalid capability package selection in the remote release manifest")
+  end
+  ids
+end
+
+def artifact_inventory(root, selection)
   workers, services, tools = catalog(root)
   artifacts = Hash.new { |hash, key| hash[key] = [] }
   roles = {}
@@ -227,6 +278,7 @@ def artifact_inventory(root)
     next if package == "a4n-server"
 
     binary = entry.fetch("binary")
+    next unless selection.fetch("tools").include?(binary)
     artifacts[package] << "bin/#{binary}"
     roles[package] = if workers.any? { |entry| entry.fetch("binary") == binary }
                       "stateful_worker"
@@ -255,6 +307,30 @@ def package_fingerprints(root, package_roots, package_names, files)
   end
 end
 
+def release_file_hashes(manifest)
+  %w[binaries tools runtime_files].flat_map { |field| manifest.fetch(field) }
+    .each_with_object({}) do |entry, hashes|
+      path = entry.fetch("path")
+      hash = entry.fetch("sha256")
+      unless path.is_a?(String) && path.match?(%r{\Abin/(?:services/)?[a-zA-Z0-9][a-zA-Z0-9._-]*\z}) &&
+             hash.is_a?(String) && hash.match?(/\A[0-9a-f]{64}\z/)
+        fail_with("invalid release file entry")
+      end
+      fail_with("inconsistent release hashes for #{path}") if hashes.fetch(path, hash) != hash
+      hashes[path] = hash
+    end
+end
+
+def reusable_build_cache?(directory, manifest, release_paths, replacing)
+  hashes = release_file_hashes(manifest)
+  runtime_paths = manifest.fetch("runtime_files").map { |entry| entry.fetch("path") }
+  ((release_paths + runtime_paths) - replacing).all? do |path|
+    expected = hashes[path]
+    file = File.join(directory, path)
+    expected && File.file?(file) && file_digest(file) == expected
+  end
+end
+
 def plan(options)
   root = Pathname(required_option(options, :root)).expand_path
   metadata = read_json(required_option(options, :metadata))
@@ -262,18 +338,36 @@ def plan(options)
   requested_mode = options.fetch(:mode, "auto")
   fail_with("unsupported mode: #{requested_mode}") unless %w[auto full].include?(requested_mode)
 
+  previous_packages = deployed_packages(root, state)
+  selection = release_selection(root, options[:package_set] || previous_packages&.join(",") || "core")
+  core = release_selection(root, "core")
+  package_ids = selection.fetch("packages")
+  services = selection.fetch("services")
+  external = selection.fetch("external_binaries")
+  full_payloads = ["static"]
+  full_payloads << "prompts" if services.include?("prompt")
+  full_payloads << "onnxruntime" if services.include?("embedding-local")
+  full_payloads << "external-binaries" unless external.empty?
+
   files = source_files(root)
   deployed_files = deployed_source_files(state)
   # Git HEAD alone cannot describe a release built from uncommitted input.
   changed = (files.keys | (deployed_files || {}).keys)
     .select { |path| files[path] != deployed_files&.[](path) }.sort
   relevant_changed = changed.reject { |path| ignored_deploy_path?(path) }
+  relevant_changed = relevant_changed.reject do |path|
+    (path.start_with?("prompts/") && !full_payloads.include?("prompts")) ||
+      (path.start_with?("tools/onnxruntime/") && !full_payloads.include?("onnxruntime")) ||
+      (path.start_with?("tools/qdrant/") && !external.include?("qdrant"))
+  end
   unknown = relevant_changed.reject { |path| fingerprint_path?(path) }
-  reverse, package_roots = package_graph(root, metadata)
+  package_roots = package_roots(root, metadata)
   changed_packages = relevant_changed.filter_map { |path| package_for_path(root, package_roots, path) }.uniq.sort
-  affected = affected_packages(changed_packages, reverse)
-  artifacts, roles = artifact_inventory(root)
+  artifacts, roles = artifact_inventory(root, selection)
+  _, core_roles = artifact_inventory(root, core)
+  core_workers = core_roles.filter_map { |package, role| package if role == "stateful_worker" }
   all_packages = artifacts.keys.sort
+  release_paths = artifacts.values.flatten.uniq.sort
   full_reason = nil
 
   if requested_mode == "full"
@@ -294,6 +388,14 @@ def plan(options)
     full_reason = "Cargo offline mode changed"
   elsif deployed_files.nil?
     full_reason = "remote deployment source snapshot is missing"
+  elsif state.key?("installed_release_id") && state["installed_release_id"] != state["release_id"]
+    full_reason = "active release does not match deployment state"
+  elsif state["release_manifest"] && !state.fetch("release_manifest").key?("capability_packages")
+    full_reason = "legacy cloud release has no capability package selection"
+  elsif previous_packages&.sort != package_ids.sort
+    full_reason = "capability package selection changed"
+  elsif state["runtime_layout_version"] != CLOUD_RUNTIME_LAYOUT_VERSION
+    full_reason = "cloud Rust runtime layout changed"
   elsif !unknown.empty?
     full_reason = "unclassified deployment paths: #{unknown.join(", ")}"
   elsif relevant_changed.any? { |path| path == "Cargo.toml" || path == "Cargo.lock" }
@@ -302,21 +404,29 @@ def plan(options)
     full_reason = "Rust toolchain changed"
   elsif changed_packages.any? { |name| FULL_CHANGE_PACKAGES.include?(name) || FULL_CHANGE_CRATES.include?(name) }
     full_reason = "a full-restart package or protocol changed"
-  elsif relevant_changed.any? { |path| path.start_with?("prompts/") || path.start_with?("tools/onnxruntime/") }
-    full_reason = "runtime prompt or ONNX input changed"
+  elsif relevant_changed.any? { |path| path.start_with?("prompts/", "tools/onnxruntime/", "tools/qdrant/") }
+    full_reason = "selected runtime resource changed"
   end
 
+  affected = full_reason ? all_packages : release_dependents(root, all_packages, changed_packages, options[:cargo_offline] == "true")
+  selected_packages = affected
+  # Resolve the shared database with the same Core worker set on every build.
+  refresh_database = (selected_packages & core_workers).any?
+  selected_packages = (selected_packages | core_workers).sort if refresh_database
+  artifact_paths = selected_packages.flat_map { |name| artifacts.fetch(name) }
+  payloads = relevant_changed.any? { |path| path.start_with?("frontend/") } ? ["static"] : []
+  mode = selected_packages.empty? && payloads.empty? ? "noop" : "delta"
+  runtime_paths = refresh_database ? ["bin/services/liba4n_db.so"] : []
+  if !full_reason && mode == "delta" && options[:build_cache] &&
+     (!state["release_manifest"] ||
+      !reusable_build_cache?(options[:build_cache], state.fetch("release_manifest"), release_paths, artifact_paths + runtime_paths))
+    full_reason = "local build cache does not match the active release"
+  end
   if full_reason
     mode = "full"
     selected_packages = all_packages
-    artifact_paths = all_packages.flat_map { |name| artifacts.fetch(name, []) }
-    payloads = %w[static prompts onnxruntime]
-  else
-    mode = relevant_changed.empty? ? "noop" : "delta"
-    selected_packages = affected.select { |name| artifacts.key?(name) }
-    artifact_paths = selected_packages.flat_map { |name| artifacts.fetch(name, []) }
-    payloads = []
-    payloads << "static" if relevant_changed.any? { |path| path.start_with?("frontend/") }
+    artifact_paths = release_paths
+    payloads = full_payloads
   end
 
   component_fingerprints = package_fingerprints(root, package_roots, all_packages, files)
@@ -332,6 +442,7 @@ def plan(options)
 
   {
     "schema_version" => SCHEMA_VERSION,
+    "runtime_layout_version" => CLOUD_RUNTIME_LAYOUT_VERSION,
     "mode" => mode,
     "fallback_reason" => full_reason,
     "branch" => run_git(root, "branch", "--show-current").strip,
@@ -344,6 +455,11 @@ def plan(options)
     "affected_packages" => affected,
     "build_packages" => selected_packages,
     "artifact_paths" => artifact_paths.uniq.sort,
+    "release_paths" => release_paths,
+    "replaceable_runtime_paths" => runtime_paths,
+    "capability_packages" => package_ids,
+    "required_processes" => ["host"] + core.fetch("services") + core.fetch("workers"),
+    "release_payloads" => full_payloads,
     "payloads" => payloads,
     "components" => components,
     "component_fingerprints" => component_fingerprints,
@@ -392,26 +508,20 @@ end
 
 def delta_manifest(options)
   plan = read_json(required_option(options, :plan))
+  state = read_json(required_option(options, :state))
+  fail_with("delta plan does not match the active release") unless state.fetch("release_id") == plan.fetch("base_release_id")
   manifest = required_option(options, :manifest)
   target_release_id = manifest_release_id(manifest)
   fail_with("manifest is missing") unless target_release_id
-  files = plan.fetch("artifact_paths").map do |path|
-    { "path" => path, "kind" => path == "static" ? "directory" : "file" }
+  previous = release_file_hashes(state.fetch("release_manifest"))
+  current = release_file_hashes(read_json(manifest))
+  fail_with("delta release paths changed; use a full deployment") unless previous.keys.sort == current.keys.sort
+  changed = current.keys.select { |path| previous[path] != current[path] }.sort
+  unexpected = changed - plan.fetch("artifact_paths") - plan.fetch("replaceable_runtime_paths")
+  unless unexpected.empty?
+    fail_with("local artifacts changed outside the delta plan; rebuild the full release: #{unexpected.join(", ")}")
   end
-  release_manifest = JSON.parse(File.read(manifest))
-  runtime_entries = release_manifest.fetch("runtime_files")
-  shared_paths = if plan.fetch("affected_packages", []).include?("a4n-db")
-                   database_libraries = release_manifest.fetch("shared_libraries", [])
-                     .select { |name| name.match?(/\A(?:lib)?a4n_db\.(?:so|dylib|dll)\z/) }
-                   fail_with("release manifest is missing the shared database library") if database_libraries.empty?
-                   runtime_entries
-                     .select { |entry| database_libraries.include?(entry.fetch("name")) }
-                     .map { |entry| entry.fetch("path") }
-                 else
-                   []
-                 end
-  files.concat(shared_paths.map { |path| { "path" => path, "kind" => "file" } })
-  files.uniq! { |entry| entry.fetch("path") }
+  files = changed.map { |path| { "path" => path, "kind" => "file" } }
   files.concat(plan.fetch("payloads").filter_map do |payload|
     next unless payload == "static"
 
@@ -433,6 +543,14 @@ def emit(options)
     puts plan.fetch("build_packages")
   when "artifact-paths"
     puts plan.fetch("artifact_paths")
+  when "release-paths"
+    puts plan.fetch("release_paths")
+  when "package-set"
+    puts plan.fetch("capability_packages").join(",")
+  when "required-processes"
+    puts plan.fetch("required_processes")
+  when "release-payloads"
+    puts plan.fetch("release_payloads")
   when "payloads"
     puts plan.fetch("payloads")
   when "mode"

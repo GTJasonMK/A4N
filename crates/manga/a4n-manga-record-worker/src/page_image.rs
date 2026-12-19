@@ -6,7 +6,8 @@ use a4n_domain::{
 };
 use a4n_error::AppError;
 use a4n_manga_record_worker_contract::{
-    MANGA_PAGE_IMAGE_PREPARE_OPERATION, MangaPageImageInput, MangaPageImagePlan, WorkerEnvelope,
+    MANGA_PAGE_IMAGE_PREPARE_OPERATION, MANGA_PAGE_IMAGE_PUBLISH_OPERATION, MangaPageImageInput,
+    MangaPageImagePlan, PublishMangaPageImageInput, WorkerEnvelope,
 };
 use a4n_worker_db_adapter::{
     map_app_error, map_collaboration_db_error, map_project_family_db_error,
@@ -87,6 +88,33 @@ impl WorkerState {
             ))
         })?;
         page_image_plan(&page, &source).map_err(map_app_error)
+    }
+
+    pub(super) async fn publish_page_image(
+        &self,
+        request: WorkerEnvelope<PublishMangaPageImageInput>,
+    ) -> Result<(), WorkerFailure> {
+        validate_request(&request, MANGA_PAGE_IMAGE_PUBLISH_OPERATION)?;
+        let user_id = request.principal.require_user_id()?;
+        request.require_project_scope(request.payload.project_id)?;
+        let input = request.payload;
+        self.writable_source(
+            user_id,
+            input.project_id,
+            input.chapter_id,
+            "绑定漫画页生成图片",
+        )
+        .await?;
+        manga::publish_manga_page_image(
+            self.database.executor(),
+            (input.project_id, input.chapter_id, input.page_number),
+            input.page_prompt_id,
+            input.image_id,
+            input.expected_prompt_updated_at,
+            chrono::Utc::now().naive_utc(),
+        )
+        .await
+        .map_err(manga_error)
     }
 }
 

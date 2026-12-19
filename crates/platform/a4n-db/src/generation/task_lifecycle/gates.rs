@@ -524,17 +524,32 @@ async fn update_workflow_run<C>(
 where
     C: ConnectionTrait,
 {
-    let Some(workflow_run_id) = checkpoint.workflow_run_id else {
-        return Ok(());
+    let unconfirmed = checkpoint.workflow_run_id.is_none();
+    let workflow_run_id = match checkpoint.workflow_run_id {
+        Some(id) => id,
+        None => {
+            // A Worker can commit the queue binding before Control receives its response.
+            let Some((Some(id),)) = task_queue::Entity::find_by_id(checkpoint.task_id.clone())
+                .select_only()
+                .column(task_queue::Column::WorkflowRunId)
+                .into_tuple::<(Option<i64>,)>()
+                .one(db)
+                .await?
+            else {
+                return Ok(());
+            };
+            id
+        }
     };
-    let Some((run_id, status_value, active_task_id)) =
+    let Some((run_id, status_value, active_task_id, can_resume)) =
         workflow_run::Entity::find_by_id(workflow_run_id)
             .select_only()
             .column(workflow_run::Column::Id)
             .column(workflow_run::Column::Status)
             .column(workflow_run::Column::ActiveTaskId)
+            .column(workflow_run::Column::CanResume)
             .lock_exclusive()
-            .into_tuple::<(i64, String, Option<String>)>()
+            .into_tuple::<(i64, String, Option<String>, bool)>()
             .one(db)
             .await?
     else {
@@ -543,11 +558,11 @@ where
             checkpoint.task_id
         )));
     };
-    if is_terminal_status(&status_value) {
+    let clear_active_task = active_task_id.as_deref() == Some(checkpoint.task_id.as_str());
+    if is_terminal_status(&status_value) || (unconfirmed && !clear_active_task) {
         return Ok(());
     }
     let now = Utc::now().naive_utc();
-    let clear_active_task = active_task_id.as_deref() == Some(checkpoint.task_id.as_str());
     let mut update = workflow_run::Entity::update_many()
         .col_expr(
             workflow_run::Column::Status,
@@ -555,7 +570,10 @@ where
         )
         .col_expr(
             workflow_run::Column::CanResume,
-            Expr::value(status == "interrupted"),
+            Expr::value(
+                status == "interrupted"
+                    || (unconfirmed && can_resume && matches!(status, "failed" | "cancelled")),
+            ),
         )
         .col_expr(
             workflow_run::Column::ResumeBlockReason,

@@ -893,16 +893,6 @@ async fn progress_package_lifecycle(
                 .await?;
             return Ok(());
         }
-    } else if state
-        .package_read_application()
-        .has_workload(package_id)
-        .await?
-    {
-        // A disabling package is not included in the startup enabled-service
-        // set. Keep its provider/worker service alive while durable workload
-        // or cleanup/reconcile facts still require it, including after a
-        // restart.
-        start_package_processes(state, package_id).await?;
     }
 
     let operation = state
@@ -917,14 +907,16 @@ async fn progress_package_lifecycle(
     {
         return Ok(());
     }
-    if operation.state != PackageLifecycleState::Draining {
-        return Ok(());
-    }
-
     if state
         .package_read_application()
         .has_workload(package_id)
         .await?
+    {
+        // Persist local cancellations before restoring processes for remaining work.
+        start_package_processes(state, package_id).await?;
+        return Ok(());
+    }
+    if operation.state != PackageLifecycleState::Draining
         || state.package_workers().has_active_calls(
             &state
                 .package_read_application()

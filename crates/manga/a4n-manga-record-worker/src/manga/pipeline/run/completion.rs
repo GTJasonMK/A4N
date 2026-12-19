@@ -119,7 +119,7 @@ pub(super) async fn complete_pipeline(
         input_fingerprint,
     });
     context.check_cancelled()?;
-    let rows = context.commit_pages(new_slots, drafts).await?;
+    let rows = context.commit_pages(new_slots, drafts, None).await?;
     if rows.len() != written_indexes.len() {
         return Err(AppError::InvalidState {
             current: format!(

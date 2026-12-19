@@ -1,7 +1,7 @@
 use a4n_api_contract::{
     image_generation::MangaReferenceImageOptions,
     manga::{
-        MANGA_REFERENCE_IMAGE_TYPE, MangaRecordApplicationPort, MangaReferenceImageInput,
+        MANGA_REFERENCE_IMAGE_TYPE, MangaReferenceImageInput,
         PublishMangaReferenceImageInput,
     },
 };

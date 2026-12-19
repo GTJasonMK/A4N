@@ -1,11 +1,14 @@
 use crate::pipeline_session::MangaHost;
-use a4n_api_contract::manga::{MangaPipelineArtifactStage, MangaPipelinePreviewStep};
+use a4n_api_contract::manga::{
+    MangaPipelineArtifactStage, MangaPipelinePreviewStep, MangaPipelineWorkflowInput,
+};
 use a4n_db::project::MangaCharacterPortraitRefSummary;
 use a4n_domain::{collaboration::ProjectAccessRole, media::GeneratedImageRecord};
 use a4n_error::AppError;
 use a4n_manga_core::pipeline::{is_manga_visual_design_range, validate_manga_page_scope};
 use a4n_manga_record_worker_contract::{
-    MangaInspectionKind, MangaPipelineInspection, MangaPipelineResult,
+    MANGA_PIPELINE_BEGIN_WORKFLOW_OPERATION, MangaInspectionKind, MangaPipelineInspection,
+    MangaPipelineResult,
 };
 
 use crate::{WorkerState, access::verify_manga_access, protocol::WorkerFailure};
@@ -128,6 +131,45 @@ fn validate_manga_run_scope(
 }
 
 impl WorkerState {
+    pub(crate) async fn begin_pipeline_workflow(
+        &self,
+        request: a4n_worker_contract::WorkerEnvelope<MangaPipelineWorkflowInput>,
+    ) -> Result<i64, WorkerFailure> {
+        crate::protocol::validate_request(&request, MANGA_PIPELINE_BEGIN_WORKFLOW_OPERATION)?;
+        let user_id = request.principal.require_user_id()?;
+        let project_id = request.require_project_scope(request.payload.project_id)?;
+        WorkerFailure::require_positive_id(request.payload.chapter_id, "chapter_id")?;
+        if request.payload.task_id.trim().is_empty() {
+            return Err(WorkerFailure::invalid_request("task_id 不能为空"));
+        }
+        verify_manga_access(
+            self.database.executor(),
+            project_id,
+            user_id,
+            ProjectAccessRole::Editor,
+        )
+        .await?;
+        let input = request.payload;
+        if !input.resume_from_checkpoint
+            && let Some(stage) = input.run_stage
+            && stage != MangaPipelineArtifactStage::ReferenceBindings
+        {
+            self.check_new_stage(project_id, input.chapter_id, stage, input.page_number)
+                .await?;
+        }
+        a4n_db::manga::begin_manga_pipeline_workflow(
+            self.database.executor(),
+            user_id,
+            project_id,
+            input.chapter_id,
+            input.source_fingerprint,
+            &input.task_id,
+            input.resume_from_checkpoint,
+        )
+        .await
+        .map_err(a4n_worker_db_adapter::map_app_error)
+    }
+
     pub(super) async fn inspect(
         &self,
         user_id: i64,

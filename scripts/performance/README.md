@@ -1165,7 +1165,7 @@ workflow checkpoint 导入已用 128 条、3.22 MB JSON 做代表性基准；批
 - 调用链与频率：用户打开 Agent thread history 时，`thread_history` 在同一只读 Repeatable Read 事务中读取最近消息/turn/run/execution/delegation 等数据；基准为单线程 **32 个 Run**，代表历史页一次请求的有界上限。
 - 根因与改动：历史数据主查询已批量化，但旧实现随后对每个 Run 调用 `run_budget_snapshot`，重复读取目标 Run、Run 家族和执行事实。改用已有 `run_budget_snapshots` 一次读取所有预算树，并按 Run ID 回填 usage；缺少快照仍显式报错，事务隔离和返回字段不变。
 - 量化结果：隔离 PostgreSQL 16、release、15 次交错样本；P50/P95 **8.185/11.335 → 2.766/3.851 ms**，下降 **66.2%/66.0%**。预算相关 SQL 由约 **96 → 3**，消息、turn、execution、事件和预算 usage 逐项一致。
-- 证据与复现：`data/performance-audit-20261010/agent-thread-history-before.log`、`agent-thread-history-after.log`；基准及非忽略语义回归位于 `crates/platform/a4n-db/tests/agent_thread_history_batch.rs`。
+- 证据与复现位于 `data/performance-audit-20261010/agent-thread-history-before.log` 和 `agent-thread-history-after.log`。基准及语义回归位于 `crates/agent/a4n-agent-application/tests/agent_thread_history_batch.rs`。
 
 ### PERF-045：故事事件页延迟伏笔索引读取
 

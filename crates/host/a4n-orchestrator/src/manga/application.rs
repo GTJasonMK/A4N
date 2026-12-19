@@ -1,13 +1,13 @@
-use crate::generation::events::GenerationEventPublisher;
+use crate::generation::events::{GenerationEventPublisher, GenerationTaskSession};
 use a4n_api_contract::generation_tasks::{
     GenerationTaskHandle, GenerationTaskStart, GenerationTaskStartError,
 };
 use a4n_api_contract::manga::{
     MangaGenerationEvent, MangaModelCall, MangaModelOutput, MangaModelOutputValidator,
-    MangaPagePromptSummary, MangaPipelineArtifactStage, MangaPipelineGenerationHost,
-    MangaPipelinePageImageGenerator, MangaPipelineRunInput, MangaPipelineStageInput,
-    MangaPipelineStartInput, MangaPipelineWorkerPort, MangaRecordApplicationPort,
-    OptimizeMangaPromptInput, PreparedMangaPipelineRun,
+    MangaPagePromptSummary, MangaPipelineGenerationHost, MangaPipelinePageImageGenerator,
+    MangaPipelineRunInput, MangaPipelineStartInput, MangaPipelineWorkerPort,
+    MangaPipelineWorkflowInput, MangaRecordApplicationPort, OptimizeMangaPromptInput,
+    PreparedMangaPipelineRun,
 };
 use a4n_db::workflow::{CompletedLlmCallCheckpoint, CompletedLlmCallCheckpointInput};
 use a4n_error::AppError;
@@ -23,7 +23,7 @@ impl OrchestratorContext {
         &self,
         user_id: i64,
         prepared: PreparedMangaPipelineRun,
-        task_id: &str,
+        session: &GenerationTaskSession,
         renderer: &dyn PromptRenderer,
         worker: &dyn MangaPipelineWorkerPort,
         host: &dyn MangaPipelineGenerationHost,
@@ -33,53 +33,47 @@ impl OrchestratorContext {
             chapter_id,
             source_fingerprint,
         } = prepared;
-        if !input.resume_from_checkpoint
-            && let Some(stage) = input.run_stage
-            && stage != MangaPipelineArtifactStage::ReferenceBindings
-        {
-            worker
-                .check_new_stage(
-                    user_id,
-                    MangaPipelineStageInput {
-                        project_id: input.project_id,
-                        chapter_id,
-                        stage,
-                        page_number: input.page_number,
-                    },
-                )
-                .await?;
-        }
-        let (workflow, restore_from_checkpoint) = self
-            .begin_manga_pipeline_workflow_validated(
-                input.project_id,
-                chapter_id,
-                source_fingerprint,
-                task_id.to_string(),
-                input.resume_from_checkpoint,
-            )
-            .await?;
-        let result = worker
-            .generate(
+        let task_id = session.snapshot().task_id;
+        let workflow_run_id = worker
+            .begin_workflow(
                 user_id,
-                MangaPipelineRunInput {
+                MangaPipelineWorkflowInput {
                     project_id: input.project_id,
                     chapter_id,
-                    chapter_number: input.chapter_number,
-                    page_number: input.page_number,
-                    workflow_run_id: workflow.id,
-                    task_id: task_id.into(),
-                    resume_from_checkpoint: restore_from_checkpoint,
-                    stop_after: input.stop_after,
+                    source_fingerprint,
+                    task_id: task_id.clone(),
+                    resume_from_checkpoint: input.resume_from_checkpoint,
                     run_stage: input.run_stage,
-                    image_size: input.image_size,
+                    page_number: input.page_number,
                 },
-                renderer,
-                host,
             )
-            .await;
-        self.finalize_workflow_result(workflow.id, result, "漫画流水线")
+            .await?;
+        let result = async {
+            self.bind_workflow_session(session, workflow_run_id).await?;
+            worker
+                .generate(
+                    user_id,
+                    MangaPipelineRunInput {
+                        project_id: input.project_id,
+                        chapter_id,
+                        chapter_number: input.chapter_number,
+                        page_number: input.page_number,
+                        workflow_run_id,
+                        task_id,
+                        resume_from_checkpoint: input.resume_from_checkpoint,
+                        stop_after: input.stop_after,
+                        run_stage: input.run_stage,
+                        image_size: input.image_size,
+                    },
+                    renderer,
+                    host,
+                )
+                .await
+        }
+        .await;
+        self.finalize_workflow_result(workflow_run_id, result, "漫画流水线")
             .await
-            .map(|rows| (workflow.id, rows))
+            .map(|rows| (workflow_run_id, rows))
     }
 
     pub(super) async fn validate_and_checkpoint_manga_model(
@@ -219,7 +213,7 @@ impl OrchestratorContext {
             .run_manga_pipeline_worker(
                 user_id,
                 prepared,
-                &handle.task_id,
+                &execution.session,
                 prompt_renderer,
                 worker,
                 &host,

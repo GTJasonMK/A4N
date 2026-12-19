@@ -4,7 +4,6 @@ use a4n_db::generation::{
     GenerationRunCheckpointContext, RecordCompletedGenerationRunWithCheckpointInput,
     generation_checkpoint_fingerprint_sha256,
 };
-use a4n_db::manga::MangaPromptRecordError;
 use a4n_domain::generation::RecordCompletedGenerationRunInput;
 use a4n_domain::media::{
     CreateGeneratedImageRecordDraftInput, CreateImagePublicationIntentInput, GeneratedImageRecord,
@@ -13,6 +12,7 @@ use a4n_domain::media::{
 };
 use a4n_error::AppError;
 use a4n_provider_contract::ImageProviderConfig;
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -26,8 +26,8 @@ use crate::{
 use super::{
     contracts::{
         ImageGenerationExecutionInput, ImageGenerationExecutionOutcome, ImageGenerationHostPort,
-        ImageGenerationPostCommitAction, ImageGenerationProgress, ImageGenerationProviderInput,
-        ImageGenerationWorkflowBinding, PersistGeneratedImageFileInput,
+        ImageGenerationProgress, ImageGenerationProviderInput, ImageGenerationWorkflowBinding,
+        PersistGeneratedImageFileInput,
     },
     trace::image_generation_request_trace_json,
 };
@@ -41,6 +41,23 @@ struct ImageGenerationWorkflowScope {
     requires_completed_checkpoint: bool,
 }
 
+pub(super) type PublishImage<'a> =
+    Box<dyn FnOnce(i64) -> BoxFuture<'a, Result<(), AppError>> + Send + 'a>;
+
+pub(super) fn image_generation_publication_id(
+    workflow_run_id: i64,
+    step_key: &str,
+    fingerprint_json: &Value,
+) -> Result<String, AppError> {
+    let digest = generation_checkpoint_fingerprint_sha256(&json!({
+        "workflow_run_id": workflow_run_id,
+        "step_key": step_key,
+        "input_fingerprint": fingerprint_json,
+    }))
+    .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
+    Ok(format!("image-publication-generation-{digest}"))
+}
+
 impl OrchestratorContext {
     pub async fn run_image_generation_validated(
         &self,
@@ -48,14 +65,32 @@ impl OrchestratorContext {
         input: ImageGenerationExecutionInput,
         progress: &ImageGenerationProgress<'_>,
     ) -> Result<ImageGenerationExecutionOutcome, AppError> {
+        self.run_image_generation_with_publication(host_port, input, progress, None)
+            .await
+    }
+
+    pub(super) async fn run_image_generation_with_publication(
+        &self,
+        host_port: &dyn ImageGenerationHostPort,
+        input: ImageGenerationExecutionInput,
+        progress: &ImageGenerationProgress<'_>,
+        publish: Option<PublishImage<'_>>,
+    ) -> Result<ImageGenerationExecutionOutcome, AppError> {
         validate_execution_input(&input)?;
         let request_json = image_generation_request_trace_json(&input.config, &input.request);
         let workflow = self
             .resolve_image_generation_workflow(&input, &request_json)
             .await?;
-        let result = self
-            .execute_image_generation_item(host_port, input, request_json, &workflow, progress)
-            .await;
+        let result = async {
+            let outcome = self
+                .execute_image_generation_item(host_port, input, request_json, &workflow, progress)
+                .await?;
+            if let Some(publish) = publish {
+                publish(outcome.summary.id).await?;
+            }
+            Ok(outcome)
+        }
+        .await;
 
         if workflow.owned {
             return self
@@ -172,15 +207,11 @@ impl OrchestratorContext {
             .map_err(crate::video::video_db_error)?;
         }
         // 发布身份属于这次工作流调用，重试同一调用时沿用。
-        let publication_id = format!(
-            "image-publication-generation-{}",
-            generation_checkpoint_fingerprint_sha256(&json!({
-                "workflow_run_id": workflow.workflow_run_id,
-                "step_key": workflow.step_key,
-                "input_fingerprint": workflow.fingerprint_json,
-            }))
-            .map_err(|error| AppError::InvalidArgument(error.to_string()))?
-        );
+        let publication_id = image_generation_publication_id(
+            workflow.workflow_run_id,
+            &workflow.step_key,
+            &workflow.fingerprint_json,
+        )?;
         let mut image = self
             .load_image_generation_checkpoint(host_port, workflow, &input)
             .await?;
@@ -219,10 +250,7 @@ impl OrchestratorContext {
             let outcome = ImageGenerationExecutionOutcome {
                 summary: generated_image_record_summary(&image),
                 restored: true,
-                created_at: image.created_at,
             };
-            self.complete_image_generation_post_commit(&input, &outcome)
-                .await?;
             return Ok(outcome);
         }
 
@@ -388,17 +416,7 @@ impl OrchestratorContext {
         let summary = generated_image_record_summary(&image);
         self.persist_image_generation_checkpoint(workflow, &image)
             .await?;
-        let outcome = ImageGenerationExecutionOutcome {
-            summary,
-            restored,
-            created_at: if restored {
-                image.created_at
-            } else {
-                created_at
-            },
-        };
-        self.complete_image_generation_post_commit(&input, &outcome)
-            .await?;
+        let outcome = ImageGenerationExecutionOutcome { summary, restored };
         Ok(outcome)
     }
 
@@ -438,7 +456,7 @@ impl OrchestratorContext {
         }
     }
 
-    async fn restore_published_image(
+    pub(super) async fn restore_published_image(
         &self,
         host_port: &dyn ImageGenerationHostPort,
         input: &ImageGenerationExecutionInput,
@@ -572,51 +590,6 @@ impl OrchestratorContext {
             });
         }
         Ok(Some(restored))
-    }
-
-    async fn complete_image_generation_post_commit(
-        &self,
-        input: &ImageGenerationExecutionInput,
-        outcome: &ImageGenerationExecutionOutcome,
-    ) -> Result<(), AppError> {
-        let ImageGenerationPostCommitAction::MangaPage {
-            page_prompt_id,
-            page_number,
-            expected_prompt_updated_at,
-        } = &input.post_commit
-        else {
-            return Ok(());
-        };
-        let chapter_id = input.chapter_id.ok_or_else(|| {
-            AppError::InvalidArgument("漫画页图片完成缺少 chapter_id".to_string())
-        })?;
-        let result = a4n_db::manga::publish_manga_page_image(
-            self.database.executor(),
-            (input.project_id, chapter_id, *page_number),
-            *page_prompt_id,
-            outcome.summary.id,
-            *expected_prompt_updated_at,
-            outcome.created_at,
-        )
-        .await;
-        if let Err(
-            error @ (MangaPromptRecordError::Conflict(_) | MangaPromptRecordError::NotFound(_)),
-        ) = &result
-        {
-            match self
-                .delete_generated_image_record_with_cleanup(outcome.summary.id)
-                .await
-            {
-                Ok(_) | Err(AppError::NotFound(_)) => {}
-                Err(cleanup_error) => {
-                    return Err(AppError::InvalidState {
-                        current: format!("{error}；未绑定漫画页图片回收登记失败：{cleanup_error}"),
-                        operation: "回收未绑定的漫画页图片".into(),
-                    });
-                }
-            }
-        }
-        result.map_err(AppError::from)
     }
 }
 
@@ -838,20 +811,6 @@ fn validate_execution_input(input: &ImageGenerationExecutionInput) -> Result<(),
     }
     let supported_sizes = image_sizes_from_json(&input.config.supported_sizes_json)?;
     ensure_image_size_supported(&supported_sizes, input.width, input.height)?;
-    if let ImageGenerationPostCommitAction::MangaPage {
-        page_prompt_id,
-        page_number,
-        ..
-    } = &input.post_commit
-    {
-        require_positive(*page_prompt_id, "page_prompt_id")?;
-        require_positive(i64::from(*page_number), "page_number")?;
-        if input.chapter_id.is_none() {
-            return Err(AppError::InvalidArgument(
-                "漫画页图片完成缺少 chapter_id".to_string(),
-            ));
-        }
-    }
     Ok(())
 }
 

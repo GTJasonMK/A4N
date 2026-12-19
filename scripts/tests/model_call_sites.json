@@ -948,7 +948,7 @@
       "callee": "execute_image_generation_item",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/media/image/generation/execution.rs",
-      "function": "run_image_generation_validated",
+      "function": "run_image_generation_with_publication",
       "ordinal": 1,
       "receiver": "self"
     },
@@ -2937,10 +2937,18 @@
       "receiver": "self"
     },
     {
-      "callee": "run_image_generation_validated",
+      "callee": "run_image_generation_with_publication",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/media/image/generation/application/generation.rs",
       "function": "generate_page_image_with_workflow_validated",
+      "ordinal": 1,
+      "receiver": "self"
+    },
+    {
+      "callee": "run_image_generation_with_publication",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/media/image/generation/execution.rs",
+      "function": "run_image_generation_validated",
       "ordinal": 1,
       "receiver": "self"
     },

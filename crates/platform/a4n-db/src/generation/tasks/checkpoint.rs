@@ -59,12 +59,16 @@ pub async fn load_generation_task_checkpoint(
 /// keep the normalized checkpoint columns and public snapshot in sync once the
 /// workflow claim succeeds.
 pub async fn bind_generation_task_to_workflow(
-    tx: &DatabaseTransaction,
+    tx: &impl crate::DbTransactionExecutor,
     task_id: &str,
     workflow_run_id: i64,
 ) -> Result<(), GenerationTaskPersistenceError> {
     let task_id = canonical_uuid_v4(task_id, "task_id")?;
     validate_safe_id(workflow_run_id, "workflow_run_id")?;
+    let checkpoint = generation_task_checkpoint::Entity::find_by_id(task_id.clone())
+        .lock_exclusive()
+        .one(tx)
+        .await?;
     if let Some(task) = task_queue::Entity::find_by_id(task_id.clone())
         .lock_exclusive()
         .one(tx)
@@ -81,11 +85,7 @@ pub async fn bind_generation_task_to_workflow(
                 crate::queue::TaskWorkflowBindingError::Database(error) => error.into(),
             })?;
     }
-    let Some(checkpoint) = generation_task_checkpoint::Entity::find_by_id(task_id.clone())
-        .lock_exclusive()
-        .one(tx)
-        .await?
-    else {
+    let Some(checkpoint) = checkpoint else {
         return Ok(());
     };
     match checkpoint.workflow_run_id {

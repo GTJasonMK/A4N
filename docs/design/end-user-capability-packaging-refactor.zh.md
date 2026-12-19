@@ -750,6 +750,10 @@ Core 对 `a4n-agent-application` 的编译依赖仍未移除。Canvas 已切断�
 
 本批回执为 `data/core-optimization-owner-20261124/verification.json`：573 项相关 Rust 检查、7 项 Agent CLI、无 Agent 表的普通 Canvas/优化和五项嵌入式媒体回归通过；Orchestrator 生产依赖图不含 AgentApplication。旧 v6 回执保留为失败记录，原因是媒体夹具采用了错误的 feature profile；同一五项夹具按仓库测试脚本的 `embedded-transforms` 配置通过。没有新增 Release 体积测量，整体目标仍未完成。
 
+2026-12-16，Agent 的租约、预算、审批、历史、记忆和任务绑定仓储由 `a4n-db/agent-storage` 控制，AgentApplication 开启该特性。默认 Host 和桌面发布的 Core Worker 与迁移器排除该特性。Core 与 Agent Worker 共用 Run 树取消事务，在同一事务内更新运行、执行、审批、消息和线程状态。Agent 文本与提示词迁移共用领域契约的 SHA-256 实现。
+
+停用时，Core 先处理本地取消，再按剩余工作恢复必要的进程。空装 Core 的旧行为在发现遗留 Agent Run 后先启动提示词服务，服务缺失时停在数据库取消之前。调整后，同一夹具能撤销租约、取消 Run 并完成停用。已派发写操作保留 `outcome_unknown`，重复提交只保留一条取消事件。34 项 Core CLI、129 项 Canvas CLI、92 项定向 Rust 和 27 项打包检查通过，10 项既有手动基准未运行。见 `data/agent-storage-boundary-20261216/verification.json`。
+
 数据库迁移仅从已有 Agent 启动调用回填来源，读取或等待工作流不会取得所有权；没有 Agent 表的 Core 数据库也能执行这项迁移。已保存的来源不能清除或改绑，恢复同一工作流会保留来源。项目导入创建目标主机的新工作流，不继承源主机未转移的 Agent 执行归属，原始历史不被修改。
 
 生成来源在 reservation 的同一事务插入，请求复用、active task 合并、父子任务和重试都须保持相同来源。来源写入后连空值也不能改绑，Worker 创建关联时只读取核心任务，并核对 Agent 来源、attempt 和用户。迁移仅从原有明确的 generation task/attempt 关联回填，排除等待记录和其他 attempt，不删除正文、任务断点或费用记录。普通创建入口传空来源；两个 Director 原生入口现在明确传入 Agent 来源。
@@ -796,7 +800,7 @@ v5 批次回执为本地 `data/agent-workflow-port-20261123/verification.json`�
 
 Agent 执行边界已完成进一步拆分：Host 删除无人调用的进程内 `spawn_agent_worker`、NativeAgentRuntimeHost 和无消费者的本地唤醒、关闭句柄；独立 `a4n-agent-worker` 继续持有 `a4n-agent-runtime` 的模型循环和执行调度。两侧只通过 `a4n-agent-runtime-core` 复用会话协调、工具范围校验和结果观察协议，同一规则保留一份实现。默认 Server、Control、Tauri 的 Cargo graph 均不再包含 `a4n-agent-runtime` 执行引擎，即使一起构建 Worker，也不会通过共享 crate 的 feature 合并把 engine 带回 Host。这一步证明编译依赖已切开，尚不代替发布二进制体积测量，也不表示其他可选编排已迁出。
 
-默认 graph 的 provider 和 Agent engine 隔离由 `scripts/checks/check-core-host-graph.sh` 固定校验；它覆盖默认 Server、Control、Tauri 的完整依赖深度，不把显式 `embedded-capabilities` 开发 profile 混入最终用户包。
+默认 graph 的 provider、Agent engine 和 Orchestrator 的可选执行实现隔离由 `scripts/checks/check-core-host-graph.sh` 固定校验；它覆盖默认 Server、Control、Tauri、Runtime 和 Orchestrator 的完整依赖深度，不把显式 `embedded-capabilities` 开发 profile 混入最终用户包。这样测试专用的 Worker 实现即使被误加回 Orchestrator 的 normal dependency，也会在发布前失败。
 
 可选恢复复用现有的持久化 enable 操作。Core 开始服务前，在同一事务中把已安装且启用的可选包变成 enabling 并记录系统操作，避免进程尚未就绪时接收任务。已经存在的安装、更新、停用及恢复操作不会被替换；重启继续处理原操作，不重复创建启动记录。Runtime 按 manifest 依赖顺序推进，只有依赖已就绪才启动消费者。可选包失败会结束原启动操作、关闭依赖包准入，再计算共享进程保留集合；数据库无法保存失败或进程无法清理时，Host 明确报告错误并关闭。系统操作不伪造用户 ID。
 
@@ -1983,11 +1987,131 @@ v12 和 v13 的最小 Manga 组合各通过 24 项 CLI 检查，三条实际图�
 
 隔离 PostgreSQL 注入原故障后，23 项漫画 CLI 检查确认回滚、同一图片 ID 续跑和旧文件回收，Mock 图片供应商共收到一次请求。另有 65 项媒体 CLI、6 项定向 Rust 和默认 Host 编译检查通过。见 `data/manga-core-graph-20261216/atomic-cli/report.json` 和 `data/manga-core-graph-20261216/atomic-rust-db/`。
 
+### 2026-12-16 Manga v13 Linux 原生安装器
+
+四份 Linux x86_64 样包由同一源码快照生成。快照包含漫画实现拆出 Core 的改动，冻结时间早于成图发布事务修复。每种格式的 Core 和完整离线包均共享同一组 33 个基础文件，完整离线包另外携带签名索引和 22 个能力归档。对应在线与离线归档的业务文件哈希逐项一致。
+
+| 交付组合 | Debian（MiB） | RPM（MiB） | 解包文件字节 |
+| --- | ---: | ---: | ---: |
+| Core | 45.57 | 45.84 | 234,316,277 |
+| 完整离线 | 86.50 | 88.47 | 482,200,003 |
+
+同批 Tauri 初始安装器重压后，完整离线 Debian 从 182.27 MiB 降到 86.50 MiB，减少 52.54%。前后的控制和数据 tar 解压哈希一致。RPM 从 103.46 MiB 降到 88.47 MiB，减少 14.49%，CPIO、依赖及安装脚本一致。
+
+同配置下，完整离线 Debian 和 RPM 分别比 Video v30 样包增加 276,980 和 164,112 字节。四个安装器及单选漫画的组合通过 90 项原生 WebKit 检查。单选漫画只安装漫画及其五个依赖，并读取 `manga` 和 `prompt-settings` 两个签名前端模块。七组交付预设通过体积检查，Fedora 验证了 RPM 摘要、解包内容及隔离安装。见 `data/release-manga-core-graph-20261216/verification.json`。
+
+桌面主程序继续静态链接数据库实现，基础和可选组件中另有 32 个程序共用一份 `liba4n_db.so`。新漫画 Worker 用 Video v30 Core 的共享库加载时缺少三个 Rust 符号，换成配套库后通过重定位。Core 编译图隔离已经生效，独立更新还要满足共享库的 ABI 约束。见 `data/release-manga-core-graph-20261216/manga-worker-v30-loader.log` 与同目录的配套库对照。
+
+### 2026-12-16 可选程序解除 Core 共享 Rust 库依赖
+
+桌面和便携发行按能力清单划分 Core 与可选构建。基础 Worker、Core Service 和 Linux 桌面迁移器仍由同批 Core 提供共享 Rust 库。可选 Worker 和 Service 静态链接 Rust 依赖，各进程继续通过原协议通信。可选 Worker 使用 `opt-level="z"`，Service 沿用默认 Release 优化级别。External Import 的构建独立于其余 Service。云端增量部署使用部署版本配套的共享运行库。
+
+云端增量归档现在直接读取 `deploy-plan.rb delta` 生成的 `delta-manifest.json` 复制文件。计划补入共享 `liba4n_db.so` 或静态资源时，封包、远端校验和回滚使用同一份文件选择，避免部署计划声明了运行库而归档遗漏。
+
+能力归档生成器还会拒绝把 Core 的进程或共享 Rust 运行库写入可选能力 ZIP。Core 二进制和 `liba4n_db`、`libstd` 只能由 Core 清单交付，能力包只能声明并携带自己的 Worker、Service、外部运行库和前端模块。这样完整离线包的增量来自用户选择的能力归档，不会因封装错误重复携带 Core。
+
+七个 Worker 和九个 Service 的 Linux Release 探针均已移除对 Core 数据库库与共享 Rust 标准库的动态导入。独立构建的 Manga v13 用 Video v30 的库目录通过重定位，单包暂存无需复制任何 Core 库。原 v13 Host 运行新 Worker 通过 23 项隔离 CLI 检查，覆盖成图故障回滚、同图续跑及旧文件回收。旧 v30 Host 的漫画 RPC 合同仍是 v9，跨版本加载探针只用于验证共享库边界。
+
+七个 Worker 的 Zstandard 19 可执行文件载荷由共享库版的 14.91 MiB 增至常规静态链接的 27.36 MiB，启用体积优化后为 19.73 MiB。带清单、签名和前端资源的 22 份在线归档合计 70.37 MiB，比上一批增加 3.70 MiB。独立编译的体积优化版通过 23 项漫画 CLI 和 65 项媒体 CLI 检查。逐程序大小和试编译结果见 `data/release-optional-optimized-20261216/worker-sizes.json`。
+
+原生 Linux Core 从隔离签名索引首次安装漫画及五个依赖，共下载 15,852,358 字节。随后从常规静态构建的 0.1.0 更新到独立构建的 0.1.1，只下载一份 4,358,230 字节的归档。回滚复用本地文件。更新前后保存的漫画来源、Core 进程、33 个 Core 文件和供其他已启用能力使用的进程保持一致。见 `data/release-optional-independent-20261216/native-core-deb-online-manga/`。
+
+同一份 Core、九个 Service、前端模块及签名根用于比较常规静态链接和体积优化。两版完整离线都交付 22 份能力归档。
+
+| Linux x86_64 交付 | Core DEB（MiB） | Core RPM（MiB） | 完整离线 DEB（MiB） | 完整离线 RPM（MiB） |
+| --- | ---: | ---: | ---: | ---: |
+| 上一批共享库版 | 45.57 | 45.84 | 86.50 | 88.47 |
+| 常规静态链接 | 45.53 | 45.82 | 91.73 | 92.48 |
+| 体积优化 | 45.53 | 45.82 | 88.25 | 89.48 |
+
+体积优化版的四份安装器及单选漫画通过 90 项原生 WebKit 检查，Fedora 验证两份 RPM 的摘要、CPIO 和隔离安装。22 份签名归档的 Core Rust 库依赖均为空。相对共享库版的体积门禁，Media 和全量在线的两种格式以及完整离线 DEB 仍超过各自允许的增量。完整离线 DEB 增加 1,833,580 字节，比允许值多 19,475 字节。该批使用临时签名，正式签名及跨平台实装待验收。见 `data/release-optional-optimized-20261216/verification.json` 和 `data/release-optional-optimized-20261216/baseline-growth.json`。
+
 ### 2026-12-16 master 验收安装器
 
-远端 `master` 验收提交为 `e1d4375f290046a9f5f351a16be26a441b6470cf`。同一 GitHub CI Core DEB 经发布脚本重压，由 95,026,278 字节降到 48,041,260 字节。控制档案及解包数据档案的 SHA-256 逐项相同，保留 33 个 Core 文件。重压后的 DEB 通过布局检查和隔离 WebKit 登录、功能包列表验收。该 CI 验收安装器未签名，回执位于 `data/master-acceptance-video-v30-20261216/installer/`。
+首个推送到远端 `master` 的验收提交为 `e1d4375f290046a9f5f351a16be26a441b6470cf`。同一 GitHub CI Core DEB 经发布脚本重压，由 95,026,278 字节降到 48,041,260 字节。控制档案及解包数据档案的 SHA-256 逐项相同，保留 33 个 Core 文件。重压后的 DEB 通过布局检查和隔离 WebKit 登录、功能包列表验收。该 CI 验收安装器未签名，回执位于 `data/master-acceptance-video-v30-20261216/installer/`。
 
 该提交的本机模型全量验收已通过。远端模型任务的六组浏览器在会话创建阶段遇到不可用的 `/usr/bin/chromium`。Windows MSI 阶段的 Ruby 清单文本保留了回车字符，macOS 构建遇到 Bash 3.2 的空数组展开错误。`debug` 已改用 runner 自带的 Chrome 与 ChromeDriver，统一清单行结束符并兼容旧 Bash，Bash 3.2 的 macOS 和 Windows 打包命令预演及 27 项打包检查通过。跨平台实装和远端 CI 仍待复跑，远端正式能力仓库尚未发布。
+
+第二个验收提交 `71e7c7c1801cf15a0d689804d17c5273b1ff12c7` 已推送到远端 `master`。它包含漫画 v13、成图发布事务和上述 CI 修复。推送前同一提交通过 29,146 条校验、72 组 843 项 Rust、21 组 CLI 和 6 组真实 Chromium 场景，供应商使用 Mock。回执见 `data/m13/data/r2/model-full/report.json`。
+
+该提交的远端也完成了 29,146 条模型校验及 6 组浏览器场景，最后的发布门禁报告工作区有未跟踪文件。干净检出复现表明 CI 的本地构建锁位于仓库根目录，现已纳入忽略规则。Linux CI 已编译出 DEB，重压缩调用没有执行权限。工作区修复沿用正式发布的 Bash 调用，并在原路径原子替换安装包，实物复验确认解包哈希一致。macOS 任务未获得托管 runner，以上 CI 修复待重新推送后复跑。
+
+同一 `master` 提交的 Windows x64 MSI 通过 GitHub 布局检查，成品为 123,346,944 字节。CI 成品和 SHA-256 位于 `data/optional-worker-linkage-20261216/master-windows-msi/`。macOS 已重新调度，应用实装仍待验收。
+
+### 2026-12-16 Agent 仓储拆分的 Linux Release
+
+| x86_64 安装器 | DEB（MiB） | RPM（MiB） | 解包文件字节 |
+| --- | ---: | ---: | ---: |
+| Core | 45.45 | 45.74 | 233,843,413 |
+| 完整离线 | 88.21 | 89.43 | 473,513,415 |
+
+相对上一批同配置的可选 Worker 体积优化版，Core DEB、RPM 分别少 79,944、80,580 字节，完整离线 DEB、RPM 分别少 45,172、56,680 字节。每种格式的 33 个 Core 文件在两种安装组合中逐项一致。完整离线包仍带 22 份签名归档。
+
+安装器的 `liba4n_db.so` 少 22,432 字节，Agent 命名空间的导出代码符号由 32 个降到 9 个。26 个 Core 组件通过重定位检查，Agent Worker 可使用独立 Rust 链接。相对早期共享库版，完整离线 DEB 达到既有体积门禁，Media 与全量在线交付的四项比较仍超限。
+
+Core DEB 和完整 DEB 中只选装 Agent 的组合通过 16 项实际 WebKit 检查。随后补齐纯数据库测试构建所需的 dev 依赖和测试条件，默认数据库测试编译及隔离连接池回归通过。安装器使用临时签名，正式签名和 Windows、macOS 原生实装待验。见 `data/agent-storage-boundary-20261216/verification.json`。
+
+### 2026-12-16 可选 Service 分组与跨平台构建
+
+桌面和便携发布对可选 Worker 及 Service 使用同一体积配置。Import Service 保持单独构建，因为它的 ZIP 解码特性只服务外部导入。Core 使用现有编译配置。九个 Linux Release Service 的独立对照中，可执行文件合计少 21,633,816 字节，按 Zstandard 19 计算的文件载荷少约 5.65 MiB。九个程序通过重定位检查。API Embedding 未引入 ONNX，只有本地 Embedding 使用该动态库。
+
+隔离夹具通过 277 项 Prompt、Import、Canvas 和向量 CLI 检查，另通过 15 项提示词定义检查。两个独立本地 Embedding 进程用同一份 BGE 权重处理 16 段文本，返回的向量和模型身份完全一致。各预热一轮后，八轮正式请求的耗时中位数为 1.433 秒和 1.425 秒。
+
+远端 macOS 烟测在编译 Server 时找不到 Control 启动函数。Server 的启动和重启共用该函数，只有 Linux 父进程信号设置需要平台条件。已移除启动函数上的 Linux 条件。便携包检查在离线冷缓存中因解析传递依赖失败。Host 数据库边界现在读取 Cargo 工作区声明，仍禁止生产 Host 的直接仓储依赖。原故障在空缓存复现，修复后同样的缓存条件通过。另通过 18 项 Server 测试、28 项打包测试和两平台发布命令预演。远端实际构建需使用更新后的提交复跑。
+
+| Linux x86_64 安装器 | DEB（MiB） | RPM（MiB） | 解包文件字节 |
+| --- | ---: | ---: | ---: |
+| Core | 45.47 | 45.73 | 233,843,413 |
+| 完整离线 | 84.83 | 86.40 | 451,879,599 |
+
+相对 Agent 仓储拆分批次，完整离线 DEB、RPM 分别少 3,543,640 和 3,178,868 字节。每种格式的 Core 和完整离线组合共用 33 个基础文件。22 份签名在线归档的总量从 73,796,223 降到 67,875,365 字节，归档内的路径清单逐项一致。七组交付预设及完整离线通过上一批和早期共享库两套体积基线，上一批超限的四项在线比较均已通过。
+
+空装 Core 在线单选 Canvas 时只下载七份所需归档，实际下载量从 17,649,639 降到 14,038,020 字节。空装、在线选装和完整离线共通过 53 项原生 WebKit 检查，Fedora 校验两种 RPM 的摘要、CPIO 和隔离安装。Linux 样包使用临时签名，冻结早于 Server 平台修复。正式签名和 Windows、macOS 原生安装仍待验收。见 `data/optional-service-size-20261216/verification.json`。
+
+### 2026-12-17 Manga Worker 接管工作流登记
+
+`manga-record-v14` 将指定阶段的产物检查、工作流创建、重新开始和断点续跑归到同一个 Worker 命令。Worker 在登记时核对项目、章节、请求人和运行中的生成任务，在同一事务写入工作流与队列绑定。同一任务重发可以取得原工作流 ID，同一章节的其他任务遇到运行中工作流时返回冲突。
+
+Host 收到登记响应后将绑定写入生成任务快照，通过原通用入口处理模型调用和任务终态。Worker 已提交而响应丢失时，Host 终结任务的事务可从队列读取绑定并同时结束工作流。若任务已先结束，迟到的登记会在任务状态检查处被拒绝。对外命令和历史断点沿用原数据结构。v14 使用配套 Host，登记实现仅在 Manga Worker 的数据库构建中启用。
+
+隔离 PostgreSQL 的 12 项生成持久化测试和 3 项共享恢复测试通过，覆盖并发争用、重复登记、模拟响应丢失、已结束任务拒绝、指纹不匹配、原工作流续跑和中断后新建。另有 55 项内部合同和进程清单测试、3 项 Worker 注册测试通过。默认开发版 Control 中的漫画工作流登记符号为零，独立 Manga Worker 链接该实现。Core 编译图、能力边界、进程归属和发布清单门禁通过。
+
+使用 Mock 供应商和最小 Manga 组合，在同一数据库从 v13 切换到配套 v14 程序，通过 33 项 CLI 检查。续跑保留工作流 ID 和两个有效断点，重新调用语音与综合两个阶段，并将生成任务快照关联到原工作流。登记后立绘来源变化的用例未向供应商发送请求。另通过 6 项旧 Worker 拒绝及 Core 健康检查，以及 34 项空装 Core 检查。开发夹具复用了其余程序和运行库。见 `data/manga-v14-workflow-owner-20261217/verification.json`。
+
+### 2026-12-17 Manga v14 Linux 原生安装器
+
+| Linux x86_64 安装器 | DEB（MiB） | RPM（MiB） | 解包文件字节 |
+| --- | ---: | ---: | ---: |
+| Core | 45.46 | 45.74 | 233,776,157 |
+| 完整离线 | 85.32 | 86.46 | 452,043,983 |
+
+相对同配置的可选 Service 体积优化版，完整离线 DEB、RPM 分别增加 514,320 和 61,536 字节。22 份离线能力 ZIP 一共增加 231,640 字节，其中漫画归档增加 228,616 字节。七组交付预设和完整离线均通过两套已有体积基线。Core 与完整离线的 33 个基础文件逐项一致，在线与离线能力归档的业务文件哈希相同，22 个选装包均无需 Core Rust 共享库。从 Core 在线单选漫画时，六份依赖归档合计 11,889,295 字节。
+
+两种 Core、两种完整离线及单选漫画共通过 90 项真实 WebKit 检查。空装时只有 24 个基础 Worker 和 Export Service。单选漫画安装六份归档、启动五个可选进程，加载漫画与提示词两个签名模块。完整离线启用全部能力时启动 17 个选装进程。Fedora 核对 RPM 摘要、CPIO 与隔离安装。四份样包使用临时签名，本机桌面 ELF 最高要求 GLIBC 2.43。发布 runner 的 Linux 兼容性、正式签名和 Windows、macOS 实装继续单独验收。见 `data/release-current-v14-20261217/verification.json`。
+
+### 2026-12-17 云端共享运行库与增量部署
+
+云端沿用桌面和便携发行的构建分组。选装 Worker、Service 和外部导入静态链接 Rust 依赖，使用体积优化配置，继续按原进程协议运行。Core Worker 构建结束后，立即暂存同批 `liba4n_db.so` 和 `libstd`。后续选装构建可能改写 Cargo 缓存中的同名动态库，封包只读取暂存副本。旧站点沿用发布清单的能力选择并全量切换一次。
+
+部署范围从发布分组的实际 Cargo 依赖图计算。原规划按声明边反查，Server 的测试专用特性把漫画 Worker 的源码改动误判为 Server 改动。现在同类更改只触发受影响的已选发布进程。增量归档按远端与目标清单的 SHA-256 选文件，未变化的 ONNX 和 Qdrant 复用已发布副本。待复用文件缺失或哈希不符时，规划要求全量重建。重新编译本地 Embedding 还须使用与本次增量发布相同字节的 ONNX 库。
+
+Ubuntu 24.04 Release 实编的 24 个 Core Worker 均链接到同一份数据库库。Manga Worker 和 Image Service 的 ELF 没有 Core Rust 库依赖，26 个程序均通过重定位检查。分批构建前后，Cargo 缓存中的数据库动态库哈希变化，两份 Core 发布库的 SHA-256 保持一致。
+
+同一套云端封包脚本从含漫画、本地 Embedding 和 Qdrant 的基线生成 **4,027,885 字节**增量归档，只含实际 Ubuntu Release Manga Worker 和三份清单文件。四个运行资源与其余程序的哈希保持一致，增量阶段没有下载。全量基线夹具归档为 186,218,373 字节，部分程序及静态页面沿用既有夹具。见 `data/cloud-release-linkage-20261217/release-archive.c1Cs5Z/verification.json`。真实 SSH 切换及在线 Worker 重启期间的服务可用性仍待验收。
+
+补编云端迁移器、Export Service 和 Source Snapshot Worker 后，使用两套隔离 PostgreSQL 通过 34 项空装 Core 和 24 项漫画 Mock CLI 检查。首次用旧桌面迁移器搭配新云端库时出现缺少 Rust 符号，复验使用云端入口生成的静态链接迁移器。另有 35 项部署、29 项能力打包及编译图、能力边界、进程归属和发布清单门禁通过。见 `data/cloud-release-linkage-20261217/verification.json`。
+
+### 2026-12-19 Manga Worker 统一漫画页成图发布
+
+`manga-record-v15` 将手动和自动成图的页面绑定、版本校验和失败图片回收归给 Manga Worker。此前 Core 先绑定图片，Manga Worker 再保存成图阶段产物。第二步失败会留下已绑定的页面，续跑随即被已有成图检查拒绝。新版自动成图从 Core 取得已保存图片后，由 Worker 在同一个事务提交页面绑定、成图阶段产物和旧图清理登记，省去经 Host 转发的发布回调。手动成图调用同一发布实现，Core 在收到发布成功回执后结束独立图片工作流。
+
+自动成图的图片断点按页记录，避免同章页面互相覆盖。页状态更新只推进提示词版本，图片模型请求未变化时仍可复用原图片。发布事务继续核对当前页面版本和图片归属，绑定冲突只回收失败请求的图片。续跑会核对已有的旧格式断点。Host 和 v15 Worker 需要配套升级。
+
+隔离 PostgreSQL 拒绝两个自动成图阶段写入时，页面绑定和成图产物均回滚，两页各保留一个图片断点。续跑复用两个图片 ID，新增 Mock 图片请求为零。手动成图注入旧图删除错误后，重试也复用同一图片，供应商只收到一次请求。最小 Manga 组合通过 30 项 CLI 检查，空装 Core 通过 34 项，使用旧 v14 Worker 的组合通过 6 项拒绝和 Core 健康检查。另有 57 项相关 Rust 检查通过。见 `data/manga-v15-page-publication-20261219/`。
+
+与 v14 开发程序对照，Control 中的漫画页发布和旧完成回调命名符号均降为零。Control 减少 17,360 字节，Manga Worker 增加 499,696 字节，合计增加 482,336 字节。本批没有构建 Release 安装器，完整包实测沿用上面的 v14 数据。
+
+同库升级复现了 v14 的半提交状态。两页已绑定图片却没有成图阶段产物，旧工作流只保存了最后写入的一条图片断点。v15 续跑时依据每张图片的发布记录复核原工作流、请求内容和文件事实，再由 Manga Worker 在页面版本校验下补齐阶段产物。同库切换 Host 和 Worker 的 31 项 CLI 检查通过，两张图片的 ID 和文件哈希一致，新增 Mock 请求为零。更换尺寸后的续跑失败，原图片与阶段状态保持原样。见 `data/manga-v14-v15-upgrade-20261219/recovery/report.json`。
 
 ## 12. 实施优先级
 

@@ -7,8 +7,7 @@ mod trace;
 
 pub use application::normalize_image_metadata;
 pub use contracts::{
-    ImageGenerationExecutionInput, ImageGenerationExecutionOutcome,
-    ImageGenerationPostCommitAction, ImageGenerationWorkflowBinding,
+    ImageGenerationExecutionInput, ImageGenerationExecutionOutcome, ImageGenerationWorkflowBinding,
 };
 pub use execution::generated_image_record_summary;
 pub use trace::image_generation_request_trace_json;
@@ -386,9 +385,12 @@ impl OrchestratorContext {
                                 height,
                             },
                             plan,
+                            resume_from_checkpoint: false,
+                            bound_image_id: None,
                         },
                         ImageGenerationWorkflowBinding::Owned,
                         progress,
+                        Some(manga_records),
                     )
                     .await?;
                 single_image_result(host_port, summary, "整页漫画图片生成完成")

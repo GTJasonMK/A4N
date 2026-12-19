@@ -359,6 +359,28 @@ class CapabilityReleaseTest(unittest.TestCase):
                 f"capability-{target}-{owner}.zip" for owner in owners
             ])
 
+    def test_capability_manifest_rejects_core_process_and_shared_runtime_duplicates(self):
+        target = "x86_64-unknown-linux-gnu"
+        for relative in ("bin/a4n-server", "bin/services/liba4n_db.so"):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory(
+                dir=ROOT, prefix="capability-core-duplicate-"
+            ) as directory:
+                root = Path(directory)
+                package = root / "package"
+                path = package / relative
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"Core artifact")
+                result = subprocess.run(
+                    [
+                        "ruby", ROOT / "scripts/release_manifest.rb", "bundle-manifest",
+                        "--package-root", package, "--package-set", "video",
+                        "--target", target, "--capability-only", "--owned-package", "video",
+                        "--version", "0.1.0", "--output", package / release.MANIFEST,
+                    ], cwd=ROOT, text=True, capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("capability bundle contains Core artifacts", result.stderr)
+
     def test_seal_update_releases_one_owner_against_its_signed_base_index(self):
         target = "x86_64-unknown-linux-gnu"
         package_set = "lineage-view"

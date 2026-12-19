@@ -119,7 +119,7 @@ fn upgrade_optimization_method(content: &str) -> Result<Option<String>, DbErr> {
 
 fn canonical_digest(value: &Value) -> Result<String, DbErr> {
     serde_json_canonicalizer::to_string(value)
-        .map(|text| a4n_db::agent::sha256_hex(&text))
+        .map(|text| a4n_domain::source_text_hash(&text))
         .map_err(|error| DbErr::Custom(error.to_string()))
 }
 

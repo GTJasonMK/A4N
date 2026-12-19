@@ -155,6 +155,15 @@ async fn optional_worker_lifecycle_uses_one_live_registry() {
             "external-import".into(),
         ],
     );
+    fixture_binary(&root, "manga-record-worker", "1.0.0", false);
+    assert!(
+        registry
+            .start(&["manga-record-worker".into()])
+            .await
+            .unwrap_err()
+            .contains("contract mismatch")
+    );
+    assert!(registry.client("manga-record-worker").is_err());
     fixture_binary(&root, "video-record-worker", "1.0.0", false);
     assert!(
         registry
@@ -422,6 +431,8 @@ async fn worker_process_fixture() {
                                 metadata.capability_version.clone()
                             } else if name == "agent-worker" {
                                 "agent-worker-v9".into()
+                            } else if name == "manga-record-worker" {
+                                "manga-record-v13".into()
                             } else {
                                 "incompatible".into()
                             },

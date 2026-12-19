@@ -15,11 +15,10 @@ use a4n_db::{
 };
 use a4n_db_models::models::{
     ai::generated_image,
-    chapter::{chapter, chapter_manga_prompt},
+    chapter::chapter,
     generation::{generation_run, workflow_checkpoint, workflow_run},
     media::image_publication,
     project::novel_project,
-    task::cleanup_outbox,
 };
 use a4n_domain::{
     media::{GeneratedImageRecord, GeneratedMediaArtifactFile},
@@ -35,9 +34,7 @@ use a4n_image_host_contract::{
 use a4n_provider_contract::ImageProviderConfig;
 use async_trait::async_trait;
 use base64::Engine as _;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
-};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -49,7 +46,7 @@ use crate::{
 };
 
 use super::{
-    ImageGenerationExecutionInput, ImageGenerationPostCommitAction, ImageGenerationWorkflowBinding,
+    ImageGenerationExecutionInput, ImageGenerationWorkflowBinding,
     application::{check_progress_cancelled, collect_bound_reference_images},
     image_generation_request_trace_json,
     trace::test_image_request_aspect_ratio,
@@ -442,7 +439,6 @@ fn execution_input(project_id: i64, requested_by_user_id: i64) -> ImageGeneratio
             "max_concurrent": 1,
         })),
         workflow: ImageGenerationWorkflowBinding::Owned,
-        post_commit: ImageGenerationPostCommitAction::None,
     }
 }
 
@@ -1049,27 +1045,50 @@ async fn image_generation_application_restores_without_provider_or_persist() {
 }
 
 #[tokio::test]
-async fn owned_image_retry_reuses_the_call_saved_before_workflow_failure() {
+async fn owned_image_retry_reuses_the_call_saved_before_binding_failure() {
     let (database, context, user_id) = setup_context().await;
     let project_id = insert_project(database.as_ref(), user_id).await;
     let input = execution_input(project_id, user_id);
     let host = TestImageGenerationHost::default();
-    let first = context
-        .run_image_generation_validated(&host, input.clone(), &ImageGenerationProgress::none())
+    let progress = ImageGenerationProgress::none();
+    let error = context
+        .run_image_generation_with_publication(
+            &host,
+            input.clone(),
+            &progress,
+            Some(Box::new(|_| {
+                Box::pin(async {
+                    Err(AppError::InvalidArgument(
+                        "fixture rejects image binding".into(),
+                    ))
+                })
+            })),
+        )
         .await
+        .unwrap_err();
+    assert!(error.to_string().contains("fixture rejects image binding"));
+    let (workflow, checkpoint) = image_workflow_and_checkpoint(database.as_ref(), project_id).await;
+    assert_eq!(workflow.status, "failed");
+    assert!(workflow.can_resume);
+    let image_id = checkpoint.checkpoint_json.unwrap()["generated_image_id"]
+        .as_i64()
         .unwrap();
-    let (workflow, _) = image_workflow_and_checkpoint(database.as_ref(), project_id).await;
-    let mut failed: workflow_run::ActiveModel = workflow.into();
-    failed.status = Set("failed".into());
-    failed.can_resume = Set(true);
-    failed.error_message = Set(Some("failed after image call checkpoint".into()));
-    failed.update(database.as_ref()).await.unwrap();
     let restored = context
-        .run_image_generation_validated(&host, input, &ImageGenerationProgress::none())
+        .run_image_generation_with_publication(
+            &host,
+            input,
+            &progress,
+            Some(Box::new(move |id| {
+                Box::pin(async move {
+                    assert_eq!(id, image_id);
+                    Ok(())
+                })
+            })),
+        )
         .await
         .unwrap();
     assert!(restored.restored);
-    assert_eq!(restored.summary.id, first.summary.id);
+    assert_eq!(restored.summary.id, image_id);
     assert_eq!(host.generate_calls.load(Ordering::SeqCst), 1);
     assert_eq!(host.persist_calls.load(Ordering::SeqCst), 1);
 }
@@ -1364,14 +1383,7 @@ async fn persist_and_file_cleanup_failures_are_both_returned() {
     assert_eq!(host.remove_calls.load(Ordering::SeqCst), 1);
 }
 
-async fn insert_manga_page_fixture(
-    database: &DatabaseConnection,
-) -> (
-    i64,
-    chapter::Model,
-    chapter_manga_prompt::Model,
-    generated_image::Model,
-) {
+async fn insert_derived_image_source(database: &DatabaseConnection) -> (i64, chapter::Model) {
     let now = chrono::Utc::now().naive_utc();
     let root_project = novel_project::ActiveModel {
         user_id: Set(1),
@@ -1428,78 +1440,13 @@ async fn insert_manga_page_fixture(
     )
     .await
     .expect("漫画派生项目应创建成功");
-    let project_id = derived_project.id;
-    let old_image = generated_image::ActiveModel {
-        project_id: Set(project_id),
-        image_type: Set("manga_page".to_string()),
-        file_path: Set(format!("projects/{project_id}/images/old-page1.png")),
-        prompt: Set("旧漫画页提示词".to_string()),
-        model: Set("old-model".to_string()),
-        width: Set(1024),
-        height: Set(1536),
-        file_size: Set(Some(10)),
-        ai_score: Set(None),
-        is_favorite: Set(false),
-        chapter_id: Set(Some(chapter.id)),
-        panel_id: Set(Some("page1".to_string())),
-        metadata_json: Set(Some(json!({"page_number": 1}))),
-        created_at: Set(now),
-        ..Default::default()
-    }
-    .insert(database)
-    .await
-    .expect("旧漫画页图片应创建成功");
-    let page_prompt = chapter_manga_prompt::ActiveModel {
-        chapter_id: Set(chapter.id),
-        project_id: Set(project_id),
-        page_number: Set(1),
-        prompt_type: Set("page_generation".to_string()),
-        image_prompt: Set("新漫画页提示词".to_string()),
-        dialogue_text: Set(None),
-        characters_in_frame: Set(None),
-        layout: Set(Some(json!({"page_number": 1}))),
-        generated_image_id: Set(Some(old_image.id)),
-        status: Set("generating".to_string()),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(database)
-    .await
-    .expect("漫画页提示词应创建成功");
-    (project_id, chapter, page_prompt, old_image)
-}
-
-fn manga_page_execution_input(
-    project_id: i64,
-    requested_by_user_id: i64,
-    chapter_id: i64,
-    page_prompt_id: i64,
-    expected_prompt_updated_at: chrono::NaiveDateTime,
-) -> ImageGenerationExecutionInput {
-    let mut input = execution_input(project_id, requested_by_user_id);
-    input.chapter_id = Some(chapter_id);
-    input.image_type = "manga_page".to_string();
-    input.command = "generate_manga_page".to_string();
-    input.file_extra = Some("page1".to_string());
-    input.file_context = "漫画第 1 页".to_string();
-    input.panel_id = Some("page1".to_string());
-    input.width = 1024;
-    input.height = 1536;
-    input.request.width = 1024;
-    input.request.height = 1536;
-    input.post_commit = ImageGenerationPostCommitAction::MangaPage {
-        page_prompt_id,
-        page_number: 1,
-        expected_prompt_updated_at,
-    };
-    input
+    (derived_project.id, chapter)
 }
 
 #[tokio::test]
 async fn snapshot_image_preflight_reads_retired_source_and_rejects_live_binding() {
     let (database, context, _) = setup_context().await;
-    let (project_id, source, _, _) = insert_manga_page_fixture(database.as_ref()).await;
+    let (project_id, source) = insert_derived_image_source(database.as_ref()).await;
     let mut retired: chapter::ActiveModel = source.clone().into();
     retired.status = Set("deleted".to_string());
     retired.content = Set(String::new());
@@ -1535,244 +1482,6 @@ async fn snapshot_image_preflight_reads_retired_source_and_rejects_live_binding(
         .await
         .expect_err("retired chapters are not current text project bindings");
     assert!(error.to_string().contains("不存在"));
-}
-
-#[tokio::test]
-async fn manga_page_post_commit_binds_empty_page_and_removes_orphan_image() {
-    let (database, context, user_id) = setup_context().await;
-    let (project_id, chapter, page_prompt, old_image) =
-        insert_manga_page_fixture(database.as_ref()).await;
-    let mut empty_page: chapter_manga_prompt::ActiveModel = page_prompt.clone().into();
-    empty_page.generated_image_id = Set(None);
-    empty_page.update(database.as_ref()).await.unwrap();
-    let host = TestImageGenerationHost::default();
-
-    let outcome = context
-        .run_image_generation_validated(
-            &host,
-            manga_page_execution_input(
-                project_id,
-                user_id,
-                chapter.id,
-                page_prompt.id,
-                page_prompt.updated_at,
-            ),
-            &ImageGenerationProgress::none(),
-        )
-        .await
-        .expect("漫画页 post-commit 应成功");
-
-    let updated_prompt = chapter_manga_prompt::Entity::find_by_id(page_prompt.id)
-        .one(database.as_ref())
-        .await
-        .expect("应可读取漫画页提示词")
-        .expect("漫画页提示词应存在");
-    let old_image_row = generated_image::Entity::find_by_id(old_image.id)
-        .one(database.as_ref())
-        .await
-        .expect("应可查询旧图片");
-    let new_image_row = generated_image::Entity::find_by_id(outcome.summary.id)
-        .one(database.as_ref())
-        .await
-        .expect("应可查询新图片");
-
-    assert_eq!(updated_prompt.generated_image_id, Some(outcome.summary.id));
-    assert_eq!(updated_prompt.status, "completed");
-    assert!(old_image_row.is_none());
-    assert!(new_image_row.is_some());
-    assert_eq!(host.remove_calls.load(Ordering::SeqCst), 1);
-    let cleanup = cleanup_outbox::Entity::find()
-        .all(database.as_ref())
-        .await
-        .unwrap();
-    assert!(cleanup.iter().any(|record| {
-        record.dedupe_key.starts_with(&format!(
-            "manga-page-image-replacement:{}:",
-            outcome.summary.id
-        )) && record.payload_json["paths"] == json!([old_image.file_path])
-    }));
-}
-
-#[tokio::test]
-async fn manga_page_retries_cleanup_without_regenerating() {
-    let (database, context, user_id) = setup_context().await;
-    let (project_id, chapter, page_prompt, old_image) =
-        insert_manga_page_fixture(database.as_ref()).await;
-    let mut empty: chapter_manga_prompt::ActiveModel = page_prompt.into();
-    empty.generated_image_id = Set(None);
-    let empty = empty.update(database.as_ref()).await.unwrap();
-    database
-        .execute_unprepared(
-            r#"
-        CREATE FUNCTION fixture_reject_manga_image_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            RAISE EXCEPTION 'fixture rejects old image cleanup';
-        END;
-        $$;
-        CREATE TRIGGER fixture_reject_manga_image_cleanup BEFORE DELETE ON generated_image
-        FOR EACH ROW WHEN (OLD.model = 'old-model')
-        EXECUTE FUNCTION fixture_reject_manga_image_cleanup();
-    "#,
-        )
-        .await
-        .unwrap();
-
-    let host = TestImageGenerationHost::default();
-    let input =
-        manga_page_execution_input(project_id, user_id, chapter.id, empty.id, empty.updated_at);
-    let result = context
-        .run_image_generation_validated(&host, input.clone(), &ImageGenerationProgress::none())
-        .await;
-    database
-        .execute_unprepared("DROP FUNCTION fixture_reject_manga_image_cleanup() CASCADE")
-        .await
-        .unwrap();
-    assert!(
-        result
-            .unwrap_err()
-            .to_string()
-            .contains("fixture rejects old image cleanup")
-    );
-    let current = chapter_manga_prompt::Entity::find_by_id(empty.id)
-        .one(database.as_ref())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(current, empty);
-    let saved = generated_image::Entity::find()
-        .filter(generated_image::Column::ProjectId.eq(project_id))
-        .filter(generated_image::Column::Id.ne(old_image.id))
-        .one(database.as_ref())
-        .await
-        .unwrap()
-        .expect("provider image remains available to resume");
-    assert_eq!(host.generate_calls.load(Ordering::SeqCst), 1);
-
-    let resumed = context
-        .run_image_generation_validated(&host, input, &ImageGenerationProgress::none())
-        .await
-        .unwrap();
-    assert!(resumed.restored);
-    assert_eq!(resumed.summary.id, saved.id);
-    assert_eq!(host.generate_calls.load(Ordering::SeqCst), 1);
-    let page = chapter_manga_prompt::Entity::find_by_id(empty.id)
-        .one(database.as_ref())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(page.generated_image_id, Some(saved.id));
-    assert!(
-        generated_image::Entity::find_by_id(old_image.id)
-            .one(database.as_ref())
-            .await
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn manga_page_old_request_cannot_restore_an_image_after_the_prompt_was_cleared() {
-    let (database, context, user_id) = setup_context().await;
-    let (project_id, chapter, page_prompt, old_image) =
-        insert_manga_page_fixture(database.as_ref()).await;
-    let input = manga_page_execution_input(
-        project_id,
-        user_id,
-        chapter.id,
-        page_prompt.id,
-        page_prompt.updated_at,
-    );
-    let mut cleared: chapter_manga_prompt::ActiveModel = page_prompt.clone().into();
-    cleared.generated_image_id = Set(None);
-    cleared.image_prompt = Set(String::new());
-    cleared.updated_at = Set(page_prompt.updated_at + chrono::Duration::seconds(1));
-    let cleared = cleared.update(database.as_ref()).await.unwrap();
-    let host = TestImageGenerationHost::default();
-    let error = context
-        .run_image_generation_validated(&host, input, &ImageGenerationProgress::none())
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("提示词已变化"), "{error}");
-    assert_eq!(host.generate_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        chapter_manga_prompt::Entity::find_by_id(page_prompt.id)
-            .one(database.as_ref())
-            .await
-            .unwrap()
-            .unwrap(),
-        cleared
-    );
-    let images = generated_image::Entity::find()
-        .filter(generated_image::Column::ProjectId.eq(project_id))
-        .all(database.as_ref())
-        .await
-        .unwrap();
-    assert_eq!(images.len(), 1);
-    assert_eq!(images[0].id, old_image.id);
-    assert!(
-        cleanup_outbox::Entity::find()
-            .all(database.as_ref())
-            .await
-            .unwrap()
-            .iter()
-            .any(|intent| {
-                intent
-                    .payload_json
-                    .to_string()
-                    .contains(&format!("projects/{project_id}/images/"))
-            })
-    );
-}
-
-#[tokio::test]
-async fn manga_page_late_conflict_only_cleans_loser() {
-    let (database, context, user_id) = setup_context().await;
-    let (project_id, chapter, page_prompt, old_image) =
-        insert_manga_page_fixture(database.as_ref()).await;
-    let host = TestImageGenerationHost::default();
-    let error = context
-        .run_image_generation_validated(
-            &host,
-            manga_page_execution_input(
-                project_id,
-                user_id,
-                chapter.id,
-                page_prompt.id,
-                page_prompt.updated_at,
-            ),
-            &ImageGenerationProgress::none(),
-        )
-        .await
-        .expect_err("模拟生成期间另一请求已绑定图片，post-commit 不得覆盖赢家");
-    assert!(error.to_string().contains("请先删除"));
-    assert_eq!(host.generate_calls.load(Ordering::SeqCst), 1);
-    let current = chapter_manga_prompt::Entity::find_by_id(page_prompt.id)
-        .one(database.as_ref())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(current.generated_image_id, Some(old_image.id));
-    let images = generated_image::Entity::find()
-        .filter(generated_image::Column::ProjectId.eq(project_id))
-        .all(database.as_ref())
-        .await
-        .unwrap();
-    assert_eq!(images.len(), 1);
-    assert_eq!(images[0].id, old_image.id);
-    let cleanup = cleanup_outbox::Entity::find()
-        .all(database.as_ref())
-        .await
-        .unwrap();
-    let paths = cleanup
-        .into_iter()
-        .filter_map(|intent| intent.payload_json.get("paths").cloned())
-        .flat_map(|paths| serde_json::from_value::<Vec<String>>(paths).unwrap())
-        .collect::<Vec<_>>();
-    assert!(paths.iter().any(
-        |path| path.starts_with(&format!("projects/{project_id}/images/"))
-            && path.ends_with(".png")
-    ));
-    assert!(!paths.contains(&old_image.file_path));
 }
 
 #[test]

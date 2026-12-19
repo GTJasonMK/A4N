@@ -29,6 +29,8 @@ pub(crate) use media_mapping::{
     generated_image_record_from_model, generated_video_record_from_model,
 };
 pub mod read_models;
+#[cfg(any(feature = "manga-workflow", test))]
+pub(crate) use generated_images::delete_generated_image_record_with_cleanup_in;
 pub(crate) use generated_images::validated_video_reference_image_records_batch;
 pub(crate) use generated_images::video_project_record;
 pub use generated_images::{

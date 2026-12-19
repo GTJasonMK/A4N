@@ -109,6 +109,7 @@ pub use task_lifecycle::{
     persist_generation_terminal, persist_locked_generation_completion,
     purge_expired_generation_task_trees,
 };
+#[cfg(feature = "agent-storage")]
 pub(crate) use tasks::generation_task_checkpoint_record;
 
 mod lifecycle_gate;

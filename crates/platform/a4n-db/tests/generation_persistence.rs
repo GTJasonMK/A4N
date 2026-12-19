@@ -606,6 +606,218 @@ fn list_reservation_input(
     input
 }
 
+#[cfg(feature = "manga-workflow")]
+#[tokio::test]
+async fn manga_workflow_registration_keeps_task_ownership_across_disconnects() {
+    use a4n_db::{
+        generation::PersistGenerationLifecycleInput,
+        manga::begin_manga_pipeline_workflow,
+        workflow::{
+            UpsertWorkflowCheckpointInput, upsert_workflow_checkpoint, workflow_run_model_by_id,
+        },
+    };
+    use a4n_service_protocol::{
+        FailedEvent, GenerationError, GenerationErrorCode, GenerationTargetRef,
+    };
+
+    let db = connect_test_database().await;
+    a4n_db::package::ensure_host_package_states(&db, &["manga".into()])
+        .await
+        .unwrap();
+    let user = a4n_db::auth::create_user_summary(
+        &db,
+        "manga-registration",
+        "manga-registration@example.invalid",
+        "fixture-password",
+        "user",
+    )
+    .await
+    .unwrap();
+    let project = a4n_db::project::create_project_record(
+        &db,
+        a4n_db::project::CreateProjectRecordInput {
+            user_id: user.id,
+            title: "Manga workflow registration".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let now = Utc::now().naive_utc();
+    let chapter = chapter::ActiveModel {
+        project_id: Set(project.id),
+        chapter_number: Set(1),
+        title: Set(Some("第一章".into())),
+        content: Set("章节正文".into()),
+        word_count: Set(4),
+        status: Set(chapter::STATUS_IMPORTED.into()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let start_task = async |operation: &str| {
+        let mut input = list_reservation_input(user.id, project.id, operation);
+        input.task_kind = TaskKind::MangaGeneration;
+        input.task_scope = Some("manga_pipeline".into());
+        input.target = Some(GenerationTargetRef {
+            kind: "manga_pipeline".into(),
+            id: format!("chapter:{}", chapter.id),
+            revision: None,
+        });
+        let reserved = reserve_generation_task(&db, input).await.unwrap();
+        let mut snapshot = reserved.task.public_snapshot.unwrap();
+        snapshot.covers_through_sequence += 1;
+        snapshot.status = GenerationTaskStatus::Running;
+        persist_generation_status_changed(
+            &db,
+            PersistGenerationLifecycleInput {
+                task_id: snapshot.task_id.clone(),
+                attempt: snapshot.attempt,
+                expected_checkpoint_revision: reserved.task.checkpoint.checkpoint_revision,
+                expected_status: GenerationTaskStatus::Reserved,
+                public_snapshot: snapshot.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        snapshot.task_id
+    };
+    let begin = async |task_id: &str, fingerprint, resume| {
+        begin_manga_pipeline_workflow(
+            &db,
+            user.id,
+            project.id,
+            chapter.id,
+            fingerprint,
+            task_id,
+            resume,
+        )
+        .await
+    };
+    let fingerprint = json!({"source": "original"});
+    let changed = json!({"source": "changed"});
+    let first_task = start_task("manga-first-stage").await;
+    let second_task = start_task("manga-another-stage").await;
+    let (left, right) = tokio::join!(
+        begin(&first_task, fingerprint.clone(), false),
+        begin(&second_task, changed.clone(), false),
+    );
+    let (run_id, active_task, waiting_task, fingerprint) = match (left, right) {
+        (Ok(id), Err(a4n_error::AppError::InvalidState { .. })) => {
+            (id, &first_task, &second_task, fingerprint)
+        }
+        (Err(a4n_error::AppError::InvalidState { .. }), Ok(id)) => {
+            (id, &second_task, &first_task, changed)
+        }
+        other => panic!("one task must own the chapter: {other:?}"),
+    };
+    assert_eq!(
+        begin(active_task, fingerprint.clone(), false)
+            .await
+            .unwrap(),
+        run_id
+    );
+    upsert_workflow_checkpoint(
+        &a4n_db::DbHandle::new(std::sync::Arc::new(db.clone())),
+        UpsertWorkflowCheckpointInput {
+            workflow_run_id: run_id,
+            step_key: "completed-manga-call".into(),
+            step_order: 1,
+            status: WORKFLOW_STATUS_COMPLETED.into(),
+            input_fingerprint_sha256: None,
+            input_fingerprint_json: None,
+            checkpoint_json: Some(json!({"saved": true})),
+            artifacts_json: None,
+            generation_run_ids_json: None,
+            error_message: None,
+            completed: true,
+        },
+    )
+    .await
+    .unwrap();
+
+    // The Worker committed its queue binding, but Control never received the response.
+    let stored = load_generation_task(&db, active_task).await.unwrap();
+    assert_eq!(stored.checkpoint.workflow_run_id, None);
+    let mut snapshot = stored.public_snapshot.unwrap();
+    snapshot.covers_through_sequence += 1;
+    snapshot.status = GenerationTaskStatus::Failed;
+    snapshot.terminal_event = Some(GenerationTaskEvent {
+        schema_version: GENERATION_EVENT_SCHEMA_VERSION,
+        task_id: snapshot.task_id.clone(),
+        attempt: snapshot.attempt,
+        sequence: snapshot.covers_through_sequence,
+        emitted_at_ms: snapshot.updated_at_ms,
+        event: GenerationEvent::Failed(FailedEvent {
+            error: GenerationError {
+                code: GenerationErrorCode::registered("provider_job_failed").unwrap(),
+                message: "Worker response lost".into(),
+                retryable: true,
+                stage_code: "manga_pipeline".into(),
+                trace_id: None,
+                source_error: None,
+            },
+            draft_disposition: DraftDisposition::RetainedUntilExpiry,
+            batch_summary: None,
+        }),
+    });
+    persist_generation_terminal(
+        &db,
+        PersistGenerationLifecycleInput {
+            task_id: active_task.clone(),
+            attempt: snapshot.attempt,
+            expected_checkpoint_revision: stored.checkpoint.checkpoint_revision,
+            expected_status: GenerationTaskStatus::Running,
+            public_snapshot: snapshot,
+        },
+    )
+    .await
+    .unwrap();
+    let failed = workflow_run_model_by_id(&db, run_id).await.unwrap();
+    assert_eq!(failed.status, WORKFLOW_STATUS_FAILED);
+    assert!(failed.can_resume && failed.active_task_id.is_none());
+    assert!(begin(active_task, fingerprint.clone(), true).await.is_err());
+    assert!(
+        begin(waiting_task, json!({"source": "mismatch"}), true)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        begin(waiting_task, fingerprint.clone(), true)
+            .await
+            .unwrap(),
+        run_id
+    );
+    let resumed = workflow_run_model_by_id(&db, run_id).await.unwrap();
+    assert_eq!(
+        resumed.active_task_id.as_deref(),
+        Some(waiting_task.as_str())
+    );
+    assert_eq!(resumed.status, "running");
+    let queued = task_queue::Entity::find_by_id(waiting_task.clone())
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(queued.workflow_run_id, Some(run_id));
+
+    mark_workflow_status(&db, run_id, "interrupted", true, Some("Worker stopped"))
+        .await
+        .unwrap();
+    let restart_task = start_task("manga-restart-stage").await;
+    let restarted = begin(&restart_task, fingerprint, false).await.unwrap();
+    assert_ne!(restarted, run_id);
+    assert_eq!(
+        workflow_run_model_by_id(&db, run_id).await.unwrap().status,
+        "superseded"
+    );
+}
+
 #[tokio::test]
 async fn generation_initiator_is_atomic_immutable_and_fenced_on_reuse_and_lineage() {
     use a4n_db::generation::generation_task_initiator_package_id;

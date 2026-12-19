@@ -1,16 +1,17 @@
 use crate::generation::delete_generation_run_targets_for;
+#[cfg(any(feature = "manga-workflow", test))]
+use crate::manga::MangaPromptUpdatedAt;
 use crate::manga::{
-    MangaPipelineDbError, MangaPromptRecordError, MangaPromptUpdatedAt, manga_record_database,
-    manga_video_error, require_manga_text, require_positive_manga_id,
-    validate_manga_page_prompt_layout,
+    MangaPipelineDbError, MangaPromptRecordError, manga_record_database, manga_video_error,
+    require_manga_text, require_positive_manga_id, validate_manga_page_prompt_layout,
 };
 use a4n_db_models::models::chapter::chapter_manga_prompt::{self, MANGA_PAGE_PROMPT_TYPE};
 use a4n_db_models::models::chapter::manga_pipeline_artifact;
 use a4n_domain::manga::{MangaPagePromptRecord, MangaPageSlotsV1, MangaPipelineArtifactStage};
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, sea_query::Expr,
 };
 use serde_json::Value;
 
@@ -344,64 +345,125 @@ pub async fn update_manga_page_prompt_image_prompt_expected(
     Ok(manga_page_prompt_record_from_model(updated))
 }
 
+#[cfg(any(feature = "manga-workflow", test))]
+pub enum MangaPageImagePublication {
+    Bound(MangaPromptUpdatedAt),
+    AlreadyBound,
+    Rejected(MangaPromptRecordError),
+}
+
+#[cfg(any(feature = "manga-workflow", test))]
 pub async fn publish_manga_page_image(
     db: &impl crate::DbExecutor,
-    (project_id, chapter_id, page_number): (i64, i64, i32),
+    scope: (i64, i64, i32),
     page_prompt_id: i64,
     image_id: i64,
     expected_prompt_updated_at: MangaPromptUpdatedAt,
     updated_at: MangaPromptUpdatedAt,
 ) -> Result<(), MangaPromptRecordError> {
-    require_positive_manga_id(page_prompt_id, "page_prompt_id")?;
-    require_positive_manga_id(image_id, "image_id")?;
     let tx = db
         .begin()
         .await
         .map_err(manga_record_database("开启漫画页成图发布事务失败"))?;
-    let page = Condition::all()
-        .add(chapter_manga_prompt::Column::Id.eq(page_prompt_id))
-        .add(chapter_manga_prompt::Column::ProjectId.eq(project_id))
-        .add(chapter_manga_prompt::Column::ChapterId.eq(chapter_id))
-        .add(chapter_manga_prompt::Column::PageNumber.eq(page_number))
-        .add(chapter_manga_prompt::Column::PromptType.eq(MANGA_PAGE_PROMPT_TYPE));
-    let updated = chapter_manga_prompt::Entity::update_many()
-        .col_expr(
-            chapter_manga_prompt::Column::GeneratedImageId,
-            Expr::value(image_id),
-        )
-        .col_expr(
-            chapter_manga_prompt::Column::Status,
-            Expr::value("completed"),
-        )
-        .col_expr(
-            chapter_manga_prompt::Column::UpdatedAt,
-            Expr::value(updated_at),
-        )
-        .filter(page.clone())
-        .filter(chapter_manga_prompt::Column::UpdatedAt.eq(expected_prompt_updated_at))
-        .filter(chapter_manga_prompt::Column::GeneratedImageId.is_null())
-        .exec(&tx)
-        .await
-        .map_err(manga_record_database("回写漫画提示词生成图片失败"))?;
-    if updated.rows_affected == 0 {
-        let existing = chapter_manga_prompt::Entity::find_by_id(page_prompt_id)
-            .filter(page)
-            .lock_exclusive()
-            .one(&tx)
-            .await
-            .map_err(manga_record_database("读取漫画提示词图片状态失败"))?
-            .ok_or_else(|| MangaPromptRecordError::NotFound("漫画提示词不存在".into()))?;
-        if existing.generated_image_id != Some(image_id) {
-            let message = if existing.generated_image_id.is_some() {
-                "漫画页面已有成图，请先删除后再生成"
-            } else {
-                "漫画页面提示词已变化或已删除阶段，不能回写旧请求的图片，请刷新后重试"
-            };
-            return Err(MangaPromptRecordError::Conflict(message.into()));
-        }
-    }
-    let old_paths = crate::video::delete_manga_page_image_records_in(
+    let result = publish_manga_page_image_in_transaction(
         &tx,
+        scope,
+        page_prompt_id,
+        image_id,
+        expected_prompt_updated_at,
+        updated_at,
+    )
+    .await?;
+    tx.commit()
+        .await
+        .map_err(manga_record_database("提交漫画页成图发布事务失败"))?;
+    match result {
+        MangaPageImagePublication::Bound(_) | MangaPageImagePublication::AlreadyBound => Ok(()),
+        MangaPageImagePublication::Rejected(error) => Err(error),
+    }
+}
+
+#[cfg(any(feature = "manga-workflow", test))]
+pub async fn publish_manga_page_image_in_transaction(
+    db: &impl crate::DbTransactionExecutor,
+    (project_id, chapter_id, page_number): (i64, i64, i32),
+    page_prompt_id: i64,
+    image_id: i64,
+    expected_prompt_updated_at: MangaPromptUpdatedAt,
+    updated_at: MangaPromptUpdatedAt,
+) -> Result<MangaPageImagePublication, MangaPromptRecordError> {
+    require_positive_manga_id(page_prompt_id, "page_prompt_id")?;
+    require_positive_manga_id(image_id, "image_id")?;
+    require_positive_manga_id(i64::from(page_number), "page_number")?;
+    crate::generation::require_project_owner_lifecycle_active_for_update(db, project_id)
+        .await
+        .map_err(|error| MangaPromptRecordError::InvalidArgument(error.to_string()))?;
+    let page = super::page_prompts_query(project_id, chapter_id)
+        .filter(chapter_manga_prompt::Column::Id.eq(page_prompt_id))
+        .filter(chapter_manga_prompt::Column::PageNumber.eq(page_number))
+        .lock_exclusive()
+        .one(db)
+        .await
+        .map_err(manga_record_database("读取漫画提示词图片状态失败"))?;
+    let rejection = match &page {
+        Some(page) if page.generated_image_id.is_some_and(|id| id != image_id) => Some(
+            MangaPromptRecordError::Conflict("漫画页面已有成图，请先删除后再生成".into()),
+        ),
+        Some(page)
+            if page.generated_image_id.is_none()
+                && page.updated_at != expected_prompt_updated_at =>
+        {
+            Some(MangaPromptRecordError::Conflict(
+                "漫画页面提示词已变化或已删除阶段，不能回写旧请求的图片，请刷新后重试".into(),
+            ))
+        }
+        None => Some(MangaPromptRecordError::NotFound("漫画提示词不存在".into())),
+        Some(_) => None,
+    };
+    let Some(image) = crate::video::generated_image_by_id(db, image_id)
+        .await
+        .map_err(manga_record_database("读取待绑定漫画图片失败"))?
+    else {
+        return Err(rejection
+            .unwrap_or_else(|| MangaPromptRecordError::NotFound("待绑定的漫画图片不存在".into())));
+    };
+    if image.project_id != project_id
+        || image.chapter_id != Some(chapter_id)
+        || image.image_type != "manga_page"
+        || !image.metadata_json.as_ref().is_some_and(|metadata| {
+            metadata["page_number"].as_i64() == Some(i64::from(page_number))
+                && metadata["page_prompt_id"].as_i64() == Some(page_prompt_id)
+        })
+    {
+        return Err(MangaPromptRecordError::InvalidArgument(
+            "图片不属于当前漫画页".into(),
+        ));
+    }
+    if let Some(error) = rejection {
+        crate::video::delete_generated_image_record_with_cleanup_in(db, image_id)
+            .await
+            .map_err(manga_video_error)?;
+        return Ok(MangaPageImagePublication::Rejected(error));
+    }
+    if let Some(page) = page
+        && page.generated_image_id == Some(image_id)
+    {
+        return Ok(MangaPageImagePublication::AlreadyBound);
+    }
+    let page = chapter_manga_prompt::ActiveModel {
+        id: Set(page_prompt_id),
+        generated_image_id: Set(Some(image_id)),
+        status: Set("completed".into()),
+        updated_at: Set(
+            updated_at.max(expected_prompt_updated_at + chrono::Duration::microseconds(1))
+        ),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .map_err(manga_record_database("回写漫画提示词生成图片失败"))?;
+    let old_paths = crate::video::delete_manga_page_image_records_in(
+        db,
         project_id,
         chapter_id,
         page_number,
@@ -413,7 +475,7 @@ pub async fn publish_manga_page_image(
         let fingerprint = crate::generation::canonical_json_sha256(&old_paths)
             .map_err(|error| MangaPromptRecordError::InvalidArgument(error.to_string()))?;
         crate::media::schedule_unreferenced_media_cleanup(
-            &tx,
+            db,
             project_id,
             &old_paths,
             format!("manga-page-image-replacement:{image_id}:{fingerprint}"),
@@ -421,7 +483,5 @@ pub async fn publish_manga_page_image(
         .await
         .map_err(manga_record_database("安排旧漫画页成图文件清理失败"))?;
     }
-    tx.commit()
-        .await
-        .map_err(manga_record_database("提交漫画页成图发布事务失败"))
+    Ok(MangaPageImagePublication::Bound(page.updated_at))
 }

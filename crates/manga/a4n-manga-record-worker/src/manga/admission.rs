@@ -1,8 +1,7 @@
 use a4n_db::{manga, project};
 use a4n_domain::collaboration::ProjectAccessRole;
 use a4n_manga_record_worker_contract::{
-    MANGA_PIPELINE_CHECK_STAGE_OPERATION, MANGA_PIPELINE_SOURCE_OPERATION, MangaPipelineSource,
-    MangaPipelineSourceInput, MangaPipelineStageInput, WorkerEnvelope,
+    MANGA_PIPELINE_SOURCE_OPERATION, MangaPipelineSource, MangaPipelineSourceInput, WorkerEnvelope,
 };
 use a4n_worker_db_adapter::{map_app_error, map_project_family_db_error};
 
@@ -56,21 +55,14 @@ impl WorkerState {
         })
     }
 
-    pub(crate) async fn check_new_stage(
+    pub(super) async fn check_new_stage(
         &self,
-        request: WorkerEnvelope<MangaPipelineStageInput>,
+        project_id: i64,
+        chapter_id: i64,
+        stage: MangaPipelineArtifactStage,
+        page_number: Option<u32>,
     ) -> Result<(), WorkerFailure> {
-        validate_request(&request, MANGA_PIPELINE_CHECK_STAGE_OPERATION)?;
-        let user_id = request.principal.require_user_id()?;
-        let project_id = request.require_project_scope(request.payload.project_id)?;
-        let MangaPipelineStageInput {
-            chapter_id,
-            stage,
-            page_number,
-            ..
-        } = request.payload;
         let db = self.database.executor();
-        verify_manga_access(db, project_id, user_id, ProjectAccessRole::Editor).await?;
         if manga::manga_pipeline_artifact(db, project_id, chapter_id, stage, page_number)
             .await
             .map_err(manga_error)?

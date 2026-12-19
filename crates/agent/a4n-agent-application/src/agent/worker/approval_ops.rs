@@ -91,7 +91,7 @@ impl AgentApplication {
         resource_preconditions_json: Option<Value>,
         expires_at: Option<chrono::NaiveDateTime>,
     ) -> Result<agent::AgentApprovalRecord, AppError> {
-        let operation_digest = a4n_db::agent::sha256_hex(
+        let operation_digest = a4n_domain::source_text_hash(
             &serde_json::to_string(&operation_json).map_err(AppError::Serialization)?,
         );
         let (approval, _, _) = agent::request_approval_for_run_lease(

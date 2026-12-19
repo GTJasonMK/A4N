@@ -485,7 +485,7 @@ impl AgentApplication {
         let delegation_key = format!(
             "user-spawn:{}:{}",
             parent_run_id,
-            a4n_db::agent::sha256_hex(&serde_json::to_string(&(
+            a4n_domain::source_text_hash(&serde_json::to_string(&(
                 capability.as_str(),
                 objective.as_str(),
                 &scope

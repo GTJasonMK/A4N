@@ -1,7 +1,7 @@
 use super::*;
 use a4n_db_models::models::agent::inbox as inbox_model;
-use sea_orm::ConnectionTrait;
 
+#[cfg(feature = "agent-storage")]
 pub async fn recover_expired_run(
     db: &impl crate::DbExecutor,
     run_id: i64,
@@ -121,6 +121,7 @@ pub async fn recover_expired_run(
 ///
 /// This is deliberately a read-only scan: `recover_expired_run` performs the
 /// exclusive lock and revalidates expiry before changing durable state.
+#[cfg(feature = "agent-storage")]
 pub async fn expired_running_runs<C>(
     db: &C,
     limit: u64,
@@ -151,25 +152,37 @@ pub async fn cancel_run_tree(
     root_run_id: i64,
     error_message: Option<&str>,
 ) -> Result<Vec<AgentRunRecord>, AgentDbError> {
-    control_run_tree(db, root_run_id, error_message, false)
+    control_run_tree(db, root_run_id, error_message, RunTreeAction::Cancel)
         .await
         .map(|rows| rows.into_iter().map(AgentRunRecord::from).collect())
 }
 
+#[cfg(feature = "agent-storage")]
 pub async fn pause_run_tree(
     db: &impl crate::DbExecutor,
     root_run_id: i64,
 ) -> Result<Vec<AgentRunRecord>, AgentDbError> {
-    control_run_tree(db, root_run_id, Some("用户暂停 Agent run"), true)
-        .await
-        .map(|rows| rows.into_iter().map(AgentRunRecord::from).collect())
+    control_run_tree(
+        db,
+        root_run_id,
+        Some("用户暂停 Agent run"),
+        RunTreeAction::Pause,
+    )
+    .await
+    .map(|rows| rows.into_iter().map(AgentRunRecord::from).collect())
+}
+
+enum RunTreeAction {
+    Cancel,
+    #[cfg(feature = "agent-storage")]
+    Pause,
 }
 
 async fn control_run_tree(
     db: &impl crate::DbExecutor,
     root_run_id: i64,
     error_message: Option<&str>,
-    pause: bool,
+    action: RunTreeAction,
 ) -> Result<Vec<run::Model>, AgentDbError> {
     let root = run::Entity::find_by_id(root_run_id)
         .one(db)
@@ -293,7 +306,7 @@ async fn control_run_tree(
         .collect::<HashSet<_>>();
     if locked_visited != visited || !locked_thread_ids.is_subset(&lock_thread_ids) {
         tx.rollback().await?;
-        return Box::pin(control_run_tree(db, root_run_id, error_message, pause)).await;
+        return Box::pin(control_run_tree(db, root_run_id, error_message, action)).await;
     }
     let mut lock_run_ids = visited.clone();
     lock_run_ids.extend(boundary_parent_run_ids.iter().copied());
@@ -327,7 +340,7 @@ async fn control_run_tree(
         != delegation_ids.iter().copied().collect::<HashSet<_>>()
     {
         tx.rollback().await?;
-        return Box::pin(control_run_tree(db, root_run_id, error_message, pause)).await;
+        return Box::pin(control_run_tree(db, root_run_id, error_message, action)).await;
     }
     let locked_delegations = lock_delegations_on(&tx, locked_delegation_ids).await?;
     if !rows.iter().any(|row| row.id == root.id) {
@@ -336,54 +349,58 @@ async fn control_run_tree(
         )));
     }
     let timestamp = now();
-    if pause {
-        let mut paused = Vec::new();
-        for row in rows {
-            if !row.is_active || matches!(row.status.as_str(), "paused" | "pausing") {
-                continue;
+    match action {
+        RunTreeAction::Cancel => {}
+        #[cfg(feature = "agent-storage")]
+        RunTreeAction::Pause => {
+            let mut paused = Vec::new();
+            for row in rows {
+                if !row.is_active || matches!(row.status.as_str(), "paused" | "pausing") {
+                    continue;
+                }
+                let updated = update_run_state_on(
+                    &tx,
+                    row.id,
+                    None,
+                    "paused",
+                    row.waiting_reason.as_deref(),
+                    None,
+                )
+                .await?;
+                let mut usage = updated.usage_json.clone();
+                usage["paused_by_run_id"] = json!(root_run_id.to_string());
+                let mut active: run::ActiveModel = updated.into();
+                active.usage_json = Set(usage);
+                let updated = active.update(&tx).await?;
+                terminate_executions_on(
+                    &tx,
+                    [row.id],
+                    ExecutionTermination::Paused,
+                    error_message,
+                    timestamp,
+                )
+                .await?;
+                interrupt_streaming_messages_on(&tx, [row.id], error_message).await?;
+                append_run_event_on(
+                    &tx,
+                    &updated,
+                    "run_paused",
+                    "paused",
+                    "Agent run 已暂停",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await?;
+                paused.push(updated);
             }
-            let updated = update_run_state_on(
-                &tx,
-                row.id,
-                None,
-                "paused",
-                row.waiting_reason.as_deref(),
-                None,
-            )
-            .await?;
-            let mut usage = updated.usage_json.clone();
-            usage["paused_by_run_id"] = json!(root_run_id.to_string());
-            let mut active: run::ActiveModel = updated.into();
-            active.usage_json = Set(usage);
-            let updated = active.update(&tx).await?;
-            terminate_executions_on(
-                &tx,
-                [row.id],
-                ExecutionTermination::Paused,
-                error_message,
-                timestamp,
-            )
-            .await?;
-            interrupt_streaming_messages_on(&tx, [row.id], error_message).await?;
-            append_run_event_on(
-                &tx,
-                &updated,
-                "run_paused",
-                "paused",
-                "Agent run 已暂停",
-                None,
-                None,
-                None,
-                None,
-            )
-            .await?;
-            paused.push(updated);
+            for thread_id in thread_ids {
+                refresh_thread_status_on(&tx, thread_id).await?;
+            }
+            tx.commit().await?;
+            return Ok(paused);
         }
-        for thread_id in thread_ids {
-            refresh_thread_status_on(&tx, thread_id).await?;
-        }
-        tx.commit().await?;
-        return Ok(paused);
     }
     let mut cancelled = Vec::with_capacity(rows.len());
     let mut turn_ids = HashSet::new();

@@ -1,82 +1,115 @@
-//! Persistence primitives for the shared autonomous agent runtime.
+//! Durable Agent cancellation and the storage used by the optional Agent worker.
 //!
-//! This module intentionally contains no model/provider orchestration. It
-//! owns the durable inbox, lease, event-sequence and idempotency boundaries;
-//! the orchestrator decides what each record means.
+//! Package shutdown must cancel existing runs even when the worker cannot start.
+//! Only the worker build enables the rest of the storage API.
 use sea_orm::ConnectionTrait;
 
 use a4n_db_models::models::agent::{
     approval, delegation, event, execution, message, run, thread, turn,
 };
+#[cfg(feature = "agent-storage")]
 use a4n_db_models::models::ai::system_settings;
+#[cfg(feature = "agent-storage")]
 use a4n_domain::agent::{
-    AgentApprovalInput, AgentDelegationInput, AgentEventInput, AgentExecutionInput,
-    AgentInboxInput, AgentMemoryInput, AgentMessageInput, AgentThreadCreateInput, AgentTurnInput,
+    AgentApprovalInput, AgentDelegationInput, AgentExecutionInput, AgentMemoryInput,
+    AgentThreadCreateInput, AgentTurnInput,
 };
-use chrono::{Duration, NaiveDateTime, Utc};
-use sea_orm::sea_query::{LockBehavior, LockType, OnConflict};
+use a4n_domain::agent::{AgentEventInput, AgentInboxInput, AgentMessageInput};
+use a4n_domain::source_text_hash;
+#[cfg(feature = "agent-storage")]
+use chrono::Duration;
+use chrono::{NaiveDateTime, Utc};
+use sea_orm::sea_query::OnConflict;
+#[cfg(feature = "agent-storage")]
+use sea_orm::sea_query::{LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
+#[cfg(feature = "agent-storage")]
 use serde::Serialize;
 use serde_json::{Value, json};
+#[cfg(feature = "agent-storage")]
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
+#[cfg(feature = "agent-storage")]
 mod approvals;
+#[cfg(feature = "agent-storage")]
 pub use approvals::{
     approved_execution, expire_pending_approvals, request_approval_for_run_lease,
     resolve_approval_for_run,
 };
+#[cfg(feature = "agent-storage")]
 mod delegations;
+#[cfg(feature = "agent-storage")]
 pub use delegations::{
     bind_delegation_child, complete_child_delegation, create_child_delegation, create_delegation,
     create_user_delegation, fail_child_delegation, update_delegation,
 };
+#[cfg(feature = "agent-storage")]
 mod executions;
+#[cfg(feature = "agent-storage")]
 mod generation_binding;
+#[cfg(feature = "agent-storage")]
 pub(crate) use executions::create_execution_on;
+#[cfg(feature = "agent-storage")]
 pub use executions::{create_execution_for_run_lease, update_execution_for_run_lease};
+#[cfg(feature = "agent-storage")]
 pub use generation_binding::bind_owned_generation;
 mod inbox;
+pub use inbox::enqueue_inbox;
+#[cfg(feature = "agent-storage")]
 pub use inbox::{
-    claim_inbox, consume_inbox, consume_inbox_with_message, enqueue_inbox, release_inbox_claim,
-    supersede_inbox,
+    claim_inbox, consume_inbox, consume_inbox_with_message, release_inbox_claim, supersede_inbox,
 };
+#[cfg(feature = "agent-storage")]
 mod memory;
+#[cfg(feature = "agent-storage")]
 pub use memory::{insert_memory, list_memory, memory_by_id, retract_memory};
 mod messages;
+#[cfg(feature = "agent-storage")]
 pub use messages::{
     append_message, append_message_for_run_lease,
     complete_assistant_streaming_message_for_run_lease,
     interrupt_assistant_streaming_message_for_run_lease, update_context_summary_for_run_lease,
     upsert_assistant_streaming_message_for_run_lease,
 };
+#[cfg(feature = "agent-storage")]
 pub(crate) use messages::{
-    append_message_event_on, append_message_on, append_parent_delegation_tool_message_on,
-    finish_parent_delegation_execution_on, interrupt_streaming_messages_on,
-    recover_child_delegation_on,
+    append_message_event_on, append_message_on, recover_child_delegation_on,
 };
+pub(crate) use messages::{
+    append_parent_delegation_tool_message_on, finish_parent_delegation_execution_on,
+    interrupt_streaming_messages_on,
+};
+#[cfg(feature = "agent-storage")]
 mod queries;
 mod records;
+#[cfg(feature = "agent-storage")]
 pub use queries::{
-    active_runs_by_thread, approval_by_id, approvals_by_thread, create_thread,
-    default_thread_by_owner, delegation_by_id, delegation_by_parent_and_key, delegations_by_thread,
-    execution_by_id, execution_by_key, executions_by_runs, has_user_message_after, inbox_by_id,
-    inbox_by_thread, latest_event_by_run_and_kind, list_threads_by_owner, message_by_id,
+    approval_by_id, approvals_by_thread, create_thread, default_thread_by_owner, delegation_by_id,
+    delegation_by_parent_and_key, delegations_by_thread, execution_by_id, execution_by_key,
+    executions_by_runs, has_user_message_after, inbox_by_id, inbox_by_thread,
+    latest_event_by_run_and_kind, list_threads_by_owner, message_by_id,
     message_by_run_and_client_id, messages_before, messages_by_run, messages_by_thread,
     messages_for_context, run_by_id, runs_by_thread, thread_by_canonical_binding, thread_by_id,
     turn_by_id, turns_by_thread,
 };
+#[cfg(feature = "agent-storage")]
 pub use records::{
     AgentApprovalRecord, AgentDelegationRecord, AgentEventRecord, AgentExecutionRecord,
-    AgentExternalTaskWaitRecord, AgentInboxRecord, AgentMemoryRecord, AgentMessageRecord,
-    AgentOwnedGenerationTaskRecord, AgentRunRecord, AgentThreadHistoryRecord, AgentThreadRecord,
+    AgentExternalTaskWaitRecord, AgentMemoryRecord, AgentMessageRecord,
+    AgentOwnedGenerationTaskRecord, AgentThreadHistoryRecord, AgentThreadRecord,
     AgentThreadUpdateRecordInput, AgentTurnRecord,
 };
+pub use records::{AgentInboxRecord, AgentRunRecord};
 mod recovery;
-pub use recovery::{cancel_run_tree, expired_running_runs, pause_run_tree, recover_expired_run};
+pub use recovery::cancel_run_tree;
+#[cfg(feature = "agent-storage")]
+pub use recovery::{expired_running_runs, pause_run_tree, recover_expired_run};
 mod runs;
+pub use runs::active_runs_by_thread;
+#[cfg(feature = "agent-storage")]
 pub use runs::{
     claim_editor_execution, claim_runnable_run, expire_editor_requests, fail_run_for_lease,
     finish_run_with_message, mark_turn_active_for_run_lease, recovery_required_for_lease,
@@ -84,48 +117,73 @@ pub use runs::{
     update_run_usage, wait_run_for_lease, wait_run_for_lease_with_request,
     wake_waiting_run_for_reason,
 };
+#[cfg(feature = "agent-storage")]
 pub(crate) use runs::{
-    complete_turn, consume_observed_user_inbox_on, lock_delegations_on, lock_runs_on,
-    lock_threads_on, lock_turns_on, refresh_thread_status_on, requeue_for_new_input_on,
-    update_run_state_on,
+    complete_turn, consume_observed_user_inbox_on, requeue_for_new_input_on, update_run_state_on,
+};
+pub(crate) use runs::{
+    lock_delegations_on, lock_runs_on, lock_threads_on, lock_turns_on, refresh_thread_status_on,
 };
 mod turns_events;
+#[cfg(feature = "agent-storage")]
+pub(crate) use turns_events::create_turn_with_run_on;
+#[cfg(feature = "agent-storage")]
 pub use turns_events::{
     append_event, append_event_for_run_lease, create_turn_with_run, events_after,
     latest_events_by_thread,
 };
-pub(crate) use turns_events::{append_event_on, append_run_event_on, create_turn_with_run_on};
+pub(crate) use turns_events::{append_event_on, append_run_event_on};
+#[cfg(feature = "agent-storage")]
 mod review;
+#[cfg(feature = "agent-storage")]
 pub use review::review_delegation;
+#[cfg(feature = "agent-storage")]
 mod completion;
+#[cfg(feature = "agent-storage")]
 pub use completion::{completion_blockers, request_user_input};
+#[cfg(feature = "agent-storage")]
 mod task_wait;
+#[cfg(feature = "agent-storage")]
 pub use task_wait::{external_task_wait, list_external_task_waits, wake_external_task_wait};
+#[cfg(feature = "agent-storage")]
 mod thread_commands;
+#[cfg(feature = "agent-storage")]
 pub use thread_commands::{
     archive_thread_record, lock_thread, reconcile_thread_scope_record, thread_history,
     update_thread_record,
 };
+#[cfg(feature = "agent-storage")]
 mod budget;
+#[cfg(feature = "agent-storage")]
 pub use budget::{AgentBudgetSnapshot, resume_run, run_budget_snapshot, run_budget_snapshots};
+#[cfg(feature = "agent-storage")]
 mod generation;
+#[cfg(feature = "agent-storage")]
 pub use generation::{
     AgentOwnedTask, AgentTaskExecutionInput, active_owned_generation_tasks, create_task_execution,
     generation_owner, generation_owner_statuses, generation_owner_stopped,
     generation_owner_stopped_by_status, update_task_execution,
 };
+#[cfg(feature = "agent-storage")]
 mod workflow;
+#[cfg(feature = "agent-storage")]
 pub use workflow::{active_owned_workflows, bind_owned_workflow, workflow_owner};
 
+#[cfg(feature = "agent-storage")]
 pub const RUN_LEASE_SECONDS: i64 = 30;
+#[cfg(feature = "agent-storage")]
 pub const INBOX_LEASE_SECONDS: i64 = 30;
+#[cfg(feature = "agent-storage")]
 pub const EDITOR_RESPONSE_TTL_SECONDS: i64 = 30;
+#[cfg(feature = "agent-storage")]
 const AGENT_SKILL_PROFILE_KEY_PREFIX: &str = "agent_skill_profile:";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentDbError {
+    #[cfg(feature = "agent-storage")]
     #[error("Agent 尚有未完成事项: {0:?}")]
     CompletionBlocked(Vec<a4n_domain::agent::AgentCompletionBlocker>),
+    #[cfg(feature = "agent-storage")]
     #[error("Agent 共享预算已耗尽: {0}")]
     BudgetExhausted(String),
     #[error("{0}")]
@@ -149,6 +207,7 @@ impl From<sea_orm::DbErr> for AgentDbError {
 }
 
 #[derive(Debug, Clone)]
+#[cfg(feature = "agent-storage")]
 pub struct AgentChildDelegationInput {
     pub delegation: AgentDelegationInput,
     pub child_turn: AgentTurnInput,
@@ -160,12 +219,14 @@ pub struct AgentChildDelegationInput {
 /// still locks the parent/child threads and parent run before changing the
 /// durable run tree.
 #[derive(Debug, Clone)]
+#[cfg(feature = "agent-storage")]
 pub struct AgentUserDelegationInput {
     pub delegation: AgentDelegationInput,
     pub child_turn: AgentTurnInput,
 }
 
 #[derive(Debug, Clone)]
+#[cfg(feature = "agent-storage")]
 pub struct AgentChildCompletionInput {
     pub child_run_id: i64,
     pub child_lease_token: String,
@@ -175,6 +236,7 @@ pub struct AgentChildCompletionInput {
     pub observed_input_message_id: i64,
 }
 
+#[cfg(feature = "agent-storage")]
 pub struct AgentQuestionInput {
     pub run_id: i64,
     pub lease_token: String,
@@ -184,6 +246,7 @@ pub struct AgentQuestionInput {
 }
 
 #[derive(Debug, Clone)]
+#[cfg(feature = "agent-storage")]
 pub struct AgentChildFailureInput {
     pub child_run_id: i64,
     pub child_lease_token: String,
@@ -208,10 +271,12 @@ pub fn is_run_active(status: &str) -> bool {
     !is_run_terminal(status)
 }
 
+#[cfg(feature = "agent-storage")]
 fn agent_skill_profile_key(owner_user_id: i64, capability: &str) -> String {
     format!("{AGENT_SKILL_PROFILE_KEY_PREFIX}{owner_user_id}:{capability}")
 }
 
+#[cfg(feature = "agent-storage")]
 pub async fn agent_skill_profile_ids<C: ConnectionTrait>(
     db: &C,
     owner_user_id: i64,
@@ -232,6 +297,7 @@ pub async fn agent_skill_profile_ids<C: ConnectionTrait>(
         })
 }
 
+#[cfg(feature = "agent-storage")]
 pub async fn save_agent_skill_profile_ids(
     db: &impl crate::DbExecutor,
     owner_user_id: i64,
@@ -269,6 +335,7 @@ pub async fn save_agent_skill_profile_ids(
     Ok(())
 }
 
+#[cfg(feature = "agent-storage")]
 pub(crate) fn validate_live_run_lease(
     row: &run::Model,
     lease_token: &str,
@@ -285,6 +352,7 @@ pub(crate) fn validate_live_run_lease(
     )
 }
 
+#[cfg(feature = "agent-storage")]
 pub fn validate_live_run_lease_record(
     row: &AgentRunRecord,
     lease_token: &str,
@@ -301,6 +369,7 @@ pub fn validate_live_run_lease_record(
     )
 }
 
+#[cfg(feature = "agent-storage")]
 fn validate_live_run_lease_fields(
     id: i64,
     current_lease_token: Option<&str>,
@@ -324,6 +393,7 @@ fn validate_live_run_lease_fields(
     Ok(())
 }
 
+#[cfg(feature = "agent-storage")]
 fn is_turn_terminal(status: &str) -> bool {
     matches!(status, "completed" | "failed" | "cancelled")
 }
@@ -338,6 +408,7 @@ fn validate_message_status(status: &str) -> Result<(), AgentDbError> {
     }
 }
 
+#[cfg(feature = "agent-storage")]
 fn validate_turn_status(status: &str) -> Result<(), AgentDbError> {
     if matches!(
         status,
@@ -351,6 +422,7 @@ fn validate_turn_status(status: &str) -> Result<(), AgentDbError> {
     }
 }
 
+#[cfg(feature = "agent-storage")]
 fn validate_execution_status(status: &str) -> Result<(), AgentDbError> {
     if matches!(
         status,
@@ -381,9 +453,12 @@ fn is_execution_terminal(status: &str) -> bool {
 
 #[derive(Clone, Copy)]
 enum ExecutionTermination {
+    #[cfg(feature = "agent-storage")]
     Failed,
     Cancelled,
+    #[cfg(feature = "agent-storage")]
     RecoveryRequired,
+    #[cfg(feature = "agent-storage")]
     Paused,
 }
 
@@ -417,6 +492,7 @@ where
         .await?;
     for row in rows {
         let status = match termination {
+            #[cfg(feature = "agent-storage")]
             ExecutionTermination::Paused => match row.status.as_str() {
                 "dispatching" | "running" if row.execution_kind == "model_call" => "failed",
                 "dispatching" | "running"
@@ -438,6 +514,7 @@ where
                 "dispatching" | "running" => "outcome_unknown",
                 _ => continue,
             },
+            #[cfg(feature = "agent-storage")]
             ExecutionTermination::Failed | ExecutionTermination::RecoveryRequired => {
                 match row.status.as_str() {
                     "prepared" | "awaiting_user" => "failed",
@@ -462,6 +539,7 @@ where
     Ok(())
 }
 
+#[cfg(feature = "agent-storage")]
 fn validate_run_status(status: &str) -> Result<(), AgentDbError> {
     if matches!(
         status,
@@ -489,6 +567,7 @@ fn is_delegation_terminal(status: &str) -> bool {
     matches!(status, "accepted" | "failed" | "cancelled" | "interrupted")
 }
 
+#[cfg(feature = "agent-storage")]
 fn validate_delegation_status(status: &str) -> Result<(), AgentDbError> {
     if matches!(
         status,
@@ -525,12 +604,7 @@ fn projected_thread_status(
     }
 }
 
-pub fn sha256_hex(content: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(content.as_bytes());
-    format!("{:x}", hasher.finalize())
-}
-
+#[cfg(feature = "agent-storage")]
 fn json_sha256<T>(value: &T) -> Result<String, AgentDbError>
 where
     T: Serialize,

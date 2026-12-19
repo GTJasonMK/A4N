@@ -24,47 +24,10 @@ cleanup_stale_build_container() {
     rm -f -- "$DOCKER_BUILD_CIDFILE"
 }
 
-load_release_inventory() {
-    local package binary service
-    BUILD_PACKAGES=("$HOST_PACKAGE")
-    SERVICE_NAMES=()
-    WORKER_NAMES=()
-    TOOL_SPECS=()
-
-    while IFS=$'\t' read -r service _rest; do
-        [[ -n "$service" ]] || continue
-        SERVICE_NAMES+=("$service")
-    done < <(sidecar_catalog_rows)
-
-    while IFS=$'\t' read -r name _launcher; do
-        [[ -n "$name" ]] || continue
-        WORKER_NAMES+=("$name")
-    done < <(ruby "$PROJECT_ROOT/scripts/release_manifest.rb" worker-rows)
-
-    while IFS=$'\t' read -r package binary; do
-        [[ "$package" == "$HOST_PACKAGE" ]] && continue
-        TOOL_SPECS+=("$package:$binary")
-        BUILD_PACKAGES+=("$package")
-    done < <(release_tool_rows)
-
-    if [[ -n "$DEPLOY_RECORD_PATH" ]]; then
-        {
-            echo "sidecar_count=${#SERVICE_NAMES[@]}"
-            echo "sidecars=${SERVICE_NAMES[*]}"
-            echo "worker_count=${#WORKER_NAMES[@]}"
-            echo "workers=${WORKER_NAMES[*]}"
-            echo "tool_count=${#TOOL_SPECS[@]}"
-            echo "tools=${TOOL_SPECS[*]}"
-        } >> "$DEPLOY_RECORD_PATH"
-    fi
-}
-
 required_binary_paths() {
-    printf '%s\n' "$BINARY_PATH"
-    local spec binary
-    for spec in "${TOOL_SPECS[@]}"; do
-        binary="${spec#*:}"
-        printf '%s/release/%s\n' "$BUILD_TARGET_DIR" "$binary"
+    local path
+    for path in "${RELEASE_PATHS[@]}"; do
+        printf '%s/%s\n' "$BUILD_RELEASE_DIR" "$path"
     done
 }
 
@@ -260,6 +223,11 @@ while [[ $# -gt 0 ]]; do
         --full)
             FORCE_FULL=true
             shift
+            ;;
+        --package-set)
+            [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "--package-set 需要能力包集合"
+            REQUESTED_PACKAGE_SET="$2"
+            shift 2
             ;;
         --skip-build)
             SKIP_BUILD=true

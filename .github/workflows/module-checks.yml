@@ -304,9 +304,7 @@ jobs:
           mkdir -p artifacts/linux-installer-check
           packages=(target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb)
           [[ ${#packages[@]} -eq 1 ]]
-          raw_deb="$RUNNER_TEMP/$(basename "${packages[0]}")"
-          mv -- "${packages[0]}" "$raw_deb"
-          ./scripts/dev/recompress-deb.sh "$raw_deb" "${packages[0]}"
+          bash scripts/dev/recompress-deb.sh "${packages[0]}" "${packages[0]}"
           A4N_INSTALLER_SIZE_REPORT=artifacts/linux-installer-check/size.json \
             ./scripts/checks/check-linux-tauri-installer.sh "${packages[0]}" core \
             | tee artifacts/linux-installer-check/result.txt

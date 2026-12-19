@@ -4,6 +4,7 @@ frontend/node_modules/
 # Build outputs and caches
 target/
 /target-*/
+/.creation-e2e-build.lock
 frontend/dist/
 frontend/.vite/
 frontend/.tauri/

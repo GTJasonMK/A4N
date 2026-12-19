@@ -641,9 +641,19 @@ async fn resume_workflow_run_inner(
     if let (Some(active_task_id), Some(active_task)) = (active_task_id, active_task.as_ref()) {
         validate_and_bind_active_task(&tx, workflow_run_id, active_task_id, active_task).await?;
     }
+    let run = resume_locked_workflow_run(&tx, run, active_task_id, current_step_key).await?;
+    tx.commit().await.map_err(WorkflowWriteError::Database)?;
+    Ok(run)
+}
+
+pub(crate) async fn resume_locked_workflow_run<C: ConnectionTrait>(
+    tx: &C,
+    run: workflow_run::Model,
+    active_task_id: Option<&str>,
+    current_step_key: Option<&str>,
+) -> Result<workflow_run::Model, WorkflowWriteError> {
     if run.status == WORKFLOW_STATUS_RUNNING {
         if active_task_id.is_some() && run.active_task_id.as_deref() == active_task_id {
-            tx.commit().await.map_err(WorkflowWriteError::Database)?;
             return Ok(run);
         }
         return Err(WorkflowWriteError::StatusConflict {
@@ -671,15 +681,13 @@ async fn resume_workflow_run_inner(
     }
     active.updated_at = Set(Utc::now().naive_utc());
     active.completed_at = Set(None);
-    let updated = active
-        .update(&tx)
+    active
+        .update(tx)
         .await
-        .map_err(WorkflowWriteError::Database)?;
-    tx.commit().await.map_err(WorkflowWriteError::Database)?;
-    Ok(updated)
+        .map_err(WorkflowWriteError::Database)
 }
 
-async fn require_workflow_package_admission<C: ConnectionTrait>(
+pub(crate) async fn require_workflow_package_admission<C: ConnectionTrait>(
     tx: &C,
     workflow_kind: &str,
 ) -> Result<(), WorkflowWriteError> {

@@ -46,23 +46,10 @@ pub struct ImageGenerationExecutionInput {
     pub metadata_json: Option<Value>,
     pub runtime_config_snapshot: Option<Value>,
     pub workflow: ImageGenerationWorkflowBinding,
-    pub post_commit: ImageGenerationPostCommitAction,
-}
-
-#[derive(Debug, Clone, Default)]
-pub enum ImageGenerationPostCommitAction {
-    #[default]
-    None,
-    MangaPage {
-        page_prompt_id: i64,
-        page_number: i32,
-        expected_prompt_updated_at: chrono::NaiveDateTime,
-    },
 }
 
 #[derive(Debug, Clone)]
 pub struct ImageGenerationExecutionOutcome {
     pub summary: GeneratedImageSummary,
     pub restored: bool,
-    pub created_at: chrono::NaiveDateTime,
 }

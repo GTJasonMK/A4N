@@ -125,9 +125,27 @@ impl PackageStore {
     }
 
     pub(crate) fn recover_locked(&self) -> Result<Option<(bool, PackageInstallationLock)>, String> {
+        let builtins = builtin_installation_lock(false)?;
+        self.recover_with_builtins_locked(builtins.as_ref())
+    }
+
+    fn recover_with_builtins_locked(
+        &self,
+        builtins: Option<&PackageInstallationLock>,
+    ) -> Result<Option<(bool, PackageInstallationLock)>, String> {
         self.cleanup_staging()?;
         let path = self.lock_path();
-        match load_compatible_installation_lock(self, &path) {
+        let read = |path: &Path| -> Result<_, String> {
+            let Some((mut migrated, mut lock)) = load_compatible_installation_lock(self, path)?
+            else {
+                return Ok(None);
+            };
+            if let Some(builtins) = builtins {
+                migrated |= reconcile_builtin_entries(&mut lock, builtins)?;
+            }
+            Ok(Some((migrated, lock)))
+        };
+        match read(&path) {
             Ok(Some((migrated, lock))) => {
                 if migrated {
                     write_package_installation_lock_atomic(&path, &lock)?;
@@ -136,15 +154,15 @@ impl PackageStore {
             }
             Ok(None) => {
                 let backup = package_installation_lock_backup_path(&path);
-                let Some((_, lock)) = load_compatible_installation_lock(self, &backup)? else {
-                    return Ok(None);
+                let Some((_, lock)) = read(&backup)? else {
+                    return Ok(builtins.cloned().map(|lock| (false, lock)));
                 };
                 write_package_installation_lock_without_backup(&path, &lock)?;
                 Ok(Some((true, lock)))
             }
             Err(primary_error) => {
                 let backup = package_installation_lock_backup_path(&path);
-                let Some((_, lock)) = load_compatible_installation_lock(self, &backup)? else {
+                let Some((_, lock)) = read(&backup)? else {
                     return Err(primary_error);
                 };
                 write_package_installation_lock_without_backup(&path, &lock)?;
@@ -313,17 +331,29 @@ impl PackageStore {
 
     pub fn remove_package(&self, package_id: &str) -> Result<PackageInstallationLock, String> {
         let _guard = self.acquire_lock()?;
+        let builtins = builtin_installation_lock(false)?;
         let mut lock = self
-            .recover_locked()?
+            .recover_with_builtins_locked(builtins.as_ref())?
             .map(|(_, lock)| lock)
             .ok_or_else(|| "package installation lock is missing".to_string())?;
-        if !lock.packages.iter().any(|package| package.id == package_id) {
-            return Err(format!("package is not installed: {package_id}"));
-        }
+        let entry = lock
+            .packages
+            .iter()
+            .find(|package| package.id == package_id)
+            .ok_or_else(|| format!("package is not installed: {package_id}"))?;
         let definition = capability_package_entry_ref(package_id)
             .ok_or_else(|| format!("unknown package: {package_id}"))?;
         if definition.required {
             return Err(format!("required package cannot be removed: {package_id}"));
+        }
+        if entry.root == BUILTIN_PACKAGE_ROOT
+            || builtins
+                .as_ref()
+                .is_some_and(|lock| lock.packages.iter().any(|entry| entry.id == package_id))
+        {
+            return Err(format!(
+                "功能包 {package_id} 由当前 Core 交付，可停用或回滚选装版本"
+            ));
         }
         let dependents = lock
             .packages
@@ -370,8 +400,9 @@ impl PackageStore {
         expected_artifact: Option<(&str, &str)>,
     ) -> Result<PackageInstallationLock, String> {
         let _guard = self.acquire_lock()?;
+        let builtins = builtin_installation_lock(false)?;
         let current = self
-            .recover_locked()?
+            .recover_with_builtins_locked(builtins.as_ref())?
             .map(|(_, lock)| lock)
             .ok_or_else(|| "package installation lock is missing".to_string())?;
         let current_entry = current
@@ -380,10 +411,7 @@ impl PackageStore {
             .find(|package| package.id == package_id)
             .ok_or_else(|| format!("package is not installed: {package_id}"))?;
         let previous = self.rollback_snapshot(current_entry)?;
-        let target = previous
-            .packages
-            .iter()
-            .find(|entry| entry.id == package_id);
+        let target = rollback_entry(&previous, builtins.as_ref(), package_id)?;
         if target.map(PackageInstallationEntry::artifact_identity) != expected_artifact {
             return Err("已安装包的回滚目标与操作记录不一致".into());
         }
@@ -397,16 +425,19 @@ impl PackageStore {
         restored
             .packages
             .retain(|entry| !affected.contains(entry.id.as_str()));
-        for entry in previous
+        for package in current
             .packages
-            .into_iter()
+            .iter()
             .filter(|entry| affected.contains(entry.id.as_str()))
         {
+            let Some(entry) = rollback_entry(&previous, builtins.as_ref(), &package.id)? else {
+                continue;
+            };
             if entry.root != BUILTIN_PACKAGE_ROOT {
-                let manifest = self.installed_bundle_manifest(&entry, false)?;
+                let manifest = self.installed_bundle_manifest(entry, false)?;
                 verify_core_libraries(&manifest.required_core_libraries, None)?;
             }
-            restored.packages.push(entry);
+            restored.packages.push(entry.clone());
         }
         self.retire_bundles(&restored, self.rollback_referenced_roots(&current)?)?;
         Ok(restored)
@@ -417,8 +448,9 @@ impl PackageStore {
         package_id: &str,
     ) -> Result<Option<PackageInstallationEntry>, String> {
         let _guard = self.acquire_lock()?;
+        let builtins = builtin_installation_lock(false)?;
         let current = self
-            .recover_locked()?
+            .recover_with_builtins_locked(builtins.as_ref())?
             .map(|(_, lock)| lock)
             .ok_or_else(|| "package installation lock is missing".to_string())?;
         let entry = current
@@ -427,10 +459,7 @@ impl PackageStore {
             .find(|entry| entry.id == package_id)
             .ok_or_else(|| format!("package is not installed: {package_id}"))?;
         let previous = self.rollback_snapshot(entry)?;
-        Ok(previous
-            .packages
-            .into_iter()
-            .find(|entry| entry.id == package_id))
+        rollback_entry(&previous, builtins.as_ref(), package_id).map(|entry| entry.cloned())
     }
 
     fn rollback_snapshot(
@@ -604,6 +633,67 @@ fn load_compatible_installation_lock(
     Ok(Some((migrated, lock)))
 }
 
+fn reconcile_builtin_entries(
+    lock: &mut PackageInstallationLock,
+    builtins: &PackageInstallationLock,
+) -> Result<bool, String> {
+    let mut replacements = builtins
+        .packages
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry))
+        .collect::<BTreeMap<_, _>>();
+    let mut changed = false;
+    let mut retired = HashSet::new();
+    lock.packages.retain_mut(|entry| {
+        let replacement = replacements.remove(entry.id.as_str());
+        let required =
+            capability_package_entry_ref(&entry.id).is_some_and(|package| package.required);
+        if entry.root != BUILTIN_PACKAGE_ROOT && !required {
+            return true;
+        }
+        if let Some(replacement) = replacement {
+            if *entry != *replacement {
+                *entry = replacement.clone();
+                changed = true;
+            }
+            return true;
+        }
+        retired.insert(entry.id.clone());
+        changed = true;
+        false
+    });
+    changed |= !replacements.is_empty();
+    lock.packages.extend(replacements.into_values().cloned());
+    changed |= retire_dependent_entries(lock, retired);
+    lock.validate()?;
+    Ok(changed)
+}
+
+fn rollback_entry<'a>(
+    previous: &'a PackageInstallationLock,
+    builtins: Option<&'a PackageInstallationLock>,
+    package_id: &str,
+) -> Result<Option<&'a PackageInstallationEntry>, String> {
+    let target = previous
+        .packages
+        .iter()
+        .find(|entry| entry.id == package_id);
+    let Some(builtins) = builtins else {
+        return Ok(target);
+    };
+    if target.is_some_and(|entry| entry.root != BUILTIN_PACKAGE_ROOT) {
+        return Ok(target);
+    }
+    let current = builtins
+        .packages
+        .iter()
+        .find(|entry| entry.id == package_id);
+    if target.is_some() && current.is_none() {
+        return Err(format!("当前 Core 未交付回滚目标功能包 {package_id}"));
+    }
+    Ok(current)
+}
+
 fn retire_incompatible_packages(store: &PackageStore, lock: &mut PackageInstallationLock) -> bool {
     let legacy_owner = |id: &str| matches!(id, "vector-provider" | "embedding-provider");
     let legacy_roots = lock
@@ -655,6 +745,13 @@ fn retire_incompatible_packages(store: &PackageStore, lock: &mut PackageInstalla
             invalidated.insert(entry.id.clone());
         }
     }
+    retire_dependent_entries(lock, invalidated)
+}
+
+fn retire_dependent_entries(
+    lock: &mut PackageInstallationLock,
+    mut invalidated: HashSet<String>,
+) -> bool {
     loop {
         let count = invalidated.len();
         for entry in &lock.packages {
@@ -967,7 +1064,7 @@ fn builtin_installation_lock(
     } else {
         return Ok(None);
     };
-    Ok(Some(PackageInstallationLock {
+    let lock = PackageInstallationLock {
         schema_version: PACKAGE_INSTALLATION_LOCK_SCHEMA_VERSION,
         packages: ids
             .into_iter()
@@ -978,7 +1075,9 @@ fn builtin_installation_lock(
                 manifest_sha256: manifest_sha256.clone(),
             })
             .collect(),
-    }))
+    };
+    lock.validate()?;
+    Ok(Some(lock))
 }
 
 fn valid_sha256(value: &str) -> bool {
@@ -1016,6 +1115,105 @@ mod tests {
     fn lock_requires_dependency_closure() {
         let error = lock().validate().unwrap_err();
         assert!(error.contains("missing dependency closure"));
+    }
+
+    fn bundled_lock(selection: &[&str], version: &str, manifest: char) -> PackageInstallationLock {
+        PackageInstallationLock {
+            schema_version: PACKAGE_INSTALLATION_LOCK_SCHEMA_VERSION,
+            packages: resolve_capability_package_set(
+                &selection
+                    .iter()
+                    .map(|id| (*id).to_string())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap()
+            .packages
+            .into_iter()
+            .map(|id| PackageInstallationEntry {
+                id,
+                version: version.into(),
+                root: BUILTIN_PACKAGE_ROOT.into(),
+                manifest_sha256: manifest.to_string().repeat(64),
+            })
+            .collect(),
+        }
+    }
+
+    #[test]
+    fn recovery_uses_the_current_core_manifest_and_keeps_optional_bundles() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = PackageStore::new(directory.path());
+        let mut previous = bundled_lock(&["ai-workflow", "embedding-api"], "1.0", 'a');
+        for entry in &mut previous.packages {
+            if matches!(
+                entry.id.as_str(),
+                "ai-workflow" | "embedding-api" | "embedding-api-provider"
+            ) {
+                entry.root = format!("bundles/{}", entry.id);
+                let directory = store.root.join(&entry.root);
+                fs::create_dir_all(&directory).unwrap();
+                fs::write(directory.join("payload"), entry.id.as_bytes()).unwrap();
+            }
+        }
+        let builtins = bundled_lock(&["qdrant-local"], "2.0", 'b');
+        let _guard = store.acquire_lock().unwrap();
+        assert_eq!(
+            store.recover_with_builtins_locked(Some(&builtins)).unwrap(),
+            Some((false, builtins.clone()))
+        );
+        write_package_installation_lock_atomic(&store.lock_path(), &previous).unwrap();
+        let (changed, current) = store
+            .recover_with_builtins_locked(Some(&builtins))
+            .unwrap()
+            .unwrap();
+        assert!(changed);
+        assert!(!current.package_ids().contains("ai-workflow"));
+        assert!(!current.package_ids().contains("prompt-llm-provider"));
+        for builtin in &builtins.packages {
+            assert!(current.packages.contains(builtin));
+        }
+        for entry in previous
+            .packages
+            .iter()
+            .filter(|entry| entry.id.starts_with("embedding-api"))
+        {
+            assert!(current.packages.contains(entry));
+            assert!(store.root.join(&entry.root).join("payload").is_file());
+        }
+        assert!(store.root.join("bundles/ai-workflow/payload").is_file());
+        assert_eq!(
+            store.recover_with_builtins_locked(Some(&builtins)).unwrap(),
+            Some((false, current.clone()))
+        );
+        // A backup from the previous release must be reconciled too.
+        fs::write(store.lock_path(), "corrupted").unwrap();
+        assert_eq!(
+            store.recover_with_builtins_locked(Some(&builtins)).unwrap(),
+            Some((true, current))
+        );
+    }
+
+    #[test]
+    fn rollback_uses_the_current_core_identity_for_a_bundled_target() {
+        let mut previous = bundled_lock(&["ai-workflow"], "1.0", 'a');
+        let bundled = bundled_lock(&["ai-workflow"], "2.0", 'b');
+        let target = rollback_entry(&previous, Some(&bundled), "ai-workflow")
+            .unwrap()
+            .unwrap();
+        assert_eq!(target.artifact_identity(), ("2.0", "b".repeat(64).as_str()));
+        let without_ai = bundled_lock(&[], "2.0", 'b');
+        assert!(rollback_entry(&previous, Some(&without_ai), "ai-workflow").is_err());
+        let independent = previous
+            .packages
+            .iter_mut()
+            .find(|entry| entry.id == "ai-workflow")
+            .unwrap();
+        independent.root = "bundles/ai-workflow".into();
+        let independent = independent.clone();
+        assert_eq!(
+            rollback_entry(&previous, Some(&bundled), "ai-workflow").unwrap(),
+            Some(&independent)
+        );
     }
 
     #[test]

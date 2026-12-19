@@ -215,6 +215,7 @@ pub async fn authoring_artifact_sources<C: ConnectionTrait>(
     }
 }
 
+#[cfg(any(test, feature = "project-family-transfer"))]
 pub(crate) async fn authoring_documents_for_projects<C: ConnectionTrait>(
     db: &C,
     project_ids: &[i64],
@@ -226,6 +227,7 @@ pub(crate) async fn authoring_documents_for_projects<C: ConnectionTrait>(
         .await
 }
 
+#[cfg(any(test, feature = "project-family-transfer"))]
 pub(crate) async fn authoring_receipts_for_projects<C: ConnectionTrait>(
     db: &C,
     project_ids: &[i64],

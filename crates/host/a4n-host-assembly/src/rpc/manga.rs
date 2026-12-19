@@ -12,19 +12,20 @@ use a4n_manga_record_worker_contract::{
     BindMangaReferenceImageInput, DeleteMangaPageInput, DeleteMangaPipelineArtifactInput,
     DeleteMangaPromptInput, MANGA_ARTIFACT_LIST_OPERATION, MANGA_ARTIFACT_SAVE_OPERATION,
     MANGA_DELETION_PREVIEW_OPERATION, MANGA_PAGE_IMAGE_PREPARE_OPERATION,
-    MANGA_PIPELINE_CHECK_STAGE_OPERATION, MANGA_PIPELINE_SOURCE_OPERATION,
-    MANGA_PIPELINE_STATUS_OPERATION, MANGA_PIPELINE_STATUSES_OPERATION,
-    MANGA_PROMPT_UPDATE_OPERATION, MANGA_RECORD_DELETE_OPERATION, MANGA_RECORD_LIST_OPERATION,
-    MANGA_RECORD_WORKER_ID, MANGA_REFERENCE_BIND_OPERATION, MANGA_REFERENCE_PREPARE_OPERATION,
+    MANGA_PAGE_IMAGE_PUBLISH_OPERATION, MANGA_PIPELINE_BEGIN_WORKFLOW_OPERATION,
+    MANGA_PIPELINE_SOURCE_OPERATION, MANGA_PIPELINE_STATUS_OPERATION,
+    MANGA_PIPELINE_STATUSES_OPERATION, MANGA_PROMPT_UPDATE_OPERATION,
+    MANGA_RECORD_DELETE_OPERATION, MANGA_RECORD_LIST_OPERATION, MANGA_RECORD_WORKER_ID,
+    MANGA_REFERENCE_BIND_OPERATION, MANGA_REFERENCE_PREPARE_OPERATION,
     MANGA_REFERENCE_PUBLISH_OPERATION, MANGA_SOURCE_PREPARE_OPERATION, MangaChapterInput,
     MangaInspectionKind, MangaPageImageInput, MangaPageImagePlan, MangaPagePromptSummary,
     MangaPipelineArtifactDeletionPreview, MangaPipelineArtifactRecord, MangaPipelineInspection,
     MangaPipelineRequest, MangaPipelineResult, MangaPipelineSource, MangaPipelineSourceInput,
-    MangaPipelineStageInput, MangaPipelineStatusSummary, MangaPipelineStatusesInput,
+    MangaPipelineStatusSummary, MangaPipelineStatusesInput, MangaPipelineWorkflowInput,
     MangaRecordDeletion, MangaRecordDeletionAck, MangaReferenceImageInput, MangaReferenceImagePlan,
     MangaStandaloneSourceSummary, PrepareStandaloneComicSourceInput,
-    PreviewMangaPipelineArtifactDeletionInput, PublishMangaReferenceImageInput,
-    SaveMangaPipelineArtifactInput, UpdateMangaPromptInput,
+    PreviewMangaPipelineArtifactDeletionInput, PublishMangaPageImageInput,
+    PublishMangaReferenceImageInput, SaveMangaPipelineArtifactInput, UpdateMangaPromptInput,
 };
 use async_trait::async_trait;
 
@@ -147,16 +148,16 @@ impl MangaPipelineWorkerPort for MangaRpcClient {
             .await
     }
 
-    async fn check_new_stage(
+    async fn begin_workflow(
         &self,
         user_id: i64,
-        input: MangaPipelineStageInput,
-    ) -> Result<(), AppError> {
+        input: MangaPipelineWorkflowInput,
+    ) -> Result<i64, AppError> {
         self.rpc
             .command(
                 user_id,
                 Some(input.project_id),
-                MANGA_PIPELINE_CHECK_STAGE_OPERATION,
+                MANGA_PIPELINE_BEGIN_WORKFLOW_OPERATION,
                 input,
             )
             .await
@@ -198,6 +199,21 @@ impl MangaRecordApplicationPort for MangaRpcClient {
                 user_id,
                 Some(input.project_id),
                 MANGA_PAGE_IMAGE_PREPARE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn publish_page_image(
+        &self,
+        user_id: i64,
+        input: PublishMangaPageImageInput,
+    ) -> Result<(), AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                MANGA_PAGE_IMAGE_PUBLISH_OPERATION,
                 input,
             )
             .await

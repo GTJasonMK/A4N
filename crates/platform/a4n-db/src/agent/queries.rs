@@ -275,26 +275,6 @@ where
     Ok(rows.into_iter().map(AgentRunRecord::from).collect())
 }
 
-pub async fn active_runs_by_thread<C>(
-    db: &C,
-    thread_id: i64,
-) -> Result<Vec<AgentRunRecord>, AgentDbError>
-where
-    C: ConnectionTrait,
-{
-    Ok(run::Entity::find()
-        .filter(run::Column::ThreadId.eq(thread_id))
-        .order_by_desc(run::Column::UpdatedAt)
-        .order_by_desc(run::Column::Id)
-        .all(db)
-        .await
-        .map_err(AgentDbError::from)?
-        .into_iter()
-        .filter(|row| is_run_active(&row.status))
-        .map(AgentRunRecord::from)
-        .collect())
-}
-
 pub async fn run_by_id<C>(db: &C, id: i64) -> Result<Option<AgentRunRecord>, AgentDbError>
 where
     C: ConnectionTrait,

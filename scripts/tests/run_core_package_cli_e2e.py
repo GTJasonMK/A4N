@@ -50,6 +50,66 @@ def isolated_project_sql(database, project_id):
     return sql
 
 
+def verify_agent_drain(call, lifecycle, database, project_id):
+    sql = isolated_project_sql(database, project_id)
+    # Simulate an admitted run left behind by a previous installation.
+    run_id = sql("""
+        UPDATE host_package_state SET host_state = 'enabled'
+        WHERE host_scope = 'a4n-server' AND package_id = 'agent';
+
+        WITH thread AS (
+            INSERT INTO agent_thread
+                (owner_user_id, thread_kind, profile_id, scope_json, project_id, status, is_default,
+                 revision, next_turn_sequence, next_event_sequence, created_at, updated_at)
+            VALUES (1, 'main', 'main', '{}', :project_id, 'running', false, 1, 1, 0, now(), now())
+            RETURNING id
+        ), message AS (
+            INSERT INTO agent_message
+                (thread_id, role, sender_kind, client_message_id, content_sha256, content, status,
+                 created_at, updated_at)
+            SELECT id, 'user', 'user', 'previous-agent-run', :'content_hash', 'queued work',
+                   'complete', now(), now() FROM thread
+            RETURNING id, thread_id
+        ), turn AS (
+            INSERT INTO agent_turn
+                (thread_id, sequence, client_message_id, input_message_id, trigger, status,
+                 execution_mode, created_at, updated_at)
+            SELECT thread_id, 1, 'previous-agent-run', id, 'user', 'active', 'autonomous',
+                   now(), now() FROM message
+            RETURNING id, thread_id
+        ), run AS (
+            INSERT INTO agent_run
+                (thread_id, turn_id, attempt, status, is_active, next_execution_sequence,
+                 budget_json, usage_json, lease_token, lease_expires_at, next_attempt_at,
+                 created_at, updated_at)
+            SELECT thread_id, id, 1, 'running', true, 1, '{}', '{}', 'old-lease',
+                   now() + interval '5 minutes', now(), now(), now() FROM turn
+            RETURNING id
+        )
+        INSERT INTO agent_execution
+            (run_id, sequence, execution_key, execution_kind, status, effect, replay_policy,
+             created_at, updated_at)
+        SELECT id, 1, 'previous-write', 'tool_call', 'running', 'write', 'reconcile_required',
+               now(), now() FROM run
+        RETURNING run_id;
+    """, content_hash=hashlib.sha256(b"queued work").hexdigest())
+    operation = lifecycle("disable", "agent")
+    replay = call("start_package_lifecycle", {"input": {
+        "operation_id": operation["operation_id"], "package_id": "agent", "action": "disable",
+    }}, destructive=True)
+    assert replay["state"] == "completed", replay
+    assert sql("""
+        SELECT concat_ws('|', run.status, run.is_active::text, (run.lease_token IS NULL)::text, turn.status,
+                         thread.status, execution.status,
+                         (SELECT count(*) FROM agent_event WHERE run_id = run.id AND kind = 'run_cancelled'))
+        FROM agent_run run
+        JOIN agent_turn turn ON turn.id = run.turn_id
+        JOIN agent_thread thread ON thread.id = run.thread_id
+        JOIN agent_execution execution ON execution.run_id = run.id
+        WHERE run.id = :run_id;
+    """, run_id=run_id) == "cancelled|false|true|cancelled|idle|outcome_unknown|1"
+
+
 def verify_galgame_script_publication(cli, call, request, database, report_dir, report):
     sql = isolated_project_sql(database, request["project_id"])
 
@@ -1088,10 +1148,15 @@ def main():
                     "--package-root", str(package), "--manifest", str(manifest_path)], check=True)
     manifest = json.loads(manifest_path.read_text())
     data = package / "data"
-    secure_json(data / "packages/installed-packages.json", {
+    installed_lock_path = data / "packages/installed-packages.json"
+    manifest_sha256 = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    replaced_core = package_set == "core" and not args.offline_capabilities
+    previous_core_version = "0.0.9"
+    previous_core_hash = "0" * 64
+    secure_json(installed_lock_path, {
         "schema_version": 1,
-        "packages": [{"id": name, "version": manifest["version"], "root": "builtin",
-                      "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest()}
+        "packages": [{"id": name, "version": previous_core_version if replaced_core else manifest["version"],
+                      "root": "builtin", "manifest_sha256": previous_core_hash if replaced_core else manifest_sha256}
                      for name in selection["packages"]],
     })
     env = {key: value for key, value in os.environ.items()
@@ -1327,12 +1392,21 @@ def main():
         overview = call("get_package_overview", {})
         core_ids = {"platform", "novel-management", "export"}
         assert all(item["host_state"] == "enabled" for item in overview if item["package_id"] in core_ids)
+        for item in overview:
+            if item["package_id"] in core_ids:
+                assert item["installed_version"] == manifest["version"], item
+        if replaced_core:
+            current_lock = json.loads(installed_lock_path.read_text())
+            assert all(entry["manifest_sha256"] == manifest_sha256 for entry in current_lock["packages"])
         enabled_ids = core_ids | ({"vector-rag"} if args.with_vector else set())
         if args.managed_qdrant:
             enabled_ids.add("qdrant-local")
         assert all(item["host_state"] == ("enabled" if item["package_id"] in enabled_ids else "disabled")
                    for item in overview), overview
         project = run(["project", "create", "--title", "Core 独立创作验收", "--project-type", "novel_long"], "Core create project")
+        if package_set == "core" and not args.offline_capabilities:
+            assert package_installation("agent") == "missing"
+            verify_agent_drain(call, lifecycle, database, project["id"])
         original = "夜雨里，林岚在旧车站找到一只停在七分钟前的钟。"
         imported = call("import_chapter", {"input": {"project_id": project["id"], "chapter_number": 1,
                                                     "title": "旧钟", "content": original}})
@@ -1588,6 +1662,22 @@ def main():
                 install_offline("canvas")
             for package_id in ("ai-workflow", "image-generation", "canvas"):
                 lifecycle("enable", package_id)
+            if args.offline_capabilities:
+                expected_lock = json.loads(installed_lock_path.read_text())
+                assert any(entry["id"] == "canvas" and entry["root"] != "builtin"
+                           for entry in expected_lock["packages"])
+                run(["local", "stop"], "stop Core before replacing the base release")
+                stale_lock = json.loads(installed_lock_path.read_text())
+                for entry in stale_lock["packages"]:
+                    if entry["root"] == "builtin":
+                        entry["version"] = previous_core_version
+                        entry["manifest_sha256"] = previous_core_hash
+                secure_json(installed_lock_path, stale_lock)
+                run(["local", "start"], "restart Core with the previous release's installation lock")
+                overview = {item["package_id"]: item for item in wait_package_startup(cli)}
+                assert json.loads(installed_lock_path.read_text()) == expected_lock
+                assert all(overview[name]["installed_version"] == manifest["version"] for name in core_ids)
+                assert overview["canvas"]["host_state"] == "enabled" and overview["canvas"]["health"] == "healthy"
             assert package_installation("video") == "missing"
             assert not list(package.rglob("a4n-video-record-worker")), "director Worker shipped with Canvas"
             video_model = runtime_snapshot(provider_url)

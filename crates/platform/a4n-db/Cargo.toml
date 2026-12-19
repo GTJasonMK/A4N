@@ -8,6 +8,8 @@ license.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
+agent-storage = []
+manga-workflow = []
 project-family-transfer = []
 
 [dependencies]
@@ -40,5 +42,6 @@ uuid = { workspace = true }
 sea-orm-migration = { version = "1", default-features = false, features = ["runtime-tokio", "sqlx-postgres"] }
 a4n-document-export-core = { workspace = true }
 a4n-migration = { workspace = true }
+a4n-process-catalog = { workspace = true }
 a4n-test-support = { workspace = true }
 tokio = { workspace = true }

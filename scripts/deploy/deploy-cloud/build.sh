@@ -11,6 +11,7 @@ build_frontend() {
         cd "$FRONTEND_DIR"
         VITE_A4N_BASE_PATH="$PUBLIC_BASE_PATH" \
         VITE_A4N_API_BASE_URL="$API_BASE_URL" \
+        VITE_A4N_PACKAGE_SET="$PACKAGE_SET" \
         npm run build -- --outDir "$build_dist"
     )
 
@@ -71,14 +72,23 @@ ensure_builder_image() {
 build_backend() {
     log_section "本地容器构建后端"
     ensure_builder_image
-    mkdir -p "$BUILD_TARGET_DIR" "$BUILD_CARGO_HOME/registry" "$BUILD_CARGO_HOME/git"
+    mkdir -p "$BUILD_TARGET_DIR" "$BUILD_RELEASE_DIR" "$BUILD_CARGO_HOME/registry" "$BUILD_CARGO_HOME/git"
 
     local offline_flag=()
     local host_cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-    local docker_cache_mounts=(
-        -v "$A4N_ONNXRUNTIME_ROOT:/opt/a4n-onnxruntime:ro"
-        -v "$BUILD_CARGO_HOME:/cargo-home"
-    )
+    local docker_cache_mounts=(-v "$BUILD_CARGO_HOME:/cargo-home")
+    if [[ " ${BUILD_PACKAGES[*]} " == *" a4n-embedding-local-service "* ]]; then
+        if [[ "$DEPLOY_MODE" == delta ]]; then
+            cmp -s "$A4N_ONNXRUNTIME_ROOT/lib/libonnxruntime.so" "$BUILD_RELEASE_DIR/bin/services/libonnxruntime.so.1" \
+                || die "本地 ONNX Runtime 与已部署版本字节不同，请使用 --full"
+        fi
+        docker_cache_mounts+=(
+            -v "$A4N_ONNXRUNTIME_ROOT:/opt/a4n-onnxruntime:ro"
+            -e ORT_LIB_PATH=/opt/a4n-onnxruntime/lib
+            -e ORT_PREFER_DYNAMIC_LINK=1
+            -e LD_LIBRARY_PATH=/opt/a4n-onnxruntime/lib
+        )
+    fi
     if [[ "$CARGO_OFFLINE" == "true" ]]; then
         [[ -d "$host_cargo_home/registry" ]] || die "离线构建需要 $host_cargo_home/registry，或使用 --online"
         [[ -d "$host_cargo_home/git" ]] || die "离线构建需要 $host_cargo_home/git，或使用 --online"
@@ -93,37 +103,38 @@ build_backend() {
     fi
 
     local groups group package
-    local -a host_args=() worker_args=() core_service_args=() service_args=() import_args=()
+    local -a host_args=() worker_args=() optional_worker_args=() core_service_args=() service_args=() import_args=()
     groups="$(release_build_group_rows false "${BUILD_PACKAGES[@]}")"
     while IFS=$'\t' read -r group package; do
         case "$group" in
             host) host_args+=(-p "$package") ;;
             worker) worker_args+=(-p "$package") ;;
+            optional-worker) optional_worker_args+=(-p "$package") ;;
             core-service) core_service_args+=(-p "$package") ;;
             service) service_args+=(-p "$package") ;;
             import) import_args+=(-p "$package") ;;
         esac
     done <<<"$groups"
-    log_info "Cargo 构建 ${#BUILD_PACKAGES[@]} 个 package，分别编译 Host、Core Service、可选 Service 和数据库 Worker"
+    log_info "Cargo 构建 ${#BUILD_PACKAGES[@]} 个 package，按 Core 和选装能力分组"
 
     rm -f -- "$DOCKER_BUILD_CIDFILE"
     docker run --rm -t --cidfile "$DOCKER_BUILD_CIDFILE" \
         --user "$(id -u):$(id -g)" \
         -e CARGO_HOME=/cargo-home \
+        -e CARGO_TARGET_DIR=/cargo-target \
         -e RUSTUP_HOME=/usr/local/rustup \
         -e CARGO_BUILD_JOBS="${A4N_DEPLOY_CARGO_JOBS:-2}" \
         -e CARGO_TERM_PROGRESS_WHEN=always \
         -e CARGO_TERM_PROGRESS_WIDTH="${A4N_DEPLOY_CARGO_PROGRESS_WIDTH:-100}" \
         -e CARGO_TERM_COLOR=always \
-        -e ORT_LIB_PATH=/opt/a4n-onnxruntime/lib \
-        -e ORT_PREFER_DYNAMIC_LINK=1 \
-        -e LD_LIBRARY_PATH=/opt/a4n-onnxruntime/lib \
         "${docker_cache_mounts[@]}" \
         -v "$PROJECT_ROOT:/work:ro" \
         -v "$BUILD_TARGET_DIR:/cargo-target" \
+        -v "$BUILD_RELEASE_DIR:/cloud-release" \
         -w /work \
         "$BUILDER_IMAGE" \
         bash -euc '
+            source scripts/lib/common.sh
             rustc --version
             getconf GNU_LIBC_VERSION
             protoc --version
@@ -131,15 +142,46 @@ build_backend() {
             if [[ -n "$1" ]]; then common+=("$1"); fi
             read -ra packages <<<"$2"
             if (( ${#packages[@]} )); then "${common[@]}" "${packages[@]}"; fi
-            shift 2
-            export RUSTFLAGS="-C prefer-dynamic --remap-path-prefix=/work=/a4n"
-            for group in "$@"; do
+            for group in "$3" "$4" "$5"; do
+                read -ra packages <<<"$group"
+                if (( ${#packages[@]} )); then
+                    "${common[@]}" --config "$OPTIONAL_COMPONENT_RELEASE_CONFIG" "${packages[@]}"
+                    for ((index = 1; index < ${#packages[@]}; index += 2)); do
+                        binary=${packages[index]}
+                        dependencies="$(readelf -d "/cargo-target/release/$binary")"
+                        [[ "$dependencies" != *"[liba4n_db.so]"* && "$dependencies" != *"[libstd-"* ]] \
+                            || die "$binary 链接了 Core Rust 运行库"
+                    done
+                fi
+            done
+            release=/cloud-release
+            export CARGO_ENCODED_RUSTFLAGS="$(runtime_component_encoded_rustflags linux-x86_64 portable)"
+            for group in "$6" "$7"; do
                 read -ra packages <<<"$group"
                 if (( ${#packages[@]} )); then
                     "${common[@]}" --config "profile.release.lto=\"off\"" "${packages[@]}"
                 fi
             done
-        ' bash "${offline_flag[*]}" "${host_args[*]}" "${import_args[*]}" "${core_service_args[*]}" "${service_args[*]}" "${worker_args[*]}" &
+            if [[ -n "$7" ]]; then
+                # Later static builds can overwrite the Cargo dylib at the same path.
+                mkdir -p "$release/bin/services"
+                runtime="$(mktemp -d "$release/.runtime.XXXXXX")"
+                trap "rm -rf -- \"\$runtime\"" EXIT
+                stdlib=("$(rustc --print target-libdir)"/libstd-*.so)
+                (( ${#stdlib[@]} == 1 ))
+                copy_release_runtime_library "${stdlib[0]}" "$runtime/${stdlib[0]##*/}" linux
+                copy_release_runtime_library /cargo-target/release/deps/liba4n_db.so "$runtime/liba4n_db.so" linux
+                rm -f -- "$release/bin/services"/libstd-*.so
+                mv "$runtime"/*.so "$release/bin/services/"
+            fi
+            mkdir -p "$release/bin"
+            read -ra paths <<<"$8"
+            for path in "${paths[@]}"; do
+                install -m 755 "/cargo-target/release/${path#bin/}" "$release/$path.new"
+                mv "$release/$path.new" "$release/$path"
+            done
+        ' bash "${offline_flag[*]}" "${host_args[*]}" "${import_args[*]}" "${service_args[*]}" \
+            "${optional_worker_args[*]}" "${core_service_args[*]}" "${worker_args[*]}" "${BUILD_PATHS[*]}" &
     DOCKER_BUILD_PID=$!
     local build_status
     if wait "$DOCKER_BUILD_PID"; then
@@ -156,8 +198,7 @@ build_backend() {
     while IFS= read -r binary; do
         [[ -x "$binary" ]] || die "后端构建后未找到二进制: $binary"
     done < <(required_binary_paths)
-    log_ok "Host、工具和共享组件宿主（${#SERVICE_NAMES[@]} 个 service 角色）构建完成"
-
+    log_ok "所选后端程序构建完成"
 }
 
 verify_backend_binaries() {
@@ -173,8 +214,6 @@ verify_backend_binaries() {
             die "$(basename "$binary") 依赖 $max_glibc，高于线上 Ubuntu 24.04 的 GLIBC_2.39"
         fi
     done < <(required_binary_paths)
-    [[ -r "$A4N_ONNXRUNTIME_ROOT/lib/libonnxruntime.so" ]] || die "缺少 ONNX Runtime 动态库"
-    log_ok "ONNX Runtime $(onnxruntime_version) 已就绪"
 }
 
 build_all() {
@@ -206,23 +245,36 @@ build_all() {
 prepare_package() {
     log_section "制作部署包"
     rm -rf "$PACKAGE_DIR" "$DELTA_DIR" "$PACKAGE_PATH"
-    mkdir -p "$PACKAGE_DIR/bin/services" "$PACKAGE_DIR/static" "$PACKAGE_DIR/prompts"
+    mkdir -p "$PACKAGE_DIR/bin/services"
 
-    cp "$BINARY_PATH" "$PACKAGE_DIR/bin/a4n-server"
-    local spec binary
-    for spec in "${TOOL_SPECS[@]}"; do
-        binary="${spec#*:}"
-        cp "$BUILD_TARGET_DIR/release/$binary" "$PACKAGE_DIR/bin/$binary"
+    local relative
+    for relative in "${RELEASE_PATHS[@]}"; do
+        cp "$BUILD_RELEASE_DIR/$relative" "$PACKAGE_DIR/$relative"
     done
-    local shared_runtime
-    shared_runtime="$(find "$(rustc --print target-libdir)" -maxdepth 1 -name 'libstd-*.so' -print -quit)"
-    [[ -n "$shared_runtime" && -f "$shared_runtime" ]] || die "Rust toolchain shared libstd was not found"
-    cp -L "$shared_runtime" "$PACKAGE_DIR/bin/services/$(basename "$shared_runtime")"
-    shared_runtime="$BUILD_TARGET_DIR/release/deps/liba4n_db.so"
-    [[ -f "$shared_runtime" ]] || die "构建产物缺少共享数据库运行库: $shared_runtime"
-    cp -L "$shared_runtime" "$PACKAGE_DIR/bin/services/liba4n_db.so"
-    cp -L "$A4N_ONNXRUNTIME_ROOT/lib/libonnxruntime.so" "$PACKAGE_DIR/bin/services/libonnxruntime.so.1"
-    if [[ "$DEPLOY_MODE" == full ]] || plan_has_payload static; then
+    local -a stdlib=("$BUILD_RELEASE_DIR/bin/services"/libstd-*.so)
+    local db_library="$BUILD_RELEASE_DIR/bin/services/liba4n_db.so"
+    [[ ${#stdlib[@]} -eq 1 && -f "${stdlib[0]}" && -f "$db_library" ]] \
+        || die "云端构建缓存缺少同批 Core 共享库: $BUILD_RELEASE_DIR/bin/services"
+    cp "${stdlib[0]}" "$db_library" "$PACKAGE_DIR/bin/services/"
+    if [[ " ${RELEASE_PAYLOADS[*]} " == *" onnxruntime "* ]]; then
+        local onnxruntime="$BUILD_RELEASE_DIR/bin/services/libonnxruntime.so.1"
+        if [[ "$DEPLOY_MODE" == full ]]; then
+            cp -L "$A4N_ONNXRUNTIME_ROOT/lib/libonnxruntime.so" "$onnxruntime"
+        fi
+        cp "$onnxruntime" "$PACKAGE_DIR/bin/services/"
+    fi
+    if [[ " ${RELEASE_PAYLOADS[*]} " == *" external-binaries "* ]]; then
+        local names name
+        names="$(release_external_binary_names "$PACKAGE_SET" "$TARGET_PLATFORM")"
+        while IFS= read -r name; do
+            if [[ "$DEPLOY_MODE" == full ]]; then
+                "$PROJECT_ROOT/scripts/dev/setup-$name.sh" --target "$TARGET_PLATFORM" --output "$BUILD_RELEASE_DIR/bin/services/$name" --release
+                install -Dm644 "$PROJECT_ROOT/tools/$name/LICENSE" "$PACKAGE_DIR/licenses/$name.txt"
+            fi
+            cp "$BUILD_RELEASE_DIR/bin/services/$name" "$PACKAGE_DIR/bin/services/"
+        done <<<"$names"
+    fi
+    if plan_has_payload static; then
         [[ -f "$FRONTEND_PACKAGE_DIST/index.html" ]] \
             || die "未找到前端部署产物: $FRONTEND_PACKAGE_DIST"
         cp -a "$FRONTEND_PACKAGE_DIST/." "$PACKAGE_DIR/static/"
@@ -234,39 +286,42 @@ prepare_package() {
         [[ "$packaged_asset_path" == "$PUBLIC_BASE_PATH/assets/"* ]] \
             || die "部署包 JS asset 路径不是 $PUBLIC_BASE_PATH/assets: ${packaged_asset_path:-<missing>}"
     fi
-    cp -a "$PROMPTS_DIR/." "$PACKAGE_DIR/prompts/"
+    if plan_has_payload prompts; then
+        [[ -f "$PROMPTS_DIR/_registry.yaml" ]] || die "提示词能力缺少 prompts/_registry.yaml"
+        mkdir -p "$PACKAGE_DIR/prompts"
+        cp -a "$PROMPTS_DIR/." "$PACKAGE_DIR/prompts/"
+    fi
     find "$PACKAGE_DIR/bin" -type f -exec chmod 755 {} +
 
     ruby "$RELEASE_MANIFEST_TOOL" generate \
         --package-root "$PACKAGE_DIR" \
         --target "$TARGET_PLATFORM" \
         --package "$HOST_PACKAGE" \
-        --runtime-files "$(find "$PACKAGE_DIR/bin/services" -maxdepth 1 -name 'libstd-*.so' -print -quit | sed 's#^.*/##')",liba4n_db.so \
+        --package-set "$PACKAGE_SET" \
+        --runtime-files "${stdlib[0]##*/},liba4n_db.so" \
         --output "$PACKAGE_DIR/release-manifest.json"
     ruby "$RELEASE_MANIFEST_TOOL" verify \
         --package-root "$PACKAGE_DIR" \
+        --package-set "$PACKAGE_SET" \
         --manifest "$PACKAGE_DIR/release-manifest.json"
     (cd "$PACKAGE_DIR" && sha256sum -c release-manifest.sha256 >/dev/null)
     RELEASE_ID="$(sha256sum "$PACKAGE_DIR/release-manifest.json" | cut -d' ' -f1)"
 
     if [[ "$DEPLOY_MODE" == delta ]]; then
         mkdir -p "$DELTA_DIR"
-        cp "$PACKAGE_DIR/release-manifest.json" "$DELTA_DIR/release-manifest.json"
-        cp "$PACKAGE_DIR/release-manifest.sha256" "$DELTA_DIR/release-manifest.sha256"
         ruby "$DEPLOY_PLAN_TOOL" delta \
             --plan "$DEPLOY_PLAN_PATH" \
+            --state "$REMOTE_STATE_CACHE" \
             --manifest "$PACKAGE_DIR/release-manifest.json" \
             --output "$DELTA_MANIFEST_PATH"
-        local relative
-        while IFS= read -r relative; do
-            [[ -n "$relative" ]] || continue
-            mkdir -p "$DELTA_DIR/$(dirname "$relative")"
-            cp -a "$PACKAGE_DIR/$relative" "$DELTA_DIR/$relative"
-        done < <(printf '%s\n' "${PLAN_ARTIFACT_PATHS[@]}")
-        if plan_has_payload static; then
-            cp -a "$PACKAGE_DIR/static" "$DELTA_DIR/static"
+        local paths
+        local -a delta_files=()
+        paths="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV.fetch(0))).fetch("files").map { |entry| entry.fetch("path") }' "$DELTA_MANIFEST_PATH")"
+        if [[ -n "$paths" ]]; then
+            mapfile -t delta_files <<<"$paths"
         fi
-        tar -C "$DELTA_DIR" -czf "$PACKAGE_PATH" .
+        tar -czf "$PACKAGE_PATH" -C "$DELTA_DIR" delta-manifest.json -C "$PACKAGE_DIR" \
+            release-manifest.json release-manifest.sha256 "${delta_files[@]}"
     else
         tar -C "$PACKAGE_DIR" -czf "$PACKAGE_PATH" .
     fi
@@ -278,7 +333,7 @@ prepare_package() {
     log_ok "部署包: $PACKAGE_PATH"
     log_ok "SHA256: $PACKAGE_SHA256"
     log_ok "部署模式: $DEPLOY_MODE"
-    log_ok "release manifest: ${#SERVICE_NAMES[@]} 个独立 service + ${#WORKER_NAMES[@]} 个独立 worker + ${#TOOL_SPECS[@]} 个工具 + 共享 Rust/ONNX Runtime"
+    log_ok "发布清单包含 ${#RELEASE_PATHS[@]} 个程序"
     du -sh "$PACKAGE_PATH"
 }
 

@@ -331,6 +331,10 @@ async fn serve_callback(
             if image.project_id != project_id
                 || image.chapter_number != input.chapter_number
                 || job.plan.chapter_id != input.chapter_id
+                || job.resume_from_checkpoint != input.resume_from_checkpoint
+                || job
+                    .bound_image_id
+                    .is_some_and(|id| id <= 0 || !input.resume_from_checkpoint)
                 || input
                     .page_number
                     .is_some_and(|page| i32::try_from(page).ok() != Some(image.page_number))

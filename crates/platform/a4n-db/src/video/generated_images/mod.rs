@@ -31,6 +31,8 @@ pub use publication::{
 pub use records::ImageReferenceCleanupIds;
 pub(crate) use records::clear_generated_image_references_record;
 pub use records::delete_generated_image_record_with_cleanup_effects;
+#[cfg(any(feature = "manga-workflow", test))]
+pub(crate) use records::delete_generated_image_record_with_cleanup_in;
 pub(crate) use records::generated_images_for_chapter_by_id_desc;
 pub use records::{
     delete_generated_image_record_with_cleanup, generated_image_by_id, generated_image_ids_by_ids,
