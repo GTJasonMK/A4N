@@ -4,8 +4,6 @@ use a4n_video_host_contract::prompt_context::{FinalPromptMode, FramePromptMode};
 use std::borrow::Cow;
 use std::future::Future;
 
-use crate::video::prompts::context::test_video_preparation;
-
 const PROMPT_PROJECT_ID: i64 = 1;
 
 trait FutureResultExt<T, E>: Future<Output = Result<T, E>> + Sized {
@@ -39,7 +37,6 @@ macro_rules! final_video_context {
     ) => {
         crate::video::prompts::context::FinalVideoPromptContext {
             common: crate::video::prompts::context::FramePromptContext {
-                preparation: test_video_preparation(),
                 prompt_renderer: $prompt_renderer,
                 project_id: PROMPT_PROJECT_ID,
                 chapter_summary: None,
@@ -70,7 +67,6 @@ macro_rules! frame_prompt_context {
         $reference_ids:expr $(,)?
     ) => {
         crate::video::prompts::context::FramePromptContext {
-            preparation: test_video_preparation(),
             prompt_renderer: $prompt_renderer,
             project_id: PROMPT_PROJECT_ID,
             chapter_summary: None,

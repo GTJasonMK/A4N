@@ -154,7 +154,7 @@ impl FramePromptHost for FrameModelHost<'_, '_, '_, '_> {
                 step: VideoPromptStepProgress::new(span.start(), 100, &message).with_span(span),
                 progress: &mut self.progress,
                 chunks: &mut self.chunks,
-                structured_progress: frame_prompt_progress_spec(label, Some(1)),
+                structured_progress: Some(frame_prompt_progress_spec(label, Some(1))),
             },
             call,
             validator,

@@ -22,17 +22,15 @@ use a4n_video_host_contract::preparation::{
     ReferenceMediaVideoTarget, ValidateChapterVideosInput, ValidateVideoSegmentPlanInput,
     VideoPreparationPort, VideoSegmentPlanV2,
 };
-use a4n_video_host_contract::prompt_context::{
-    PrepareVideoPromptContextInput, PreparedVideoPromptContext,
-};
 use a4n_video_host_contract::prompt_optimization::{
     VideoPromptOptimizationModelOutput, VideoPromptOptimizationRun,
     VideoPromptOptimizationValidator,
 };
-use a4n_video_host_contract::segment_plan::{GenerateVideoSegmentPlanInput, SegmentPlanHost};
+use a4n_video_host_contract::segment_plan::{
+    GenerateVideoSegmentPlanInput, SegmentPlanHost, SegmentPlanHostRequest,
+};
 use a4n_video_host_contract::timeline::{
-    PrepareInsertedSegmentDraftInput, PreparedInsertedSegmentDraft,
-    ValidateInsertedSegmentOutputInput,
+    GenerateInsertedSegmentInput, InsertedSegmentGenerationResult, InsertedSegmentHost,
 };
 use a4n_video_record_worker_contract::*;
 use a4n_worker_client::{
@@ -517,6 +515,18 @@ enum VideoPromptStreamHost<'a> {
     Frame(&'a mut dyn FramePromptHost),
     Final(&'a mut dyn FinalVideoPromptHost),
     SegmentPlan(&'a mut dyn SegmentPlanHost),
+    Inserted(&'a mut dyn InsertedSegmentHost),
+}
+
+fn generated_prompt_rows(
+    result: VideoPromptGenerationResult,
+) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+    match result {
+        VideoPromptGenerationResult::Prompts(rows) => Ok(rows),
+        _ => Err(AppError::ConfigError(
+            "视频提示词 Worker 返回了不匹配的生成结果".into(),
+        )),
+    }
 }
 
 struct GenerationModelValidator<'a, S> {
@@ -530,7 +540,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> VideoModelValidator
 {
     async fn validate(&mut self, raw: &str) -> Result<serde_json::Value, AppError> {
         self.frames
-            .send(serde_json::to_vec(&VideoPromptModelHostReply::Validate(raw.into()))?.into())
+            .send(
+                serde_json::to_vec(&VideoPromptModelHostReply::<()>::Validate(raw.into()))?.into(),
+            )
             .await
             .map_err(frame_prompt_stream_error)?;
         let frame = tokio::time::timeout(self.timeout, self.frames.next())
@@ -556,13 +568,14 @@ impl VideoRpcClient {
         project_id: i64,
         input: VideoPromptGenerationRequest<'_>,
         mut host: VideoPromptStreamHost<'_>,
-    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+    ) -> Result<VideoPromptGenerationResult, AppError> {
         let operation = VIDEO_PROMPT_GENERATE_OPERATION;
         let project_id = Some(project_id);
         let mut remaining_calls = match &input {
             VideoPromptGenerationRequest::Frame(input) => input.prompt_batch_size,
             VideoPromptGenerationRequest::Final(_) => 1,
             VideoPromptGenerationRequest::SegmentPlan(_) => 0,
+            VideoPromptGenerationRequest::Inserted(_) => 1,
         };
         let principal =
             user_principal_with_scope(user_id, project_id, "user_id 和 project_id 必须大于 0")?;
@@ -692,9 +705,85 @@ impl VideoRpcClient {
                     VideoPromptGenerationRequest::SegmentPlan(_),
                     VideoPromptStreamHost::SegmentPlan(host),
                 ) => {
-                    let output = host.step(request).await?;
+                    let output = match request {
+                        SegmentPlanHostRequest::Prepare { index, call } => {
+                            serde_json::to_vec(&VideoPromptModelHostReply::Completed(
+                                host.prepare(
+                                    index,
+                                    *call,
+                                    &mut GenerationModelValidator {
+                                        frames: &mut stream,
+                                        timeout: transport.request_timeout(),
+                                    },
+                                )
+                                .await?,
+                            ))?
+                        }
+                        SegmentPlanHostRequest::Generate {
+                            index,
+                            progress_start,
+                            progress_end,
+                        } => serde_json::to_vec(&VideoPromptModelHostReply::Completed(
+                            host.generate(
+                                index,
+                                progress_start,
+                                progress_end,
+                                &mut GenerationModelValidator {
+                                    frames: &mut stream,
+                                    timeout: transport.request_timeout(),
+                                },
+                            )
+                            .await?,
+                        ))?,
+                        SegmentPlanHostRequest::Save { index, artifacts } => {
+                            serde_json::to_vec(&host.save(index, artifacts).await?)?
+                        }
+                        SegmentPlanHostRequest::Progress(update) => {
+                            host.progress(update).await?;
+                            serde_json::to_vec(&())?
+                        }
+                    };
                     stream
-                        .send(serde_json::to_vec(&output)?.into())
+                        .send(output.into())
+                        .await
+                        .map_err(frame_prompt_stream_error)?;
+                }
+                (
+                    VideoPromptWorkerFrame::BeginInserted(request),
+                    VideoPromptGenerationRequest::Inserted(_),
+                    VideoPromptStreamHost::Inserted(host),
+                ) => {
+                    let run_id = host.begin(*request).await?;
+                    stream
+                        .send(serde_json::to_vec(&run_id)?.into())
+                        .await
+                        .map_err(frame_prompt_stream_error)?;
+                }
+                (
+                    VideoPromptWorkerFrame::InsertedModel(call),
+                    VideoPromptGenerationRequest::Inserted(_),
+                    VideoPromptStreamHost::Inserted(host),
+                ) => {
+                    if remaining_calls != 1 {
+                        return Err(AppError::ConfigError("插入片段 Worker 重复请求模型".into()));
+                    }
+                    remaining_calls = 0;
+                    let trace = host
+                        .model(
+                            *call,
+                            &mut GenerationModelValidator {
+                                frames: &mut stream,
+                                timeout: transport.request_timeout(),
+                            },
+                        )
+                        .await?;
+                    stream
+                        .send(
+                            serde_json::to_vec(&VideoPromptModelHostReply::Completed(Box::new(
+                                trace,
+                            )))?
+                            .into(),
+                        )
                         .await
                         .map_err(frame_prompt_stream_error)?;
                 }
@@ -745,7 +834,7 @@ impl VideoPreparationPort for VideoRpcClient {
                 VideoPromptStreamHost::Final(host),
             )
             .await?;
-        let [row] = <[_; 1]>::try_from(rows)
+        let [row] = <[_; 1]>::try_from(generated_prompt_rows(rows)?)
             .map_err(|_| AppError::ConfigError("Worker 未返回唯一的最终视频提示词".into()))?;
         Ok(row)
     }
@@ -763,6 +852,7 @@ impl VideoPreparationPort for VideoRpcClient {
             VideoPromptStreamHost::Frame(host),
         )
         .await
+        .and_then(generated_prompt_rows)
     }
 
     async fn prepare_prompt_materials(
@@ -808,19 +898,7 @@ impl VideoPreparationPort for VideoRpcClient {
             VideoPromptStreamHost::SegmentPlan(host),
         )
         .await
-    }
-
-    async fn prepare_prompt_context(
-        &self,
-        input: PrepareVideoPromptContextInput<'_>,
-    ) -> Result<PreparedVideoPromptContext, AppError> {
-        self.rpc
-            .service_command(
-                Some(input.project_id),
-                VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION,
-                input,
-            )
-            .await
+        .and_then(generated_prompt_rows)
     }
 
     async fn validate_video_segment_plan(
@@ -896,34 +974,26 @@ impl VideoPreparationPort for VideoRpcClient {
             .await
     }
 
-    async fn prepare_inserted_segment_draft(
+    async fn generate_inserted_segment_draft(
         &self,
         user_id: i64,
-        input: PrepareInsertedSegmentDraftInput,
-    ) -> Result<PreparedInsertedSegmentDraft, AppError> {
-        self.rpc
-            .command(
+        input: GenerateInsertedSegmentInput,
+        host: &mut dyn InsertedSegmentHost,
+    ) -> Result<InsertedSegmentGenerationResult, AppError> {
+        match self
+            .run_video_prompt(
                 user_id,
-                Some(input.project_id),
-                VIDEO_TIMELINE_PREPARE_INSERT_OPERATION,
-                input,
+                input.project_id,
+                VideoPromptGenerationRequest::Inserted(input),
+                VideoPromptStreamHost::Inserted(host),
             )
-            .await
-    }
-
-    async fn validate_inserted_segment_output(
-        &self,
-        user_id: i64,
-        input: ValidateInsertedSegmentOutputInput,
-    ) -> Result<serde_json::Value, AppError> {
-        self.rpc
-            .command(
-                user_id,
-                Some(input.project_id),
-                VIDEO_TIMELINE_VALIDATE_INSERT_OUTPUT_OPERATION,
-                input,
-            )
-            .await
+            .await?
+        {
+            VideoPromptGenerationResult::Inserted(result) => Ok(result),
+            _ => Err(AppError::ConfigError(
+                "插入片段 Worker 返回了不匹配的生成结果".into(),
+            )),
+        }
     }
 }
 

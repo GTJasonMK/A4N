@@ -16,11 +16,9 @@ use serde_json::Value;
 use super::VideoProviderValidationMode;
 use super::final_prompt::{FinalVideoPromptHost, GenerateFinalVideoPromptInput};
 use super::frame_generation::{FramePromptHost, GenerateFramePromptInput};
-use super::prompt_context::{PrepareVideoPromptContextInput, PreparedVideoPromptContext};
 use super::segment_plan::{GenerateVideoSegmentPlanInput, SegmentPlanHost};
 use super::timeline::{
-    PrepareInsertedSegmentDraftInput, PreparedInsertedSegmentDraft,
-    ValidateInsertedSegmentOutputInput,
+    GenerateInsertedSegmentInput, InsertedSegmentGenerationResult, InsertedSegmentHost,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,11 +219,6 @@ pub trait VideoPreparationPort: Send + Sync {
         host: &mut dyn SegmentPlanHost,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError>;
 
-    async fn prepare_prompt_context(
-        &self,
-        input: PrepareVideoPromptContextInput<'_>,
-    ) -> Result<PreparedVideoPromptContext, AppError>;
-
     async fn validate_video_segment_plan(
         &self,
         input: ValidateVideoSegmentPlanInput<'_>,
@@ -237,17 +230,12 @@ pub trait VideoPreparationPort: Send + Sync {
         input: PrepareAssemblyInsertInput,
     ) -> Result<PreparedAssemblyInsert, AppError>;
 
-    async fn prepare_inserted_segment_draft(
+    async fn generate_inserted_segment_draft(
         &self,
         user_id: i64,
-        input: PrepareInsertedSegmentDraftInput,
-    ) -> Result<PreparedInsertedSegmentDraft, AppError>;
-
-    async fn validate_inserted_segment_output(
-        &self,
-        user_id: i64,
-        input: ValidateInsertedSegmentOutputInput,
-    ) -> Result<Value, AppError>;
+        input: GenerateInsertedSegmentInput,
+        host: &mut dyn InsertedSegmentHost,
+    ) -> Result<InsertedSegmentGenerationResult, AppError>;
 
     async fn prepare_chapter_video(
         &self,

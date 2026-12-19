@@ -13,15 +13,10 @@ mod segment_route;
 mod tests;
 
 use super::super::super::{
-    ChapterVideoPromptOptions, ChapterVideoPromptStageInput, ChapterVideoSourceContext,
-    FRAME_SEGMENT_PLAN_CONTRACT_VERSION, OrchestratorContext, VideoPromptChunk,
-    VideoPromptProgress,
+    ChapterVideoPromptStageInput, FRAME_SEGMENT_PLAN_CONTRACT_VERSION, OrchestratorContext,
+    VideoPromptChunk, VideoPromptProgress,
 };
-use super::super::context::{
-    VIDEO_PREVIOUS_OUTPUT_SHOOTING_SCRIPT, VideoContextManifestInput, VideoContextPreviousOutput,
-    VideoPlanningPromptContext, build_segment_plan_for_shot_user, build_video_context_manifest,
-    validate_prompt_options, video_source_metadata,
-};
+use super::super::context::{validate_prompt_options, video_source_metadata};
 #[cfg(test)]
 use super::super::json::VideoFramePrompt;
 use super::super::json::{VideoSegmentPlan, VideoShootingScriptProjection};
@@ -35,6 +30,7 @@ use super::{
 };
 #[cfg(test)]
 use a4n_domain::prompt_language::PromptOutputLanguage;
+#[cfg(test)]
 use a4n_domain::source_spans::SourceSpan;
 use a4n_error::AppError;
 #[cfg(test)]
@@ -48,7 +44,7 @@ use self::frame_chain::{
     SharedSegmentPlanInput, generate_chapter_frame_prompt_chain, generate_shared_segment_plan,
 };
 pub(in crate::video) use self::inserted_segment::generate_inserted_segment_draft;
-pub(in crate::video) use self::prepared::{PreparedVideoPromptInputs, ReusableSegmentPlan};
+pub(in crate::video) use self::prepared::ReusableSegmentPlan;
 use self::prepared::{
     SHARED_SEGMENT_PLAN_CONTEXT, SHARED_SEGMENT_PLAN_CONTRACT_VERSION, SHARED_SEGMENT_PLAN_TITLE,
 };

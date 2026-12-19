@@ -1,22 +1,23 @@
 use a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace;
-use a4n_domain::workflow::UpsertWorkflowRunInput;
+use a4n_domain::workflow::{ClaimExclusiveWorkflowRunInput, UpsertWorkflowRunInput};
 use a4n_error::AppError;
 use a4n_llm_context::ContextAwareJsonPromptDraft;
 use a4n_video_host_contract::{
     final_prompt::{FinalVideoPromptHost, FinalVideoPromptModelRequest},
     frame_generation::{FramePromptHost, FramePromptModelRequest, FramePromptProgress},
-    model_call::VideoModelValidator,
+    model_call::{PreparedVideoModelCall, VideoModelCall, VideoModelValidator},
     preparation::VideoPreparationPort,
     prompt_optimization::{
         VideoPromptOptimizationHost, VideoPromptOptimizationModelOutput,
         VideoPromptOptimizationRun, VideoPromptOptimizationValidator,
     },
-    segment_plan::{SegmentPlanHost, SegmentPlanHostReply, SegmentPlanHostRequest},
+    segment_plan::{SegmentPlanHost, SegmentPlanHostRequest, SegmentPlanProgress},
+    timeline::InsertedSegmentHost,
 };
 use a4n_video_record_worker_contract::{
     OptimizeVideoPromptInput, VIDEO_PROMPT_GENERATE_OPERATION, VIDEO_PROMPT_OPTIMIZE_OPERATION,
     VideoOptimizationHostFrame, VideoOptimizationWorkerFrame, VideoPromptGenerationRequest,
-    VideoPromptModelHostReply, VideoPromptWorkerFrame, WorkerResponse,
+    VideoPromptGenerationResult, VideoPromptModelHostReply, VideoPromptWorkerFrame, WorkerResponse,
 };
 use a4n_worker_contract::{WorkerError, WorkerFailure};
 use a4n_worker_db_adapter::map_app_error;
@@ -55,32 +56,48 @@ pub(super) async fn generate(State(state): State<WorkerState>, request: Request)
                 validate_request(&identity, VIDEO_PROMPT_GENERATE_OPERATION)?;
                 let user_id = identity.principal.require_user_id()?;
                 let (project_id, chapter_id, run_id) = match &input {
-                    VideoPromptGenerationRequest::Frame(input) => {
-                        (input.project_id, input.chapter_id, input.workflow_run_id)
-                    }
-                    VideoPromptGenerationRequest::Final(input) => {
-                        (input.project_id, input.chapter_id, input.workflow_run_id)
-                    }
-                    VideoPromptGenerationRequest::SegmentPlan(input) => {
-                        (input.project_id, input.chapter_id, input.workflow_run_id)
+                    VideoPromptGenerationRequest::Frame(input) => (
+                        input.project_id,
+                        input.chapter_id,
+                        Some(input.workflow_run_id),
+                    ),
+                    VideoPromptGenerationRequest::Final(input) => (
+                        input.project_id,
+                        input.chapter_id,
+                        Some(input.workflow_run_id),
+                    ),
+                    VideoPromptGenerationRequest::SegmentPlan(input) => (
+                        input.project_id,
+                        input.chapter_id,
+                        Some(input.workflow_run_id),
+                    ),
+                    VideoPromptGenerationRequest::Inserted(input) => {
+                        (input.project_id, input.chapter_id, None)
                     }
                 };
                 validate_required_project_scope(&identity, project_id)?;
                 WorkerFailure::require_positive_id(chapter_id, "chapter_id")?;
-                WorkerFailure::require_positive_id(run_id, "workflow_run_id")?;
+                if let Some(run_id) = run_id {
+                    WorkerFailure::require_positive_id(run_id, "workflow_run_id")?;
+                }
                 let app = VideoRecordApplication::new(database);
                 match input {
-                    VideoPromptGenerationRequest::Frame(input) => {
-                        app.generate_frame_prompt(user_id, input, &mut host).await
-                    }
+                    VideoPromptGenerationRequest::Frame(input) => app
+                        .generate_frame_prompt(user_id, input, &mut host)
+                        .await
+                        .map(VideoPromptGenerationResult::Prompts),
                     VideoPromptGenerationRequest::Final(input) => app
                         .generate_final_video_prompt(user_id, input, &mut host)
                         .await
-                        .map(|row| vec![row]),
-                    VideoPromptGenerationRequest::SegmentPlan(input) => {
-                        app.generate_video_segment_plan(user_id, input, &mut host)
-                            .await
-                    }
+                        .map(|row| VideoPromptGenerationResult::Prompts(vec![row])),
+                    VideoPromptGenerationRequest::SegmentPlan(input) => app
+                        .generate_video_segment_plan(user_id, input, &mut host)
+                        .await
+                        .map(VideoPromptGenerationResult::Prompts),
+                    VideoPromptGenerationRequest::Inserted(input) => app
+                        .generate_inserted_segment_draft(user_id, input, &mut host)
+                        .await
+                        .map(VideoPromptGenerationResult::Inserted),
                 }
                 .map_err(map_app_error)
             }
@@ -167,14 +184,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> StreamHost<S> {
         Ok(serde_json::from_slice(&frame)?)
     }
 
-    async fn validated_model(
+    async fn receive_model<T: DeserializeOwned>(
         &mut self,
         validator: &mut dyn VideoModelValidator,
-    ) -> Result<PreparedVideoPromptGenerationTrace, AppError> {
+    ) -> Result<(T, bool), AppError> {
         let mut validations = 0;
         let mut validated = false;
         loop {
-            match self.model_output().await? {
+            match self.model_output::<VideoPromptModelHostReply<T>>().await? {
                 VideoPromptModelHostReply::Validate(raw) if validations < 2 => {
                     validations += 1;
                     let result = validator.validate(&raw).await.map_err(callback_failure);
@@ -182,7 +199,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> StreamHost<S> {
                     self.send(VideoPromptWorkerFrame::Validation(result))
                         .await?;
                 }
-                VideoPromptModelHostReply::Completed(trace) if validated => return Ok(*trace),
+                VideoPromptModelHostReply::Completed(output) if validated || validations == 0 => {
+                    return Ok((output, validated));
+                }
                 _ => {
                     return Err(AppError::ConfigError(
                         "视频提示词 Host 返回了不匹配的模型消息".into(),
@@ -190,6 +209,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> StreamHost<S> {
                 }
             }
         }
+    }
+
+    async fn validated_model<T: DeserializeOwned>(
+        &mut self,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<T, AppError> {
+        let (result, validated) = self.receive_model(validator).await?;
+        if !validated {
+            return Err(AppError::ConfigError("Host 未校验视频提示词输出".into()));
+        }
+        Ok(result)
     }
 }
 
@@ -272,13 +302,83 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> FinalVideoPromptHost for StreamHo
 
 #[async_trait::async_trait]
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> SegmentPlanHost for StreamHost<S> {
-    async fn step(
+    async fn prepare(
         &mut self,
-        request: SegmentPlanHostRequest<'_>,
-    ) -> Result<SegmentPlanHostReply, AppError> {
-        self.send(VideoPromptWorkerFrame::SegmentPlan(request))
+        index: usize,
+        call: VideoModelCall,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<Option<String>, AppError> {
+        self.send(VideoPromptWorkerFrame::SegmentPlan(
+            SegmentPlanHostRequest::Prepare {
+                index,
+                call: Box::new(call),
+            },
+        ))
+        .await?;
+        let (raw, validated) = self.receive_model::<Option<String>>(validator).await?;
+        if raw.is_some() != validated {
+            return Err(AppError::ConfigError(
+                "片段规划断点恢复结果与校验状态不一致".into(),
+            ));
+        }
+        Ok(raw)
+    }
+
+    async fn generate(
+        &mut self,
+        index: usize,
+        progress_start: u32,
+        progress_end: u32,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<String, AppError> {
+        self.send(VideoPromptWorkerFrame::SegmentPlan(
+            SegmentPlanHostRequest::Generate {
+                index,
+                progress_start,
+                progress_end,
+            },
+        ))
+        .await?;
+        self.validated_model(validator).await
+    }
+
+    async fn save(
+        &mut self,
+        index: usize,
+        artifacts: Value,
+    ) -> Result<Option<PreparedVideoPromptGenerationTrace>, AppError> {
+        self.send(VideoPromptWorkerFrame::SegmentPlan(
+            SegmentPlanHostRequest::Save { index, artifacts },
+        ))
+        .await?;
+        self.model_output().await
+    }
+
+    async fn progress(&mut self, update: SegmentPlanProgress) -> Result<(), AppError> {
+        self.send(VideoPromptWorkerFrame::SegmentPlan(
+            SegmentPlanHostRequest::Progress(update),
+        ))
+        .await?;
+        self.model_output().await
+    }
+}
+
+#[async_trait::async_trait]
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> InsertedSegmentHost for StreamHost<S> {
+    async fn begin(&mut self, input: ClaimExclusiveWorkflowRunInput) -> Result<i64, AppError> {
+        self.send(VideoPromptWorkerFrame::BeginInserted(Box::new(input)))
             .await?;
         self.model_output().await
+    }
+
+    async fn model(
+        &mut self,
+        call: PreparedVideoModelCall,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<PreparedVideoPromptGenerationTrace, AppError> {
+        self.send(VideoPromptWorkerFrame::InsertedModel(Box::new(call)))
+            .await?;
+        self.validated_model(validator).await
     }
 }
 
@@ -289,6 +389,61 @@ fn stream_error(error: std::io::Error) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn segment_restore_cannot_return_unvalidated_output() {
+        for restored in [None, Some("raw".to_string())] {
+            let (worker, host) = tokio::io::duplex(4096);
+            let mut worker = StreamHost {
+                frames: worker_frames(worker),
+            };
+            let mut host = worker_frames(host);
+            let call = VideoModelCall {
+                prompt_name: "chapter_video_segment_plan".into(),
+                variables: Default::default(),
+                context_manifest: a4n_llm_context::LlmContextManifest {
+                    schema_version: 1,
+                    packs: vec![],
+                    dynamic_user_content: String::new(),
+                    output_contract: None,
+                },
+                user_context: a4n_video_host_contract::prompt_context::PreparedVideoPromptContext {
+                    instruction: String::new(),
+                    payload: String::new(),
+                },
+                prompt_dependencies: vec![],
+                fingerprint_extra: Value::Null,
+                call_key: "video_segment_plan.shot.1".into(),
+                call_order: 200,
+                temperature: 0.35,
+                checkpoint_context: "test".into(),
+            };
+            let mut validator = |_: &str| Ok(Value::Null);
+            let send = async {
+                let frame = host.next().await.unwrap().unwrap();
+                assert!(matches!(
+                    serde_json::from_slice::<VideoPromptWorkerFrame<'_>>(&frame).unwrap(),
+                    VideoPromptWorkerFrame::SegmentPlan(SegmentPlanHostRequest::Prepare { .. })
+                ));
+                host.send(
+                    serde_json::to_vec(&VideoPromptModelHostReply::Completed(restored.clone()))
+                        .unwrap()
+                        .into(),
+                )
+                .await
+                .unwrap();
+            };
+            let (result, ()) = tokio::join!(
+                SegmentPlanHost::prepare(&mut worker, 0, call, &mut validator),
+                send
+            );
+            if restored.is_none() {
+                assert!(result.unwrap().is_none());
+            } else {
+                assert!(matches!(result, Err(AppError::ConfigError(_))));
+            }
+        }
+    }
 
     fn completed_trace() -> VideoPromptModelHostReply {
         VideoPromptModelHostReply::Completed(Box::new(PreparedVideoPromptGenerationTrace {
@@ -316,7 +471,7 @@ mod tests {
         };
         let send = async {
             host.send(
-                serde_json::to_vec(&VideoPromptModelHostReply::Validate("invalid".into()))
+                serde_json::to_vec(&VideoPromptModelHostReply::<()>::Validate("invalid".into()))
                     .unwrap()
                     .into(),
             )
@@ -328,9 +483,11 @@ mod tests {
                 VideoPromptWorkerFrame::Validation(Err(_))
             ));
             host.send(
-                serde_json::to_vec(&VideoPromptModelHostReply::Validate("corrected".into()))
-                    .unwrap()
-                    .into(),
+                serde_json::to_vec(&VideoPromptModelHostReply::<()>::Validate(
+                    "corrected".into(),
+                ))
+                .unwrap()
+                .into(),
             )
             .await
             .unwrap();
@@ -343,7 +500,10 @@ mod tests {
                 .await
                 .unwrap();
         };
-        let (result, ()) = tokio::join!(worker.validated_model(&mut validator), send);
+        let (result, ()) = tokio::join!(
+            worker.validated_model::<PreparedVideoPromptGenerationTrace>(&mut validator),
+            send
+        );
         assert_eq!(result.unwrap().response_text, "corrected");
 
         let (worker, host) = tokio::io::duplex(4096);
@@ -355,7 +515,9 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(
-            worker.validated_model(&mut validator).await,
+            worker
+                .validated_model::<PreparedVideoPromptGenerationTrace>(&mut validator)
+                .await,
             Err(AppError::ConfigError(_))
         ));
     }

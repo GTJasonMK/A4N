@@ -1,32 +1,37 @@
-use a4n_llm_context::LlmContextManifest;
-use a4n_video_contract::VideoSegmentWorkflowModeV1;
+use super::model_call::{PreparedVideoModelCall, VideoModelValidator};
+use a4n_domain::{
+    video_prompt::PreparedVideoPromptGenerationTrace, workflow::ClaimExclusiveWorkflowRunInput,
+};
+use a4n_error::AppError;
 use a4n_video_contract::timeline::VideoInsertedSegmentGenerationOptions;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+pub const INSERTED_SEGMENT_PROMPT_NAME: &str = "chapter_video_inserted_segment";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PrepareInsertedSegmentDraftInput {
+pub struct GenerateInsertedSegmentInput {
     pub project_id: i64,
     pub chapter_id: i64,
+    pub root_project_id: i64,
+    pub active_task_id: String,
+    pub retry_of_task_id: Option<String>,
     pub options: VideoInsertedSegmentGenerationOptions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PreparedInsertedSegmentDraft {
-    pub business_key: String,
-    pub workflow_mode: VideoSegmentWorkflowModeV1,
-    pub timeline_id: i64,
-    pub input_fingerprint: Value,
-    pub context: LlmContextManifest,
+pub struct InsertedSegmentGenerationResult {
+    pub workflow_run_id: i64,
+    pub revision: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ValidateInsertedSegmentOutputInput {
-    pub project_id: i64,
-    pub workflow_run_id: i64,
-    pub task_id: String,
-    pub output: String,
+#[async_trait::async_trait]
+pub trait InsertedSegmentHost: Send {
+    async fn begin(&mut self, input: ClaimExclusiveWorkflowRunInput) -> Result<i64, AppError>;
+    async fn model(
+        &mut self,
+        call: PreparedVideoModelCall,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<PreparedVideoPromptGenerationTrace, AppError>;
 }

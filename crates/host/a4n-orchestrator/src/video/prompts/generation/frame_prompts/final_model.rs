@@ -128,7 +128,7 @@ impl FinalVideoPromptHost for FinalModelHost<'_, '_, '_, '_> {
                     .with_span(ProgressSpan::new(60, 90)),
                 progress: &mut self.progress,
                 chunks: &mut self.chunks,
-                structured_progress: video_prompt_progress_spec(is_chat),
+                structured_progress: Some(video_prompt_progress_spec(is_chat)),
             },
             request.call,
             validator,

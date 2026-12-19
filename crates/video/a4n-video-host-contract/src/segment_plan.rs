@@ -1,15 +1,16 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 
 use a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace;
 use a4n_error::AppError;
 use a4n_video_contract::{
-    VIDEO_EXECUTION_CONTRACT_EPOCH, VideoExecutionSceneV3, VideoSegmentExecutionRecipeV1,
-    VideoSegmentPlanV2, VideoShootingScriptIdentityV1, video_segment_identities,
+    VIDEO_EXECUTION_CONTRACT_EPOCH, VideoExecutionSceneV3, VideoSegmentPlanV2,
+    VideoShootingScriptIdentityV1, video_segment_identities,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::preparation::VideoSegmentPlanShot;
+use super::model_call::{VideoModelCall, VideoModelValidator};
+use super::preparation::PreparedVideoPromptMaterials;
 
 mod projection;
 
@@ -49,9 +50,14 @@ pub struct GenerateVideoSegmentPlanInput<'a> {
     pub duration_secs: i32,
     pub aspect_ratio: Cow<'a, str>,
     pub source_metadata: Cow<'a, Value>,
+    pub source_content: Cow<'a, str>,
+    pub chapter_summary: Option<Cow<'a, str>>,
+    pub materials: PreparedVideoPromptMaterials,
+    pub variables: Cow<'a, HashMap<String, Value>>,
+    pub reference_image_ids: Cow<'a, [i64]>,
+    pub rendered_rules: String,
     pub shooting_script_identity: Cow<'a, VideoShootingScriptIdentityV1>,
-    pub scenes: Vec<SegmentPlanScene<'a>>,
-    pub source_span_ids: Vec<String>,
+    pub scenes: Cow<'a, [VideoExecutionSceneV3]>,
     pub source_shot_order: Cow<'a, [String]>,
     pub source_complete: bool,
     pub load_previous_plan: bool,
@@ -59,59 +65,11 @@ pub struct GenerateVideoSegmentPlanInput<'a> {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SegmentPlanScene<'a> {
-    pub context: Value,
-    pub shots: Vec<SegmentPlanShot<'a>>,
-}
-
-impl<'a> TryFrom<&'a VideoExecutionSceneV3> for SegmentPlanScene<'a> {
-    type Error = serde_json::Error;
-
-    fn try_from(scene: &'a VideoExecutionSceneV3) -> Result<Self, Self::Error> {
-        let mut context = serde_json::to_value(scene)?;
-        context
-            .as_object_mut()
-            .expect("scene projection")
-            .remove("shots");
-        Ok(Self {
-            context,
-            shots: scene
-                .shots
-                .iter()
-                .map(|shot| SegmentPlanShot {
-                    validation: shot.into(),
-                    start_state: Cow::Borrowed(&shot.start_state),
-                    camera_start_state: Cow::Borrowed(&shot.camera_start_state),
-                    transition_in: Cow::Borrowed(&shot.transition_in),
-                    end_state: Cow::Borrowed(&shot.end_state),
-                    camera_end_state: Cow::Borrowed(&shot.camera_end_state),
-                    transition_out: Cow::Borrowed(&shot.transition_out),
-                })
-                .collect(),
-        })
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SegmentPlanShot<'a> {
-    pub validation: VideoSegmentPlanShot<'a>,
-    pub start_state: Cow<'a, str>,
-    pub camera_start_state: Cow<'a, str>,
-    pub transition_in: Cow<'a, str>,
-    pub end_state: Cow<'a, str>,
-    pub camera_end_state: Cow<'a, str>,
-    pub transition_out: Cow<'a, str>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum SegmentPlanHostRequest<'a> {
+pub enum SegmentPlanHostRequest {
     Prepare {
         index: usize,
-        source_span_ids: Vec<String>,
-        reference_context: Value,
+        call: Box<VideoModelCall>,
     },
     Generate {
         index: usize,
@@ -120,25 +78,9 @@ pub enum SegmentPlanHostRequest<'a> {
     },
     Save {
         index: usize,
-        recipes: Cow<'a, [VideoSegmentExecutionRecipeV1]>,
+        artifacts: Value,
     },
     Progress(SegmentPlanProgress),
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum SegmentPlanHostReply {
-    Prepared(Option<SegmentPlanShotOutput>),
-    Generated(SegmentPlanShotOutput),
-    Saved(Option<PreparedVideoPromptGenerationTrace>),
-    ProgressAcknowledged,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SegmentPlanShotOutput {
-    pub segments: Vec<VideoSegmentPlanV2>,
-    pub raw: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -168,8 +110,26 @@ pub enum SegmentPlanProgressKind {
 
 #[async_trait::async_trait]
 pub trait SegmentPlanHost: Send {
-    async fn step(
+    async fn prepare(
         &mut self,
-        request: SegmentPlanHostRequest<'_>,
-    ) -> Result<SegmentPlanHostReply, AppError>;
+        index: usize,
+        call: VideoModelCall,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<Option<String>, AppError>;
+
+    async fn generate(
+        &mut self,
+        index: usize,
+        progress_start: u32,
+        progress_end: u32,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<String, AppError>;
+
+    async fn save(
+        &mut self,
+        index: usize,
+        artifacts: Value,
+    ) -> Result<Option<PreparedVideoPromptGenerationTrace>, AppError>;
+
+    async fn progress(&mut self, update: SegmentPlanProgress) -> Result<(), AppError>;
 }

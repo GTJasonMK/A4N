@@ -4,9 +4,6 @@ use serde_json::Value;
 
 use super::{ChapterVideoSourceContext, PromptRenderer, VideoContextPreviousOutput};
 
-pub(in crate::video) const VIDEO_PREVIOUS_OUTPUT_SHOOTING_SCRIPT: &str =
-    "video_previous_output:shooting_script_projection";
-
 pub(in crate::video) struct VideoContextManifestInput<'a> {
     pub prompt_renderer: &'a dyn PromptRenderer,
     pub project_id: i64,

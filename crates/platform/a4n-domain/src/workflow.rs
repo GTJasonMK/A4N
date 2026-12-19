@@ -32,6 +32,14 @@ pub struct UpsertWorkflowRunInput {
     pub error_message: Option<String>,
 }
 
+/// 视频生成等路径的独占 workflow claim 输入。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimExclusiveWorkflowRunInput {
+    pub run: UpsertWorkflowRunInput,
+    pub resume_from_task_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowRunProgressSummary {
     pub current: u32,

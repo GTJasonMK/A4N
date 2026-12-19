@@ -26,7 +26,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 pub const VIDEO_RECORD_WORKER_ID: &str = "video-record-worker";
-pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v32";
+pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v33";
 pub const VIDEO_RECORD_CAPABILITY: &str = "video.record.read";
 pub const VIDEO_RECORD_MUTATION_CAPABILITY: &str = "video.record.mutation";
 pub const VIDEO_PROMPT_CAPABILITY: &str = "video.prompt.read";
@@ -38,7 +38,6 @@ pub const VIDEO_PROMPT_MUTATE_OPERATION: &str = "video.prompt.mutate";
 pub const VIDEO_PROMPT_OPTIMIZE_OPERATION: &str = "video.prompt.optimize";
 pub const VIDEO_PROMPT_GENERATE_OPERATION: &str = "video.prompt.generate";
 pub const VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION: &str = "video.prompt.prepare_materials";
-pub const VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION: &str = "video.prompt.prepare_context";
 pub const VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION: &str = "video.prompt.validate_segment_plan";
 pub const VIDEO_PROMPT_VALIDATE_SOURCE_OPERATION: &str = "video.prompt.validate_source";
 pub const VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION: &str = "video.prompt.prepare_chapter";
@@ -55,9 +54,6 @@ pub const VIDEO_TIMELINE_GET_OPERATION: &str = "video.timeline.get";
 pub const VIDEO_TIMELINE_COMMIT_OPERATION: &str = "video.timeline.commit";
 pub const VIDEO_TIMELINE_MOVE_OPERATION: &str = "video.timeline.move";
 pub const VIDEO_TIMELINE_DELETE_OPERATION: &str = "video.timeline.delete";
-pub const VIDEO_TIMELINE_PREPARE_INSERT_OPERATION: &str = "video.timeline.prepare_insert";
-pub const VIDEO_TIMELINE_VALIDATE_INSERT_OUTPUT_OPERATION: &str =
-    "video.timeline.validate_insert_output";
 pub const VIDEO_ASSEMBLY_RECORDS_OPERATION: &str = "video.assembly.records";
 pub const VIDEO_ASSEMBLY_PREPARE_INSERT_OPERATION: &str = "video.assembly.prepare_insert";
 pub const VIDEO_ASSEMBLY_PREPARE_POSTPROCESS_OPERATION: &str = "video.assembly.prepare_postprocess";
@@ -81,6 +77,14 @@ pub enum VideoPromptGenerationRequest<'a> {
     Frame(GenerateFramePromptInput<'a>),
     Final(GenerateFinalVideoPromptInput<'a>),
     SegmentPlan(GenerateVideoSegmentPlanInput<'a>),
+    Inserted(a4n_video_host_contract::timeline::GenerateInsertedSegmentInput),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum VideoPromptGenerationResult {
+    Prompts(Vec<ChapterVideoPromptRecord>),
+    Inserted(a4n_video_host_contract::timeline::InsertedSegmentGenerationResult),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -90,15 +94,19 @@ pub enum VideoPromptWorkerFrame<'a> {
     Model(FramePromptModelRequest<'a>),
     FinalModel(FinalVideoPromptModelRequest<'a>),
     Validation(Result<serde_json::Value, a4n_worker_contract::WorkerError>),
-    SegmentPlan(SegmentPlanHostRequest<'a>),
-    Result(WorkerResponse<Vec<ChapterVideoPromptRecord>>),
+    SegmentPlan(SegmentPlanHostRequest),
+    BeginInserted(Box<a4n_domain::workflow::ClaimExclusiveWorkflowRunInput>),
+    InsertedModel(Box<a4n_video_host_contract::model_call::PreparedVideoModelCall>),
+    Result(WorkerResponse<VideoPromptGenerationResult>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum VideoPromptModelHostReply {
+pub enum VideoPromptModelHostReply<
+    T = Box<a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace>,
+> {
     Validate(String),
-    Completed(Box<a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace>),
+    Completed(T),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1289,14 +1289,6 @@
       "receiver": "self"
     },
     {
-      "callee": "execute_video_prompt_task",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/task.rs",
-      "function": "run_video_prompt_generation_task",
-      "ordinal": 1,
-      "receiver": "self"
-    },
-    {
       "callee": "execute_workflow_llm_once",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/workflow/llm_once.rs",
@@ -1450,6 +1442,14 @@
     },
     {
       "callee": "generate",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "run_video_prompt",
+      "ordinal": 1,
+      "receiver": "host"
+    },
+    {
+      "callee": "generate",
       "crate": "a4n-image-providers",
       "file": "crates/image/a4n-image-providers/src/factory.rs",
       "function": "generate",
@@ -1479,14 +1479,6 @@
       "function": "run_manga_pipeline_worker",
       "ordinal": 1,
       "receiver": "worker"
-    },
-    {
-      "callee": "generate",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/segment_plan_model.rs",
-      "function": "step",
-      "ordinal": 1,
-      "receiver": "self"
     },
     {
       "callee": "generate",
@@ -1543,6 +1535,14 @@
       "function": "run_boundary_frames",
       "ordinal": 1,
       "receiver": "generation"
+    },
+    {
+      "callee": "generate",
+      "crate": "a4n-video-record-worker",
+      "file": "crates/video/a4n-video-record-worker/src/segment_plan/generation.rs",
+      "function": "run_segment_plan",
+      "ordinal": 1,
+      "receiver": "host"
     },
     {
       "callee": "generate",
@@ -1765,14 +1765,6 @@
       "crate": "a4n-runtime",
       "file": "crates/host/a4n-runtime/src/actions/portrait_generation/host_port.rs",
       "function": "generate_image",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "generate_inserted_segment_draft",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/task.rs",
-      "function": "execute_video_prompt_task",
       "ordinal": 1,
       "receiver": null
     },
@@ -2393,7 +2385,7 @@
       "receiver": null
     },
     {
-      "callee": "render_and_chat_trace_with_context",
+      "callee": "render_json_using",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
       "function": "render_or_restore_json_using",
@@ -2411,13 +2403,21 @@
     {
       "callee": "render_or_restore_json_using",
       "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/inserted_segment.rs",
-      "function": "generate_inserted_segment_draft",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
+      "function": "render_or_restore_prepared_worker_model",
       "ordinal": 1,
       "receiver": null
     },
     {
-      "callee": "render_or_restore_json_using",
+      "callee": "render_or_restore_prepared_worker_model",
+      "crate": "a4n-orchestrator",
+      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/inserted_segment.rs",
+      "function": "model",
+      "ordinal": 1,
+      "receiver": null
+    },
+    {
+      "callee": "render_or_restore_prepared_worker_model",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
       "function": "render_or_restore_worker_model",
@@ -3161,14 +3161,6 @@
       "receiver": null
     },
     {
-      "callee": "run_prompt_task",
-      "crate": "a4n-runtime",
-      "file": "crates/host/a4n-runtime/src/actions/video_generation/generation_task.rs",
-      "function": "start_video_generation_typed",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
       "callee": "run_reference_media_video_generation_validated",
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/generation.rs",
@@ -3239,6 +3231,14 @@
       "function": "run",
       "ordinal": 1,
       "receiver": null
+    },
+    {
+      "callee": "run_segment_plan",
+      "crate": "a4n-video-record-worker",
+      "file": "crates/video/a4n-video-record-worker/src/timeline/ports.rs",
+      "function": "generate_video_segment_plan",
+      "ordinal": 1,
+      "receiver": "self"
     },
     {
       "callee": "run_shooting_script_generation_task",
@@ -3321,12 +3321,36 @@
       "receiver": null
     },
     {
-      "callee": "run_video_prompt_generation_task",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/generation.rs",
-      "function": "run_prompt_task",
+      "callee": "run_video_prompt",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "generate_final_video_prompt",
       "ordinal": 1,
-      "receiver": null
+      "receiver": "self"
+    },
+    {
+      "callee": "run_video_prompt",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "generate_frame_prompt",
+      "ordinal": 1,
+      "receiver": "self"
+    },
+    {
+      "callee": "run_video_prompt",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "generate_inserted_segment_draft",
+      "ordinal": 1,
+      "receiver": "self"
+    },
+    {
+      "callee": "run_video_prompt",
+      "crate": "a4n-host-assembly",
+      "file": "crates/host/a4n-host-assembly/src/rpc/video.rs",
+      "function": "generate_video_segment_plan",
+      "ordinal": 1,
+      "receiver": "self"
     },
     {
       "callee": "run_visual_plan_prompt_generation",
@@ -4101,14 +4125,6 @@
       "crate": "a4n-orchestrator",
       "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
       "function": "render_json_using",
-      "ordinal": 1,
-      "receiver": null
-    },
-    {
-      "callee": "validate_video_trace",
-      "crate": "a4n-orchestrator",
-      "file": "crates/host/a4n-orchestrator/src/video/prompts/generation/frame_prompts/render_restore.rs",
-      "function": "render_or_restore_json_using",
       "ordinal": 1,
       "receiver": null
     },

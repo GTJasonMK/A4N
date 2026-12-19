@@ -2,7 +2,7 @@ use a4n_progress::ProgressMeta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use a4n_domain::workflow::UpsertWorkflowRunInput;
+pub use a4n_domain::workflow::{ClaimExclusiveWorkflowRunInput, UpsertWorkflowRunInput};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -64,11 +64,4 @@ pub struct WorkflowProgressPhaseInput<'a> {
     pub task_id: Option<&'a str>,
     pub message: &'a str,
     pub meta: Option<ProgressMeta>,
-}
-
-/// 视频生成等路径的独占 workflow claim 输入。
-#[derive(Debug, Clone)]
-pub struct ClaimExclusiveWorkflowRunInput {
-    pub run: UpsertWorkflowRunInput,
-    pub resume_from_task_id: Option<String>,
 }

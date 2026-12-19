@@ -572,7 +572,9 @@ where
             workflow_run::Column::CanResume,
             Expr::value(
                 status == "interrupted"
-                    || (unconfirmed && can_resume && matches!(status, "failed" | "cancelled")),
+                    || (clear_active_task
+                        && can_resume
+                        && matches!(status, "failed" | "cancelled")),
             ),
         )
         .col_expr(

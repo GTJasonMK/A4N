@@ -1,27 +1,32 @@
-use std::{borrow::Cow, collections::HashMap};
+#[cfg(test)]
+use std::borrow::Cow;
+use std::collections::HashMap;
 
 #[cfg(test)]
 use a4n_domain::prompt_language::PromptOutputLanguage;
 use a4n_error::AppError;
 use a4n_prompt::rendering::PromptRenderer;
+#[cfg(test)]
 use a4n_video_contract::VideoExecutionShotV3;
+use a4n_video_host_contract::prompt_context::PreparedVideoPromptContext;
 #[cfg(test)]
 use a4n_video_host_contract::prompt_context::{
     FinalPromptMaterials, FinalPromptMode, FramePromptMaterials, FramePromptMode,
 };
+#[cfg(test)]
 use a4n_video_host_contract::{
     preparation::VideoPreparationPort,
-    prompt_context::{
-        PrepareVideoPromptContextInput, PreparedVideoPromptContext, VideoPromptContext,
-    },
+    prompt_context::{PrepareVideoPromptContextInput, VideoPromptContext},
 };
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::json;
 
 use super::VIDEO_CONTEXT_BUILDER_ASSEMBLY_CALL_KEY;
 
+#[cfg(test)]
 #[derive(Clone, Copy)]
 pub(in crate::video) struct VideoPlanningPromptContext<'a> {
-    pub preparation: &'a dyn VideoPreparationPort,
     pub prompt_renderer: &'a dyn PromptRenderer,
     pub project_id: i64,
     pub chapter_summary: Option<&'a str>,
@@ -31,7 +36,6 @@ pub(in crate::video) struct VideoPlanningPromptContext<'a> {
 #[cfg(test)]
 #[derive(Clone, Copy)]
 pub(in crate::video) struct FramePromptContext<'a> {
-    pub preparation: &'a dyn VideoPreparationPort,
     pub prompt_renderer: &'a dyn PromptRenderer,
     pub project_id: i64,
     pub chapter_summary: Option<&'a str>,
@@ -74,7 +78,6 @@ impl<'a> FramePromptContext<'a> {
         mode: FramePromptMode<'_>,
     ) -> Result<String, AppError> {
         render_prompt_context(
-            self.preparation,
             self.prompt_renderer,
             self.project_id,
             VideoPromptContext::Frame {
@@ -90,7 +93,6 @@ impl<'a> FramePromptContext<'a> {
 impl FinalVideoPromptContext<'_> {
     pub(in crate::video) async fn render(self, mode: FinalPromptMode) -> Result<String, AppError> {
         render_prompt_context(
-            self.common.preparation,
             self.common.prompt_renderer,
             self.common.project_id,
             VideoPromptContext::Final {
@@ -108,36 +110,32 @@ impl FinalVideoPromptContext<'_> {
     }
 }
 
+#[cfg(test)]
 pub(in crate::video) async fn build_segment_plan_for_shot_user(
     context: VideoPlanningPromptContext<'_>,
     current_shot: &VideoExecutionShotV3,
 ) -> Result<String, AppError> {
-    let director = &current_shot.director_constraints;
-    let Value::Object(shot) = serde_json::to_value(current_shot)? else {
-        return Err(AppError::InvalidArgument("镜头投影必须为 JSON 对象".into()));
-    };
-    render_prompt_context(
-        context.preparation,
-        context.prompt_renderer,
+    let rules = context
+        .prompt_renderer
+        .render_prompt_for_call(
+            VIDEO_CONTEXT_BUILDER_ASSEMBLY_CALL_KEY,
+            "chapter_video_builder_rules",
+            &HashMap::new(),
+            Some(context.project_id),
+        )
+        .await?;
+    let prepared = a4n_video_record_worker::model_request::prepare_segment_plan_user_context(
         context.project_id,
-        VideoPromptContext::Segment {
-            chapter_summary: context.chapter_summary.map(Cow::Borrowed),
-            style: Cow::Borrowed(context.style),
-            shot,
-            duration_secs: director
-                .video_duration_secs()
-                .map_err(AppError::InvalidArgument)?,
-            aspect_ratio: director
-                .frame
-                .aspect_ratio()
-                .map_err(AppError::InvalidArgument)?,
-        },
-    )
-    .await
+        rules,
+        context.chapter_summary,
+        context.style,
+        current_shot,
+    )?;
+    render_strict_json_user_prompt(context.prompt_renderer, context.project_id, prepared).await
 }
 
+#[cfg(test)]
 async fn render_prompt_context(
-    preparation: &dyn VideoPreparationPort,
     prompt_renderer: &dyn PromptRenderer,
     project_id: i64,
     context: VideoPromptContext<'_>,
@@ -150,13 +148,12 @@ async fn render_prompt_context(
             Some(project_id),
         )
         .await?;
-    let prepared = preparation
-        .prepare_prompt_context(PrepareVideoPromptContextInput {
+    let prepared =
+        a4n_video_record_worker::prepare_prompt_context(&PrepareVideoPromptContextInput {
             project_id,
             rendered_rules,
             context,
-        })
-        .await?;
+        })?;
     render_strict_json_user_prompt(prompt_renderer, project_id, prepared).await
 }
 

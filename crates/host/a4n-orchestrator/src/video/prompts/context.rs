@@ -15,13 +15,13 @@ mod validation;
 pub(in crate::video) use self::builders::{
     FinalVideoPromptContext, FramePromptContext, test_video_preparation,
 };
+#[cfg(test)]
 pub(in crate::video) use self::builders::{
     VideoPlanningPromptContext, build_segment_plan_for_shot_user,
 };
-pub(in crate::video) use self::ledger::{
-    VIDEO_PREVIOUS_OUTPUT_SHOOTING_SCRIPT, VideoContextManifestInput, VideoContextPreviousOutput,
-    build_video_context_manifest, record_prompt_dependencies,
-};
+pub(in crate::video) use self::ledger::record_prompt_dependencies;
+#[cfg(test)]
+pub(in crate::video) use self::ledger::{VideoContextManifestInput, build_video_context_manifest};
 pub(in crate::video) use self::validation::validate_prompt_options;
 pub(in crate::video) use self::validation::validate_prompt_options_with_reference_limit;
 

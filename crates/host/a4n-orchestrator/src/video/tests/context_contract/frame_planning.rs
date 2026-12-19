@@ -95,7 +95,6 @@ fn frame_prompt_builders_require_sectioned_image_prompt_text() {
 fn planning_prompt_builders_include_safe_visual_rewrite_rule() {
     let engine = prompt_engine();
     let context = super::super::prompts::context::VideoPlanningPromptContext {
-        preparation: test_video_preparation(),
         prompt_renderer: &engine,
         project_id: PROMPT_PROJECT_ID,
         chapter_summary: None,

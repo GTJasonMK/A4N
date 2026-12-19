@@ -3,25 +3,27 @@ use a4n_db::TransactionTrait;
 use a4n_db::generation::GenerationTaskPersistenceError;
 use a4n_domain::generation::GenerationTaskCheckpointRecord;
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
-use a4n_domain::workflow::{WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_RUNNING};
+use a4n_domain::workflow::{
+    ClaimExclusiveWorkflowRunInput, UpsertWorkflowRunInput, WORKFLOW_STATUS_CANCELLED,
+    WORKFLOW_STATUS_RUNNING,
+};
 use a4n_llm_context::{
     COMPRESSION_FULL_RAW, LlmContextLedger, LlmContextLedgerPackDraft, LlmContextLedgerPackInput,
+    LlmContextManifest,
 };
 use a4n_video_contract::prompt_text::{
     MIN_PROVIDER_MOTION_PROMPT_CHARS, MIN_PROVIDER_VISUAL_PROMPT_CHARS,
 };
+use a4n_video_host_contract::model_call::{PreparedVideoModelCall, VideoModelValidator};
 use a4n_video_host_contract::preparation::{
     PrepareAssemblyInsertInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
     PrepareVideoPromptMaterialsInput, PreparedAssemblyInsert, PreparedChapterVideo,
     PreparedReferenceMediaVideo, PreparedVideoPromptMaterials, PublishChapterVideoPromptsInput,
     ValidateChapterVideosInput, ValidateVideoSegmentPlanInput, VideoPreparationPort,
 };
-use a4n_video_host_contract::prompt_context::{
-    PrepareVideoPromptContextInput, PreparedVideoPromptContext,
-};
 use a4n_video_host_contract::timeline::{
-    PrepareInsertedSegmentDraftInput, PreparedInsertedSegmentDraft,
-    ValidateInsertedSegmentOutputInput,
+    GenerateInsertedSegmentInput, INSERTED_SEGMENT_PROMPT_NAME, InsertedSegmentGenerationResult,
+    InsertedSegmentHost,
 };
 use std::collections::BTreeSet;
 
@@ -106,13 +108,6 @@ impl VideoPreparationPort for VideoRecordApplication {
         self.run_segment_plan(user_id, input, host).await
     }
 
-    async fn prepare_prompt_context(
-        &self,
-        input: PrepareVideoPromptContextInput<'_>,
-    ) -> Result<PreparedVideoPromptContext, AppError> {
-        crate::prompt_context::prepare_prompt_context(&input)
-    }
-
     async fn validate_video_segment_plan(
         &self,
         input: ValidateVideoSegmentPlanInput<'_>,
@@ -153,16 +148,139 @@ impl VideoPreparationPort for VideoRecordApplication {
         self.validate_chapter_video_batch(user_id, input).await
     }
 
+    async fn generate_inserted_segment_draft(
+        &self,
+        user_id: i64,
+        input: GenerateInsertedSegmentInput,
+        host: &mut dyn InsertedSegmentHost,
+    ) -> Result<InsertedSegmentGenerationResult, AppError> {
+        let GenerateInsertedSegmentInput {
+            project_id,
+            chapter_id,
+            root_project_id,
+            active_task_id,
+            retry_of_task_id,
+            options,
+        } = input;
+        let task = self
+            .live_inserted_segment_task(user_id, project_id, &active_task_id)
+            .await?;
+        if task.root_project_id != Some(root_project_id) {
+            return Err(AppError::Forbidden("插入片段生成任务的根项目不匹配".into()));
+        }
+        let PreparedInsertedSegmentDraft {
+            business_key,
+            workflow_mode,
+            timeline_id,
+            input_fingerprint,
+            context,
+        } = self
+            .prepare_inserted_segment_draft(user_id, project_id, chapter_id, options)
+            .await?;
+        let payload = context
+            .packs
+            .first()
+            .and_then(|pack| pack.variants.first())
+            .ok_or_else(|| AppError::ConfigError("插入片段模型请求缺少输入资料".into()))?;
+        let variables = HashMap::from([("payload".into(), payload.canonical_content_json.clone())]);
+        let revision = source_text_hash(&serde_json::to_string(&input_fingerprint)?);
+        let workflow_run_id = host
+            .begin(ClaimExclusiveWorkflowRunInput {
+                run: UpsertWorkflowRunInput {
+                    business_key,
+                    workflow_kind: INSERTED_SEGMENT_WORKFLOW_KIND.into(),
+                    project_id: Some(project_id),
+                    root_project_id: Some(root_project_id),
+                    source_snapshot_id: None,
+                    scope_table: Some(VIDEO_TIMELINE_SCOPE_TABLE.into()),
+                    scope_id: Some(timeline_id),
+                    chapter_id: Some(chapter_id),
+                    mode: Some(workflow_mode.as_str().into()),
+                    input_fingerprint_json: Some(input_fingerprint.clone()),
+                    status: WORKFLOW_STATUS_RUNNING.into(),
+                    current_step_key: Some(INSERTED_SEGMENT_CHECKPOINT_KEY.into()),
+                    active_task_id: Some(active_task_id.clone()),
+                    can_resume: true,
+                    resume_block_reason: None,
+                    error_message: None,
+                },
+                resume_from_task_id: retry_of_task_id,
+            })
+            .await?;
+        let trace = host
+            .model(
+                PreparedVideoModelCall {
+                    prompt_name: INSERTED_SEGMENT_PROMPT_NAME.into(),
+                    variables,
+                    context_manifest: context,
+                    fingerprint: input_fingerprint,
+                    call_key: INSERTED_SEGMENT_CHECKPOINT_KEY.into(),
+                    call_order: 100,
+                    temperature: 0.45,
+                    checkpoint_context: "插入片段草稿断点".into(),
+                },
+                &mut InsertedSegmentValidator {
+                    service: self,
+                    user_id,
+                    project_id,
+                    workflow_run_id,
+                    task_id: &active_task_id,
+                },
+            )
+            .await?;
+        if trace.workflow_run_id != Some(workflow_run_id)
+            || trace.prompt_name != INSERTED_SEGMENT_PROMPT_NAME
+        {
+            return Err(AppError::ConfigError(
+                "插入片段模型回执与当前工作流不匹配".into(),
+            ));
+        }
+        Ok(InsertedSegmentGenerationResult {
+            workflow_run_id,
+            revision,
+        })
+    }
+}
+
+struct PreparedInsertedSegmentDraft {
+    business_key: String,
+    workflow_mode: a4n_video_contract::VideoSegmentWorkflowModeV1,
+    timeline_id: i64,
+    input_fingerprint: Value,
+    context: LlmContextManifest,
+}
+
+struct InsertedSegmentValidator<'a> {
+    service: &'a VideoRecordApplication,
+    user_id: i64,
+    project_id: i64,
+    workflow_run_id: i64,
+    task_id: &'a str,
+}
+
+#[async_trait::async_trait]
+impl VideoModelValidator for InsertedSegmentValidator<'_> {
+    async fn validate(&mut self, raw: &str) -> Result<Value, AppError> {
+        self.service
+            .validate_inserted_segment_output(
+                self.user_id,
+                self.project_id,
+                self.workflow_run_id,
+                self.task_id,
+                raw,
+            )
+            .await
+    }
+}
+
+impl VideoRecordApplication {
     async fn prepare_inserted_segment_draft(
         &self,
         user_id: i64,
-        input: PrepareInsertedSegmentDraftInput,
+        project_id: i64,
+        chapter_id: i64,
+        options: a4n_video_contract::timeline::VideoInsertedSegmentGenerationOptions,
     ) -> Result<PreparedInsertedSegmentDraft, AppError> {
-        let PrepareInsertedSegmentDraftInput {
-            project_id,
-            chapter_id,
-            options,
-        } = input;
         options.validate()?;
         self.verify_editor(project_id, user_id).await?;
         let source = self
@@ -312,24 +430,25 @@ impl VideoPreparationPort for VideoRecordApplication {
     async fn validate_inserted_segment_output(
         &self,
         user_id: i64,
-        input: ValidateInsertedSegmentOutputInput,
+        project_id: i64,
+        workflow_run_id: i64,
+        task_id: &str,
+        output: &str,
     ) -> Result<Value, AppError> {
         let task = self
-            .live_inserted_segment_task(user_id, input.project_id, &input.task_id)
+            .live_inserted_segment_task(user_id, project_id, task_id)
             .await?;
-        if task.workflow_run_id != Some(input.workflow_run_id) {
+        if task.workflow_run_id != Some(workflow_run_id) {
             return Err(AppError::Forbidden(
                 "插入片段工作流与当前生成任务不匹配".into(),
             ));
         }
-        let run = a4n_db::workflow::workflow_run_summary_by_id(
-            self.database.executor(),
-            input.workflow_run_id,
-        )
-        .await?;
+        let run =
+            a4n_db::workflow::workflow_run_summary_by_id(self.database.executor(), workflow_run_id)
+                .await?;
         if run.workflow_kind != INSERTED_SEGMENT_WORKFLOW_KIND
-            || run.project_id != Some(input.project_id)
-            || run.active_task_id.as_deref() != Some(input.task_id.as_str())
+            || run.project_id != Some(project_id)
+            || run.active_task_id.as_deref() != Some(task_id)
             || run.status != WORKFLOW_STATUS_RUNNING
         {
             if run.status == WORKFLOW_STATUS_CANCELLED {
@@ -356,12 +475,9 @@ impl VideoPreparationPort for VideoRecordApplication {
         let language = PromptOutputLanguage::from_code(&fingerprint.payload.prompt_output_language)
             .map_err(|error| invalid_fingerprint(error.into()))?;
         Ok(serde_json::to_value(
-            InsertedSegmentDraft::parse_and_validate(&input.output, language)?,
+            InsertedSegmentDraft::parse_and_validate(output, language)?,
         )?)
     }
-}
-
-impl VideoRecordApplication {
     async fn live_inserted_segment_task(
         &self,
         user_id: i64,

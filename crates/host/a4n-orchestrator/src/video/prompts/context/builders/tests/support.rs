@@ -14,7 +14,7 @@ use a4n_video_host_contract::prompt_context::{
 
 use super::{
     FinalVideoPromptContext, FramePromptContext, VideoPlanningPromptContext,
-    build_segment_plan_for_shot_user, render_strict_json_user_prompt, test_video_preparation,
+    build_segment_plan_for_shot_user, render_strict_json_user_prompt,
 };
 
 const PROJECT_ID: i64 = 1;
@@ -42,7 +42,6 @@ fn planning_context<'a>(
     style: &'a str,
 ) -> VideoPlanningPromptContext<'a> {
     VideoPlanningPromptContext {
-        preparation: test_video_preparation(),
         prompt_renderer,
         project_id: PROJECT_ID,
         chapter_summary: None,
@@ -66,7 +65,6 @@ macro_rules! final_video_context {
     ) => {
         FinalVideoPromptContext {
             common: FramePromptContext {
-                preparation: test_video_preparation(),
                 prompt_renderer: $prompt_renderer,
                 project_id: PROJECT_ID,
                 chapter_summary: None,
@@ -97,7 +95,6 @@ macro_rules! frame_prompt_context {
         $reference_ids:expr $(,)?
     ) => {
         FramePromptContext {
-            preparation: test_video_preparation(),
             prompt_renderer: $prompt_renderer,
             project_id: PROJECT_ID,
             chapter_summary: None,

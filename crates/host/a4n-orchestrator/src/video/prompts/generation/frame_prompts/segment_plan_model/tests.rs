@@ -3,7 +3,11 @@ use a4n_domain::source_spans::SourceSpan;
 use a4n_video_contract::{
     VideoExecutionProjectionV3, VideoSegmentPlanV2, VideoShootingScriptIdentityV1,
 };
+use a4n_video_host_contract::preparation::{
+    VideoSegmentPlanShotSource, VideoSegmentPlanValidation,
+};
 use a4n_video_record_worker::validate_video_segment_plan;
+use serde_json::json;
 
 fn single_shot_projection(
     source_span_id: &str,
@@ -54,10 +58,11 @@ fn validate_raw_shot(
         .iter()
         .map(|span| span.id.clone())
         .collect::<Vec<_>>();
-    validate_video_segment_plan(
-        segment_plan_shot_input(1, projection.shot("shot-1").unwrap(), &allowed, raw.into())
-            .validation,
-    )
+    validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
+        shot: projection.shot("shot-1").unwrap().into(),
+        source_span_ids: allowed,
+        source: VideoSegmentPlanShotSource::Generated { output: raw.into() },
+    })
 }
 
 #[test]

@@ -23,7 +23,7 @@ use a4n_video_host_contract::{
         FinalVideoPromptHost, FinalVideoPromptModelRequest, GenerateFinalVideoPromptInput,
         VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
     },
-    model_call::{VideoModelCall, build_video_context_packs, video_prompt_variables},
+    model_call::VideoModelCall,
     preparation::{
         PrepareVideoPromptMaterialsInput, PublishChapterVideoPromptsInput, VideoPreparationPort,
         VideoPromptMaterialScope,
@@ -39,6 +39,7 @@ use a4n_video_host_contract::{
 use serde_json::{Value, json};
 
 use crate::VideoRecordApplication;
+use crate::model_request::{build_video_context_packs, video_prompt_variables};
 
 mod drafts;
 mod frames;

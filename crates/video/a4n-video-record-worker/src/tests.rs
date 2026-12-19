@@ -94,68 +94,29 @@ async fn chapter_preparation_routes_require_a_user_and_matching_scope() {
     assert_eq!(envelope.error.unwrap().code, WorkerErrorCode::Unauthorized);
 }
 
-#[tokio::test]
-async fn prompt_context_rpc_requires_runtime_identity_and_validates_input() {
-    use a4n_video_host_contract::prompt_context::PreparedVideoPromptContext;
-    use a4n_video_record_worker_contract::VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION;
-    use a4n_worker_contract::{WorkerErrorCode, WorkerResponse};
-    use axum::{body::Body, extract::Request, http::header::CONTENT_TYPE};
-
-    let worker = VideoRecordWorker::new(
-        a4n_db::DatabaseConnection::Disconnected,
-        VIDEO_RECORD_WORKER_ID,
-        "test",
+#[test]
+fn prompt_context_rejects_duplicate_reference_images() {
+    let input = serde_json::from_value(json!({
+        "project_id": 9,
+        "rendered_rules": json!({
+            "task_instruction_chapter_video_first_frame_prompts": "test"
+        }).to_string(),
+        "context": {"frame": {
+            "mode": "first_frame",
+            "input": {
+                "chapter_summary": null, "chapter_analysis": null,
+                "segment_plan": {"segments": [{"segment_number": 1}]},
+                "available_assets": [],
+                "style": "test", "prompt_output_language": "zh_cn", "aspect_ratio": "16:9",
+                "reference_ids": [2, 2]
+            }
+        }}
+    }))
+    .unwrap();
+    let error = crate::prepare_prompt_context(&input).unwrap_err();
+    assert!(
+        matches!(error, a4n_error::AppError::InvalidArgument(ref message) if message.contains("重复图片 ID：2"))
     );
-    let mut request = user_request(
-        7,
-        9,
-        VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION,
-        json!({
-            "project_id": 9,
-            "rendered_rules": json!({
-                "task_instruction_chapter_video_first_frame_prompts": "test"
-            }).to_string(),
-            "context": {"frame": {
-                "mode": "first_frame",
-                "input": {
-                    "chapter_summary": null, "chapter_analysis": null,
-                    "segment_plan": {"segments": [{"segment_number": 1}]},
-                    "available_assets": [],
-                    "style": "test", "prompt_output_language": "zh_cn", "aspect_ratio": "16:9",
-                    "reference_ids": [2, 2]
-                }
-            }}
-        }),
-    );
-    let state = &worker.state;
-    let invoke = async |request: &WorkerEnvelope<Value>| {
-        let request = Request::builder()
-            .header(CONTENT_TYPE, "application/json")
-            .header(WORKER_AUTH_HEADER, "test")
-            .body(Body::from(serde_json::to_vec(request).unwrap()))
-            .unwrap();
-        let response = crate::prompt_context::prepare(State(state.clone()), request).await;
-        let bytes = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        serde_json::from_slice::<WorkerResponse<PreparedVideoPromptContext>>(&bytes)
-            .unwrap()
-            .error
-            .unwrap()
-    };
-
-    assert_eq!(invoke(&request).await.code, WorkerErrorCode::Unauthorized);
-    request.principal = WorkerPrincipal {
-        kind: WorkerPrincipalKind::Service,
-        subject: "runtime".into(),
-    };
-    request.project_id = Some(10);
-    assert_eq!(invoke(&request).await.code, WorkerErrorCode::InvalidRequest);
-    request.project_id = Some(9);
-    let error = invoke(&request).await;
-    assert_eq!(error.code, WorkerErrorCode::InvalidRequest);
-    assert!(error.message.contains("重复图片 ID：2"));
-    assert!(!error.retryable);
 }
 
 #[tokio::test]

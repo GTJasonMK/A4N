@@ -1,17 +1,21 @@
 use std::borrow::Cow;
 
+use a4n_domain::source_spans::source_spans_for_content;
 use a4n_domain::video_prompt as chapter_video_prompt;
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use a4n_error::AppError;
+use a4n_video_host_contract::preparation::{
+    PrepareVideoPromptMaterialsInput, VideoPromptMaterialScope,
+};
 use a4n_video_host_contract::segment_plan::{
-    GenerateVideoSegmentPlanInput, SegmentPlanScene, VIDEO_SEGMENT_PLAN_PROGRESS_MESSAGE,
+    GenerateVideoSegmentPlanInput, VIDEO_SEGMENT_PLAN_PROGRESS_MESSAGE,
     VIDEO_SEGMENT_PLAN_WORKFLOW_KIND,
 };
 
 use crate::video::ChapterVideoPromptStageInput;
 use crate::video::prompts::generation::frame_prompts::{
-    PreparedVideoPromptInputs, ReusableSharedSegmentPlanQuery, SHARED_SEGMENT_PLAN_CONTEXT,
-    VideoPromptChunk, VideoPromptProgress, ensure_no_existing_segment_plan_before_new_planning,
+    ReusableSharedSegmentPlanQuery, SHARED_SEGMENT_PLAN_CONTEXT, VideoPromptChunk,
+    VideoPromptProgress, ensure_no_existing_segment_plan_before_new_planning,
     ensure_segment_plan_generation_can_start, report_video_prompt_progress,
     reusable_shared_segment_plan,
     segment_plan_model::{SegmentPlanModelHost, SegmentPlanModelInput},
@@ -38,29 +42,37 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_share
         options,
         cancel_token,
     } = stage;
-    let PreparedVideoPromptInputs {
-        source_metadata,
-        source_spans,
+    let options = super::super::validate_prompt_options(options)?;
+    let source_metadata = super::super::video_source_metadata(&source);
+    let materials = service
+        .video_preparation
+        .prepare_prompt_materials(
+            user_id,
+            PrepareVideoPromptMaterialsInput {
+                project_id,
+                chapter_id,
+                source: source.into(),
+                reference_image_ids: options.reference_image_ids.as_slice().into(),
+                video_library_image_ids: options.video_library_image_ids.as_slice().into(),
+                scope: VideoPromptMaterialScope::Chapter {
+                    include_project_context: true,
+                },
+            },
+        )
+        .await?;
+    let source_spans =
+        source_spans_for_content(chapter_id, materials.chapter_number, source.content);
+    let crate::video::ChapterVideoPromptOptions {
         regenerate_existing,
         style,
         prompt_output_language,
         duration_secs,
         aspect_ratio,
-        project_context,
-        vars,
         workflow_run_id,
         target_narrative_unit_index,
-    } = service
-        .prepare_video_prompt_inputs(
-            user_id,
-            project_id,
-            chapter_id,
-            &source,
-            variables,
-            super::super::validate_prompt_options(options)?,
-            true,
-        )
-        .await?;
+        reference_image_ids,
+        ..
+    } = options;
 
     let incremental_unit = target_narrative_unit_index.is_some();
     let reusable_segment = if regenerate_existing || incremental_unit {
@@ -133,18 +145,25 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_share
     if cancel_token.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
         return Err(AppError::Cancelled);
     }
+    let rendered_rules = prompt_renderer
+        .render_prompt_for_call(
+            crate::video::prompts::context::VIDEO_CONTEXT_BUILDER_ASSEMBLY_CALL_KEY,
+            "chapter_video_builder_rules",
+            &Default::default(),
+            Some(project_id),
+        )
+        .await?;
     let mut host = SegmentPlanModelHost::new(
         SegmentPlanModelInput {
             service,
             prompt_renderer,
             project_id,
             workflow_run_id,
-            source,
-            source_spans: &source_spans,
-            projection: &prepared.projection,
-            project_context: project_context.as_ref(),
-            variables: &vars,
-            style: &style,
+            shot_ids: prepared
+                .projection
+                .shots()
+                .map(|shot| shot.source_shot_id.as_str())
+                .collect(),
             cancel_token,
         },
         progress,
@@ -163,16 +182,16 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_share
                 duration_secs,
                 aspect_ratio: Cow::Borrowed(&aspect_ratio),
                 source_metadata: Cow::Borrowed(&source_metadata),
+                source_content: Cow::Borrowed(source.content),
+                chapter_summary: source.summary.map(Cow::Borrowed),
+                materials,
+                variables: Cow::Borrowed(variables),
+                reference_image_ids: Cow::Owned(reference_image_ids),
+                rendered_rules,
                 shooting_script_identity: Cow::Borrowed(
                     &prepared.projection.shooting_script_identity,
                 ),
-                scenes: prepared
-                    .projection
-                    .scenes
-                    .iter()
-                    .map(SegmentPlanScene::try_from)
-                    .collect::<Result<_, _>>()?,
-                source_span_ids: source_spans.iter().map(|span| span.id.clone()).collect(),
+                scenes: Cow::Borrowed(&prepared.projection.scenes),
                 source_shot_order: Cow::Owned(prepared.source_shot_order),
                 source_complete: prepared.source_complete,
                 load_previous_plan,

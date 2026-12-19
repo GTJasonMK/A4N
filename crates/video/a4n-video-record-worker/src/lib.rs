@@ -35,7 +35,7 @@ mod assembly;
 mod chapter_generation;
 mod final_prompt;
 mod frame_generation;
-mod model_request;
+pub mod model_request;
 mod mutations;
 mod prompt_context;
 mod prompt_generation;
@@ -50,6 +50,7 @@ mod segment_plan;
 mod timeline;
 mod timeline_routes;
 
+pub use self::prompt_context::prepare_prompt_context;
 pub use self::segment_plan::validate_video_segment_plan;
 
 const WORKER_ADDR_ENV: &str = "A4N_VIDEO_RECORD_WORKER_ADDR";

@@ -1,30 +1,25 @@
-use std::collections::HashMap;
-
 use a4n_api_contract::video::VideoInsertedSegmentGenerationOptions;
-use a4n_domain::source_text_hash;
+use a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace;
+use a4n_domain::workflow::{ClaimExclusiveWorkflowRunInput, WORKFLOW_STATUS_RUNNING};
 use a4n_error::AppError;
 use a4n_prompt::rendering::PromptRenderer;
 use a4n_service_protocol::GenerationResultRef;
 use a4n_video_contract::timeline::{
     INSERTED_SEGMENT_CHECKPOINT_KEY, INSERTED_SEGMENT_WORKFLOW_KIND, VIDEO_TIMELINE_SCOPE_TABLE,
 };
+use a4n_video_host_contract::model_call::{PreparedVideoModelCall, VideoModelValidator};
 use a4n_video_host_contract::timeline::{
-    PrepareInsertedSegmentDraftInput, PreparedInsertedSegmentDraft,
-    ValidateInsertedSegmentOutputInput,
+    GenerateInsertedSegmentInput, INSERTED_SEGMENT_PROMPT_NAME, InsertedSegmentHost,
 };
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    OrchestratorContext,
-    workflow::{ClaimExclusiveWorkflowRunInput, UpsertWorkflowRunInput, WORKFLOW_STATUS_RUNNING},
-};
+use crate::OrchestratorContext;
 
 use super::{
-    RenderOrRestoreJsonWithValidationInput, VideoPromptChunk, VideoPromptProgress,
-    VideoPromptStepProgress, render_or_restore_json_using, report_video_prompt_progress,
+    VideoPromptChunk, VideoPromptProgress, VideoPromptStepProgress, WorkerModelExecution,
+    render_or_restore_prepared_worker_model, report_video_prompt_progress,
 };
-
-const INSERTED_SEGMENT_PROMPT_NAME: &str = "chapter_video_inserted_segment";
 
 pub(in crate::video) async fn generate_inserted_segment_draft(
     service: &OrchestratorContext,
@@ -36,119 +31,139 @@ pub(in crate::video) async fn generate_inserted_segment_draft(
     retry_of_task_id: Option<&str>,
     options: VideoInsertedSegmentGenerationOptions,
     prompt_renderer: &dyn PromptRenderer,
-    mut progress: Option<VideoPromptProgress<'_>>,
-    mut chunks: Option<VideoPromptChunk<'_>>,
+    progress: Option<VideoPromptProgress<'_>>,
+    chunks: Option<VideoPromptChunk<'_>>,
     cancel_token: &CancellationToken,
 ) -> Result<GenerationResultRef, AppError> {
     if cancel_token.is_cancelled() {
         return Err(AppError::Cancelled);
     }
-    let PreparedInsertedSegmentDraft {
-        business_key,
-        workflow_mode,
-        timeline_id,
-        input_fingerprint,
-        context,
-    } = service
+    let mut host = InsertedModelHost {
+        service,
+        project_id,
+        chapter_id,
+        root_project_id,
+        active_task_id,
+        retry_of_task_id,
+        prompt_renderer,
+        progress,
+        chunks,
+        cancel_token,
+        registered: None,
+    };
+    let output = service
         .video_preparation
-        .prepare_inserted_segment_draft(
+        .generate_inserted_segment_draft(
             user_id,
-            PrepareInsertedSegmentDraftInput {
+            GenerateInsertedSegmentInput {
                 project_id,
                 chapter_id,
+                root_project_id,
+                active_task_id: active_task_id.into(),
+                retry_of_task_id: retry_of_task_id.map(str::to_owned),
                 options,
             },
+            &mut host,
         )
         .await?;
-    if cancel_token.is_cancelled() {
-        return Err(AppError::Cancelled);
+    if host.registered.as_ref().map(|(id, _)| *id) != Some(output.workflow_run_id) {
+        return Err(AppError::ConfigError(
+            "插入片段 Worker 返回了不匹配的工作流".into(),
+        ));
     }
-    // The same payload drives template rendering and the model context pack.
-    let payload = context
-        .packs
-        .first()
-        .and_then(|pack| pack.variants.first())
-        .ok_or_else(|| AppError::ConfigError("插入片段模型请求缺少输入资料".into()))?;
-    let variables = HashMap::from([("payload".into(), payload.canonical_content_json.clone())]);
-    let revision = source_text_hash(&serde_json::to_string(&input_fingerprint)?);
-    let workflow_run_id = service
-        .claim_exclusive_workflow_run(ClaimExclusiveWorkflowRunInput {
-            run: UpsertWorkflowRunInput {
-                business_key,
-                workflow_kind: INSERTED_SEGMENT_WORKFLOW_KIND.into(),
-                project_id: Some(project_id),
-                root_project_id: Some(root_project_id),
-                source_snapshot_id: None,
-                scope_table: Some(VIDEO_TIMELINE_SCOPE_TABLE.into()),
-                scope_id: Some(timeline_id),
-                chapter_id: Some(chapter_id),
-                mode: Some(workflow_mode.as_str().into()),
-                input_fingerprint_json: Some(input_fingerprint.clone()),
-                status: WORKFLOW_STATUS_RUNNING.into(),
-                current_step_key: Some(INSERTED_SEGMENT_CHECKPOINT_KEY.into()),
-                active_task_id: Some(active_task_id.into()),
-                can_resume: true,
-                resume_block_reason: None,
-                error_message: None,
-            },
-            resume_from_task_id: retry_of_task_id.map(str::to_owned),
-        })
-        .await?
-        .id;
-    let result = async {
-        if cancel_token.is_cancelled() {
+    Ok(GenerationResultRef {
+        kind: INSERTED_SEGMENT_CHECKPOINT_KEY.into(),
+        id: output.workflow_run_id.to_string(),
+        revision: output.revision,
+    })
+}
+
+struct InsertedModelHost<'a, 'progress, 'chunk> {
+    service: &'a OrchestratorContext,
+    project_id: i64,
+    chapter_id: i64,
+    root_project_id: i64,
+    active_task_id: &'a str,
+    retry_of_task_id: Option<&'a str>,
+    prompt_renderer: &'a dyn PromptRenderer,
+    progress: Option<VideoPromptProgress<'progress>>,
+    chunks: Option<VideoPromptChunk<'chunk>>,
+    cancel_token: &'a CancellationToken,
+    registered: Option<(i64, Value)>,
+}
+
+#[async_trait::async_trait]
+impl InsertedSegmentHost for InsertedModelHost<'_, '_, '_> {
+    async fn begin(&mut self, input: ClaimExclusiveWorkflowRunInput) -> Result<i64, AppError> {
+        if self.cancel_token.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        report_video_prompt_progress(&mut progress, 10, 100, "已准备插入片段前后项和视觉锚点")?;
-        render_or_restore_json_using(
-            RenderOrRestoreJsonWithValidationInput {
-                service,
-                workflow_run_id,
-                call_key: INSERTED_SEGMENT_CHECKPOINT_KEY.into(),
-                call_order: 100,
-                input_fingerprint_json: input_fingerprint,
-                prompt_renderer,
-                prompt_name: INSERTED_SEGMENT_PROMPT_NAME,
-                project_id,
-                variables: &variables,
-                context_manifest: context,
-                temperature: 0.45,
-                cancel_token: Some(cancel_token),
-                step: VideoPromptStepProgress::new(20, 100, "正在生成插入片段描述"),
-                progress: &mut progress,
-                chunks: &mut chunks,
-                structured_progress: None,
-                checkpoint_context: "插入片段草稿断点",
-            },
-            |raw| {
-                service.video_preparation.validate_inserted_segment_output(
-                    user_id,
-                    ValidateInsertedSegmentOutputInput {
-                        project_id,
-                        workflow_run_id,
-                        task_id: active_task_id.into(),
-                        output: raw.into(),
-                    },
-                )
-            },
-            |draft| Ok(draft.clone()),
-        )
-        .await?;
-        Ok(GenerationResultRef {
-            kind: INSERTED_SEGMENT_CHECKPOINT_KEY.into(),
-            id: workflow_run_id.to_string(),
-            revision,
-        })
+        let run = &input.run;
+        if self.registered.is_some()
+            || run.workflow_kind != INSERTED_SEGMENT_WORKFLOW_KIND
+            || run.project_id != Some(self.project_id)
+            || run.root_project_id != Some(self.root_project_id)
+            || run.chapter_id != Some(self.chapter_id)
+            || run.scope_table.as_deref() != Some(VIDEO_TIMELINE_SCOPE_TABLE)
+            || run.active_task_id.as_deref() != Some(self.active_task_id)
+            || run.status != WORKFLOW_STATUS_RUNNING
+            || run.current_step_key.as_deref() != Some(INSERTED_SEGMENT_CHECKPOINT_KEY)
+            || input.resume_from_task_id.as_deref() != self.retry_of_task_id
+        {
+            return Err(AppError::Forbidden(
+                "插入片段 Worker 的工作流登记与当前任务不匹配".into(),
+            ));
+        }
+        let fingerprint = run
+            .input_fingerprint_json
+            .clone()
+            .ok_or_else(|| AppError::ConfigError("插入片段工作流缺少指纹".into()))?;
+        let id = self.service.claim_exclusive_workflow_run(input).await?.id;
+        self.registered = Some((id, fingerprint));
+        report_video_prompt_progress(
+            &mut self.progress,
+            10,
+            100,
+            "已准备插入片段前后项和视觉锚点",
+        )?;
+        Ok(id)
     }
-    .await;
-    let result = service
-        .finalize_workflow_result(workflow_run_id, result, "插入片段草稿生成")
-        .await?;
-    report_video_prompt_progress(
-        &mut progress,
-        100,
-        100,
-        "插入片段草稿已就绪，可提交到时间线",
-    )?;
-    Ok(result)
+
+    async fn model(
+        &mut self,
+        call: PreparedVideoModelCall,
+        validator: &mut dyn VideoModelValidator,
+    ) -> Result<PreparedVideoPromptGenerationTrace, AppError> {
+        if self.cancel_token.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let (workflow_run_id, fingerprint) = self
+            .registered
+            .as_ref()
+            .ok_or_else(|| AppError::ConfigError("插入片段工作流尚未登记".into()))?;
+        if call.prompt_name != INSERTED_SEGMENT_PROMPT_NAME
+            || call.call_key != INSERTED_SEGMENT_CHECKPOINT_KEY
+            || &call.fingerprint != fingerprint
+        {
+            return Err(AppError::Forbidden(
+                "插入片段模型请求与当前工作流不匹配".into(),
+            ));
+        }
+        render_or_restore_prepared_worker_model(
+            WorkerModelExecution {
+                service: self.service,
+                workflow_run_id: *workflow_run_id,
+                project_id: self.project_id,
+                prompt_renderer: self.prompt_renderer,
+                cancel_token: Some(self.cancel_token),
+                step: VideoPromptStepProgress::new(20, 100, "正在生成插入片段描述"),
+                progress: &mut self.progress,
+                chunks: &mut self.chunks,
+                structured_progress: None,
+            },
+            call,
+            validator,
+        )
+        .await
+    }
 }

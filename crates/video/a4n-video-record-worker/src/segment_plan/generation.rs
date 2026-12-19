@@ -3,24 +3,34 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use a4n_domain::video_prompt::ChapterVideoPromptRecord;
+use a4n_domain::{
+    prompt_language::PromptOutputLanguage,
+    source_spans::{source_span_context_excerpt, source_spans_for_content},
+    video_prompt::ChapterVideoPromptRecord,
+};
 use a4n_error::AppError;
 use a4n_progress::ProgressSpan;
 use a4n_video_contract::{
-    VideoSegmentPlanV2, VideoShootingScriptIdentityV1, carry_forward_video_segment_recipes,
+    VIDEO_SEGMENT_RECIPES_METADATA_KEY, VideoExecutionShotV3, VideoSegmentPlanV2,
+    VideoShootingScriptIdentityV1, carry_forward_video_segment_recipes,
     default_video_segment_recipes,
 };
 use a4n_video_host_contract::{
+    model_call::{VideoModelCall, VideoModelValidator},
     preparation::{VideoSegmentPlanShot, VideoSegmentPlanShotSource, VideoSegmentPlanValidation},
     segment_plan::{
-        GenerateVideoSegmentPlanInput, SegmentPlanHost, SegmentPlanHostReply,
-        SegmentPlanHostRequest, SegmentPlanProgress, SegmentPlanProgressKind, SegmentPlanShot,
-        SegmentPlanShotOutput, VIDEO_SEGMENT_PLAN_PROGRESS_MESSAGE, VIDEO_SEGMENT_PLAN_PROMPT_NAME,
+        GenerateVideoSegmentPlanInput, SegmentPlanHost, SegmentPlanProgress,
+        SegmentPlanProgressKind, VIDEO_SEGMENT_PLAN_PROGRESS_MESSAGE,
+        VIDEO_SEGMENT_PLAN_PROMPT_NAME, VIDEO_SEGMENT_PLAN_SHOT_PREFIX,
     },
 };
 use serde_json::{Value, json};
 
 use crate::VideoRecordApplication;
+use crate::model_request::{
+    VideoContextPreviousOutput, build_video_context_packs, prepare_segment_plan_user_context,
+    video_prompt_variables,
+};
 
 use super::{
     publication::{
@@ -35,6 +45,47 @@ struct CompletedShot {
     raw: Option<String>,
 }
 
+struct ShotValidator<'a> {
+    shot: VideoSegmentPlanShot<'a>,
+    source_span_ids: &'a [String],
+    segment: Option<VideoSegmentPlanV2>,
+}
+
+impl<'a> ShotValidator<'a> {
+    fn new(shot: &'a VideoExecutionShotV3, source_span_ids: &'a [String]) -> Self {
+        Self {
+            shot: shot.into(),
+            source_span_ids,
+            segment: None,
+        }
+    }
+
+    fn complete(self, raw: String) -> Result<CompletedShot, AppError> {
+        let segment = self
+            .segment
+            .ok_or_else(|| AppError::ConfigError("Host 未校验视频片段规划输出".into()))?;
+        Ok(CompletedShot {
+            segment,
+            raw: Some(raw),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl VideoModelValidator for ShotValidator<'_> {
+    async fn validate(&mut self, raw: &str) -> Result<Value, AppError> {
+        self.segment = None;
+        let segments = validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
+            shot: self.shot.clone(),
+            source_span_ids: self.source_span_ids.to_vec(),
+            source: VideoSegmentPlanShotSource::Generated { output: raw.into() },
+        })?;
+        let checkpoint = serde_json::to_value(&segments)?;
+        self.segment = Some(one_segment(&self.shot.source_shot_id, segments)?);
+        Ok(checkpoint)
+    }
+}
+
 impl VideoRecordApplication {
     pub(crate) async fn run_segment_plan(
         &self,
@@ -47,10 +98,23 @@ impl VideoRecordApplication {
         let run = a4n_db::workflow::workflow_run_model_by_id(db, input.workflow_run_id).await?;
         require_segment_plan_run(&run, input.project_id, input.chapter_id)?;
 
+        let scene_contexts = input
+            .scenes
+            .iter()
+            .map(|scene| {
+                let mut context = serde_json::to_value(scene)?;
+                context
+                    .as_object_mut()
+                    .ok_or_else(|| AppError::InvalidArgument("场景投影必须为 JSON 对象".into()))?
+                    .remove("shots");
+                Ok(context)
+            })
+            .collect::<Result<Vec<_>, AppError>>()?;
         let shots = input
             .scenes
             .iter()
-            .flat_map(|scene| scene.shots.iter().map(move |shot| (shot, &scene.context)))
+            .zip(&scene_contexts)
+            .flat_map(|(scene, context)| scene.shots.iter().map(move |shot| (shot, context)))
             .collect::<Vec<_>>();
         let total = shots.len();
         if total == 0 {
@@ -60,18 +124,22 @@ impl VideoRecordApplication {
         }
         let mut shot_ids = HashSet::with_capacity(total);
         for (shot, _) in &shots {
-            let id = shot.validation.source_shot_id.as_ref();
+            let id = shot.source_shot_id.as_str();
             if !shot_ids.insert(id) {
                 return Err(AppError::InvalidArgument(format!(
                     "视频片段规划的 source_shot_id {id} 不唯一",
                 )));
             }
         }
-        let span_order = input
-            .source_span_ids
+        let source_spans = source_spans_for_content(
+            input.chapter_id,
+            input.materials.chapter_number,
+            &input.source_content,
+        );
+        let span_order = source_spans
             .iter()
             .enumerate()
-            .map(|(index, id)| (id.as_str(), index))
+            .map(|(index, span)| (span.id.as_str(), index))
             .collect::<HashMap<_, _>>();
         let previous = if input.load_previous_plan {
             load_published_segment_plan(db, input.project_id, input.chapter_id).await?
@@ -82,16 +150,25 @@ impl VideoRecordApplication {
         let mut pending = Vec::new();
         let mut restored_count = 0;
         let mut reused = Vec::new();
+        let variables = video_prompt_variables(
+            &input.variables,
+            &input.style,
+            PromptOutputLanguage::from_code(&input.prompt_output_language)?,
+            input.duration_secs,
+            &input.aspect_ratio,
+            &json!(input.reference_image_ids),
+            &input.materials.available_assets,
+        );
         for (index, (shot, _)) in shots.iter().enumerate() {
-            let validation = &shot.validation;
-            let id = validation.source_shot_id.as_ref();
-            let ids = ordered_source_span_ids(&validation.source_span_ids, &span_order)?;
+            let validation = VideoSegmentPlanShot::from(*shot);
+            let id = shot.source_shot_id.as_str();
+            let ids = ordered_source_span_ids(&shot.source_span_ids, &span_order)?;
             if input.reuse_published_shots
                 && let Some(previous) = &previous
                 && let Some(segment) = reuse_published_shot(
                     previous,
                     &input.shooting_script_identity,
-                    validation,
+                    &validation,
                     &ids,
                 )?
             {
@@ -99,21 +176,20 @@ impl VideoRecordApplication {
                 completed[index] = Some(CompletedShot { segment, raw: None });
                 continue;
             }
-            let output = host
-                .step(SegmentPlanHostRequest::Prepare {
-                    index,
-                    source_span_ids: ids,
-                    reference_context: segment_plan_reference_context(&shots, index),
-                })
-                .await?;
-            let SegmentPlanHostReply::Prepared(output) = output else {
-                return Err(unexpected_reply());
-            };
-            if let Some(output) = output {
-                completed[index] = Some(checked_shot_output(id, output)?);
+            let selected = ids
+                .iter()
+                .map(|id| source_spans[span_order[id.as_str()]].clone())
+                .collect::<Vec<_>>();
+            let source_text = source_span_context_excerpt(&input.source_content, &selected)
+                .map_err(AppError::InvalidArgument)?;
+            let call =
+                segment_plan_model_call(&input, &shots, index, &ids, &source_text, &variables)?;
+            let mut validator = ShotValidator::new(shot, &ids);
+            if let Some(raw) = host.prepare(index, call, &mut validator).await? {
+                completed[index] = Some(validator.complete(raw)?);
                 restored_count += 1;
             } else {
-                pending.push(index);
+                pending.push((index, ids));
             }
         }
 
@@ -150,20 +226,15 @@ impl VideoRecordApplication {
 
         let pending_total = pending.len();
         let mut last_trace = None;
-        for (position, index) in pending.into_iter().enumerate() {
-            let id = shots[index].0.validation.source_shot_id.as_ref();
+        for (position, (index, ids)) in pending.into_iter().enumerate() {
+            let shot = shots[index].0;
+            let id = shot.source_shot_id.as_str();
             let span = progress_span.split(position, pending_total);
-            let output = host
-                .step(SegmentPlanHostRequest::Generate {
-                    index,
-                    progress_start: span.start(),
-                    progress_end: span.end(),
-                })
+            let mut validator = ShotValidator::new(shot, &ids);
+            let raw = host
+                .generate(index, span.start(), span.end(), &mut validator)
                 .await?;
-            let SegmentPlanHostReply::Generated(output) = output else {
-                return Err(unexpected_reply());
-            };
-            let shot_output = checked_shot_output(id, output)?;
+            let shot_output = validator.complete(raw)?;
             let segments = std::slice::from_ref(&shot_output.segment);
             let recipes = match &previous {
                 Some(previous) => carry_forward_video_segment_recipes(
@@ -180,16 +251,12 @@ impl VideoRecordApplication {
                 ),
             }
             .map_err(AppError::InvalidArgument)?;
-            let reply = host
-                .step(SegmentPlanHostRequest::Save {
+            last_trace = host
+                .save(
                     index,
-                    recipes: Cow::Owned(recipes),
-                })
+                    json!({ VIDEO_SEGMENT_RECIPES_METADATA_KEY: recipes }),
+                )
                 .await?;
-            let SegmentPlanHostReply::Saved(trace) = reply else {
-                return Err(unexpected_reply());
-            };
-            last_trace = trace;
             let draft_text = segment_plan_draft_text(index + 1, &shot_output.segment);
             completed[index] = Some(shot_output);
             self.publish_shared_segment_plan(
@@ -365,29 +432,67 @@ fn one_segment(
     }
 }
 
-fn checked_shot_output(
-    source_shot_id: &str,
-    output: SegmentPlanShotOutput,
-) -> Result<CompletedShot, AppError> {
-    Ok(CompletedShot {
-        segment: one_segment(source_shot_id, output.segments)?,
-        raw: Some(output.raw),
+fn segment_plan_model_call(
+    input: &GenerateVideoSegmentPlanInput<'_>,
+    shots: &[(&VideoExecutionShotV3, &Value)],
+    index: usize,
+    source_span_ids: &[String],
+    source_text: &str,
+    variables: &HashMap<String, Value>,
+) -> Result<VideoModelCall, AppError> {
+    let shot = shots[index].0;
+    let user_context = prepare_segment_plan_user_context(
+        input.project_id,
+        input.rendered_rules.clone(),
+        input.chapter_summary.as_deref(),
+        &input.style,
+        shot,
+    )?;
+    let reference_context = segment_plan_reference_context(shots, index);
+    Ok(VideoModelCall {
+        prompt_name: VIDEO_SEGMENT_PLAN_PROMPT_NAME.into(),
+        variables: variables.clone(),
+        context_manifest: build_video_context_packs(
+            source_text,
+            &[VideoContextPreviousOutput {
+                pack_kind: "video_previous_output:shooting_script_projection",
+                source_name: "chapter_shooting_script_video_projection",
+                parsed_output: &reference_context,
+            }],
+            input.materials.project_context.as_ref(),
+            String::new(),
+        )?,
+        user_context,
+        prompt_dependencies: vec![VIDEO_SEGMENT_PLAN_PROMPT_NAME.into()],
+        fingerprint_extra: json!({"project_id": input.project_id, "source_shot_id": shot.source_shot_id,
+            "shot_index": index + 1, "source_span_ids": source_span_ids, "total_shots": shots.len(),
+            "expected_items": 1, "validation_contract": "segment_plan_per_shot_strict_v4"}),
+        call_key: format!("{VIDEO_SEGMENT_PLAN_SHOT_PREFIX}{}", shot.source_shot_id),
+        call_order: i32::try_from(index)
+            .ok()
+            .and_then(|index| index.checked_add(200))
+            .ok_or_else(|| AppError::InvalidArgument("视频片段规划镜头序号超出 i32 范围".into()))?,
+        temperature: 0.35,
+        checkpoint_context: format!("视频分段规划 镜头 #{}", shot.source_shot_id),
     })
 }
 
-fn segment_plan_reference_context(shots: &[(&SegmentPlanShot<'_>, &Value)], index: usize) -> Value {
+fn segment_plan_reference_context(
+    shots: &[(&VideoExecutionShotV3, &Value)],
+    index: usize,
+) -> Value {
     let previous = index
         .checked_sub(1)
         .and_then(|index| shots.get(index))
         .map(|(shot, _)| {
             json!({
-                "source_shot_id": shot.validation.source_shot_id, "end_state": shot.end_state,
+                "source_shot_id": shot.source_shot_id, "end_state": shot.end_state,
                 "camera_end_state": shot.camera_end_state, "transition_out": shot.transition_out,
             })
         });
     let next = shots.get(index + 1).map(|(shot, _)| {
         json!({
-            "source_shot_id": shot.validation.source_shot_id, "start_state": shot.start_state,
+            "source_shot_id": shot.source_shot_id, "start_state": shot.start_state,
             "camera_start_state": shot.camera_start_state, "transition_in": shot.transition_in,
         })
     });
@@ -395,7 +500,7 @@ fn segment_plan_reference_context(shots: &[(&SegmentPlanShot<'_>, &Value)], inde
 }
 
 fn stage_outputs(
-    shots: &[(&SegmentPlanShot<'_>, &Value)],
+    shots: &[(&VideoExecutionShotV3, &Value)],
     completed: &[Option<CompletedShot>],
 ) -> Value {
     let outputs = shots
@@ -403,7 +508,7 @@ fn stage_outputs(
         .zip(completed)
         .filter_map(|((shot, _), output)| {
             let output = output.as_ref()?;
-            let id = shot.validation.source_shot_id.as_ref();
+            let id = shot.source_shot_id.as_str();
             Some(match &output.raw {
                 Some(raw) => json!({
                     "source_shot_id": id, "prompt_name": VIDEO_SEGMENT_PLAN_PROMPT_NAME, "raw": raw,
@@ -440,21 +545,12 @@ async fn report(
     message: String,
     kind: SegmentPlanProgressKind,
 ) -> Result<(), AppError> {
-    match host
-        .step(SegmentPlanHostRequest::Progress(SegmentPlanProgress {
-            current,
-            message,
-            kind,
-        }))
-        .await?
-    {
-        SegmentPlanHostReply::ProgressAcknowledged => Ok(()),
-        _ => Err(unexpected_reply()),
-    }
-}
-
-fn unexpected_reply() -> AppError {
-    AppError::ConfigError("片段规划收到不匹配的模型会话回复".into())
+    host.progress(SegmentPlanProgress {
+        current,
+        message,
+        kind,
+    })
+    .await
 }
 
 #[cfg(test)]

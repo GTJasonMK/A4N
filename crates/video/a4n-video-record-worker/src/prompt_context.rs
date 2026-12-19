@@ -10,14 +10,13 @@ use a4n_video_host_contract::prompt_context::{
     FramePromptMode, PrepareVideoPromptContextInput, PreparedVideoPromptContext, VideoPromptContext,
 };
 use a4n_video_record_worker_contract::{
-    VIDEO_PROMPT_GENERATE_OPERATION, VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION,
-    VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION, VIDEO_PROMPT_PUBLISH_OPERATION,
-    VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION,
+    VIDEO_PROMPT_GENERATE_OPERATION, VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION,
+    VIDEO_PROMPT_PUBLISH_OPERATION, VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION,
 };
-use a4n_worker_contract::{WorkerEnvelope, WorkerFailure, WorkerPrincipalKind, WorkerResponse};
+use a4n_worker_contract::{WorkerEnvelope, WorkerFailure, WorkerPrincipalKind};
 use a4n_worker_runtime::worker_command_response;
 use axum::{
-    Json, Router,
+    Router,
     body::Bytes,
     extract::{DefaultBodyLimit, FromRequest, Request, State},
     http::StatusCode,
@@ -66,10 +65,6 @@ struct VideoPromptCommonConstraintInput<'a> {
 
 pub(super) fn routes() -> Router<WorkerState> {
     Router::new()
-        .route(
-            &format!("/v1/commands/{VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION}"),
-            post(prepare),
-        )
         .route(
             &format!("/v1/commands/{VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION}"),
             post(prepare_materials),
@@ -152,41 +147,6 @@ pub(super) async fn publish(State(state): State<WorkerState>, request: Request) 
     .await
 }
 
-pub(super) async fn prepare(State(state): State<WorkerState>, request: Request) -> Response {
-    if !state.authorized(request.headers()) {
-        return unauthorized();
-    }
-    let Json(request) =
-        match Json::<WorkerEnvelope<PrepareVideoPromptContextInput<'static>>>::from_request(
-            request, &state,
-        )
-        .await
-        {
-            Ok(request) => request,
-            Err(error) => return error.into_response(),
-        };
-    let response = match prepare_context_request(&request) {
-        Ok(prepared) => WorkerResponse::completed_for(&request, prepared),
-        Err(error) => WorkerResponse::failed_for(&request, error.into()),
-    };
-    Json(response).into_response()
-}
-
-fn prepare_context_request(
-    request: &WorkerEnvelope<PrepareVideoPromptContextInput<'_>>,
-) -> Result<PreparedVideoPromptContext, WorkerFailure> {
-    validate_preparation_request(
-        request,
-        VIDEO_PROMPT_PREPARE_CONTEXT_OPERATION,
-        request.payload.project_id,
-    )?;
-    prepare_prompt_context(&request.payload).map_err(|error| match error {
-        AppError::InvalidArgument(message) => WorkerFailure::invalid_request(message),
-        AppError::ConfigError(message) => WorkerFailure::internal(message),
-        error => WorkerFailure::internal(error.to_string()),
-    })
-}
-
 async fn validate_segment_plan(State(state): State<WorkerState>, request: Request) -> Response {
     let request =
         match validation_request::<ValidateVideoSegmentPlanInput<'static>>(&state, request).await {
@@ -248,7 +208,7 @@ fn validate_preparation_request<T: serde::Serialize>(
     Ok(())
 }
 
-pub(super) fn prepare_prompt_context(
+pub fn prepare_prompt_context(
     input: &PrepareVideoPromptContextInput<'_>,
 ) -> Result<PreparedVideoPromptContext, AppError> {
     let parsed = serde_json::from_str::<Value>(&input.rendered_rules).map_err(|error| {

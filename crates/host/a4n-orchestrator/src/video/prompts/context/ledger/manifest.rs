@@ -1,6 +1,6 @@
 use super::{LlmContextManifest, VideoContextManifestInput, record_prompt_dependencies};
 use a4n_error::AppError;
-use a4n_video_host_contract::model_call::build_video_context_packs;
+use a4n_video_record_worker::model_request::build_video_context_packs;
 
 pub(in crate::video) async fn build_video_context_manifest(
     input: VideoContextManifestInput<'_>,

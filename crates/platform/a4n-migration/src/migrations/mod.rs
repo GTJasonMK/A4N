@@ -170,6 +170,7 @@ pub mod user_default_ai_config;
 pub mod user_read_only_role_removal;
 pub mod video_canvas_workflow;
 pub mod video_execution_contract_v5_reset;
+pub(crate) mod video_inserted_segment_resume_repair;
 pub mod video_shot_source_identity;
 pub mod video_workflow_exclusive_claim;
 pub mod video_workflow_task_binding;
