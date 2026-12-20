@@ -1,4 +1,4 @@
-pub(crate) fn configure() {
+pub(crate) fn run(start: fn()) {
     #[cfg(target_os = "linux")]
     for variable in [
         "WEBKIT_GST_DISABLE_GL_SINK",
@@ -11,4 +11,5 @@ pub(crate) fn configure() {
             unsafe { std::env::set_var(variable, "1") };
         }
     }
+    start();
 }

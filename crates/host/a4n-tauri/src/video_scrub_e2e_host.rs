@@ -77,7 +77,10 @@ fn invoke_host_command(
 }
 
 fn main() {
-    video_rendering::configure();
+    video_rendering::run(run);
+}
+
+fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let mut config = app

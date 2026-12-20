@@ -2187,15 +2187,27 @@ Ubuntu 24.04 Release 实编的 24 个 Core Worker 均链接到同一份数据库
 
 可选 Worker 与 Service 两个静态构建组有 218 个重叠依赖，其中 192 个 feature 集一致。合并会扩大 19 个 Worker 公共依赖和 9 个 Service 公共依赖的 feature 集，包括给 Service 侧 `a4n-error` 启用数据库特性，以及给 Worker 侧添加 HTTP/2 等传输能力。采用两个构建组，分别控制实际链接闭包。后续应进一步评估共享运行库及其独立升级成本。 [编译图对照](../../data/video-segment-owner-v34-20261220/build-group-feature-comparison.json)
 
+### 2026-12-20 v35 Linux Release 和按需安装
+
+在相同默认 Release 和 XZ 参数下，完整离线 DEB 为 84.72 MiB，RPM 为 86.35 MiB，分别比 v33 减少 142,764 和 146,760 字节。Core DEB 与 RPM 为 45.41 和 45.70 MiB。每种格式的 33 个基础文件与完整离线包逐项一致。完整离线包的 22 份能力归档均与发布清单的哈希一致。
+
+临时签名安装器通过 106 项实际 WebKit 检查，覆盖空装 Core、完整离线安装和 Video 单选。从 Core 在线安装 Video 时实际下载 8 份归档，共 16,591,685 字节，启用了 7 个可选进程。本地 Qdrant 与 Embedding 的在线归档合计 30,776,421 字节，占 22 份在线归档字节的 45.33%。[安装器及启动回执](../../data/release-video-v35-20261220/verification-baseline.json) [能力归档清单](../../data/release-video-v35-20261220/capability-archives.json)
+
+同一 Core 另通过 16 项在线安装、单包更新和回滚检查。使用同一合同的开发 Video Worker 构造临时签名的 0.1.1 测试包，更新时仅下载这一份归档。回滚还原原 Worker 文件，核对 33 个 Core 文件、三个共享服务进程，以及更新前后保存的两个视频哈希。[Video 更新与回滚](../../data/release-video-v35-20261220/native-baseline-core-deb-video-update/report.json)
+
 ### 2026-12-20 精简桌面 HTTP 依赖和项目归档组装
 
 通用 HTTP 依赖与 Tauri 更新器统一使用 `reqwest 0.13` 和平台 TLS。此前业务请求使用 `reqwest 0.12` 与平台 TLS，更新器单独使用 `reqwest 0.13` 与 Rustls，两份实现进入同一个桌面程序。Linux、Windows 和 macOS 的默认桌面依赖图均已收敛至一个版本和一套后端，依赖图门禁检查两种重复。更新器保留系统代理和原归档格式，依赖限定在注册更新命令的桌面目标。iOS 和 Android 的目标图已排除更新器。HTTP、mTLS 和更新下载行为以及实际安装器减量单独记录。
+
+后续候选通过 219 个 workspace 包的 `--all-targets` 编译检查、50 项 HTTP 和服务管理检查及 2 项桌面更新恢复测试。其中一项测试启动独立 TLS 服务，校验连接与轮换客户端证书后的重新连接。实际应用更新下载仍须由合并后的 Release 验证。
 
 Agent、Asset Graph、Source Snapshot 和 Import Review 已经由 Host 的包进程注册表发送 RPC。删除四个无人依赖的旧 Client，减少 978 行 Rust 及其构建目标。旧 Import Review Client 缺少当前接口，曾导致整个 workspace 无法通过编译。
 
 项目族导出和统一项目包现在共用派生项目与快照 ID 投影、行查询、媒体索引和清单组装。项目族的导入和派生复制在数据库事务内调用媒体写入或复制，失败时由文件清理流程处理。把这些调用拆成多个 RPC 会把事务结果和文件所有权分到不同进程。现有项目包导入已经通过 Import Service 传输归档和解包结果，进一步迁移应先核对大项目的载荷和回滚机制。
 
-同一份 Linux Release 桌面构建产生了 1,129,710,022 字节的 `liba4n_tauri_lib.a` 和 8,026,200 字节的 `liba4n_tauri_lib.so`。桌面安装器未交付这两份构建产物，iOS 构建脚本需要其中的静态库。后续应分别核算这些额外产物的构建成本和最终安装器的字节。
+同一份 Linux Release 桌面构建产生了 1,129,710,022 字节的 `liba4n_tauri_lib.a` 和 8,026,200 字节的 `liba4n_tauri_lib.so`。静态库中的 3,172 个目标文件包含 Host 装配、Control、Orchestrator、数据库和两个版本的 HTTP 客户端。桌面安装器未交付这两份构建产物，iOS 构建脚本需要其中的静态库。[构建产物清单](../../data/release-video-v35-20261220/desktop-library-artifacts.json)
+
+在 debug 中已将桌面应用模块移到桌面二进制目标，库入口仅在移动端编译具体实现。桌面测试随入口移到对应二进制目标。Linux 开发测试构建的静态库为 21,848,574 字节，其中项目对象仅来自空的库入口，Host 装配、Control、Orchestrator 和数据库对象均已移出。桌面各目标编译、WebKit 启动设置和两项桌面更新恢复测试通过。Release 构建耗时、实际安装器和 iOS 构建待复验。[桌面目标验证](../../data/desktop-entry-boundary-20261220/verification.json)
 
 ## 12. 实施优先级
 

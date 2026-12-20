@@ -121,7 +121,7 @@ def run_workspace(env: dict[str, str], report_dir: Path, generation_host_process
     commands = """set -euo pipefail
 cargo run --locked -p a4n-migration
 cargo test --locked --workspace --all-targets --no-fail-fast --features a4n-runtime/embedded-transforms -- --test-threads=1
-cargo test --locked -p a4n-tauri --lib --features embedded-capabilities -- --test-threads=1
+cargo test --locked -p a4n-tauri --bin a4n-tauri --features embedded-capabilities -- --test-threads=1
 cargo test --locked -p a4n-service-manager --lib -- --ignored --test-threads=1
 cargo test --locked -p a4n-media-processing-core --test ffmpeg_smoke -- --ignored --test-threads=1
 cargo test --locked -p a4n-rag-index --test qdrant_live -- --ignored --test-threads=1
@@ -131,7 +131,7 @@ exec cargo test --locked --workspace --doc --features a4n-runtime/embedded-trans
 cargo run --locked -p a4n-migration
 cargo build --locked -p a4n-novel-planning-worker
 cargo test --locked -p a4n-server --features embedded-capabilities --test cleanup_recovery server_process_reconnects_inspiration_sse_ten_times_without_losing_one_mib -- --exact --nocapture --test-threads=1
-exec cargo test --locked -p a4n-tauri --lib --features embedded-capabilities commands::generation_tasks::process_tests::tauri_channel_remounts_active_image_generation_after_window_cleanup -- --exact --nocapture --test-threads=1"""
+exec cargo test --locked -p a4n-tauri --bin a4n-tauri --features embedded-capabilities commands::generation_tasks::process_tests::tauri_channel_remounts_active_image_generation_after_window_cleanup -- --exact --nocapture --test-threads=1"""
     command = [
         sys.executable,
         str(ROOT / "scripts/tests/run_with_test_database.py"),

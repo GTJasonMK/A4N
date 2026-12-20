@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""检查真实桌面入口在启动 Tauri 前配置视频渲染，并保留显式环境设置。"""
+"""检查桌面启动函数在运行应用前配置视频渲染，并保留显式环境设置。"""
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,29 +22,22 @@ class TauriVideoRenderingTest(unittest.TestCase):
             prefix="video-startup-test-", dir=ROOT / "data"
         ) as directory:
             scratch = Path(directory)
-            library = scratch / "probe.rs"
-            library.write_text(
-                'pub fn run() { println!("{}/{}", '
-                'std::env::var("WEBKIT_GST_DISABLE_GL_SINK").unwrap_or_default(), '
-                'std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").unwrap_or_default()); }\n'
+            shutil.copyfile(
+                ROOT / "crates/host/a4n-tauri/src/video_rendering.rs",
+                scratch / "video_rendering.rs",
             )
-            rlib = scratch / "liba4n_tauri_lib.rlib"
+            probe = scratch / "probe.rs"
+            probe.write_text(
+                'mod video_rendering;\n'
+                'fn main() { video_rendering::run(|| println!("{}/{}", '
+                'std::env::var("WEBKIT_GST_DISABLE_GL_SINK").unwrap_or_default(), '
+                'std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").unwrap_or_default())); }\n'
+            )
             binary = scratch / "desktop-startup"
-            # 仅替换启动后的库入口；编译和执行生产 main.rs，避免启动数据库或窗口。
-            for command in [
-                [
-                    "rustc", "--edition=2024", "--crate-name=a4n_tauri_lib",
-                    "--crate-type=rlib", str(library), "-o", str(rlib),
-                ],
-                [
-                    "rustc", "--edition=2024",
-                    str(ROOT / "crates/host/a4n-tauri/src/main.rs"),
-                    "--extern", f"a4n_tauri_lib={rlib}", "-o", str(binary),
-                ],
-            ]:
-                subprocess.run(
-                    command, check=True, timeout=30, capture_output=True, text=True
-                )
+            subprocess.run(
+                ["rustc", "--edition=2024", str(probe), "-o", str(binary)],
+                check=True, timeout=30, capture_output=True, text=True,
+            )
             for configured, expected in [
                 ((None, None), "1/1"), (("0", None), "0/1"),
                 ((None, "0"), "1/0"), (("0", "0"), "0/0"),
