@@ -679,6 +679,18 @@ mod tests {
 
     #[test]
     fn bundled_onnxruntime_is_added_to_the_server_loader_path() {
+        if std::env::var_os("A4N_ONNXRUNTIME_ROOT").is_some() {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "local::tests::bundled_onnxruntime_is_added_to_the_server_loader_path",
+                ])
+                .env_remove("A4N_ONNXRUNTIME_ROOT")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
         let directory = TempDir::new().unwrap();
         std::fs::write(
             directory.path().join(onnxruntime_library_name()),

@@ -121,7 +121,7 @@ def run_workspace(env: dict[str, str], report_dir: Path, generation_host_process
     commands = """set -euo pipefail
 cargo run --locked -p a4n-migration
 cargo test --locked --workspace --all-targets --no-fail-fast --features a4n-runtime/embedded-transforms -- --test-threads=1
-cargo test --locked -p a4n-tauri --bin a4n-tauri --features embedded-capabilities -- --test-threads=1
+cargo test --locked -p a4n-tauri --bin a4n-tauri --features embedded-capabilities,local-embedding -- --test-threads=1
 cargo test --locked -p a4n-service-manager --lib -- --ignored --test-threads=1
 cargo test --locked -p a4n-media-processing-core --test ffmpeg_smoke -- --ignored --test-threads=1
 cargo test --locked -p a4n-rag-index --test qdrant_live -- --ignored --test-threads=1

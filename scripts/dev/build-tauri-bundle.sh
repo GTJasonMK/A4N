@@ -294,8 +294,8 @@ log_section "构建 Tauri 原生包"
         host_program="$bundle_output_dir/release/a4n-tauri"
         bundle_type_check="$SCRIPT_DIR/../lib/linux_tauri_bundle_type.py"
         # Tauri consumes the UNK marker in the input program when bundling.
-        python3 "$bundle_type_check" "$host_program"
-        trap 'python3 "$bundle_type_check" "$host_program"' EXIT
+        marker_offset="$(python3 "$bundle_type_check" "$host_program")"
+        trap 'python3 "$bundle_type_check" "$host_program" --offset "$marker_offset" >/dev/null' EXIT
     fi
     "${tauri_command[@]}"
 )

@@ -135,18 +135,30 @@ while IFS= read -r tool; do
         exit 1
     }
 done <<<"$tool_binaries"
+worker_binaries=()
 while IFS=$'\t' read -r worker_name worker_binary; do
-    [[ -n "$worker_name" ]] || continue
-    worker_path="$macos_dir/$worker_binary"
-    otool -L "$worker_path" | grep -q 'liba4n_db\.dylib' || {
-        printf 'Tauri Worker does not link the shared database library: %s\n' "$worker_name" >&2
-        exit 1
-    }
-    otool -l "$worker_path" | grep -A 2 'cmd LC_RPATH' | grep -Fq '@executable_path/../Resources' || {
-        printf 'Tauri Worker is missing its bundled runtime rpath: %s\n' "$worker_name" >&2
-        exit 1
-    }
+    [[ -z "$worker_name" ]] || worker_binaries+=("$worker_binary")
 done <<<"$worker_rows"
+worker_groups="$(release_build_group_rows false "${worker_binaries[@]}")"
+while IFS=$'\t' read -r group worker_binary; do
+    [[ -n "$group" ]] || continue
+    worker_path="$macos_dir/$worker_binary"
+    libraries="$(otool -L "$worker_path")"
+    case "$group" in
+        worker)
+            grep -q 'liba4n_db\.dylib' <<<"$libraries" \
+                || die "Tauri Worker does not link the shared database library: $worker_binary"
+            otool -l "$worker_path" | grep -A 2 'cmd LC_RPATH' | grep -Fq '@executable_path/../Resources' \
+                || die "Tauri Worker is missing its bundled runtime rpath: $worker_binary"
+            ;;
+        optional-worker)
+            if grep -Eq 'liba4n_db\.dylib|libstd-[^[:space:]]+\.dylib' <<<"$libraries"; then
+                die "Optional Tauri Worker links the Core shared runtime: $worker_binary"
+            fi
+            ;;
+        *) die "Unexpected Tauri Worker build group: $worker_binary ($group)" ;;
+    esac
+done <<<"$worker_groups"
 capabilities="$(cd "$tmp_root" && "$local_cli" --config "$local_config" --agent capabilities export)"
 ruby -rjson -e '
   data = JSON.parse(STDIN.read).fetch("data")

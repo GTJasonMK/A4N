@@ -1583,9 +1583,10 @@ mod tests {
             .package_processes_safe_to_stop(PackageId::Video)
             .await
             .unwrap();
-        assert!(
-            safe.workers.is_empty(),
-            "Canvas still requires shared video records"
+        assert_eq!(
+            safe.workers,
+            ["video-record-worker"],
+            "disabling Video can stop its own worker and keeps shared workers"
         );
         assert!(
             safe.services.is_empty(),

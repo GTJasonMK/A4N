@@ -2209,6 +2209,25 @@ Agent、Asset Graph、Source Snapshot 和 Import Review 已经由 Host 的包进
 
 在 debug 中已将桌面应用模块移到桌面二进制目标，库入口仅在移动端编译具体实现。桌面测试随入口移到对应二进制目标。Linux 开发测试构建的静态库为 21,848,574 字节，其中项目对象仅来自空的库入口，Host 装配、Control、Orchestrator 和数据库对象均已移出。桌面各目标编译、WebKit 启动设置和两项桌面更新恢复测试通过。Release 构建耗时、实际安装器和 iOS 构建待复验。[桌面目标验证](../../data/desktop-entry-boundary-20261220/verification.json)
 
+### 2026-12-20 Linux 桌面程序按体积优化
+
+同一份 v35 Linux x86_64 源码对比桌面 Host 的 `opt-level=3` 与 `opt-level=z`，使用同一批预编译组件、22 份可选归档和各安装格式原有的 XZ 参数。四组安装器的解包清单中，唯一变化的文件是桌面主程序，从 113,266,704 字节减至 67,402,368 字节。
+
+| 安装器 | 默认配置（MiB） | 体积优化（MiB） | 降幅 |
+| --- | ---: | ---: | ---: |
+| Core DEB | 45.41 | 35.60 | 21.59% |
+| Core RPM | 45.70 | 36.04 | 21.15% |
+| 完整离线 DEB | 84.72 | 75.16 | 11.29% |
+| 完整离线 RPM | 86.35 | 74.38 | 13.86% |
+
+体积优化会保留 Tauri 用来比较安装格式的五个字符串，标记前缀因此出现六次。打包入口先确定位于原程序中的单一 `UNK` 标记，退出时恢复该位置。安装器检查以原始程序为参考，确认对应位置的格式正确，其他字节一致。四份优化后的临时签名安装器完成 76 项真实 WebKit 检查，验证了 DEB/RPM 格式识别、Core 启动、Video 单选、完整离线安装和视频后处理。
+
+三轮交替执行同一条 Video 路径。登录中位时间为 6.43 和 6.70 秒，完成安装所选依赖为 8.03 和 8.42 秒，完成视频推送和后处理为 11.13 和 11.70 秒。以上为本机试验的端到端时间。debug 的 Linux x86_64 发布步骤已为桌面 Host 接入体积优化。合入最新 HTTP 与桌面入口拆分后的整包和正式签名待验收。[体积与实际运行对照](../../data/release-video-v35-20261220/comparison.json)
+
+macOS 的 v34 CI 已生成应用和 DMG。启动测试此前要求所有 Worker 链接 Core 数据库库，在检查 Agent Worker 时退出。测试现在读取发布构建组，检查 Core Worker 的动态依赖和加载路径，并拒绝选装 Worker 链接 Core 的 Rust 或数据库动态库。四项针对链接分类的夹具通过，macOS 实装待复验。[macOS CI](https://github.com/GTJasonMK/A4N/actions/runs/50574879779) [链接检查记录](../../data/desktop-entry-boundary-20261220/macos-worker-linkage-fixture.json)
+
+远端 `master` 的 `17cf4f5ec` 已通过 29,146 项完整模型验收。Nightly 运行时缺少 FFprobe，并在备份测试 Worker 时耗尽磁盘。工作区测试配置已添加 FFmpeg 并去除调试段。隔离测试复核数据库启动门禁指向实际最后一项迁移，停用 Video 会停止专属 Worker，同时共享进程继续可用。桌面本地推理分别验证 Core 报告能力不可用，以及启用额外构建能力后可读取模型目录。Nightly 其余失败和整套复验待完成。[模型验收](../../data/hfd/data/a/model-full/report.json) [Nightly](https://github.com/GTJasonMK/A4N/actions/runs/50589698688)
+
 ## 12. 实施优先级
 
 按风险和收益排序：

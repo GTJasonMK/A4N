@@ -47,7 +47,11 @@ host="$(find_file a4n-tauri)"
     printf 'Linux installer is missing executable a4n-tauri\n' >&2
     exit 1
 }
-python3 "$SCRIPT_DIR/../lib/linux_tauri_bundle_type.py" "$host" --expect "${package##*.}"
+reference=()
+if [[ -n "${A4N_INSTALLER_UNBUNDLED_BINARY:-}" ]]; then
+    reference=(--reference "$A4N_INSTALLER_UNBUNDLED_BINARY")
+fi
+python3 "$SCRIPT_DIR/../lib/linux_tauri_bundle_type.py" "$host" --expect "${package##*.}" "${reference[@]}"
 
 while IFS= read -r package_name; do
     [[ -n "$package_name" ]] || continue

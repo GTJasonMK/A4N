@@ -166,14 +166,18 @@ jobs:
                 msi) cp "${files[0]}.sig" "$installer.sig" ;;
               esac
               test -s "$installer.sig"
-              local check
+              local check unbundled_binary=""
               case "$format" in
-                deb|rpm) check=(bash scripts/checks/check-linux-tauri-installer.sh) ;;
+                deb|rpm)
+                  check=(bash scripts/checks/check-linux-tauri-installer.sh)
+                  unbundled_binary="${bundle%/bundle}/a4n-tauri"
+                  ;;
                 msi) check=(pwsh -NoProfile -File scripts/checks/check-windows-tauri-installer.ps1 -Msi) ;;
                 dmg) check=(bash scripts/checks/check-macos-tauri-installer.sh) ;;
               esac
               A4N_INSTALLER_OFFLINE_ASSETS="$offline_assets" \
               A4N_INSTALLER_SIZE_REPORT="$output/$DESKTOP_PLATFORM-$variant-$format-files.json" \
+              A4N_INSTALLER_UNBUNDLED_BINARY="$unbundled_binary" \
                 "${check[@]}" "$installer"
             done
           }
@@ -181,6 +185,9 @@ jobs:
           core_bundles="$DESKTOP_INSTALLERS"
           if [[ "$DESKTOP_INSTALLERS" == dmg ]]; then
             core_bundles=app,dmg
+          fi
+          if [[ "$DESKTOP_PLATFORM" == linux-x86_64 ]]; then
+            export CARGO_PROFILE_RELEASE_OPT_LEVEL=z
           fi
           build=(./scripts/dev/build-tauri-bundle.sh --target "$DESKTOP_TARGET" --package-set core --release)
           "${build[@]}" --no-build-sidecars --bundles "$core_bundles"

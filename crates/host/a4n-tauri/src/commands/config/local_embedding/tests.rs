@@ -11,6 +11,16 @@ fn local_app(cache: &Path) -> tauri::App<MockRuntime> {
         .expect("desktop test app")
 }
 
+#[cfg(not(feature = "local-embedding"))]
+#[test]
+fn core_reports_local_embedding_unavailable() {
+    let cache = tempfile::tempdir().unwrap();
+    let app = local_app(cache.path());
+    let error = local_list_embedding_models(app.state()).unwrap_err();
+    assert!(error.contains("本地 fastembed 能力未启用"), "{error}");
+}
+
+#[cfg(feature = "local-embedding")]
 #[test]
 fn desktop_lists_local_models_without_a_server_or_sidecar() {
     let cache = tempfile::tempdir().unwrap();
@@ -22,6 +32,7 @@ fn desktop_lists_local_models_without_a_server_or_sidecar() {
     assert!(models.iter().all(|model| model.size_bytes == 0));
 }
 
+#[cfg(feature = "local-embedding")]
 #[tokio::test]
 async fn desktop_model_commands_report_model_errors_and_release_failed_downloads() {
     let cache = tempfile::tempdir().unwrap();

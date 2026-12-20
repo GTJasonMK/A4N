@@ -132,6 +132,42 @@ class CapabilityRuntimePackagingTest(unittest.TestCase):
             host.write_bytes(marker + b"DEB-rest-of-program")
             self.run_script(*command, host, "--expect", "deb")
 
+    def test_linux_bundle_marker_is_distinct_from_compiled_format_literals(self):
+        prefix = b"__TAURI_BUNDLE_TYPE_VAR_"
+        comparisons = b"\0".join(prefix + kind for kind in (b"DEB", b"RPM", b"APP", b"MSI", b"NSS"))
+        original = comparisons + b"\0" + prefix + b"UNK"
+        command = ["python3", "scripts/lib/linux_tauri_bundle_type.py"]
+        with tempfile.TemporaryDirectory() as directory:
+            host = Path(directory) / "a4n-tauri"
+            reference = Path(directory) / "unbundled"
+            reference.write_bytes(original)
+            host.write_bytes(original)
+            offset = self.run_script(*command, host).strip()
+            self.assertEqual(int(offset), len(comparisons) + 1)
+
+            host.write_bytes(original.replace(prefix + b"UNK", prefix + b"DEB"))
+            self.run_script(*command, host, "--expect", "deb", "--reference", reference)
+            result = subprocess.run(
+                [*command, host, "--expect", "rpm", "--reference", reference],
+                cwd=ROOT, capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"expected rpm, found deb", result.stderr)
+            self.run_script(*command, host, "--offset", offset)
+            self.assertEqual(host.read_bytes(), original)
+
+            host.write_bytes(original.replace(prefix + b"APP", prefix + b"DEB"))
+            result = subprocess.run(
+                [*command, host, "--expect", "deb", "--reference", reference],
+                cwd=ROOT, capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"differs outside the bundle type marker", result.stderr)
+            host.write_bytes(original + prefix + b"UNK")
+            result = subprocess.run([*command, host], cwd=ROOT, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"expected one unpatched Tauri bundle type marker", result.stderr)
+
     def test_bundle_uses_exact_target_runtime_names(self):
         for target, database, onnx in [
             ("x86_64-unknown-linux-gnu", "liba4n_db.so", "libonnxruntime.so.1"),
