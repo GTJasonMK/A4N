@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { login, clickButton, buttonMatching, waitForNoDialog, expandProgressDetails } from "../full-project/user-flow.mjs";
-import { callBrowserApiCommand } from "../full-project/webApi.mjs";
+import { callBrowserApiCommand, waitForBrowserGenerationTask } from "../full-project/webApi.mjs";
 import { configureBrowserFixtureModel } from "../full-project/model-fixtures.mjs";
 
 const fixture = JSON.parse(readFileSync(process.env.A4N_MEDIA_AUTHORING_CLI_REPORT, "utf8"));
@@ -48,14 +48,11 @@ async function freshProject(model, width) {
   } });
   const workspace = await callBrowserApiCommand("get_media_authoring_workspace", { input: { project_id: project.id, chapter_id: null } });
   const chapterId = workspace.chapters[0].source.source_chapter_id;
-  await callBrowserApiCommand("start_manga_pipeline", { runtime_config_snapshot: fixture.runtime_config_snapshot, input: {
+  const preprocessing = await callBrowserApiCommand("start_manga_pipeline", { runtime_config_snapshot: fixture.runtime_config_snapshot, input: {
     project_id: project.id, chapter_number: 1, run_stage: "preprocessing", meta: { start_request_id: randomUUID() },
   } });
-  await browser.waitUntil(async () => {
-    const status = await callBrowserApiCommand("get_manga_pipeline_status", { input: { project_id: project.id, chapter_id: chapterId } });
-    assert.notEqual(status.pipeline_status, "failed", JSON.stringify(status));
-    return status.pipeline_status === "completed";
-  }, { timeout: 60_000, interval: 100 });
+  const prepared = await waitForBrowserGenerationTask(preprocessing);
+  assert.equal(prepared.handle.status, "completed", JSON.stringify(prepared));
   const record = await callBrowserApiCommand("generate_media_adaptation_plan", { runtime_config_snapshot: fixture.runtime_config_snapshot, input: {
     project_id: project.id, chapter_id: chapterId, task_id: randomUUID(), instruction: "保留原作因果，以漫画独立改编",
     video_reference: null, clear_video_reference: false, record_id: null, expected_revision: null, resume_from_checkpoint: true,
@@ -68,15 +65,12 @@ async function freshProject(model, width) {
 }
 
 async function generateManga(target) {
-  await callBrowserApiCommand("start_manga_pipeline", { runtime_config_snapshot: fixture.runtime_config_snapshot, input: {
+  const generation = await callBrowserApiCommand("start_manga_pipeline", { runtime_config_snapshot: fixture.runtime_config_snapshot, input: {
     project_id: target.projectId, chapter_number: 1, image_size: { width: 1024, height: 1024 },
     meta: { start_request_id: randomUUID() },
   } });
-  await browser.waitUntil(async () => {
-    const status = await callBrowserApiCommand("get_manga_pipeline_status", { input: { project_id: target.projectId, chapter_id: target.chapterId } });
-    assert.notEqual(status.pipeline_status, "failed", JSON.stringify(status));
-    return status.pipeline_status === "completed";
-  }, { timeout: 60_000, interval: 100 });
+  const completed = await waitForBrowserGenerationTask(generation);
+  assert.equal(completed.handle.status, "completed", JSON.stringify(completed));
 }
 
 async function waitText(pattern) {
