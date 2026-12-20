@@ -324,13 +324,21 @@ fi
 
 host_test_bin="$fixture_root/host-test-bin"
 mkdir -p "$host_test_bin"
-printf '%s\n' '#!/usr/bin/env bash' 'printf 200' > "$host_test_bin/curl"
+printf '%s\n' '#!/usr/bin/env bash' 'if [[ -f "$RUNTIME_HOST_READY_FILE" ]]; then printf 200; else printf 503; fi' > "$host_test_bin/curl"
 chmod +x "$host_test_bin/curl"
 graceful_host="$fixture_root/graceful-host"
 printf '%s\n' \
     '#!/usr/bin/env python3' \
     'import os, signal, time' \
-    'signal.signal(signal.SIGTERM, signal.SIG_IGN)' \
+    'stopping = False' \
+    'def stop(_signum, _frame):' \
+    '    global stopping' \
+    '    stopping = True' \
+    'signal.signal(signal.SIGTERM, stop)' \
+    'with open(os.environ["RUNTIME_HOST_READY_FILE"], "w", encoding="utf-8") as ready:' \
+    '    ready.write("ready")' \
+    'while not stopping:' \
+    '    time.sleep(0.02)' \
     'time.sleep(0.3)' \
     'with open(os.environ["RUNTIME_HOST_STOP_FILE"], "w", encoding="utf-8") as stopped:' \
     '    stopped.write("stopped")' > "$graceful_host"
@@ -338,7 +346,8 @@ chmod +x "$graceful_host"
 graceful_host_report="$tmp_dir/runtime-report-graceful-host"
 RUNTIME_CARGO_LOG="$fixture_root/runtime-cargo-graceful-host.tsv"
 RUNTIME_HOST_STOP_FILE="$fixture_root/graceful-host-stopped"
-export RUNTIME_CARGO_LOG RUNTIME_HOST_STOP_FILE
+RUNTIME_HOST_READY_FILE="$fixture_root/graceful-host-ready"
+export RUNTIME_CARGO_LOG RUNTIME_HOST_STOP_FILE RUNTIME_HOST_READY_FILE
 PATH="$host_test_bin:$PATH" "$runtime_measure" \
     --source-snapshot "$snapshot" \
     --report-dir "$graceful_host_report" \

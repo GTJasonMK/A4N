@@ -1,11 +1,42 @@
 use super::*;
-use crate::video::prompts::context::test_video_preparation;
 use a4n_video_host_contract::prompt_context::{
     PromptGenerationContextForWorkflow, prompt_resume_context_matches,
 };
+use a4n_video_host_contract::{
+    preparation::VideoPromptMaterialSource, segment_plan::GenerateVideoSegmentPlanInput,
+};
+use a4n_video_record_worker::reusable_segment_plan_from_row;
 
-#[tokio::test]
-async fn resume_uses_edited_metadata_instead_of_display_prompt_json() {
+fn reuse_input() -> GenerateVideoSegmentPlanInput<'static> {
+    let projection = shooting_script_projection();
+    GenerateVideoSegmentPlanInput {
+        project_id: 2,
+        chapter_id: 1,
+        workflow_run_id: 1,
+        style: "测试风格".into(),
+        prompt_output_language: "zh_cn".into(),
+        duration_secs: 5,
+        aspect_ratio: "16:9".into(),
+        source_metadata: std::borrow::Cow::Owned(json!({"content_sha256": "current-source"})),
+        source: VideoPromptMaterialSource {
+            content: "s1".into(),
+            summary: None,
+            analysis: None,
+        },
+        variables: Default::default(),
+        reference_image_ids: Default::default(),
+        video_library_image_ids: Default::default(),
+        shooting_script_identity: std::borrow::Cow::Owned(projection.shooting_script_identity),
+        scenes: std::borrow::Cow::Owned(projection.scenes),
+        source_shot_order: vec!["shot-1".into()].into(),
+        source_complete: true,
+        regenerate_existing: false,
+        target_narrative_unit_index: None,
+    }
+}
+
+#[test]
+fn resume_uses_edited_metadata_instead_of_display_prompt_json() {
     let mut row = segment_plan_row(14, Some("current-source"));
     row.visual_prompt = "旧显示文本，不是可执行规划".into();
     let metadata = row.metadata_json.as_mut().unwrap();
@@ -15,59 +46,81 @@ async fn resume_uses_edited_metadata_instead_of_display_prompt_json() {
     let projection = shooting_script_projection();
     metadata["video_execution_identity"] =
         video_execution_chain_identity(&projection, &segments, "测试风格", 5, "16:9").unwrap();
-    let source_metadata = json!({"content_sha256": "current-source"});
-    let source_spans = vec![source_span("s1", 1)];
-    let reused = reusable_segment_plan_from_row(
-        test_video_preparation(),
-        ReusableSegmentPlanFromRowInput {
-            row,
-            source_metadata: &source_metadata,
-            source_spans: &source_spans,
-            style: "测试风格",
-            duration_secs: 5,
-            aspect_ratio: "16:9",
-            shooting_script_projection: &projection,
-            contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-            context: "视频片段规划",
-            draft_workflow_mode: PromptWorkflowMode::SharedSegmentPlan,
-            draft_prompt_type: "frame_segment_plan",
-            draft_title: "视频片段规划",
-        },
-    )
-    .await
-    .unwrap();
-    assert!(reused.plan_complete);
+    let reused = reusable_segment_plan_from_row(&row, &reuse_input(), &["s1".into()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        reused.fields.metadata_json.as_ref().unwrap()["segments"][0]["scene_summary"],
+        "作者手工修改后的场景"
+    );
+    assert!(reused.fields.visual_prompt.contains("作者手工修改后的场景"));
 }
 
-#[tokio::test]
-async fn partial_segment_plan_is_validated_without_being_treated_as_complete() {
+#[test]
+fn partial_segment_plan_is_validated_without_being_treated_as_complete() {
     let mut row = segment_plan_row(14, Some("current-source"));
     row.metadata_json.as_mut().unwrap()["plan_complete"] = json!(false);
-    let source_metadata = json!({"content_sha256": "current-source"});
-    let source_spans = vec![source_span("s1", 1)];
-    let projection = shooting_script_projection();
-    let validate = |row| {
-        reusable_segment_plan_from_row(
-            test_video_preparation(),
-            ReusableSegmentPlanFromRowInput {
-                row,
-                source_metadata: &source_metadata,
-                source_spans: &source_spans,
-                style: "测试风格",
-                duration_secs: 5,
-                aspect_ratio: "16:9",
-                shooting_script_projection: &projection,
-                contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-                context: "视频片段规划",
-                draft_workflow_mode: PromptWorkflowMode::SharedSegmentPlan,
-                draft_prompt_type: "frame_segment_plan",
-                draft_title: "视频片段规划",
-            },
-        )
+    let validate = |row: &ChapterVideoPromptRecord| {
+        reusable_segment_plan_from_row(row, &reuse_input(), &["s1".into()])
     };
-    assert!(!validate(row.clone()).await.unwrap().plan_complete);
+    assert!(validate(&row).unwrap().is_none());
     row.metadata_json.as_mut().unwrap()["source"]["content_sha256"] = json!("changed");
-    assert!(validate(row).await.is_err());
+    assert!(validate(&row).is_err());
+}
+
+#[test]
+fn whole_plan_reuse_requires_current_shot_sources() {
+    let row = segment_plan_row(14, Some("current-source"));
+    let mut input = reuse_input();
+    input.source_complete = false;
+    assert!(
+        reusable_segment_plan_from_row(&row, &input, &["s1".into()])
+            .unwrap()
+            .is_none()
+    );
+    input.source_complete = true;
+    input
+        .shooting_script_identity
+        .to_mut()
+        .shot_fingerprints
+        .insert("shot-1".into(), "changed".into());
+    assert!(
+        reusable_segment_plan_from_row(&row, &input, &["s1".into()])
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn execution_rejects_segment_plan_identity_without_stable_segment_identities() {
+    let segment_plan = vec![segment(1)];
+    let valid_identity = video_execution_chain_identity(
+        &shooting_script_projection(),
+        &segment_plan,
+        "cinematic",
+        5,
+        "16:9",
+    )
+    .unwrap();
+    let validate = a4n_video_contract::validate_video_segment_plan_identity;
+    validate(&valid_identity, &segment_plan).unwrap();
+    let mut forged = valid_identity.clone();
+    forged["segment_identities"][0]["segment_sha256"] = json!("wrong-content");
+    assert!(validate(&forged, &segment_plan).is_err());
+    let mut edited_segments = segment_plan.clone();
+    edited_segments[0].scene_summary = "已经手工修改".into();
+    assert!(validate(&valid_identity, &edited_segments).is_err());
+    let mut stale_identity = valid_identity;
+    stale_identity
+        .as_object_mut()
+        .unwrap()
+        .remove("segment_identities");
+    assert!(
+        validate(&stale_identity, &segment_plan)
+            .unwrap_err()
+            .to_string()
+            .contains("执行身份不完整")
+    );
 }
 
 #[test]
@@ -100,32 +153,10 @@ fn prompt_resume_requires_matching_nonempty_source_hashes() {
     ));
 }
 
-#[tokio::test]
-async fn segment_plan_reuse_requires_saved_source_hash() {
+#[test]
+fn segment_plan_reuse_requires_saved_source_hash() {
     let row = segment_plan_row(11, None);
-    let source_metadata = json!({ "content_sha256": "current-source" });
-    let source_spans = vec![source_span("s1", 1)];
-    let projection = shooting_script_projection();
-
-    let err = match reusable_segment_plan_from_row(
-        test_video_preparation(),
-        ReusableSegmentPlanFromRowInput {
-            row,
-            source_metadata: &source_metadata,
-            source_spans: &source_spans,
-            style: "测试风格",
-            duration_secs: 5,
-            aspect_ratio: "16:9",
-            shooting_script_projection: &projection,
-            contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-            context: "视频片段规划",
-            draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
-            draft_prompt_type: "frame_segment_plan",
-            draft_title: "视频片段规划",
-        },
-    )
-    .await
-    {
+    let err = match reusable_segment_plan_from_row(&row, &reuse_input(), &["s1".into()]) {
         Ok(_) => panic!("segment plan without source hash must not be silently reused"),
         Err(err) => err,
     };
@@ -136,33 +167,11 @@ async fn segment_plan_reuse_requires_saved_source_hash() {
     );
 }
 
-#[tokio::test]
-async fn segment_plan_reuse_requires_metadata_json() {
+#[test]
+fn segment_plan_reuse_requires_metadata_json() {
     let mut row = segment_plan_row(13, Some("current-source"));
     row.metadata_json = None;
-    let source_metadata = json!({ "content_sha256": "current-source" });
-    let source_spans = vec![source_span("s1", 1)];
-    let projection = shooting_script_projection();
-
-    let err = match reusable_segment_plan_from_row(
-        test_video_preparation(),
-        ReusableSegmentPlanFromRowInput {
-            row,
-            source_metadata: &source_metadata,
-            source_spans: &source_spans,
-            style: "测试风格",
-            duration_secs: 5,
-            aspect_ratio: "16:9",
-            shooting_script_projection: &projection,
-            contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-            context: "视频片段规划",
-            draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
-            draft_prompt_type: "frame_segment_plan",
-            draft_title: "视频片段规划",
-        },
-    )
-    .await
-    {
+    let err = match reusable_segment_plan_from_row(&row, &reuse_input(), &["s1".into()]) {
         Ok(_) => panic!("segment plan without metadata_json must not be silently reused"),
         Err(err) => err,
     };
@@ -170,32 +179,10 @@ async fn segment_plan_reuse_requires_metadata_json() {
     assert!(err.to_string().contains("缺少 metadata_json"));
 }
 
-#[tokio::test]
-async fn segment_plan_reuse_rejects_source_mismatch() {
+#[test]
+fn segment_plan_reuse_rejects_source_mismatch() {
     let row = segment_plan_row(12, Some("old-source"));
-    let source_metadata = json!({ "content_sha256": "current-source" });
-    let source_spans = vec![source_span("s1", 1)];
-    let projection = shooting_script_projection();
-
-    let err = match reusable_segment_plan_from_row(
-        test_video_preparation(),
-        ReusableSegmentPlanFromRowInput {
-            row,
-            source_metadata: &source_metadata,
-            source_spans: &source_spans,
-            style: "测试风格",
-            duration_secs: 5,
-            aspect_ratio: "16:9",
-            shooting_script_projection: &projection,
-            contract_version: FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-            context: "视频片段规划",
-            draft_workflow_mode: PromptWorkflowMode::BoundaryFrames,
-            draft_prompt_type: "frame_segment_plan",
-            draft_title: "视频片段规划",
-        },
-    )
-    .await
-    {
+    let err = match reusable_segment_plan_from_row(&row, &reuse_input(), &["s1".into()]) {
         Ok(_) => panic!("segment plan from another source must not be reused"),
         Err(err) => err,
     };

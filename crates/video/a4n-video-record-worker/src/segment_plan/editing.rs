@@ -18,9 +18,8 @@ use a4n_video_contract::{
     VideoExecutionProjectionV3, VideoSegmentPlanV2, VideoShootingScriptIdentityV1,
     propagate_adopted_video_change, validate_video_segment_recipes_for_plan,
 };
-use a4n_video_host_contract::{
-    preparation::VideoSegmentPlanShot,
-    segment_plan::{video_projection_from_shooting_script, video_segment_plan_execution_identity},
+use a4n_video_host_contract::segment_plan::{
+    video_projection_from_shooting_script, video_segment_plan_execution_identity,
 };
 use a4n_video_record_worker_contract::{
     UpdateVideoSegmentPlanInput, VIDEO_SEGMENT_PLAN_UPDATE_OPERATION,
@@ -121,16 +120,10 @@ async fn apply_segment_plan_edit(
     let shots: Vec<_> = projection
         .shots()
         .filter(|shot| changed_shots.contains(&shot.source_shot_id))
-        .map(VideoSegmentPlanShot::from)
         .collect();
     let directors: HashMap<_, _> = shots
         .iter()
-        .map(|shot| {
-            (
-                shot.source_shot_id.as_ref(),
-                shot.director_constraints.as_ref(),
-            )
-        })
+        .map(|shot| (shot.source_shot_id.as_str(), &shot.director_constraints))
         .collect();
     let mut changed_segments = Vec::with_capacity(changed_shots.len());
     for segment in segments

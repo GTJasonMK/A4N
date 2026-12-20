@@ -87,6 +87,19 @@ impl<'a, 'progress, 'chunk> SegmentPlanModelHost<'a, 'progress, 'chunk> {
 
 #[async_trait::async_trait]
 impl SegmentPlanHost for SegmentPlanModelHost<'_, '_, '_> {
+    async fn render_rules(&mut self) -> Result<String, AppError> {
+        self.ensure_live()?;
+        self.input
+            .prompt_renderer
+            .render_prompt_for_call(
+                crate::video::prompts::context::VIDEO_CONTEXT_BUILDER_ASSEMBLY_CALL_KEY,
+                "chapter_video_builder_rules",
+                &Default::default(),
+                Some(self.input.project_id),
+            )
+            .await
+    }
+
     async fn prepare(
         &mut self,
         index: usize,

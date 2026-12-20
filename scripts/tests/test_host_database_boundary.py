@@ -1,5 +1,6 @@
 """Exercise the Host database boundary gate without compiling or network access."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -28,8 +29,7 @@ class HostDatabaseBoundaryTest(unittest.TestCase):
             script.parent.mkdir(parents=True)
             shutil.copy2(SCRIPT, script)
 
-            tree_dir = root / "trees"
-            tree_dir.mkdir()
+            packages = []
             for package in PACKAGES:
                 crate = root / "crates/host" / package
                 (crate / "src").mkdir(parents=True)
@@ -39,9 +39,15 @@ class HostDatabaseBoundaryTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 (crate / "src/lib.rs").write_text("", encoding="utf-8")
-                (tree_dir / f"{package}.txt").write_text(
-                    (trees or {}).get(package, ""), encoding="utf-8"
-                )
+                dependencies = [
+                    {"name": line.split()[0], "kind": None}
+                    for line in (trees or {}).get(package, "").splitlines()
+                    if line.strip()
+                ]
+                dependencies.append({"name": "a4n-db", "kind": "dev"})
+                packages.append({"name": package, "dependencies": dependencies})
+            metadata = root / "metadata.json"
+            metadata.write_text(json.dumps({"packages": packages}), encoding="utf-8")
 
             for relative_path, content in (sources or {}).items():
                 path = root / "crates/host" / relative_path
@@ -54,23 +60,15 @@ class HostDatabaseBoundaryTest(unittest.TestCase):
             cargo.write_text(
                 "#!/usr/bin/env bash\n"
                 "set -euo pipefail\n"
-                "[[ \"$*\" == *\"--locked\"* && \"$*\" == *\"--offline\"* "
-                "&& \"$*\" == *\"--edges normal\"* && \"$*\" == *\"--depth 1\"* ]] || exit 90\n"
-                "package=\"\"\n"
-                "while (($#)); do\n"
-                "  if [[ \"$1\" == -p ]]; then package=\"$2\"; shift 2; "
-                "else shift; fi\n"
-                "done\n"
-                "[[ -n \"$package\" ]] || exit 91\n"
-                "tree_file=\"$A4N_GATE_TREE_DIR/$package.txt\"\n"
-                "[[ ! -f \"$tree_file\" ]] || cat \"$tree_file\"\n",
+                "[[ \"$*\" == 'metadata --locked --offline --no-deps --format-version 1' ]] || exit 90\n"
+                "cat \"$A4N_GATE_METADATA\"\n",
                 encoding="utf-8",
             )
             cargo.chmod(0o755)
 
             environment = os.environ.copy()
             environment["PATH"] = f"{bin_dir}{os.pathsep}{environment['PATH']}"
-            environment["A4N_GATE_TREE_DIR"] = str(tree_dir)
+            environment["A4N_GATE_METADATA"] = str(metadata)
             return subprocess.run(
                 [str(script)],
                 cwd=root,

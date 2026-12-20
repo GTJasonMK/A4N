@@ -19,7 +19,6 @@ use a4n_domain::video_prompt::ChapterVideoPromptPatch;
 use a4n_error::AppError;
 use a4n_video::validate_video_max_concurrent;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 

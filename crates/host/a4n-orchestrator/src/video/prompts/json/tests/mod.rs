@@ -1,9 +1,7 @@
 use super::*;
 use a4n_video_contract::prompt_text::InsertedSegmentDraft;
-use a4n_video_host_contract::preparation::{
-    VideoSegmentPlanShotSource, VideoSegmentPlanValidation,
-};
 use a4n_video_host_contract::segment_plan::video_projection_from_shooting_script;
+use a4n_video_record_worker::{VideoSegmentPlanShotSource, VideoSegmentPlanValidation};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -36,7 +34,7 @@ fn derives_environment_shot_source_spans_without_beats() {
     output["segments"][0]["performance_plan"]["action_script"] = json!([]);
     let planned =
         a4n_video_record_worker::validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
-            shot: (&*shot).into(),
+            shot,
             source_span_ids: vec!["ch1:s1:f1".into()],
             source: VideoSegmentPlanShotSource::Generated {
                 output: output.to_string().into(),
@@ -56,7 +54,7 @@ fn validate_plan(
         })?;
     a4n_video_record_worker::validate_video_segment_plan(VideoSegmentPlanValidation::AgainstShots {
         segments,
-        shots: projection.shots().map(Into::into).collect(),
+        shots: projection.shots().collect(),
     })
 }
 

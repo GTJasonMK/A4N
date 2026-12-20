@@ -5,13 +5,10 @@ use a4n_db_models::models::{
     user::user,
 };
 use a4n_domain::media::{CreateGeneratedVideoRecordDraftInput, UpdateGeneratedVideoRecordInput};
-use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use a4n_video_contract::{
     VIDEO_EXECUTION_CONTRACT_EPOCH, VideoSegmentPlanV2, VideoShootingScriptIdentityV1,
     default_video_segment_recipes, video_segment_content_fingerprint,
 };
-use a4n_video_host_contract::preparation::PublishChapterVideoPromptsInput;
-use a4n_video_record_worker_contract::VIDEO_PROMPT_PUBLISH_OPERATION;
 use a4n_worker_contract::{WorkerLease, WorkerPrincipal, WorkerPrincipalKind, WorkerResponse};
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
@@ -120,14 +117,13 @@ fn prompt_context_rejects_duplicate_reference_images() {
 }
 
 #[tokio::test]
-async fn prompt_materials_rpc_checks_scope_and_keeps_explicit_image_order() {
+async fn prompt_materials_checks_scope_and_keeps_explicit_image_order() {
+    use crate::prompt_materials::{PrepareVideoPromptMaterialsInput, VideoPromptMaterialScope};
     use a4n_db::project::{CreateProjectRecordInput, create_project_record};
     use a4n_db_models::models::ai::generated_image;
     use a4n_db_models::models::project::novel_blueprint;
-    use a4n_video_host_contract::preparation::PreparedVideoPromptMaterials;
-    use a4n_video_record_worker_contract::VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION;
+    use a4n_video_host_contract::preparation::VideoPromptMaterialSource;
     use a4n_worker_contract::WorkerErrorCode;
-    use axum::{body::Body, extract::Request};
 
     let db = a4n_migration::test_support::connect_test_database().await;
     let owner = insert_user(&db).await;
@@ -178,56 +174,45 @@ async fn prompt_materials_rpc_checks_scope_and_keeps_explicit_image_order() {
     let first = image(project.id).insert(&db).await.unwrap();
     let second = image(project.id).insert(&db).await.unwrap();
     let foreign = image(other_project.id).insert(&db).await.unwrap();
-    let worker = VideoRecordWorker::new(db, VIDEO_RECORD_WORKER_ID, "test");
-    let invoke = async |actor, scope_project, chapter_id, ids: Vec<i64>| {
-        let input = user_request(
+    let app = VideoRecordApplication::new(DbHandle::new(Arc::new(db)));
+    let invoke = async |actor, chapter_id, ids: Vec<i64>| {
+        app.prepare_chapter_prompt_materials(
             actor,
-            scope_project,
-            VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION,
-            json!({
-                "project_id": project.id, "chapter_id": chapter_id,
-                "source": {"content": chapter.content, "summary": null, "analysis": null},
-                "reference_image_ids": ids, "video_library_image_ids": [first.id],
-                "scope": {"chapter": {"include_project_context": true}}
-            }),
-        );
-        let request = Request::builder()
-            .header(WORKER_AUTH_HEADER, "test")
-            .body(Body::from(serde_json::to_vec(&input).unwrap()))
-            .unwrap();
-        let response =
-            crate::prompt_context::prepare_materials(State(worker.state.clone()), request).await;
-        let body = axum::body::to_bytes(response.into_body(), 8192)
-            .await
-            .unwrap();
-        serde_json::from_slice::<WorkerResponse<PreparedVideoPromptMaterials>>(&body).unwrap()
+            PrepareVideoPromptMaterialsInput {
+                project_id: project.id,
+                chapter_id,
+                source: VideoPromptMaterialSource {
+                    content: chapter.content.as_str().into(),
+                    summary: None,
+                    analysis: None,
+                },
+                reference_image_ids: ids.into(),
+                video_library_image_ids: vec![first.id].into(),
+                scope: VideoPromptMaterialScope::Chapter {
+                    include_project_context: true,
+                },
+            },
+        )
+        .await
+        .map_err(|error| {
+            a4n_worker_contract::WorkerError::from(a4n_worker_db_adapter::map_app_error(error))
+        })
     };
 
-    let wrong_scope = invoke(owner.id, other_project.id, chapter.id, vec![second.id]).await;
+    let wrong_user = invoke(outsider.id, chapter.id, vec![second.id]).await;
+    assert_eq!(wrong_user.unwrap_err().code, WorkerErrorCode::Unauthorized);
+    let wrong_chapter = invoke(owner.id, other_chapter.id, vec![second.id]).await;
     assert_eq!(
-        wrong_scope.error.unwrap().code,
+        wrong_chapter.unwrap_err().code,
         WorkerErrorCode::InvalidRequest
     );
-    let wrong_user = invoke(outsider.id, project.id, chapter.id, vec![second.id]).await;
+    let wrong_image = invoke(owner.id, chapter.id, vec![foreign.id]).await;
     assert_eq!(
-        wrong_user.error.unwrap().code,
-        WorkerErrorCode::Unauthorized
-    );
-    let wrong_chapter = invoke(owner.id, project.id, other_chapter.id, vec![second.id]).await;
-    assert_eq!(
-        wrong_chapter.error.unwrap().code,
-        WorkerErrorCode::InvalidRequest
-    );
-    let wrong_image = invoke(owner.id, project.id, chapter.id, vec![foreign.id]).await;
-    assert_eq!(
-        wrong_image.error.unwrap().code,
+        wrong_image.unwrap_err().code,
         WorkerErrorCode::InvalidRequest
     );
 
-    let prepared = invoke(owner.id, project.id, chapter.id, vec![second.id])
-        .await
-        .payload
-        .unwrap();
+    let prepared = invoke(owner.id, chapter.id, vec![second.id]).await.unwrap();
     assert_eq!(prepared.chapter_number, chapter.chapter_number);
     assert_eq!(
         prepared.project_context.unwrap()["blueprint"],
@@ -243,40 +228,73 @@ async fn prompt_materials_rpc_checks_scope_and_keeps_explicit_image_order() {
 }
 
 #[tokio::test]
-async fn prompt_publication_requires_authentication_and_a_scoped_user() {
+async fn prompt_generation_requires_authentication_and_a_scoped_user() {
+    use a4n_video_record_worker_contract::{
+        VIDEO_PROMPT_GENERATE_OPERATION, VideoPromptWorkerFrame,
+    };
     use a4n_worker_contract::WorkerErrorCode;
+    use futures::StreamExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let worker = VideoRecordWorker::new(
         a4n_db::DatabaseConnection::Disconnected,
         VIDEO_RECORD_WORKER_ID,
         "test",
     );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, worker.router()).await.unwrap() });
+    // Invalid requests must terminate without reaching the disconnected database.
     let mut request = user_request(
         7,
         8,
-        VIDEO_PROMPT_PUBLISH_OPERATION,
-        PublishChapterVideoPromptsInput {
-            project_id: 9,
-            chapter_id: 10,
-            drafts: Vec::new(),
-            policy: Default::default(),
-        },
+        VIDEO_PROMPT_GENERATE_OPERATION,
+        json!({"inserted": {
+            "project_id": 9, "chapter_id": 10, "root_project_id": 9, "active_task_id": "task", "retry_of_task_id": null,
+            "options": {"timeline_id": 1, "expected_timeline_revision": 1, "user_prompt": "test", "style": "test", "prompt_output_language": "zh_cn", "duration_secs": 5, "duration_secs_options": [5], "aspect_ratio": "16:9", "allow_without_visual_anchor": true}
+        }}),
     );
-    let response = publish_request(&worker, &request, "wrong-token").await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let response = publication_response(publish_request(&worker, &request, "test").await).await;
-    assert_eq!(
-        response.error.unwrap().code,
-        WorkerErrorCode::InvalidRequest
-    );
-
-    request.project_id = Some(9);
-    request.principal = WorkerPrincipal {
-        kind: WorkerPrincipalKind::Service,
-        subject: "runtime".into(),
-    };
-    let response = publication_response(publish_request(&worker, &request, "test").await).await;
-    assert_eq!(response.error.unwrap().code, WorkerErrorCode::Unauthorized);
+    for (token, scope, service_principal, status, error) in [
+        ("bad-token", 8, false, 401, None),
+        ("test", 8, false, 101, Some(WorkerErrorCode::InvalidRequest)),
+        ("test", 9, true, 101, Some(WorkerErrorCode::Unauthorized)),
+    ] {
+        request.project_id = Some(scope);
+        if service_principal {
+            request.principal = WorkerPrincipal {
+                kind: WorkerPrincipalKind::Service,
+                subject: "runtime".into(),
+            };
+        }
+        let body = serde_json::to_vec(&request).unwrap();
+        let mut connection = tokio::net::TcpStream::connect(address).await.unwrap();
+        connection.write_all(format!("POST /v1/commands/{VIDEO_PROMPT_GENERATE_OPERATION} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: {}\r\n{WORKER_AUTH_HEADER}: {token}\r\nContent-Length: {}\r\n\r\n", a4n_worker_contract::WORKER_STREAM_PROTOCOL, body.len()).as_bytes()).await.unwrap();
+        connection.write_all(&body).await.unwrap();
+        let mut connection = BufReader::new(connection);
+        let mut line = String::new();
+        connection.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with(&format!("HTTP/1.1 {status} ")), "{line}");
+        if let Some(error) = error {
+            loop {
+                line.clear();
+                assert_ne!(connection.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let frame = a4n_worker_runtime::worker_frames(connection)
+                .next()
+                .await
+                .unwrap()
+                .unwrap();
+            let VideoPromptWorkerFrame::Result(response) = serde_json::from_slice(&frame).unwrap()
+            else {
+                panic!("invalid request did not terminate")
+            };
+            assert_eq!(response.error.unwrap().code, error);
+        }
+    }
+    server.abort();
 }
 
 #[tokio::test]
@@ -349,12 +367,10 @@ async fn prompt_publication_checks_editor_and_workflow_scope_and_commits_trace_a
     let other_run = create_run(other_project.id, Some(other_chapter.id))
         .await
         .unwrap();
-    let worker = VideoRecordWorker::new(db.clone(), VIDEO_RECORD_WORKER_ID, "test");
+    let app = VideoRecordApplication::new(DbHandle::new(Arc::new(db.clone())));
     let publish = async |user_id, workflow_run_id| {
-        let request = user_request(
+        app.publish_chapter_prompts(
             user_id,
-            project.id,
-            VIDEO_PROMPT_PUBLISH_OPERATION,
             PublishChapterVideoPromptsInput {
                 project_id: project.id,
                 chapter_id: chapter.id,
@@ -386,14 +402,13 @@ async fn prompt_publication_checks_editor_and_workflow_scope_and_commits_trace_a
                 }],
                 policy: Default::default(),
             },
-        );
-        publication_response(publish_request(&worker, &request, "test").await).await
+        ).await.map_err(|error| a4n_worker_contract::WorkerError::from(a4n_worker_db_adapter::map_app_error(error)))
     };
 
-    let forbidden = publish(viewer.id, run.id).await.error.unwrap();
+    let forbidden = publish(viewer.id, run.id).await.unwrap_err();
     assert_eq!(forbidden.code, WorkerErrorCode::Unauthorized);
     for mismatched_run in [project_run.id, other_run.id] {
-        let mismatch = publish(owner.id, mismatched_run).await.error.unwrap();
+        let mismatch = publish(owner.id, mismatched_run).await.unwrap_err();
         assert_eq!(mismatch.code, WorkerErrorCode::InvalidRequest);
         assert!(mismatch.message.contains("与当前项目或章节不一致"));
     }
@@ -404,7 +419,7 @@ async fn prompt_publication_checks_editor_and_workflow_scope_and_commits_trace_a
     )
     .await
     .unwrap();
-    let failure = publish(owner.id, run.id).await.error.unwrap();
+    let failure = publish(owner.id, run.id).await.unwrap_err();
     assert!(failure.message.contains("publication_trace_failure"));
     assert_eq!(
         chapter_video_prompt::Entity::find()
@@ -418,7 +433,7 @@ async fn prompt_publication_checks_editor_and_workflow_scope_and_commits_trace_a
         .await
         .unwrap();
 
-    let rows = publish(owner.id, run.id).await.payload.unwrap();
+    let rows = publish(owner.id, run.id).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].status, "completed");
     let persisted = generation_run::Entity::find()
@@ -432,28 +447,9 @@ async fn prompt_publication_checks_editor_and_workflow_scope_and_commits_trace_a
         persisted.rendered_messages_json.as_ref(),
         request.get("messages")
     );
-    let repeated = publish(owner.id, run.id).await.payload.unwrap();
+    let repeated = publish(owner.id, run.id).await.unwrap();
     assert_eq!(repeated, rows);
     assert_eq!(generation_run::Entity::find().count(&db).await.unwrap(), 1);
-}
-
-async fn publish_request(
-    worker: &VideoRecordWorker,
-    request: &WorkerEnvelope<PublishChapterVideoPromptsInput>,
-    token: &str,
-) -> Response {
-    let request = axum::extract::Request::builder()
-        .header(WORKER_AUTH_HEADER, token)
-        .body(axum::body::Body::from(serde_json::to_vec(request).unwrap()))
-        .unwrap();
-    crate::prompt_context::publish(State(worker.state.clone()), request).await
-}
-
-async fn publication_response(response: Response) -> WorkerResponse<Vec<ChapterVideoPromptRecord>> {
-    let body = axum::body::to_bytes(response.into_body(), 4096)
-        .await
-        .unwrap();
-    serde_json::from_slice(&body).unwrap()
 }
 
 #[tokio::test]

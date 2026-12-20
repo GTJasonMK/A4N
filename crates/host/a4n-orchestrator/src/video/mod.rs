@@ -41,12 +41,12 @@ pub(in crate::video) use contracts::ProjectChapterVideoSource;
 #[cfg(test)]
 pub(in crate::video) use contracts::{
     CHAT_VIDEO_CONTRACT_VERSION, FIRST_FRAME_CHAIN_CONTRACT_VERSION,
+    FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
 };
 pub(crate) use contracts::{ChapterVideoPromptOptions, ChapterVideoSource};
 pub(in crate::video) use contracts::{
-    ChapterVideoPromptStageInput, ChapterVideoSourceContext, FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
-    VIDEO_PROMPT_CHECKPOINT_STAGE_CODE, VideoPromptChunk, VideoPromptProgress,
-    VideoPromptProgressUpdate,
+    ChapterVideoPromptStageInput, ChapterVideoSourceContext, VIDEO_PROMPT_CHECKPOINT_STAGE_CODE,
+    VideoPromptChunk, VideoPromptProgress, VideoPromptProgressUpdate,
 };
 pub(in crate::video) use job_status_rules::{
     active_provider_job_id, canvas_video_workflow_context, has_active_provider_job,

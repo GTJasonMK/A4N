@@ -51,7 +51,11 @@ mod timeline;
 mod timeline_routes;
 
 pub use self::prompt_context::prepare_prompt_context;
-pub use self::segment_plan::validate_video_segment_plan;
+pub use self::segment_plan::{
+    VideoSegmentPlanShotSource, VideoSegmentPlanValidation, reusable_segment_plan_from_row,
+    validate_video_segment_plan,
+};
+pub use self::timeline::PublishChapterVideoPromptsInput;
 
 const WORKER_ADDR_ENV: &str = "A4N_VIDEO_RECORD_WORKER_ADDR";
 const DATABASE_URL_ENV: &str = "A4N_DATABASE_URL";

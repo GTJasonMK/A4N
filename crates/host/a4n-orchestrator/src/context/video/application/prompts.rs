@@ -76,34 +76,4 @@ impl VideoApplication {
         .await
         .map_err(video_db_error)
     }
-
-    pub(in crate::context) async fn ensure_chapter_video_prompt_stage_mutable_ignoring(
-        &self,
-        prompt: &ChapterVideoPromptRecord,
-        operation: &str,
-        ignored_prompt_ids: &BTreeSet<i64>,
-    ) -> Result<(), AppError> {
-        a4n_db::video::prompts::consistency::ensure_chapter_video_prompt_stage_mutable_ignoring(
-            self.connection(),
-            prompt,
-            operation,
-            ignored_prompt_ids,
-        )
-        .await
-        .map_err(video_db_error)
-    }
-
-    pub(in crate::context) async fn ensure_chapter_video_prompt_stages_mutable(
-        &self,
-        prompts: &[ChapterVideoPromptRecord],
-        operation: &str,
-    ) -> Result<(), AppError> {
-        a4n_db::video::prompts::consistency::ensure_chapter_video_prompt_stages_mutable(
-            self.connection(),
-            prompts,
-            operation,
-        )
-        .await
-        .map_err(video_db_error)
-    }
 }

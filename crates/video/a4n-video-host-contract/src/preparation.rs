@@ -1,15 +1,9 @@
 use std::borrow::Cow;
 
-use a4n_domain::{
-    chapter_visual_plan::VisualSegmentProjectionV3,
-    video_prompt::{
-        ChapterVideoPromptRecord, ChapterVideoPromptSyncDraft, ChapterVideoPromptSyncPolicy,
-    },
-};
+use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use a4n_error::AppError;
-pub use a4n_video_contract::VideoSegmentPlanV2;
+use a4n_video_contract::VideoReferenceMediaRecipeV1;
 use a4n_video_contract::chapter_generation::ProviderGenerationWorkflow;
-use a4n_video_contract::{VideoExecutionShotV3, VideoReferenceMediaRecipeV1};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -110,80 +104,6 @@ pub struct PreparedAssemblyInsert {
     pub metadata: Value,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ValidateVideoSegmentPlanInput<'a> {
-    pub project_id: i64,
-    pub validation: VideoSegmentPlanValidation<'a>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum VideoSegmentPlanValidation<'a> {
-    Shot {
-        shot: VideoSegmentPlanShot<'a>,
-        source_span_ids: Vec<String>,
-        source: VideoSegmentPlanShotSource<'a>,
-    },
-    Stored {
-        segments: Vec<VideoSegmentPlanV2>,
-        source_span_ids: Vec<String>,
-        expected_aspect_ratio: Cow<'a, str>,
-    },
-    Edit {
-        segments: Vec<VideoSegmentPlanV2>,
-    },
-    AgainstShots {
-        segments: Vec<VideoSegmentPlanV2>,
-        shots: Vec<VideoSegmentPlanShot<'a>>,
-    },
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum VideoSegmentPlanShotSource<'a> {
-    Generated { output: Cow<'a, str> },
-    Published { segments: Vec<VideoSegmentPlanV2> },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VideoSegmentPlanShot<'a> {
-    pub source_shot_id: Cow<'a, str>,
-    pub director_constraints: Cow<'a, VisualSegmentProjectionV3>,
-    pub participants: Cow<'a, [String]>,
-    pub source_span_ids: Cow<'a, [String]>,
-    pub action_beats: Vec<VideoSegmentPlanBeat<'a>>,
-}
-
-impl<'a> From<&'a VideoExecutionShotV3> for VideoSegmentPlanShot<'a> {
-    fn from(shot: &'a VideoExecutionShotV3) -> Self {
-        Self {
-            source_shot_id: Cow::Borrowed(&shot.source_shot_id),
-            director_constraints: Cow::Borrowed(&shot.director_constraints),
-            participants: Cow::Borrowed(&shot.participants),
-            source_span_ids: Cow::Borrowed(&shot.source_span_ids),
-            action_beats: shot
-                .action_beats
-                .iter()
-                .map(|beat| VideoSegmentPlanBeat {
-                    beat_id: Cow::Borrowed(&beat.beat_id),
-                    source_span_ids: Cow::Borrowed(&beat.source_span_ids),
-                    required: beat.required,
-                })
-                .collect(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VideoSegmentPlanBeat<'a> {
-    pub beat_id: Cow<'a, str>,
-    pub source_span_ids: Cow<'a, [String]>,
-    pub required: bool,
-}
-
 #[async_trait::async_trait]
 pub trait VideoPreparationPort: Send + Sync {
     async fn generate_final_video_prompt(
@@ -200,29 +120,12 @@ pub trait VideoPreparationPort: Send + Sync {
         host: &mut dyn FramePromptHost,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError>;
 
-    async fn prepare_prompt_materials(
-        &self,
-        user_id: i64,
-        input: PrepareVideoPromptMaterialsInput<'_>,
-    ) -> Result<PreparedVideoPromptMaterials, AppError>;
-
-    async fn publish_chapter_prompts(
-        &self,
-        user_id: i64,
-        input: PublishChapterVideoPromptsInput,
-    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError>;
-
     async fn generate_video_segment_plan(
         &self,
         user_id: i64,
         input: GenerateVideoSegmentPlanInput<'_>,
         host: &mut dyn SegmentPlanHost,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError>;
-
-    async fn validate_video_segment_plan(
-        &self,
-        input: ValidateVideoSegmentPlanInput<'_>,
-    ) -> Result<Vec<VideoSegmentPlanV2>, AppError>;
 
     async fn prepare_assembly_insert(
         &self,
@@ -256,28 +159,8 @@ pub trait VideoPreparationPort: Send + Sync {
     ) -> Result<Vec<i64>, AppError>;
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PublishChapterVideoPromptsInput {
-    pub project_id: i64,
-    pub chapter_id: i64,
-    pub drafts: Vec<ChapterVideoPromptSyncDraft>,
-    pub policy: ChapterVideoPromptSyncPolicy,
-}
-
 pub const MAX_VIDEO_LIBRARY_IMAGE_IDS: usize = 32;
 pub const MAX_VIDEO_PROMPT_REFERENCE_IMAGE_IDS: usize = 16;
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PrepareVideoPromptMaterialsInput<'a> {
-    pub project_id: i64,
-    pub chapter_id: i64,
-    pub source: VideoPromptMaterialSource<'a>,
-    pub reference_image_ids: Cow<'a, [i64]>,
-    pub video_library_image_ids: Cow<'a, [i64]>,
-    pub scope: VideoPromptMaterialScope,
-}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -295,19 +178,4 @@ impl VideoPromptMaterialSource<'_> {
             analysis: self.analysis.as_deref().map(Cow::Borrowed),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum VideoPromptMaterialScope {
-    Chapter { include_project_context: bool },
-    UpdatedReferences,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PreparedVideoPromptMaterials {
-    pub chapter_number: i32,
-    pub project_context: Option<Value>,
-    pub available_assets: Value,
 }

@@ -3,10 +3,9 @@ use a4n_domain::source_spans::SourceSpan;
 use a4n_video_contract::{
     VideoExecutionProjectionV3, VideoSegmentPlanV2, VideoShootingScriptIdentityV1,
 };
-use a4n_video_host_contract::preparation::{
-    VideoSegmentPlanShotSource, VideoSegmentPlanValidation,
+use a4n_video_record_worker::{
+    VideoSegmentPlanShotSource, VideoSegmentPlanValidation, validate_video_segment_plan,
 };
-use a4n_video_record_worker::validate_video_segment_plan;
 use serde_json::json;
 
 fn single_shot_projection(
@@ -59,7 +58,7 @@ fn validate_raw_shot(
         .map(|span| span.id.clone())
         .collect::<Vec<_>>();
     validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
-        shot: projection.shot("shot-1").unwrap().into(),
+        shot: projection.shot("shot-1").unwrap(),
         source_span_ids: allowed,
         source: VideoSegmentPlanShotSource::Generated { output: raw.into() },
     })
@@ -135,7 +134,7 @@ fn published_shot_is_renumbered_with_the_same_canonical_output() {
     let mut segments = generated.clone();
     segments[0].segment_number = 4;
     let reused = validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
-        shot: projection.shot("shot-1").unwrap().into(),
+        shot: projection.shot("shot-1").unwrap(),
         source_span_ids: vec![source_spans[0].id.clone()],
         source: VideoSegmentPlanShotSource::Published { segments },
     })
@@ -155,7 +154,7 @@ fn incomplete_published_shot_is_rejected_instead_of_silently_skipped() {
     .unwrap();
     segments[0].shot_segment_count = 2;
     let error = validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
-        shot: projection.shot("shot-1").unwrap().into(),
+        shot: projection.shot("shot-1").unwrap(),
         source_span_ids: vec![source_spans[0].id.clone()],
         source: VideoSegmentPlanShotSource::Published { segments },
     })

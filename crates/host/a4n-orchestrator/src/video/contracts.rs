@@ -13,10 +13,10 @@ use crate::generation::step_progress_state;
 
 use a4n_video::VideoDurationCapability;
 
-pub(super) use a4n_video_contract::chapter_generation::FRAME_SEGMENT_PLAN_CONTRACT_VERSION;
 #[cfg(test)]
 pub(super) use a4n_video_contract::chapter_generation::{
     CHAT_VIDEO_CONTRACT_VERSION, FIRST_FRAME_CHAIN_CONTRACT_VERSION,
+    FRAME_SEGMENT_PLAN_CONTRACT_VERSION,
 };
 pub(super) const VIDEO_PROMPT_CHECKPOINT_STAGE_CODE: &str = "video_prompt_checkpoint";
 

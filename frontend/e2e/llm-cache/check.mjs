@@ -14,8 +14,8 @@ const vite = await startVite(port, "/e2e/llm-cache/", {
 let browser;
 try {
   browser = await remote({ logLevel: "error", capabilities: {
-    browserName: "chrome", "wdio:chromedriverOptions": { binary: "/usr/bin/chromedriver" },
-    "goog:chromeOptions": { binary: "/usr/bin/chromium", args: ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage"] },
+    browserName: "chrome", "wdio:chromedriverOptions": { binary: process.env.A4N_WDIO_CHROMEDRIVER_BINARY ?? "/usr/bin/chromedriver" },
+    "goog:chromeOptions": { binary: process.env.A4N_WDIO_CHROMIUM_BINARY ?? "/usr/bin/chromium", args: ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage"] },
   } });
   await browser.url(url);
   await browser.waitUntil(async () => (await browser.$("body").getText()).includes("缓存写入令牌"));

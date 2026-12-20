@@ -1,10 +1,12 @@
 use a4n_error::AppError;
 use a4n_video_contract::VideoSegmentExecutionRecipeV1;
+#[cfg(test)]
 use a4n_video_host_contract::segment_plan::video_segment_plan_execution_identity;
 use serde_json::{Value, json};
 
 use a4n_llm_context::LlmContextManifest;
 
+#[cfg(test)]
 use super::super::{VideoSegmentPlan, VideoShootingScriptProjection};
 
 pub(in crate::video::prompts::generation::frame_prompts) fn video_stage_fingerprint(
@@ -20,6 +22,7 @@ pub(in crate::video::prompts::generation::frame_prompts) fn video_stage_fingerpr
     })
 }
 
+#[cfg(test)]
 pub(crate) fn video_execution_chain_identity(
     projection: &VideoShootingScriptProjection,
     segment_plan: &[VideoSegmentPlan],

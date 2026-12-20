@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 const frontendRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -44,7 +45,7 @@ export async function startVite(port, path = "/", environment = {}, { preview = 
       if (spawnError) throw spawnError;
       if (child.exitCode != null || child.signalCode != null) throw new Error(`Vite 提前退出：\n${output}`);
       // The child's own readiness log prevents an existing server from satisfying this check.
-      if (output.includes(baseUrl)) {
+      if (stripVTControlCharacters(output).includes(baseUrl)) {
         try {
           const response = await fetch(new URL(path, baseUrl), { signal: AbortSignal.timeout(1_000) });
           if (response.ok) return child;

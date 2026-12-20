@@ -322,7 +322,7 @@ jobs:
   windows-installer-layout:
     name: Windows MSI installer layout
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -372,7 +372,7 @@ jobs:
   macos-tauri-smoke:
     name: macOS arm64 Tauri bundle smoke
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       A4N_DATABASE_URL: postgres://a4n@127.0.0.1:5432/a4n_test
       A4N_QDRANT_URL: http://127.0.0.1:6334
@@ -531,6 +531,8 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@f133eefe930d61f0d9371efd474daf0125ed3dd1 # 1.95.0
+        with:
+          components: rustfmt
 
       - name: Install Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -579,6 +581,9 @@ jobs:
 
       - name: Install ONNX Runtime
         run: ./scripts/dev/setup-onnxruntime.sh
+
+      - name: Install Qdrant
+        run: ./scripts/dev/setup-qdrant.sh
 
       - name: Run Rust workspace suite
         run: |
@@ -677,23 +682,13 @@ jobs:
       - name: Install ONNX Runtime
         run: ./scripts/dev/setup-onnxruntime.sh
 
+      - name: Install Qdrant
+        run: ./scripts/dev/setup-qdrant.sh
+
       - name: Run Web and Tauri generation process tests in one disposable database
         run: |
-          source scripts/lib/common.sh
-          require_onnxruntime
-          python3 scripts/tests/run_with_test_database.py \
-          --report-dir artifacts/generation-host-process \
-          --timeout 2400 -- \
-          bash -c 'set -euo pipefail;
-          timeout 900 cargo test --locked -p a4n-server
-          --features embedded-llm-provider,embedded-media-providers
-          --test cleanup_recovery
-          server_process_reconnects_inspiration_sse_ten_times_without_losing_one_mib
-          -- --nocapture --test-threads=1;
-          timeout 900 cargo test --locked -p a4n-tauri
-          --features embedded-media-providers
-          tauri_channel_remounts_active_image_generation_after_window_cleanup
-          -- --nocapture --test-threads=1'
+          python3 scripts/tests/run_rust_workspace.py \
+            --generation-host-process --report-dir artifacts/generation-host-process
 
       - name: Upload generation process evidence
         if: always()

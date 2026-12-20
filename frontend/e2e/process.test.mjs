@@ -19,6 +19,21 @@ test("Vite readiness cannot borrow an existing server on the requested port", as
   }
 });
 
+test("Vite readiness recognizes its listening address in colored output", async () => {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const port = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+
+  const vite = await startVite(port, "/", { FORCE_COLOR: "1" });
+  try {
+    assert.equal((await fetch(`http://127.0.0.1:${port}/`)).ok, true);
+  } finally {
+    await stopProcess(vite);
+  }
+});
+
 test("process cleanup waits for exit and terminates an unresponsive owned child", { skip: process.platform === "win32" }, async () => {
   const child = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); console.log("ready");'], {
     stdio: ["ignore", "pipe", "pipe"],

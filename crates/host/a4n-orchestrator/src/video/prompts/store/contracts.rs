@@ -1,7 +1,10 @@
+#[cfg(test)]
 use a4n_domain::video_prompt as chapter_video_prompt;
 use a4n_llm_provider_contract::provider::{ChatRequest, UsageInfo};
+#[cfg(test)]
 use serde_json::Value;
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(in crate::video) enum PromptWorkflowMode {
     SharedSegmentPlan,
@@ -13,6 +16,7 @@ pub(in crate::video) enum PromptWorkflowMode {
     ChatVideo,
 }
 
+#[cfg(test)]
 impl PromptWorkflowMode {
     pub(in crate::video) fn as_str(self) -> &'static str {
         match self {
@@ -27,6 +31,7 @@ impl PromptWorkflowMode {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(in crate::video) struct NewChapterVideoPrompt {
     pub(super) project_id: i64,
@@ -56,6 +61,7 @@ pub(in crate::video) struct VideoPromptGenerationTrace {
     pub(in crate::video) usage: Option<UsageInfo>,
 }
 
+#[cfg(test)]
 pub(in crate::video) struct NewChapterVideoPromptInput<'a> {
     pub project_id: i64,
     pub chapter_id: i64,
@@ -74,6 +80,7 @@ pub(in crate::video) struct NewChapterVideoPromptInput<'a> {
     pub metadata_json: Option<Value>,
 }
 
+#[cfg(test)]
 pub(in crate::video) fn new_prompt_draft(
     input: NewChapterVideoPromptInput<'_>,
 ) -> NewChapterVideoPrompt {

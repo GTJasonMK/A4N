@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use crate::VideoRecordApplication;
 
 mod ports;
+pub use ports::PublishChapterVideoPromptsInput;
 
 impl VideoRecordApplication {
     pub(super) async fn verify_editor(

@@ -201,10 +201,13 @@ async fn tauri_channel_remounts_active_image_generation_after_window_cleanup() {
     .await
     .unwrap();
     state.complete_host_startup().await.unwrap();
-    a4n_db::package::ensure_host_package_states(&db, &["ai-workflow".into()])
-        .await
-        .unwrap();
-    db.execute_unprepared("UPDATE host_package_state SET installation_state='installed', host_state='enabled', status_version=status_version+1 WHERE host_scope='a4n-server' AND package_id='ai-workflow'").await.unwrap();
+    a4n_db::package::ensure_host_package_states(
+        &db,
+        &["image-generation".into(), "image-provider".into()],
+    )
+    .await
+    .unwrap();
+    db.execute_unprepared("UPDATE host_package_state SET installation_state='installed', host_state='enabled', status_version=status_version+1 WHERE host_scope='a4n-server' AND package_id IN ('image-generation', 'image-provider')").await.unwrap();
 
     let registry = GenerationSubscriptionRegistry::default();
     let cleanup_registry = registry.clone();

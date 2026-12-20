@@ -17,9 +17,8 @@ use a4n_video_contract::prompt_text::{
 use a4n_video_host_contract::model_call::{PreparedVideoModelCall, VideoModelValidator};
 use a4n_video_host_contract::preparation::{
     PrepareAssemblyInsertInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
-    PrepareVideoPromptMaterialsInput, PreparedAssemblyInsert, PreparedChapterVideo,
-    PreparedReferenceMediaVideo, PreparedVideoPromptMaterials, PublishChapterVideoPromptsInput,
-    ValidateChapterVideosInput, ValidateVideoSegmentPlanInput, VideoPreparationPort,
+    PreparedAssemblyInsert, PreparedChapterVideo, PreparedReferenceMediaVideo,
+    ValidateChapterVideosInput, VideoPreparationPort,
 };
 use a4n_video_host_contract::timeline::{
     GenerateInsertedSegmentInput, INSERTED_SEGMENT_PROMPT_NAME, InsertedSegmentGenerationResult,
@@ -27,35 +26,18 @@ use a4n_video_host_contract::timeline::{
 };
 use std::collections::BTreeSet;
 
-#[async_trait::async_trait]
-impl VideoPreparationPort for VideoRecordApplication {
-    async fn generate_final_video_prompt(
-        &self,
-        user_id: i64,
-        input: a4n_video_host_contract::final_prompt::GenerateFinalVideoPromptInput<'_>,
-        host: &mut dyn a4n_video_host_contract::final_prompt::FinalVideoPromptHost,
-    ) -> Result<ChapterVideoPromptRecord, AppError> {
-        self.run_final_video_prompt(user_id, input, host).await
-    }
+use a4n_domain::video_prompt::{ChapterVideoPromptSyncDraft, ChapterVideoPromptSyncPolicy};
 
-    async fn generate_frame_prompt(
-        &self,
-        user_id: i64,
-        input: a4n_video_host_contract::frame_generation::GenerateFramePromptInput<'_>,
-        host: &mut dyn a4n_video_host_contract::frame_generation::FramePromptHost,
-    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        self.run_frame_prompt(user_id, input, host).await
-    }
+#[derive(Debug)]
+pub struct PublishChapterVideoPromptsInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub drafts: Vec<ChapterVideoPromptSyncDraft>,
+    pub policy: ChapterVideoPromptSyncPolicy,
+}
 
-    async fn prepare_prompt_materials(
-        &self,
-        user_id: i64,
-        input: PrepareVideoPromptMaterialsInput<'_>,
-    ) -> Result<PreparedVideoPromptMaterials, AppError> {
-        self.prepare_chapter_prompt_materials(user_id, input).await
-    }
-
-    async fn publish_chapter_prompts(
+impl VideoRecordApplication {
+    pub async fn publish_chapter_prompts(
         &self,
         user_id: i64,
         input: PublishChapterVideoPromptsInput,
@@ -98,6 +80,27 @@ impl VideoPreparationPort for VideoRecordApplication {
         txn.commit().await?;
         Ok(rows)
     }
+}
+
+#[async_trait::async_trait]
+impl VideoPreparationPort for VideoRecordApplication {
+    async fn generate_final_video_prompt(
+        &self,
+        user_id: i64,
+        input: a4n_video_host_contract::final_prompt::GenerateFinalVideoPromptInput<'_>,
+        host: &mut dyn a4n_video_host_contract::final_prompt::FinalVideoPromptHost,
+    ) -> Result<ChapterVideoPromptRecord, AppError> {
+        self.run_final_video_prompt(user_id, input, host).await
+    }
+
+    async fn generate_frame_prompt(
+        &self,
+        user_id: i64,
+        input: a4n_video_host_contract::frame_generation::GenerateFramePromptInput<'_>,
+        host: &mut dyn a4n_video_host_contract::frame_generation::FramePromptHost,
+    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+        self.run_frame_prompt(user_id, input, host).await
+    }
 
     async fn generate_video_segment_plan(
         &self,
@@ -106,13 +109,6 @@ impl VideoPreparationPort for VideoRecordApplication {
         host: &mut dyn a4n_video_host_contract::segment_plan::SegmentPlanHost,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
         self.run_segment_plan(user_id, input, host).await
-    }
-
-    async fn validate_video_segment_plan(
-        &self,
-        input: ValidateVideoSegmentPlanInput<'_>,
-    ) -> Result<Vec<a4n_video_contract::VideoSegmentPlanV2>, AppError> {
-        crate::validate_video_segment_plan(input.validation)
     }
 
     async fn prepare_assembly_insert(

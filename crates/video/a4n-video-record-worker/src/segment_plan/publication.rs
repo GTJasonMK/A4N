@@ -106,15 +106,31 @@ pub(super) async fn load_published_segment_plan(
     project_id: i64,
     chapter_id: i64,
 ) -> Result<Option<PublishedVideoSegmentPlan>, AppError> {
-    let rows = a4n_db::video::read_models::chapter_video_prompt_segment_plan_records(
-        db,
-        project_id,
-        chapter_id,
-        WORKFLOW_MODE_SHARED_SEGMENT_PLAN,
-        PROMPT_TYPE_FRAME_SEGMENT_PLAN,
-        false,
+    let rows = segment_plan_records(db, project_id, chapter_id).await?;
+    published_segment_plan_from_records(&rows)
+}
+
+pub(super) async fn segment_plan_records(
+    db: &impl ConnectionTrait,
+    project_id: i64,
+    chapter_id: i64,
+) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
+    Ok(
+        a4n_db::video::read_models::chapter_video_prompt_segment_plan_records(
+            db,
+            project_id,
+            chapter_id,
+            WORKFLOW_MODE_SHARED_SEGMENT_PLAN,
+            PROMPT_TYPE_FRAME_SEGMENT_PLAN,
+            false,
+        )
+        .await?,
     )
-    .await?;
+}
+
+pub(super) fn published_segment_plan_from_records(
+    rows: &[ChapterVideoPromptRecord],
+) -> Result<Option<PublishedVideoSegmentPlan>, AppError> {
     rows.iter()
         .filter(|row| row.status == STATUS_COMPLETED)
         .max_by_key(|row| row.id)
@@ -144,29 +160,44 @@ pub(super) fn require_segment_plan_run(
 }
 
 impl VideoRecordApplication {
+    pub(super) async fn begin_segment_plan_publication(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_id: i64,
+        workflow_run_id: i64,
+    ) -> Result<a4n_db::DatabaseTransaction, AppError> {
+        let txn = self.database.connection().begin().await?;
+        a4n_db::collaboration::verify_project_permission(
+            &txn,
+            project_id,
+            user_id,
+            ProjectAccessRole::Editor,
+        )
+        .await?;
+        a4n_db::generation::require_project_lifecycle_active(&txn, user_id, project_id)
+            .await
+            .map_err(VideoDbError::from)?;
+        a4n_db::video::prompts::consistency::lock_chapter_video_prompt_scope(&txn, chapter_id)
+            .await?;
+        let run = workflow::locked_workflow_run_by_id(&txn, workflow_run_id).await?;
+        require_segment_plan_run(&run, project_id, chapter_id)?;
+        Ok(txn)
+    }
+
     pub(crate) async fn publish_shared_segment_plan(
         &self,
         user_id: i64,
         input: PublishVideoSegmentPlanInput<'_>,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        let txn = self.database.connection().begin().await?;
-        a4n_db::collaboration::verify_project_permission(
-            &txn,
-            input.project_id,
-            user_id,
-            ProjectAccessRole::Editor,
-        )
-        .await?;
-        a4n_db::generation::require_project_lifecycle_active(&txn, user_id, input.project_id)
-            .await
-            .map_err(VideoDbError::from)?;
-        a4n_db::video::prompts::consistency::lock_chapter_video_prompt_scope(
-            &txn,
-            input.chapter_id,
-        )
-        .await?;
-        let run = workflow::locked_workflow_run_by_id(&txn, input.workflow_run_id).await?;
-        require_segment_plan_run(&run, input.project_id, input.chapter_id)?;
+        let txn = self
+            .begin_segment_plan_publication(
+                user_id,
+                input.project_id,
+                input.chapter_id,
+                input.workflow_run_id,
+            )
+            .await?;
         let previous = if input.merge_with_published {
             Some(
                 load_published_segment_plan(&txn, input.project_id, input.chapter_id)

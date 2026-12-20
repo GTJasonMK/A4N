@@ -302,6 +302,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> FinalVideoPromptHost for StreamHo
 
 #[async_trait::async_trait]
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> SegmentPlanHost for StreamHost<S> {
+    async fn render_rules(&mut self) -> Result<String, AppError> {
+        self.send(VideoPromptWorkerFrame::SegmentPlan(
+            SegmentPlanHostRequest::RenderRules,
+        ))
+        .await?;
+        self.model_output().await
+    }
+
     async fn prepare(
         &mut self,
         index: usize,

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::model_call::{VideoModelCall, VideoModelValidator};
-use super::preparation::PreparedVideoPromptMaterials;
+use super::preparation::VideoPromptMaterialSource;
 
 mod projection;
 
@@ -50,23 +50,22 @@ pub struct GenerateVideoSegmentPlanInput<'a> {
     pub duration_secs: i32,
     pub aspect_ratio: Cow<'a, str>,
     pub source_metadata: Cow<'a, Value>,
-    pub source_content: Cow<'a, str>,
-    pub chapter_summary: Option<Cow<'a, str>>,
-    pub materials: PreparedVideoPromptMaterials,
+    pub source: VideoPromptMaterialSource<'a>,
     pub variables: Cow<'a, HashMap<String, Value>>,
     pub reference_image_ids: Cow<'a, [i64]>,
-    pub rendered_rules: String,
+    pub video_library_image_ids: Cow<'a, [i64]>,
     pub shooting_script_identity: Cow<'a, VideoShootingScriptIdentityV1>,
     pub scenes: Cow<'a, [VideoExecutionSceneV3]>,
     pub source_shot_order: Cow<'a, [String]>,
     pub source_complete: bool,
-    pub load_previous_plan: bool,
-    pub reuse_published_shots: bool,
+    pub regenerate_existing: bool,
+    pub target_narrative_unit_index: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SegmentPlanHostRequest {
+    RenderRules,
     Prepare {
         index: usize,
         call: Box<VideoModelCall>,
@@ -110,6 +109,8 @@ pub enum SegmentPlanProgressKind {
 
 #[async_trait::async_trait]
 pub trait SegmentPlanHost: Send {
+    async fn render_rules(&mut self) -> Result<String, AppError>;
+
     async fn prepare(
         &mut self,
         index: usize,

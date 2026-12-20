@@ -11,7 +11,7 @@ let browser;
 const checks = [];
 try {
   await mkdir(output, { recursive: true });
-  browser = await remote({ logLevel: "error", capabilities: { browserName: "chrome", "wdio:chromedriverOptions": { binary: "/usr/bin/chromedriver" }, "goog:chromeOptions": { binary: "/usr/bin/chromium", args: ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage"] } } });
+  browser = await remote({ logLevel: "error", capabilities: { browserName: "chrome", "wdio:chromedriverOptions": { binary: process.env.A4N_WDIO_CHROMEDRIVER_BINARY ?? "/usr/bin/chromedriver" }, "goog:chromeOptions": { binary: process.env.A4N_WDIO_CHROMIUM_BINARY ?? "/usr/bin/chromium", args: ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage"] } } });
   const waitText = async (text) => browser.waitUntil(async () => (await browser.$("body").getText()).includes(text));
   const click = async (text, selector = "body") => (await (await browser.$$(selector)).at(-1).$(`button=${text}`)).click();
   const field = async (text) => browser.$(`//div[@role='dialog']//label[span[contains(., '${text}')]]//input`);

@@ -1,18 +1,46 @@
 pub(super) mod editing;
 mod generation;
 mod projection;
+mod reuse;
 mod validation;
 
-use std::collections::HashSet;
+pub use reuse::reusable_segment_plan_from_row;
+
+use std::{borrow::Cow, collections::HashSet};
 
 use a4n_domain::llm::parse_strict_json_response;
 use a4n_error::AppError;
 use a4n_video_contract::{
-    VIDEO_SEGMENT_PLAN_V2, VideoSegmentPlanResponse, VideoSegmentPlanV2 as VideoSegmentPlan,
+    VIDEO_SEGMENT_PLAN_V2, VideoExecutionShotV3, VideoSegmentPlanResponse, VideoSegmentPlanV2,
+    VideoSegmentPlanV2 as VideoSegmentPlan,
 };
-use a4n_video_host_contract::preparation::{
-    VideoSegmentPlanShot, VideoSegmentPlanShotSource, VideoSegmentPlanValidation,
-};
+
+#[derive(Debug)]
+pub enum VideoSegmentPlanValidation<'a> {
+    Shot {
+        shot: &'a VideoExecutionShotV3,
+        source_span_ids: Vec<String>,
+        source: VideoSegmentPlanShotSource<'a>,
+    },
+    Stored {
+        segments: Vec<VideoSegmentPlanV2>,
+        source_span_ids: Vec<String>,
+        expected_aspect_ratio: Cow<'a, str>,
+    },
+    Edit {
+        segments: Vec<VideoSegmentPlanV2>,
+    },
+    AgainstShots {
+        segments: Vec<VideoSegmentPlanV2>,
+        shots: Vec<&'a VideoExecutionShotV3>,
+    },
+}
+
+#[derive(Debug)]
+pub enum VideoSegmentPlanShotSource<'a> {
+    Generated { output: Cow<'a, str> },
+    Published { segments: Vec<VideoSegmentPlanV2> },
+}
 
 use self::projection::{validate_segment_against_shot, validate_segment_plan_against_shots};
 use self::validation::validate_segment_plan;
@@ -28,7 +56,7 @@ pub fn validate_video_segment_plan(
         } => {
             let segment = match source {
                 VideoSegmentPlanShotSource::Generated { output } => {
-                    parse_video_segment_plan_shot(&output, &shot)?
+                    parse_video_segment_plan_shot(&output, shot)?
                 }
                 VideoSegmentPlanShotSource::Published { segments } => {
                     let [mut segment] = <[_; 1]>::try_from(segments).map_err(|_| {
@@ -44,8 +72,8 @@ pub fn validate_video_segment_plan(
                     segment
                 }
             };
-            validate_segment_against_shot(&segment, &shot)?;
-            let segment = materialize_segment_plan_shot(segment, &shot, &source_span_ids)?;
+            validate_segment_against_shot(&segment, shot)?;
+            let segment = materialize_segment_plan_shot(segment, shot, &source_span_ids)?;
             Ok(vec![segment])
         }
         VideoSegmentPlanValidation::Stored {
@@ -105,7 +133,7 @@ fn validate_stored_video_segment_plan(
 
 fn parse_video_segment_plan_shot(
     raw: &str,
-    shot: &VideoSegmentPlanShot<'_>,
+    shot: &VideoExecutionShotV3,
 ) -> Result<VideoSegmentPlan, AppError> {
     let VideoSegmentPlanResponse { segments } = parse_strict_json_response(raw, "视频分段规划")?;
     let [segment] = <[_; 1]>::try_from(segments).map_err(|segments| {
@@ -125,7 +153,7 @@ fn parse_video_segment_plan_shot(
         )));
     }
     Ok(VideoSegmentPlan {
-        director_constraints: Some(shot.director_constraints.as_ref().clone()),
+        director_constraints: Some(shot.director_constraints.clone()),
         schema_version: VIDEO_SEGMENT_PLAN_V2.into(),
         segment_number: 1,
         source_shot_id: segment.source_shot_id,
@@ -158,7 +186,7 @@ fn parse_video_segment_plan_shot(
 
 fn materialize_segment_plan_shot(
     mut segment: VideoSegmentPlan,
-    shot: &VideoSegmentPlanShot<'_>,
+    shot: &VideoExecutionShotV3,
     allowed_span_ids: &[String],
 ) -> Result<VideoSegmentPlan, AppError> {
     let source_span_ids = derive_segment_source_span_ids(shot, &segment.covered_beat_ids);
@@ -175,7 +203,7 @@ fn materialize_segment_plan_shot(
 }
 
 fn derive_segment_source_span_ids(
-    shot: &VideoSegmentPlanShot<'_>,
+    shot: &VideoExecutionShotV3,
     covered_beat_ids: &[String],
 ) -> Vec<String> {
     if shot.action_beats.is_empty() && covered_beat_ids.is_empty() {
@@ -188,7 +216,7 @@ fn derive_segment_source_span_ids(
     let mut seen = HashSet::new();
     shot.action_beats
         .iter()
-        .filter(|beat| covered.contains(beat.beat_id.as_ref()))
+        .filter(|beat| covered.contains(beat.beat_id.as_str()))
         .flat_map(|beat| beat.source_span_ids.iter())
         .filter(|id| seen.insert(id.as_str()))
         .cloned()

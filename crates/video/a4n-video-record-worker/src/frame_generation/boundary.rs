@@ -8,12 +8,12 @@ use a4n_error::AppError;
 use a4n_video_contract::VideoSegmentPlanV2;
 use a4n_video_host_contract::{
     frame_generation::{FramePromptHost, frame_reference_image_ids},
-    preparation::{PublishChapterVideoPromptsInput, VideoPreparationPort},
     prompt_context::FramePromptMode,
     prompt_output::{VideoFramePrompt, saved_frame_prompt},
 };
 use serde_json::{Value, json};
 
+use crate::PublishChapterVideoPromptsInput;
 use crate::VideoRecordApplication;
 
 use super::{FrameGeneration, committed, report};

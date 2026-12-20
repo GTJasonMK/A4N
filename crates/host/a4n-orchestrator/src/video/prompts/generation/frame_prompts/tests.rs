@@ -21,20 +21,6 @@ use std::sync::Arc;
 
 const PROJECT_TYPE_NOVEL_LONG: &str = "novel_long";
 
-fn source_span(id: &str, paragraph_index: usize) -> SourceSpan {
-    SourceSpan {
-        id: id.to_string(),
-        chapter_id: 1,
-        chapter_number: 1,
-        paragraph_index,
-        sentence_index: 1,
-        fragment_index: 1,
-        text: id.to_string(),
-        char_start: 0,
-        char_end: id.chars().count(),
-    }
-}
-
 fn frame(frame_number: i32, reference_image_ids: Vec<i64>) -> VideoFramePrompt {
     VideoFramePrompt {
         frame_number,

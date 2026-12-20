@@ -1,10 +1,36 @@
+use std::borrow::Cow;
+
 use a4n_error::AppError;
 use a4n_video_host_contract::preparation::{
     MAX_VIDEO_LIBRARY_IMAGE_IDS, MAX_VIDEO_PROMPT_REFERENCE_IMAGE_IDS as MAX_REFERENCE_IMAGE_IDS,
-    PrepareVideoPromptMaterialsInput, PreparedVideoPromptMaterials, VideoPromptMaterialScope,
+    VideoPromptMaterialSource,
 };
+use serde_json::Value;
 
 use crate::VideoRecordApplication;
+
+#[derive(Debug)]
+pub(super) struct PrepareVideoPromptMaterialsInput<'a> {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub source: VideoPromptMaterialSource<'a>,
+    pub reference_image_ids: Cow<'a, [i64]>,
+    pub video_library_image_ids: Cow<'a, [i64]>,
+    pub scope: VideoPromptMaterialScope,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum VideoPromptMaterialScope {
+    Chapter { include_project_context: bool },
+    UpdatedReferences,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct PreparedVideoPromptMaterials {
+    pub chapter_number: i32,
+    pub project_context: Option<Value>,
+    pub available_assets: Value,
+}
 
 mod candidates;
 mod library;

@@ -14,10 +14,7 @@ use a4n_video_host_contract::prompt_context::{
     FinalPromptMaterials, FinalPromptMode, FramePromptMaterials, FramePromptMode,
 };
 #[cfg(test)]
-use a4n_video_host_contract::{
-    preparation::VideoPreparationPort,
-    prompt_context::{PrepareVideoPromptContextInput, VideoPromptContext},
-};
+use a4n_video_host_contract::prompt_context::{PrepareVideoPromptContextInput, VideoPromptContext};
 #[cfg(test)]
 use serde_json::Value;
 use serde_json::json;
@@ -174,18 +171,6 @@ pub(in crate::video) async fn render_strict_json_user_prompt(
             Some(project_id),
         )
         .await
-}
-
-#[cfg(test)]
-pub(in crate::video) fn test_video_preparation() -> &'static dyn VideoPreparationPort {
-    use a4n_video_record_worker::VideoRecordApplication;
-    use std::sync::{Arc, OnceLock};
-
-    static WORKER: OnceLock<VideoRecordApplication> = OnceLock::new();
-    WORKER.get_or_init(|| {
-        let database = a4n_db::DbHandle::new(Arc::new(a4n_db::DatabaseConnection::Disconnected));
-        VideoRecordApplication::new(database)
-    })
 }
 
 #[cfg(test)]

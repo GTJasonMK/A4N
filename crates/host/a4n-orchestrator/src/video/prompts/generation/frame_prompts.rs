@@ -3,24 +3,24 @@ mod final_model;
 mod frame_chain;
 mod frame_routes;
 mod inserted_segment;
-mod prepared;
 mod progress;
 mod render_restore;
-mod reuse;
 mod segment_plan_model;
 mod segment_route;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+use super::super::super::FRAME_SEGMENT_PLAN_CONTRACT_VERSION;
 use super::super::super::{
-    ChapterVideoPromptStageInput, FRAME_SEGMENT_PLAN_CONTRACT_VERSION, OrchestratorContext,
-    VideoPromptChunk, VideoPromptProgress,
+    ChapterVideoPromptStageInput, OrchestratorContext, VideoPromptChunk, VideoPromptProgress,
 };
 use super::super::context::{validate_prompt_options, video_source_metadata};
 #[cfg(test)]
 use super::super::json::VideoFramePrompt;
+#[cfg(test)]
 use super::super::json::{VideoSegmentPlan, VideoShootingScriptProjection};
-use super::super::store::{NewChapterVideoPrompt, VideoPromptGenerationTrace};
+use super::super::store::VideoPromptGenerationTrace;
 use super::{
     FieldMilestone, ProgressSpan, RenderedVideoPromptTrace, StructuredJsonProgressSpec,
     VideoPromptLlmCallTraceContext, VideoPromptRenderInput, VideoPromptStepProgress,
@@ -30,27 +30,20 @@ use super::{
 };
 #[cfg(test)]
 use a4n_domain::prompt_language::PromptOutputLanguage;
-#[cfg(test)]
-use a4n_domain::source_spans::SourceSpan;
 use a4n_error::AppError;
 #[cfg(test)]
 use a4n_video_contract::chapter_generation::BOUNDARY_FRAME_PROMPT_CONTRACT_VERSION;
 
+#[cfg(test)]
+pub(in crate::video) use self::checkpoint::video_execution_chain_identity;
+pub(in crate::video) use self::checkpoint::video_segment_execution_identity;
 use self::checkpoint::*;
-pub(in crate::video) use self::checkpoint::{
-    video_execution_chain_identity, video_segment_execution_identity,
-};
 use self::frame_chain::{
     SharedSegmentPlanInput, generate_chapter_frame_prompt_chain, generate_shared_segment_plan,
 };
 pub(in crate::video) use self::inserted_segment::generate_inserted_segment_draft;
-pub(in crate::video) use self::prepared::ReusableSegmentPlan;
-use self::prepared::{
-    SHARED_SEGMENT_PLAN_CONTEXT, SHARED_SEGMENT_PLAN_CONTRACT_VERSION, SHARED_SEGMENT_PLAN_TITLE,
-};
 use self::progress::*;
 use self::render_restore::*;
-use self::reuse::*;
 pub(in crate::video) use a4n_video_host_contract::segment_plan::video_projection_from_shooting_script;
 #[cfg(test)]
 use a4n_video_record_worker::prompt_output::frame_prompt_with_style_template;

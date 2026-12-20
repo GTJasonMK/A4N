@@ -17,10 +17,8 @@ use a4n_video_host_contract::frame_generation::{
 use a4n_video_host_contract::model_call::VideoModelValidator;
 use a4n_video_host_contract::preparation::{
     PrepareAssemblyInsertInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
-    PrepareVideoPromptMaterialsInput, PreparedAssemblyInsert, PreparedChapterVideo,
-    PreparedReferenceMediaVideo, PreparedVideoPromptMaterials, PublishChapterVideoPromptsInput,
-    ReferenceMediaVideoTarget, ValidateChapterVideosInput, ValidateVideoSegmentPlanInput,
-    VideoPreparationPort, VideoSegmentPlanV2,
+    PreparedAssemblyInsert, PreparedChapterVideo, PreparedReferenceMediaVideo,
+    ReferenceMediaVideoTarget, ValidateChapterVideosInput, VideoPreparationPort,
 };
 use a4n_video_host_contract::prompt_optimization::{
     VideoPromptOptimizationModelOutput, VideoPromptOptimizationRun,
@@ -706,6 +704,9 @@ impl VideoRpcClient {
                     VideoPromptStreamHost::SegmentPlan(host),
                 ) => {
                     let output = match request {
+                        SegmentPlanHostRequest::RenderRules => {
+                            serde_json::to_vec(&host.render_rules().await?)?
+                        }
                         SegmentPlanHostRequest::Prepare { index, call } => {
                             serde_json::to_vec(&VideoPromptModelHostReply::Completed(
                                 host.prepare(
@@ -855,36 +856,6 @@ impl VideoPreparationPort for VideoRpcClient {
         .and_then(generated_prompt_rows)
     }
 
-    async fn prepare_prompt_materials(
-        &self,
-        user_id: i64,
-        input: PrepareVideoPromptMaterialsInput<'_>,
-    ) -> Result<PreparedVideoPromptMaterials, AppError> {
-        self.rpc
-            .command(
-                user_id,
-                Some(input.project_id),
-                VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION,
-                input,
-            )
-            .await
-    }
-
-    async fn publish_chapter_prompts(
-        &self,
-        user_id: i64,
-        input: PublishChapterVideoPromptsInput,
-    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        self.rpc
-            .command(
-                user_id,
-                Some(input.project_id),
-                VIDEO_PROMPT_PUBLISH_OPERATION,
-                input,
-            )
-            .await
-    }
-
     async fn generate_video_segment_plan(
         &self,
         user_id: i64,
@@ -899,19 +870,6 @@ impl VideoPreparationPort for VideoRpcClient {
         )
         .await
         .and_then(generated_prompt_rows)
-    }
-
-    async fn validate_video_segment_plan(
-        &self,
-        input: ValidateVideoSegmentPlanInput<'_>,
-    ) -> Result<Vec<VideoSegmentPlanV2>, AppError> {
-        self.rpc
-            .service_command(
-                Some(input.project_id),
-                VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION,
-                input,
-            )
-            .await
     }
 
     async fn prepare_assembly_insert(

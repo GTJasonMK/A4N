@@ -3,7 +3,7 @@ use a4n_domain::video_prompt::{
     ChapterVideoPromptRecordFields, ChapterVideoPromptSyncDraft, ChapterVideoPromptSyncPolicy,
 };
 use a4n_error::AppError;
-use a4n_video_host_contract::preparation::PublishChapterVideoPromptsInput;
+use a4n_video_record_worker::PublishChapterVideoPromptsInput;
 
 use super::contracts::NewChapterVideoPrompt;
 use super::trace::prepare_generation_trace;
@@ -78,7 +78,7 @@ impl OrchestratorContext {
             .into_iter()
             .map(prepare_prompt_sync_draft)
             .collect::<Result<Vec<_>, _>>()?;
-        self.video_preparation
+        a4n_video_record_worker::VideoRecordApplication::new(self.database.clone())
             .publish_chapter_prompts(
                 user_id,
                 PublishChapterVideoPromptsInput {

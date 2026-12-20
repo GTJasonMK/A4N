@@ -12,9 +12,7 @@ mod ledger;
 mod validation;
 
 #[cfg(test)]
-pub(in crate::video) use self::builders::{
-    FinalVideoPromptContext, FramePromptContext, test_video_preparation,
-};
+pub(in crate::video) use self::builders::{FinalVideoPromptContext, FramePromptContext};
 #[cfg(test)]
 pub(in crate::video) use self::builders::{
     VideoPlanningPromptContext, build_segment_plan_for_shot_user,

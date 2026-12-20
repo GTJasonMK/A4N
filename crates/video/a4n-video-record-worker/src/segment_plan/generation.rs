@@ -17,7 +17,6 @@ use a4n_video_contract::{
 };
 use a4n_video_host_contract::{
     model_call::{VideoModelCall, VideoModelValidator},
-    preparation::{VideoSegmentPlanShot, VideoSegmentPlanShotSource, VideoSegmentPlanValidation},
     segment_plan::{
         GenerateVideoSegmentPlanInput, SegmentPlanHost, SegmentPlanProgress,
         SegmentPlanProgressKind, VIDEO_SEGMENT_PLAN_PROGRESS_MESSAGE,
@@ -31,12 +30,14 @@ use crate::model_request::{
     VideoContextPreviousOutput, build_video_context_packs, prepare_segment_plan_user_context,
     video_prompt_variables,
 };
+use crate::prompt_materials::{PrepareVideoPromptMaterialsInput, VideoPromptMaterialScope};
 
 use super::{
+    VideoSegmentPlanShotSource, VideoSegmentPlanValidation,
     publication::{
         PublishVideoSegmentPlanInput, PublishedVideoSegmentPlan, VideoSegmentPlanPublication,
-        load_published_segment_plan, require_segment_plan_run,
     },
+    reuse::SegmentPlanStart,
     validate_video_segment_plan,
 };
 
@@ -45,8 +46,15 @@ struct CompletedShot {
     raw: Option<String>,
 }
 
+struct SegmentPlanModelContext<'a> {
+    input: &'a GenerateVideoSegmentPlanInput<'a>,
+    rendered_rules: String,
+    project_context: Option<Value>,
+    variables: HashMap<String, Value>,
+}
+
 struct ShotValidator<'a> {
-    shot: VideoSegmentPlanShot<'a>,
+    shot: &'a VideoExecutionShotV3,
     source_span_ids: &'a [String],
     segment: Option<VideoSegmentPlanV2>,
 }
@@ -54,7 +62,7 @@ struct ShotValidator<'a> {
 impl<'a> ShotValidator<'a> {
     fn new(shot: &'a VideoExecutionShotV3, source_span_ids: &'a [String]) -> Self {
         Self {
-            shot: shot.into(),
+            shot,
             source_span_ids,
             segment: None,
         }
@@ -76,7 +84,7 @@ impl VideoModelValidator for ShotValidator<'_> {
     async fn validate(&mut self, raw: &str) -> Result<Value, AppError> {
         self.segment = None;
         let segments = validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
-            shot: self.shot.clone(),
+            shot: self.shot,
             source_span_ids: self.source_span_ids.to_vec(),
             source: VideoSegmentPlanShotSource::Generated { output: raw.into() },
         })?;
@@ -93,10 +101,61 @@ impl VideoRecordApplication {
         input: GenerateVideoSegmentPlanInput<'_>,
         host: &mut dyn SegmentPlanHost,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        self.verify_editor(input.project_id, user_id).await?;
-        let db = self.database.connection();
-        let run = a4n_db::workflow::workflow_run_model_by_id(db, input.workflow_run_id).await?;
-        require_segment_plan_run(&run, input.project_id, input.chapter_id)?;
+        let materials = self
+            .prepare_chapter_prompt_materials(
+                user_id,
+                PrepareVideoPromptMaterialsInput {
+                    project_id: input.project_id,
+                    chapter_id: input.chapter_id,
+                    source: input.source.borrow(),
+                    reference_image_ids: Cow::Borrowed(&input.reference_image_ids),
+                    video_library_image_ids: Cow::Borrowed(&input.video_library_image_ids),
+                    scope: VideoPromptMaterialScope::Chapter {
+                        include_project_context: true,
+                    },
+                },
+            )
+            .await?;
+        let source_spans = source_spans_for_content(
+            input.chapter_id,
+            materials.chapter_number,
+            &input.source.content,
+        );
+        let source_span_ids = source_spans
+            .iter()
+            .map(|span| span.id.clone())
+            .collect::<Vec<_>>();
+        report(
+            host,
+            20,
+            VIDEO_SEGMENT_PLAN_PROGRESS_MESSAGE.into(),
+            SegmentPlanProgressKind::Progress,
+        )
+        .await?;
+        let previous = match self
+            .start_segment_plan(user_id, &input, &source_span_ids)
+            .await?
+        {
+            SegmentPlanStart::Reused(rows) => {
+                report(
+                    host,
+                    100,
+                    "视频片段规划记录已更新".into(),
+                    SegmentPlanProgressKind::Progress,
+                )
+                .await?;
+                return Ok(rows);
+            }
+            SegmentPlanStart::Generate(previous) => previous,
+        };
+        report(
+            host,
+            45,
+            "已从结构化拍摄剧本构建视频执行投影".into(),
+            SegmentPlanProgressKind::Progress,
+        )
+        .await?;
+        let rendered_rules = host.render_rules().await?;
 
         let scene_contexts = input
             .scenes
@@ -131,21 +190,11 @@ impl VideoRecordApplication {
                 )));
             }
         }
-        let source_spans = source_spans_for_content(
-            input.chapter_id,
-            input.materials.chapter_number,
-            &input.source_content,
-        );
         let span_order = source_spans
             .iter()
             .enumerate()
             .map(|(index, span)| (span.id.as_str(), index))
             .collect::<HashMap<_, _>>();
-        let previous = if input.load_previous_plan {
-            load_published_segment_plan(db, input.project_id, input.chapter_id).await?
-        } else {
-            None
-        };
         let mut completed: Vec<Option<CompletedShot>> = (0..total).map(|_| None).collect();
         let mut pending = Vec::new();
         let mut restored_count = 0;
@@ -157,20 +206,21 @@ impl VideoRecordApplication {
             input.duration_secs,
             &input.aspect_ratio,
             &json!(input.reference_image_ids),
-            &input.materials.available_assets,
+            &materials.available_assets,
         );
+        let model_context = SegmentPlanModelContext {
+            input: &input,
+            rendered_rules,
+            project_context: materials.project_context,
+            variables,
+        };
         for (index, (shot, _)) in shots.iter().enumerate() {
-            let validation = VideoSegmentPlanShot::from(*shot);
             let id = shot.source_shot_id.as_str();
             let ids = ordered_source_span_ids(&shot.source_span_ids, &span_order)?;
-            if input.reuse_published_shots
+            if !input.regenerate_existing
                 && let Some(previous) = &previous
-                && let Some(segment) = reuse_published_shot(
-                    previous,
-                    &input.shooting_script_identity,
-                    &validation,
-                    &ids,
-                )?
+                && let Some(segment) =
+                    reuse_published_shot(previous, &input.shooting_script_identity, shot, &ids)?
             {
                 reused.push(id.to_owned());
                 completed[index] = Some(CompletedShot { segment, raw: None });
@@ -180,10 +230,9 @@ impl VideoRecordApplication {
                 .iter()
                 .map(|id| source_spans[span_order[id.as_str()]].clone())
                 .collect::<Vec<_>>();
-            let source_text = source_span_context_excerpt(&input.source_content, &selected)
+            let source_text = source_span_context_excerpt(&input.source.content, &selected)
                 .map_err(AppError::InvalidArgument)?;
-            let call =
-                segment_plan_model_call(&input, &shots, index, &ids, &source_text, &variables)?;
+            let call = segment_plan_model_call(&model_context, &shots, index, &ids, &source_text)?;
             let mut validator = ShotValidator::new(shot, &ids);
             if let Some(raw) = host.prepare(index, call, &mut validator).await? {
                 completed[index] = Some(validator.complete(raw)?);
@@ -391,10 +440,10 @@ fn ordered_source_span_ids(
 fn reuse_published_shot(
     previous: &PublishedVideoSegmentPlan,
     source: &VideoShootingScriptIdentityV1,
-    shot: &VideoSegmentPlanShot<'_>,
+    shot: &VideoExecutionShotV3,
     source_span_ids: &[String],
 ) -> Result<Option<VideoSegmentPlanV2>, AppError> {
-    let id = shot.source_shot_id.as_ref();
+    let id = shot.source_shot_id.as_str();
     if !previous.source.matches_shot(
         &source.source_content_sha256,
         id,
@@ -412,7 +461,7 @@ fn reuse_published_shot(
         return Ok(None);
     }
     let segments = validate_video_segment_plan(VideoSegmentPlanValidation::Shot {
-        shot: shot.clone(),
+        shot,
         source_span_ids: source_span_ids.to_vec(),
         source: VideoSegmentPlanShotSource::Published { segments },
     })?;
@@ -433,25 +482,25 @@ fn one_segment(
 }
 
 fn segment_plan_model_call(
-    input: &GenerateVideoSegmentPlanInput<'_>,
+    context: &SegmentPlanModelContext<'_>,
     shots: &[(&VideoExecutionShotV3, &Value)],
     index: usize,
     source_span_ids: &[String],
     source_text: &str,
-    variables: &HashMap<String, Value>,
 ) -> Result<VideoModelCall, AppError> {
+    let input = context.input;
     let shot = shots[index].0;
     let user_context = prepare_segment_plan_user_context(
         input.project_id,
-        input.rendered_rules.clone(),
-        input.chapter_summary.as_deref(),
+        context.rendered_rules.clone(),
+        input.source.summary.as_deref(),
         &input.style,
         shot,
     )?;
     let reference_context = segment_plan_reference_context(shots, index);
     Ok(VideoModelCall {
         prompt_name: VIDEO_SEGMENT_PLAN_PROMPT_NAME.into(),
-        variables: variables.clone(),
+        variables: context.variables.clone(),
         context_manifest: build_video_context_packs(
             source_text,
             &[VideoContextPreviousOutput {
@@ -459,7 +508,7 @@ fn segment_plan_model_call(
                 source_name: "chapter_shooting_script_video_projection",
                 parsed_output: &reference_context,
             }],
-            input.materials.project_context.as_ref(),
+            context.project_context.as_ref(),
             String::new(),
         )?,
         user_context,

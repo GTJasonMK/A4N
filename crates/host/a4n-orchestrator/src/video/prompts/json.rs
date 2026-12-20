@@ -53,6 +53,7 @@ fn model_contract_matrix() {
 
 #[cfg(test)]
 pub(in crate::video) use a4n_video_contract::prompt_text::validate_reference_label_text;
+#[cfg(test)]
 pub(in crate::video) use a4n_video_contract::{
     VideoExecutionProjectionV3 as VideoShootingScriptProjection,
     VideoSegmentPlanV2 as VideoSegmentPlan,

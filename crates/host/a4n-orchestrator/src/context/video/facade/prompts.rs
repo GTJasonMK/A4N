@@ -67,29 +67,4 @@ impl OrchestratorContext {
             )
             .await
     }
-
-    pub(crate) async fn ensure_prompt_stage_mutable_ignoring(
-        &self,
-        prompt: &ChapterVideoPromptRecord,
-        operation: &str,
-        ignored_prompt_ids: &BTreeSet<i64>,
-    ) -> Result<(), AppError> {
-        self.video
-            .ensure_chapter_video_prompt_stage_mutable_ignoring(
-                prompt,
-                operation,
-                ignored_prompt_ids,
-            )
-            .await
-    }
-
-    pub(crate) async fn ensure_prompt_stages_mutable(
-        &self,
-        prompts: &[ChapterVideoPromptRecord],
-        operation: &str,
-    ) -> Result<(), AppError> {
-        self.video
-            .ensure_chapter_video_prompt_stages_mutable(prompts, operation)
-            .await
-    }
 }

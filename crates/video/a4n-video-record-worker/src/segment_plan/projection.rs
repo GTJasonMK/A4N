@@ -1,12 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use a4n_error::AppError;
-use a4n_video_contract::VideoSegmentPlanV2;
-use a4n_video_host_contract::preparation::VideoSegmentPlanShot;
+use a4n_video_contract::{VideoExecutionShotV3, VideoSegmentPlanV2};
 
 pub(super) fn validate_segment_plan_against_shots(
     segment_plan: &[VideoSegmentPlanV2],
-    shots: &[VideoSegmentPlanShot<'_>],
+    shots: &[&VideoExecutionShotV3],
 ) -> Result<(), AppError> {
     if segment_plan.is_empty() {
         return Err(AppError::InvalidArgument(
@@ -16,7 +15,7 @@ pub(super) fn validate_segment_plan_against_shots(
     let shot_by_id = shots
         .iter()
         .enumerate()
-        .map(|(index, shot)| (shot.source_shot_id.as_ref(), (index, shot)))
+        .map(|(index, &shot)| (shot.source_shot_id.as_str(), (index, shot)))
         .collect::<HashMap<_, _>>();
     let mut seen_shots = HashSet::new();
     let mut last_shot_order = None;
@@ -46,7 +45,7 @@ pub(super) fn validate_segment_plan_against_shots(
         validate_segment_against_shot(segment, shot)?;
     }
     for shot in shots {
-        if !seen_shots.contains(shot.source_shot_id.as_ref()) {
+        if !seen_shots.contains(shot.source_shot_id.as_str()) {
             return Err(AppError::InvalidArgument(format!(
                 "视频分段规划缺少导演镜头 {} 的片段",
                 shot.source_shot_id
@@ -58,7 +57,7 @@ pub(super) fn validate_segment_plan_against_shots(
 
 pub(super) fn validate_segment_against_shot(
     segment: &VideoSegmentPlanV2,
-    shot: &VideoSegmentPlanShot<'_>,
+    shot: &VideoExecutionShotV3,
 ) -> Result<(), AppError> {
     if segment.source_shot_id != shot.source_shot_id {
         return Err(AppError::InvalidArgument(format!(
@@ -66,7 +65,7 @@ pub(super) fn validate_segment_against_shot(
             segment.segment_number, segment.source_shot_id
         )));
     }
-    let director = shot.director_constraints.as_ref();
+    let director = &shot.director_constraints;
     if segment.director_constraints.as_ref() != Some(director)
         || segment.duration_secs
             != director
@@ -89,7 +88,7 @@ pub(super) fn validate_segment_against_shot(
         .action_beats
         .iter()
         .enumerate()
-        .map(|(index, beat)| (beat.beat_id.as_ref(), index))
+        .map(|(index, beat)| (beat.beat_id.as_str(), index))
         .collect::<HashMap<_, _>>();
     let mut seen_in_segment = HashSet::new();
     let mut last_beat_order = None;
@@ -121,7 +120,7 @@ pub(super) fn validate_segment_against_shot(
         last_beat_order = Some(order);
     }
     for beat in &shot.action_beats {
-        if beat.required && !seen_in_segment.contains(beat.beat_id.as_ref()) {
+        if beat.required && !seen_in_segment.contains(beat.beat_id.as_str()) {
             return Err(AppError::InvalidArgument(format!(
                 "视频分段规划必须覆盖镜头 {} 的必需动作节拍 beat_id {} 一次",
                 shot.source_shot_id, beat.beat_id
@@ -133,7 +132,7 @@ pub(super) fn validate_segment_against_shot(
 
 fn validate_segment_characters(
     segment: &VideoSegmentPlanV2,
-    shot: &VideoSegmentPlanShot<'_>,
+    shot: &VideoExecutionShotV3,
 ) -> Result<(), AppError> {
     if shot.participants.is_empty() {
         if !segment.emotion_action_goals.is_empty() {

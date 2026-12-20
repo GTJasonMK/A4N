@@ -2,23 +2,15 @@ use a4n_api_contract::video::VIDEO_GENERATION_BODY_LIMIT_BYTES;
 use a4n_domain::prompt_language::PromptOutputLanguage;
 use a4n_error::AppError;
 use a4n_prompt::request::compact_json_with_root_key_order;
-use a4n_video_host_contract::preparation::{
-    PrepareVideoPromptMaterialsInput, PublishChapterVideoPromptsInput,
-    ValidateVideoSegmentPlanInput, VideoPreparationPort,
-};
 use a4n_video_host_contract::prompt_context::{
     FramePromptMode, PrepareVideoPromptContextInput, PreparedVideoPromptContext, VideoPromptContext,
 };
-use a4n_video_record_worker_contract::{
-    VIDEO_PROMPT_GENERATE_OPERATION, VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION,
-    VIDEO_PROMPT_PUBLISH_OPERATION, VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION,
-};
-use a4n_worker_contract::{WorkerEnvelope, WorkerFailure, WorkerPrincipalKind};
-use a4n_worker_runtime::worker_command_response;
+use a4n_video_record_worker_contract::VIDEO_PROMPT_GENERATE_OPERATION;
+use a4n_worker_contract::WorkerEnvelope;
 use axum::{
     Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, FromRequest, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, Request},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
@@ -26,7 +18,7 @@ use axum::{
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use super::{WorkerState, unauthorized, validate_request, validate_required_project_scope};
+use super::{WorkerState, unauthorized};
 
 mod final_video;
 mod frame_context;
@@ -66,18 +58,6 @@ struct VideoPromptCommonConstraintInput<'a> {
 pub(super) fn routes() -> Router<WorkerState> {
     Router::new()
         .route(
-            &format!("/v1/commands/{VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION}"),
-            post(prepare_materials),
-        )
-        .route(
-            &format!("/v1/commands/{VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION}"),
-            post(validate_segment_plan),
-        )
-        .route(
-            &format!("/v1/commands/{VIDEO_PROMPT_PUBLISH_OPERATION}"),
-            post(publish),
-        )
-        .route(
             &format!("/v1/commands/{VIDEO_PROMPT_GENERATE_OPERATION}"),
             post(super::prompt_generation::generate),
         )
@@ -91,83 +71,6 @@ pub(super) fn routes() -> Router<WorkerState> {
         .layer(DefaultBodyLimit::max(
             VIDEO_GENERATION_BODY_LIMIT_BYTES + 4 * 1024,
         ))
-}
-
-pub(super) async fn prepare_materials(
-    State(state): State<WorkerState>,
-    request: Request,
-) -> Response {
-    let request = match validation_request::<PrepareVideoPromptMaterialsInput<'static>>(
-        &state, request,
-    )
-    .await
-    {
-        Ok(request) => request,
-        Err(response) => return response,
-    };
-    worker_command_response(
-        true,
-        request,
-        |request| async move {
-            validate_request(&request, VIDEO_PROMPT_PREPARE_MATERIALS_OPERATION)?;
-            validate_required_project_scope(&request, request.payload.project_id)?;
-            let user_id = request.principal.require_user_id()?;
-            WorkerFailure::require_positive_id(request.payload.chapter_id, "chapter_id")?;
-            crate::VideoRecordApplication::new(state.database)
-                .prepare_prompt_materials(user_id, request.payload)
-                .await
-                .map_err(a4n_worker_db_adapter::map_app_error)
-        },
-        unauthorized,
-    )
-    .await
-}
-
-pub(super) async fn publish(State(state): State<WorkerState>, request: Request) -> Response {
-    let request = match validation_request::<PublishChapterVideoPromptsInput>(&state, request).await
-    {
-        Ok(request) => request,
-        Err(response) => return response,
-    };
-    worker_command_response(
-        true,
-        request,
-        |request| async move {
-            validate_request(&request, VIDEO_PROMPT_PUBLISH_OPERATION)?;
-            validate_required_project_scope(&request, request.payload.project_id)?;
-            let user_id = request.principal.require_user_id()?;
-            WorkerFailure::require_positive_id(request.payload.chapter_id, "chapter_id")?;
-            crate::VideoRecordApplication::new(state.database)
-                .publish_chapter_prompts(user_id, request.payload)
-                .await
-                .map_err(a4n_worker_db_adapter::map_app_error)
-        },
-        unauthorized,
-    )
-    .await
-}
-
-async fn validate_segment_plan(State(state): State<WorkerState>, request: Request) -> Response {
-    let request =
-        match validation_request::<ValidateVideoSegmentPlanInput<'static>>(&state, request).await {
-            Ok(request) => request,
-            Err(response) => return response,
-        };
-    worker_command_response(
-        true,
-        request,
-        |request| async move {
-            validate_preparation_request(
-                &request,
-                VIDEO_PROMPT_VALIDATE_SEGMENT_PLAN_OPERATION,
-                request.payload.project_id,
-            )?;
-            crate::validate_video_segment_plan(request.payload.validation)
-                .map_err(a4n_worker_db_adapter::map_app_error)
-        },
-        unauthorized,
-    )
-    .await
 }
 
 pub(super) async fn validation_request<T: DeserializeOwned>(
@@ -189,23 +92,6 @@ pub(super) async fn validation_request<T: DeserializeOwned>(
                 .map_err(|error| error.to_string())
         })
         .map_err(|error| (StatusCode::UNPROCESSABLE_ENTITY, error).into_response())
-}
-
-fn validate_preparation_request<T: serde::Serialize>(
-    request: &WorkerEnvelope<T>,
-    operation: &str,
-    project_id: i64,
-) -> Result<(), WorkerFailure> {
-    validate_request(request, operation)?;
-    validate_required_project_scope(request, project_id)?;
-    request.principal.require_kind(
-        WorkerPrincipalKind::Service,
-        "仅允许 Host 准备视频提示词请求",
-    )?;
-    if request.principal.subject != "runtime" {
-        return Err(WorkerFailure::unauthorized("Host service principal 无效"));
-    }
-    Ok(())
 }
 
 pub fn prepare_prompt_context(

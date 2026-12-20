@@ -288,12 +288,6 @@ fn build_video_prompt_vars(
             variables.insert("chapter_analysis_summary".into(), json!(compressed));
         }
     }
-    variables.insert("style".into(), json!(&options.style));
-    variables.insert(
-        "prompt_output_language".into(),
-        json!(options.prompt_output_language.as_str()),
-    );
-    variables.insert("duration_secs".into(), json!(options.duration_secs));
     variables.insert(
         "duration_secs_options".into(),
         json!(&options.duration_secs_options),
@@ -304,11 +298,6 @@ fn build_video_prompt_vars(
             capability.to_prompt_json(),
         );
     }
-    variables.insert("aspect_ratio".into(), json!(&options.aspect_ratio));
-    variables.insert(
-        "reference_image_ids".into(),
-        json!(&options.reference_image_ids),
-    );
     variables.insert(
         "video_library_image_ids".into(),
         json!(&options.video_library_image_ids),
