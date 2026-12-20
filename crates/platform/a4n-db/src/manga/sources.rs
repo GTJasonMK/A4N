@@ -2,7 +2,6 @@ use a4n_domain::{
     chapter::ResolvedChapterSource,
     manga::{
         MangaPageAdaptationV1, MangaPageContentV1, MangaPipelineArtifactStage,
-        manga_preprocessing_input_fingerprint, manga_reference_assets_json,
         page_contracts::{parse_manga_page_adaptation, parse_manga_page_storyboard},
     },
     media_authoring::{AdaptationTarget, PreparedAdaptation, require_manga_adaptation},
@@ -11,8 +10,8 @@ use a4n_domain::{
 use a4n_error::AppError;
 use serde_json::Value;
 
-use super::manga_pipeline_artifact;
-use crate::project::{ProjectFamilyDbError, ResolveChapterSourceError};
+use super::{current_manga_preprocessing_input_fingerprint, manga_pipeline_artifact};
+use crate::project::ResolveChapterSourceError;
 
 pub async fn manga_reference_candidate_images(
     db: &impl crate::DbExecutor,
@@ -32,20 +31,6 @@ pub async fn manga_reference_candidate_images(
         )
         .await?,
     )
-}
-
-pub async fn current_manga_preprocessing_input_fingerprint(
-    db: &impl crate::DbExecutor,
-    project_id: i64,
-    content_sha256: &str,
-    chapter_number: i32,
-) -> Result<String, ProjectFamilyDbError> {
-    let portraits = crate::project::manga_character_portrait_refs(db, project_id).await?;
-    Ok(manga_preprocessing_input_fingerprint(
-        content_sha256,
-        chapter_number,
-        &manga_reference_assets_json(&portraits),
-    ))
 }
 
 pub async fn current_manga_page_source(

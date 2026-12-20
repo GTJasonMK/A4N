@@ -8,22 +8,6 @@ use super::{authoring_error, authoring_source, parse_adaptation, records};
 use crate::OrchestratorContext;
 
 impl OrchestratorContext {
-    pub(crate) async fn current_manga_preprocessing_input_fingerprint(
-        &self,
-        project_id: i64,
-        source_content_sha256: &str,
-        chapter_number: i32,
-    ) -> Result<String, AppError> {
-        a4n_db::manga::current_manga_preprocessing_input_fingerprint(
-            self.database.executor(),
-            project_id,
-            source_content_sha256,
-            chapter_number,
-        )
-        .await
-        .map_err(AppError::from)
-    }
-
     pub(super) async fn current_manga_preprocessing_fingerprint(
         &self,
         project_id: i64,
@@ -31,25 +15,25 @@ impl OrchestratorContext {
         source_content_sha256: &str,
         chapter_number: i32,
     ) -> Result<String, AppError> {
-        let input_fingerprint = self
-            .current_manga_preprocessing_input_fingerprint(
-                project_id,
-                source_content_sha256,
-                chapter_number,
-            )
-            .await?;
-        let artifact = self
-            .manga_pipeline_artifact(
-                project_id,
-                chapter_id,
-                a4n_domain::manga::MangaPipelineArtifactStage::Preprocessing,
-                None,
-            )
-            .await?
-            .ok_or_else(|| AppError::InvalidState {
-                current: "manga_preprocessing_missing".into(),
-                operation: "请先完成漫画预处理".into(),
-            })?;
+        let input_fingerprint = a4n_db::manga::current_manga_preprocessing_input_fingerprint(
+            self.database.executor(),
+            project_id,
+            source_content_sha256,
+            chapter_number,
+        )
+        .await?;
+        let artifact = a4n_db::manga::manga_pipeline_artifact(
+            self.database.executor(),
+            project_id,
+            chapter_id,
+            a4n_domain::manga::MangaPipelineArtifactStage::Preprocessing,
+            None,
+        )
+        .await?
+        .ok_or_else(|| AppError::InvalidState {
+            current: "manga_preprocessing_missing".into(),
+            operation: "请先完成漫画预处理".into(),
+        })?;
         if artifact.stale || artifact.input_fingerprint != input_fingerprint {
             return Err(AppError::InvalidState {
                 current: "manga_preprocessing_stale".into(),

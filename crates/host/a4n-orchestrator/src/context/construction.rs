@@ -12,8 +12,8 @@ use super::{
     AssetApplication, AuthApplication, CanvasApplication, ChapterContentApplication,
     CharacterApplication, CollaborationApplication, ConfigApplication, GenerationApplication,
     ImportReverseApplication, ImportReviewApplication, InspirationApplication,
-    LlmContextApplication, MangaApplication, OptimizeApplication, OrchestratorContext,
-    ProfileMaterialApplication, ProjectBlueprintApplication, ProjectChapterContextApplication,
+    LlmContextApplication, OptimizeApplication, OrchestratorContext, ProfileMaterialApplication,
+    ProjectBlueprintApplication, ProjectChapterContextApplication,
     ProjectChapterRecordsApplication, ProjectDuplicationApplication, ProjectFamilyApplication,
     ProjectMutationApplication, ProjectOutlineRecordsApplication, ProjectReadApplication,
     ProjectSceneRecordsApplication, ProjectStatusApplication, PromptOverrideApplication,
@@ -79,7 +79,6 @@ impl OrchestratorContext {
         let import_review = ImportReviewApplication::new(db.clone());
         let inspiration = InspirationApplication::new(db.clone());
         let llm_context = LlmContextApplication::new(db.clone());
-        let manga = MangaApplication::new(db.clone());
         let optimize = OptimizeApplication::new(db.clone());
         let profile_material = ProfileMaterialApplication::new(db.clone());
         let project_blueprint = ProjectBlueprintApplication::new(db.clone());
@@ -125,7 +124,6 @@ impl OrchestratorContext {
             import_reverse,
             import_review,
             inspiration,
-            manga,
             optimize,
             profile_material,
             project_blueprint,

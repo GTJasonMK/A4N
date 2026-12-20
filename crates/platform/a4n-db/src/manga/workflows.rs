@@ -1,7 +1,8 @@
 use a4n_db_models::models::generation::{workflow_checkpoint, workflow_run};
-use a4n_domain::manga::{
-    MangaPipelineArtifactStage, manga_deleted_checkpoint_keys, manga_pipeline_business_key,
-};
+#[cfg(any(feature = "manga-storage", test))]
+use a4n_domain::manga::manga_pipeline_business_key;
+use a4n_domain::manga::{MangaPipelineArtifactStage, manga_deleted_checkpoint_keys};
+#[cfg(any(feature = "manga-storage", test))]
 use a4n_error::AppError;
 use chrono::Utc;
 use sea_orm::{
@@ -11,7 +12,7 @@ use sea_orm::{
 
 use super::{MangaPromptRecordError, manga_record_database};
 
-#[cfg(feature = "manga-workflow")]
+#[cfg(feature = "manga-storage")]
 pub async fn begin_manga_pipeline_workflow(
     db: &impl crate::DbExecutor,
     user_id: i64,
@@ -128,6 +129,7 @@ pub async fn begin_manga_pipeline_workflow(
     Ok(run.id)
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 pub async fn resumable_manga_workflow(
     db: &impl crate::DbExecutor,
     project_id: i64,
@@ -199,6 +201,7 @@ pub async fn resumable_manga_workflow(
         })
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 pub async fn lock_generated_manga_artifact_write(
     db: &impl crate::DbTransactionExecutor,
     project_id: i64,
@@ -241,6 +244,7 @@ pub async fn lock_generated_manga_artifact_write(
     Ok(run.input_fingerprint_json)
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 pub async fn lock_manual_manga_artifact_write(
     db: &impl crate::DbTransactionExecutor,
     project_id: i64,

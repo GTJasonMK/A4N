@@ -80,7 +80,7 @@ async fn async_main() -> anyhow::Result<()> {
     a4n_config::validate_postgres_database_url(DATABASE_URL_ENV, &database_url)?;
     let auth_token = a4n_config::required_non_empty_env_string(WORKER_TOKEN_ENV)?;
     let address = a4n_config::worker_listen_addr(WORKER_ADDR_ENV, DEFAULT_ADDR)?;
-    let database = a4n_db::manga::connect_manga_record_worker_database(database_url).await?;
+    let database = DbHandle::connect(database_url).await?;
     MangaRecordWorker::new(database, MANGA_RECORD_WORKER_ID, auth_token)
         .serve(address)
         .await

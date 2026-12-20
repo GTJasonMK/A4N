@@ -1,5 +1,4 @@
 use crate::generation::delete_generation_run_targets_for;
-#[cfg(any(feature = "manga-workflow", test))]
 use crate::manga::MangaPromptUpdatedAt;
 use crate::manga::{
     MangaPipelineDbError, MangaPromptRecordError, manga_record_database, manga_video_error,
@@ -345,14 +344,12 @@ pub async fn update_manga_page_prompt_image_prompt_expected(
     Ok(manga_page_prompt_record_from_model(updated))
 }
 
-#[cfg(any(feature = "manga-workflow", test))]
 pub enum MangaPageImagePublication {
     Bound(MangaPromptUpdatedAt),
     AlreadyBound,
     Rejected(MangaPromptRecordError),
 }
 
-#[cfg(any(feature = "manga-workflow", test))]
 pub async fn publish_manga_page_image(
     db: &impl crate::DbExecutor,
     scope: (i64, i64, i32),
@@ -383,7 +380,6 @@ pub async fn publish_manga_page_image(
     }
 }
 
-#[cfg(any(feature = "manga-workflow", test))]
 pub async fn publish_manga_page_image_in_transaction(
     db: &impl crate::DbTransactionExecutor,
     (project_id, chapter_id, page_number): (i64, i64, i32),

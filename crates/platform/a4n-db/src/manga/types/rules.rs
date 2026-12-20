@@ -1,5 +1,9 @@
-use super::errors::{MangaPipelineDbError, MangaPromptRecordError};
+#[cfg(any(feature = "manga-storage", test))]
+use super::errors::MangaPipelineDbError;
+use super::errors::MangaPromptRecordError;
+#[cfg(any(feature = "manga-storage", test))]
 use a4n_domain::manga::{MangaPageGenerationLayoutV3, MangaPageGenerationLayoutV4};
+#[cfg(any(feature = "manga-storage", test))]
 use serde_json::Value;
 
 pub(in crate::manga) fn require_positive_manga_id(
@@ -14,6 +18,7 @@ pub(in crate::manga) fn require_positive_manga_id(
     Ok(())
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 pub(in crate::manga) fn require_manga_text<'a>(
     value: &'a str,
     field: &str,
@@ -27,6 +32,7 @@ pub(in crate::manga) fn require_manga_text<'a>(
     Ok(value)
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 pub(in crate::manga) fn validate_manga_page_number(
     page_number: i32,
 ) -> Result<(), MangaPromptRecordError> {
@@ -38,6 +44,7 @@ pub(in crate::manga) fn validate_manga_page_number(
     Ok(())
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 pub(in crate::manga) fn validate_manga_page_prompt_layout(
     page_number: i32,
     layout: Option<&Value>,

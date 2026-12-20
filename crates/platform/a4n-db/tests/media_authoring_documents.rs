@@ -205,8 +205,10 @@ async fn deleting_adaptation_plan_previews_and_cascades_its_manga_page_and_image
     use a4n_db_models::models::{
         ai::generated_image,
         chapter::{chapter_manga_prompt, manga_pipeline_artifact},
+        generation::{workflow_checkpoint, workflow_run},
         task::cleanup_outbox,
     };
+    use a4n_domain::manga::{MangaModelCall, MangaPreprocessingStep, manga_pipeline_business_key};
     use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 
     let db = setup_db().await;
@@ -369,26 +371,60 @@ async fn deleting_adaptation_plan_previews_and_cascades_its_manga_page_and_image
     .await
     .unwrap();
 
-    for stage in [
-        a4n_domain::manga::MangaPipelineArtifactStage::Preprocessing,
-        a4n_domain::manga::MangaPipelineArtifactStage::PageSlots,
-    ] {
-        a4n_db::manga::upsert_manga_pipeline_artifact(
-            &db,
-            a4n_domain::manga::MangaPipelineArtifactDraft {
-                project_id: comic.id,
-                chapter_id: chapter.id,
-                stage,
-                page_number: None,
-                input_fingerprint: stage.key().into(),
-                payload: json!({"fixture":stage.key()}),
-                stale: false,
-            },
-            now,
-        )
+    let chapter_artifact = |stage: &str| manga_pipeline_artifact::ActiveModel {
+        project_id: Set(comic.id),
+        chapter_id: Set(chapter.id),
+        stage: Set(stage.into()),
+        page_number: Set(0),
+        input_fingerprint: Set(stage.into()),
+        output_fingerprint: Set(stage.into()),
+        payload: Set(json!({"fixture": stage})),
+        stale: Set(false),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    };
+    manga_pipeline_artifact::Entity::insert_many([
+        chapter_artifact("preprocessing"),
+        chapter_artifact("page_slots"),
+    ])
+    .exec(&db)
+    .await
+    .unwrap();
+    let run = workflow_run::ActiveModel {
+        business_key: Set(manga_pipeline_business_key(comic.id, chapter.id)),
+        workflow_kind: Set("manga_pipeline".into()),
+        project_id: Set(Some(comic.id)),
+        chapter_id: Set(Some(chapter.id)),
+        status: Set("failed".into()),
+        can_resume: Set(true),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let checkpoint = |call: MangaModelCall, order| workflow_checkpoint::ActiveModel {
+        workflow_run_id: Set(run.id),
+        step_key: Set(call.call_key(chapter.id)),
+        step_order: Set(order),
+        status: Set("completed".into()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    };
+    let upstream = checkpoint(
+        MangaModelCall::Preprocessing(MangaPreprocessingStep::ALL[0]),
+        1,
+    )
+    .insert(&db)
+    .await
+    .unwrap();
+    let downstream = checkpoint(MangaModelCall::DrawingPrompt(1), 2)
+        .insert(&db)
         .await
         .unwrap();
-    }
     let impact = preview_delete_authoring_document(
         &db,
         comic.id,
@@ -496,6 +532,20 @@ async fn deleting_adaptation_plan_previews_and_cascades_its_manga_page_and_image
             .collect::<Vec<_>>(),
         vec!["preprocessing"]
     );
+    assert!(
+        workflow_checkpoint::Entity::find_by_id(downstream.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        workflow_checkpoint::Entity::find_by_id(upstream.id)
+            .one(&db)
+            .await
+            .unwrap(),
+        Some(upstream)
+    );
     assert_eq!(
         cleanup_outbox::Entity::find()
             .filter(cleanup_outbox::Column::DedupeKey.starts_with(format!(
@@ -511,21 +561,7 @@ async fn deleting_adaptation_plan_previews_and_cascades_its_manga_page_and_image
     let new_plan = adopt_authoring_document(&db, comic.id, new_draft.id, new_draft.revision)
         .await
         .unwrap();
-    a4n_db::manga::upsert_manga_pipeline_artifact(
-        &db,
-        a4n_domain::manga::MangaPipelineArtifactDraft {
-            project_id: comic.id,
-            chapter_id: chapter.id,
-            stage: a4n_domain::manga::MangaPipelineArtifactStage::PageSlots,
-            page_number: None,
-            input_fingerprint: "slots-without-page-projections".into(),
-            payload: json!({"fixture":true}),
-            stale: false,
-        },
-        now,
-    )
-    .await
-    .unwrap();
+    chapter_artifact("page_slots").insert(&db).await.unwrap();
     let impact = preview_delete_authoring_document(
         &db,
         comic.id,

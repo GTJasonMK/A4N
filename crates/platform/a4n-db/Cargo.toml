@@ -10,7 +10,7 @@ crate-type = ["rlib", "dylib"]
 [features]
 agent-storage = []
 galgame-storage = []
-manga-workflow = []
+manga-storage = []
 project-family-transfer = []
 
 [dependencies]

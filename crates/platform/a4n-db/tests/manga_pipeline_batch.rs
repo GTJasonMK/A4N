@@ -1,7 +1,4 @@
-use a4n_db::manga::{
-    manga_pipeline_artifact, manga_pipeline_artifacts_by_chapter,
-    manga_pipeline_artifacts_by_chapters,
-};
+use a4n_db::manga::{manga_pipeline_artifact, manga_pipeline_artifacts_by_chapters};
 use a4n_db::project::{CreateProjectRecordInput, create_project_record};
 use a4n_db_models::models::chapter::{chapter, manga_pipeline_artifact as artifact};
 use a4n_domain::manga::MangaPipelineArtifactStage;
@@ -107,9 +104,6 @@ async fn performance_manga_pipeline_artifacts_batch_1000_chapters() {
         .await
         .expect("synthetic artifacts must be inserted");
 
-    let expected = manga_pipeline_artifacts_by_chapter(&db, project.id, chapter_ids[0])
-        .await
-        .expect("single chapter query must succeed");
     let batched = manga_pipeline_artifacts_by_chapters(
         &db,
         project.id,
@@ -119,7 +113,6 @@ async fn performance_manga_pipeline_artifacts_batch_1000_chapters() {
     .await
     .expect("batch artifact query must succeed");
     assert_eq!(batched.len(), chapter_ids.len());
-    assert_eq!(expected, vec![batched[&chapter_ids[0]].clone()]);
 
     for _ in 0..2 {
         let _ = read_one(&db, project.id, &chapter_ids).await;

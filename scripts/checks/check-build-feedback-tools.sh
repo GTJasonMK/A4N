@@ -517,7 +517,7 @@ git -C "$native_source" restore -- host/src/main.rs
 printf 'fn main() { println!("edited"); }\n' > "$native_source/worker/src/main.rs"
 git -C "$native_source" diff -- worker/src/main.rs > "$tmp_dir/native-worker.patch"
 git -C "$native_source" restore -- worker/src/main.rs
-CARGO_BUILD_BUILD_DIR="$tmp_dir/unrelated-build-dir" "$runtime_measure" \
+CARGO_TERM_COLOR=always CARGO_BUILD_BUILD_DIR="$tmp_dir/unrelated-build-dir" "$runtime_measure" \
     --source-snapshot "$native_source" --report-dir "$native_report" \
     --host-patch "$tmp_dir/native-host.patch" --worker-patch "$tmp_dir/native-worker.patch" \
     --host-package cache_probe_host --worker-package cache_probe_worker >/dev/null

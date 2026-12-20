@@ -247,7 +247,7 @@ async fn fixture() -> (WorkerState, WorkerEnvelope<MangaChapterInput>, usize, us
             .expect("benchmark artifacts must be created");
     }
 
-    let database = a4n_db::manga::connect_manga_record_worker_database(database_url)
+    let database = a4n_db::DbHandle::connect(database_url)
         .await
         .expect("worker database pool must connect");
     let state = MangaRecordWorker::new(database, MANGA_RECORD_WORKER_ID, "benchmark-token").state;

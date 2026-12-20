@@ -15,12 +15,9 @@ async fn full_process_catalog_keeps_database_connections_bounded_under_load() {
     let pools = try_join_all((0..pool_count).map(|index| {
         let url = database_url.clone();
         async move {
-            match index % 3 {
+            match index % 2 {
                 0 => DbHandle::connect(url).await.map_err(anyhow::Error::from),
-                1 => DbHandle::connect_default(url)
-                    .await
-                    .map_err(anyhow::Error::from),
-                _ => a4n_db::manga::connect_manga_record_worker_database(url)
+                _ => DbHandle::connect_default(url)
                     .await
                     .map_err(anyhow::Error::from),
             }

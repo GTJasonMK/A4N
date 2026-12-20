@@ -48,6 +48,7 @@ pub(in crate::manga) fn manga_record_database(
     move |source| MangaPromptRecordError::Database { operation, source }
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 pub(in crate::manga) fn manga_video_error(
     error: crate::video::VideoDbError,
 ) -> MangaPromptRecordError {
@@ -61,6 +62,7 @@ pub(in crate::manga) fn manga_video_error(
     }
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 #[derive(Debug, thiserror::Error)]
 pub enum MangaPipelineDbError {
     #[error(transparent)]
@@ -71,6 +73,7 @@ pub enum MangaPipelineDbError {
     Generation(#[from] GenerationDbError),
 }
 
+#[cfg(any(feature = "manga-storage", test))]
 impl From<MangaPipelineDbError> for a4n_error::AppError {
     fn from(error: MangaPipelineDbError) -> Self {
         match error {

@@ -658,16 +658,17 @@ build_package() {
     local timing_source="$target_dir/cargo-timings"
     local timing_dest="$REPORT_DIR/timings/$label"
     local compiling_log post_build_status patch_label expected_status start end
+    local -a command=(cargo build --manifest-path "$worktree/Cargo.toml" -p "$package" --locked --timings -vv --color never)
     rm -rf -- "$timing_source"
     {
         printf 'command:'
-        printf ' %q' cargo build --manifest-path "$worktree/Cargo.toml" -p "$package" --locked --timings -vv
+        printf ' %q' "${command[@]}"
         printf '\n'
         printf 'worktree: %s\n' "$worktree"
         printf 'target_dir: %s\n' "$target_dir"
     } > "$log"
     start="$(now_ms)"
-    if ! (cd "$worktree" && CARGO_TARGET_DIR="$target_dir" CARGO_BUILD_BUILD_DIR="$target_dir" cargo build --manifest-path "$worktree/Cargo.toml" -p "$package" --locked --timings -vv) >>"$log" 2>&1; then
+    if ! (cd "$worktree" && CARGO_TARGET_DIR="$target_dir" CARGO_BUILD_BUILD_DIR="$target_dir" "${command[@]}") >>"$log" 2>&1; then
         cat "$log" >&2
         die "build 失败: $label"
     fi

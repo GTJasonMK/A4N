@@ -2238,6 +2238,33 @@ macOS 的 v34 CI 已生成应用和 DMG。启动测试此前要求所有 Worker 
 
 相同开发构建配置下，两个 Worker 的升级校验符号都从 6 个降至零，程序合计减少 1,962,376 字节。替换单个 Worker 后，漫画优化和视频插入分别沿用原工作流、断点及指纹。视频优化在发布事务失败后复用已校正输出。三条 CLI 路径的重试新增模型请求均为零，分别通过 36、46 和 20 项检查。[断点验收](../../data/llm-checkpoint-boundary-20261220/verification.json)
 
+### 2026-12-20 Core 的 Galgame 仓储边界
+
+Galgame 的剧本及素材读写、编辑、节点图与存档读取由 `galgame-storage` 控制，Galgame Worker 和需要验证项目包的 External Import 构建启用该特性。默认 Host 与共用数据库构建均排除该特性。项目删除、生成数据重置和创作文档失效继续在原事务内清理旧剧本及关联记录。项目删除和重置调用同一份剧本、场景、台词及选项清理，删去原项目删除中重复的级联查询。
+
+与 `b1fe44cd` 相同配置的 Linux Release 组件对照，Core 的 `liba4n_db.so` 从 32,103,448 降到 31,794,736 字节。Galgame 导出代码区间从 89 个降至 1 个，剩余区间属于共用清理。Galgame 和 Import Review 的 Release Worker 均无 Core 数据库和 Rust 共享库依赖。隔离 PostgreSQL 在启用及关闭仓储特性的两种构建中均验证了来源同步和剧本重置、删除，保留原作章节。[Release 链接对照](../../data/galgame-storage-boundary-20261220/release-linkage.json)
+
+从 Core 安装通过临时签名校验的 Galgame 能力包后，通过 140 项 CLI 检查。卸载时保留了 1 份剧本、2 个节点图修订和 1 个存档。卸载后，Core 仍可显式重置该项目、清理这些记录并删除派生项目，原作项目仍可读取。独立安装 External Import 的隔离运行通过 59 项检查，包括用导出的项目族包和统一项目包恢复 Galgame 历史。[Galgame CLI](../../data/galgame-storage-boundary-20261220/galgame-cli/report.json) [External Import CLI](../../data/galgame-storage-boundary-20261220/import-cli/report.json)
+
+Linux x86_64 候选 `a111a4a8` 的临时签名安装器实测如下。`978054e6` 是上一份实测安装器，表中的整包差额包含两个提交之间的全部变化。
+
+| 安装器 | `978054e6`（字节） | `a111a4a8`（字节） | 减少（字节） |
+| --- | ---: | ---: | ---: |
+| Core DEB | 37,014,828 | 36,934,576 | 80,252 |
+| Core RPM | 37,474,897 | 37,398,725 | 76,172 |
+| 完整离线 DEB | 78,560,304 | 78,451,012 | 109,292 |
+| 完整离线 RPM | 77,848,105 | 77,665,989 | 182,116 |
+
+同一格式的 33 个 Core 文件与完整离线包的对应文件哈希一致。完整离线包含 22 份能力归档和签名索引。59 项实际 WebKit 检查覆盖两份 Core 空装登录、完整 DEB 单选 Galgame 及完整 RPM 启用全部能力。单选 Galgame 运行六个选装进程，完整 RPM 运行 17 个选装进程。[安装器与 WebKit 验收](../../data/galgame-storage-boundary-20261220/verification.json)
+
+### 2026-12-20 Core 的 Manga 仓储边界
+
+`manga-storage` 将漫画页记录、参考图绑定、产物写入、任务登记和续跑选择限定在 Manga Worker 的仓储构建。Host 在改编工作区读取预处理产物与指纹，直接调用共用查询。创作文档删除沿用同一事务对漫画工作流加锁并使下游断点失效。单项读取与产物写入复用按作用域查找的查询，批量预处理查询直接生成按章节索引的结果。
+
+Core 默认构建与选装 Worker 构建均通过编译，依赖门禁覆盖默认 Host 与发行版共用数据库库。无选装特性的 6 项隔离 PostgreSQL 检查包含删除改编计划、保留上游断点、连接池预算和千章批量读取。有 `manga-storage` 的 27 项检查覆盖漫画仓储与断线后的工作流登记。发行版包体的这批增量待重建对照。[Core 检查](../../data/manga-storage-boundary-20261220/core-database/command.log) [选装检查](../../data/manga-storage-boundary-20261220/optional-database/command.log)
+
+Nightly 的构建反馈自检曾在 Cargo 产出彩色日志时无法识别已编译的基线目标。测量命令明确关闭构建日志颜色，真实 Cargo 夹具主动带入 CI 的彩色环境，本地重跑通过。[失败复现](../../data/manga-storage-boundary-20261220/feedback-colored-before.log) [复验](../../data/manga-storage-boundary-20261220/feedback-colored-after.log)
+
 ## 12. 实施优先级
 
 按风险和收益排序：

@@ -321,7 +321,8 @@ impl OrchestratorContext {
         );
         let manga_preprocessing = if target == AdaptationTarget::Manga {
             Some(
-                self.manga_pipeline_artifact(
+                a4n_db::manga::manga_pipeline_artifact(
+                    self.database.executor(),
                     source.requested_project_id,
                     source.source_chapter_id,
                     a4n_domain::manga::MangaPipelineArtifactStage::Preprocessing,

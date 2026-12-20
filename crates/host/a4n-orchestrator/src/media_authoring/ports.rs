@@ -77,7 +77,8 @@ impl MediaAuthoringApplicationPort for OrchestratorContext {
                 .iter()
                 .any(|record| record.kind == AuthoringDocumentKind::AdaptationPlan);
         let preprocessing_artifacts = if needs_manga_fingerprints {
-            self.manga_pipeline_artifacts_by_chapters(
+            a4n_db::manga::manga_pipeline_artifacts_by_chapters(
+                self.database.executor(),
                 input.project_id,
                 &sources_by_chapter.keys().copied().collect::<Vec<_>>(),
                 a4n_domain::manga::MangaPipelineArtifactStage::Preprocessing,

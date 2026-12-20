@@ -3,12 +3,9 @@ mod mutations;
 mod queries;
 mod references;
 
-#[cfg(any(feature = "manga-workflow", test))]
 pub use mutations::{
-    MangaPageImagePublication, publish_manga_page_image, publish_manga_page_image_in_transaction,
-};
-pub use mutations::{
-    delete_manga_page_by_number, delete_manga_prompts_by_chapter,
+    MangaPageImagePublication, delete_manga_page_by_number, delete_manga_prompts_by_chapter,
+    publish_manga_page_image, publish_manga_page_image_in_transaction,
     update_manga_page_prompt_image_prompt, update_manga_page_prompt_image_prompt_expected,
     update_manga_page_prompt_layout, update_manga_page_prompt_layout_expected,
 };

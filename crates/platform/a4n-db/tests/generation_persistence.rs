@@ -606,7 +606,7 @@ fn list_reservation_input(
     input
 }
 
-#[cfg(feature = "manga-workflow")]
+#[cfg(feature = "manga-storage")]
 #[tokio::test]
 async fn manga_workflow_registration_keeps_task_ownership_across_disconnects() {
     use a4n_db::{

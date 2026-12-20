@@ -11,9 +11,12 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult,
     QueryFilter, QueryOrder, QuerySelect, Set,
 };
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
+use super::artifact_reads::{
+    artifact_by_scope, artifact_scope, manga_pipeline_artifact_record,
+    manga_pipeline_artifact_scope,
+};
 use super::workflows::{invalidate_deleted_manga_checkpoints, lock_manga_manual_write_scope};
 use super::{
     MangaPromptRecordError, manga_record_database, manga_video_error,
@@ -113,59 +116,6 @@ pub async fn manga_pipeline_artifact_metadata_by_chapter(
             })
         })
         .collect()
-}
-
-/// Read chapter-level artifacts for several chapters with one database round trip.
-pub async fn manga_pipeline_artifacts_by_chapters(
-    db: &impl crate::DbExecutor,
-    project_id: i64,
-    chapter_ids: &[i64],
-    stage: MangaPipelineArtifactStage,
-) -> Result<HashMap<i64, MangaPipelineArtifactRecord>, MangaPromptRecordError> {
-    require_positive_manga_id(project_id, "project_id")?;
-    for chapter_id in chapter_ids {
-        require_positive_manga_id(*chapter_id, "chapter_id")?;
-    }
-    if chapter_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let page_number = artifact_scope(stage, None)?;
-    let records = manga_pipeline_artifact::Entity::find()
-        .filter(ArtifactColumn::ProjectId.eq(project_id))
-        .filter(ArtifactColumn::ChapterId.is_in(chapter_ids.to_vec()))
-        .filter(ArtifactColumn::Stage.eq(stage.key()))
-        .filter(ArtifactColumn::PageNumber.eq(page_number))
-        .all(db)
-        .await
-        .map_err(manga_record_database("批量读取漫画阶段产物失败"))?
-        .into_iter()
-        .map(manga_pipeline_artifact_record)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(records
-        .into_iter()
-        .map(|record| (record.chapter_id, record))
-        .collect())
-}
-
-pub async fn manga_pipeline_artifact(
-    db: &impl crate::DbExecutor,
-    project_id: i64,
-    chapter_id: i64,
-    stage: MangaPipelineArtifactStage,
-    page_number: Option<u32>,
-) -> Result<Option<MangaPipelineArtifactRecord>, MangaPromptRecordError> {
-    require_positive_manga_id(project_id, "project_id")?;
-    require_positive_manga_id(chapter_id, "chapter_id")?;
-    let page_number = artifact_scope(stage, page_number)?;
-    let record = manga_pipeline_artifact::Entity::find()
-        .filter(ArtifactColumn::ProjectId.eq(project_id))
-        .filter(ArtifactColumn::ChapterId.eq(chapter_id))
-        .filter(ArtifactColumn::Stage.eq(stage.key()))
-        .filter(ArtifactColumn::PageNumber.eq(page_number))
-        .one(db)
-        .await
-        .map_err(manga_record_database("读取漫画阶段产物失败"))?;
-    record.map(manga_pipeline_artifact_record).transpose()
 }
 
 pub async fn upsert_manga_pipeline_artifact(
@@ -770,23 +720,6 @@ pub(super) async fn lock_manga_pipeline_artifact_chapter<C: ConnectionTrait>(
     Ok(())
 }
 
-async fn artifact_by_scope<C: sea_orm::ConnectionTrait>(
-    db: &C,
-    project_id: i64,
-    chapter_id: i64,
-    stage: MangaPipelineArtifactStage,
-    page_number: i32,
-) -> Result<Option<manga_pipeline_artifact::Model>, MangaPromptRecordError> {
-    manga_pipeline_artifact::Entity::find()
-        .filter(ArtifactColumn::ProjectId.eq(project_id))
-        .filter(ArtifactColumn::ChapterId.eq(chapter_id))
-        .filter(ArtifactColumn::Stage.eq(stage.key()))
-        .filter(ArtifactColumn::PageNumber.eq(page_number))
-        .one(db)
-        .await
-        .map_err(manga_record_database("读取漫画阶段产物失败"))
-}
-
 async fn mark_downstream_stale<C: sea_orm::ConnectionTrait>(
     db: &C,
     project_id: i64,
@@ -825,57 +758,4 @@ fn artifact_deletion_scope(
     page_number
         .map(|page| artifact_scope(stage, Some(page)))
         .transpose()
-}
-
-fn artifact_scope(
-    stage: MangaPipelineArtifactStage,
-    page_number: Option<u32>,
-) -> Result<i32, MangaPromptRecordError> {
-    match (stage.page_scoped(), page_number) {
-        (true, Some(page_number)) if page_number > 0 => i32::try_from(page_number)
-            .map_err(|_| MangaPromptRecordError::InvalidArgument("漫画页码超出范围".into())),
-        (false, None) => Ok(0),
-        (true, _) => Err(MangaPromptRecordError::InvalidArgument(
-            "页级阶段必须提供正整数页码".into(),
-        )),
-        (false, Some(_)) => Err(MangaPromptRecordError::InvalidArgument(
-            "章节级阶段不能指定页码".into(),
-        )),
-    }
-}
-
-fn manga_pipeline_artifact_record(
-    record: manga_pipeline_artifact::Model,
-) -> Result<MangaPipelineArtifactRecord, MangaPromptRecordError> {
-    let (stage, page_number) = manga_pipeline_artifact_scope(&record.stage, record.page_number)?;
-    Ok(MangaPipelineArtifactRecord {
-        id: record.id,
-        project_id: record.project_id,
-        chapter_id: record.chapter_id,
-        stage,
-        page_number,
-        input_fingerprint: record.input_fingerprint,
-        output_fingerprint: record.output_fingerprint,
-        payload: record.payload,
-        stale: record.stale,
-        created_at: record.created_at.to_string(),
-        updated_at: record.updated_at.to_string(),
-    })
-}
-
-fn manga_pipeline_artifact_scope(
-    stage: &str,
-    page_number: i32,
-) -> Result<(MangaPipelineArtifactStage, Option<u32>), MangaPromptRecordError> {
-    let stage = MangaPipelineArtifactStage::from_key(stage).ok_or_else(|| {
-        MangaPromptRecordError::InvalidArgument(format!("数据库中的漫画阶段无效：{stage}"))
-    })?;
-    let page_number = if page_number == 0 {
-        None
-    } else {
-        Some(u32::try_from(page_number).map_err(|_| {
-            MangaPromptRecordError::InvalidArgument("数据库中的漫画页码无效".into())
-        })?)
-    };
-    Ok((stage, page_number))
 }

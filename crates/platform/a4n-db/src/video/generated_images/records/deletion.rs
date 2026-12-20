@@ -15,6 +15,6 @@ pub(crate) use manga::{
 };
 pub use normal::delete_generated_image_record_with_cleanup;
 pub use normal::delete_generated_image_record_with_cleanup_effects;
-#[cfg(any(feature = "manga-workflow", test))]
+#[cfg(any(feature = "manga-storage", test))]
 pub(crate) use normal::delete_generated_image_record_with_cleanup_in;
 pub(crate) use references::clear_generated_image_references_record;

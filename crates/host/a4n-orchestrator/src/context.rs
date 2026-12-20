@@ -29,7 +29,6 @@ mod import_review;
 mod inspiration;
 pub(crate) use inspiration::inspiration_db_error_to_app;
 mod llm_context;
-mod manga;
 mod optimize;
 mod outline;
 mod package;
@@ -63,7 +62,6 @@ use import_reverse::ImportReverseApplication;
 use import_review::ImportReviewApplication;
 use inspiration::InspirationApplication;
 use llm_context::LlmContextApplication;
-use manga::MangaApplication;
 use optimize::OptimizeApplication;
 use profile_material::ProfileMaterialApplication;
 use project::blueprint::ProjectBlueprintApplication;
@@ -103,7 +101,6 @@ pub struct OrchestratorContext {
     import_reverse: ImportReverseApplication,
     import_review: ImportReviewApplication,
     inspiration: InspirationApplication,
-    manga: MangaApplication,
     optimize: OptimizeApplication,
     profile_material: ProfileMaterialApplication,
     project_blueprint: ProjectBlueprintApplication,
