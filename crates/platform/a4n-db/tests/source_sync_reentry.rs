@@ -1,6 +1,8 @@
+use a4n_db::generation::begin_project_lifecycle_gate;
 use a4n_db::project::{
     CreateDerivedProjectParams, CreateProjectRecordInput, DerivedChapterScope,
-    create_derived_project_record, create_project_record,
+    create_derived_project_record, create_project_record, delete::delete_project_cascade_record,
+    reset::reset_project_generated_data_record,
 };
 use a4n_db::source_sync::{
     PreparedSourceSyncDecisionRecordInput, SourceSyncGalgameSceneLineWriteRecordInput,
@@ -10,11 +12,12 @@ use a4n_db::source_sync::{
 };
 use a4n_db_models::models::{
     chapter::chapter,
-    galgame::{galgame_scene, galgame_script},
+    galgame::{galgame_line, galgame_scene, galgame_script},
     project::{novel_project, source_snapshot_chapter},
 };
+use a4n_domain::generation::ProjectLifecycleOperation;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
 use serde_json::json;
 
 #[path = "support/media_authoring.rs"]
@@ -336,21 +339,88 @@ async fn partial_sync_survives_recheck_and_kept_scenes_participate_in_later_upda
         (scene_ids[0], next.run.to_snapshot_id),
         (scene_ids[1], source.snapshot_id),
     ] {
-        let context = a4n_db::galgame::galgame_media_target_context(
-            &db,
-            derived.id,
-            "galgame_scene",
-            scene_id,
-        )
-        .await
-        .unwrap();
-        assert_eq!(context.source_snapshot_id, snapshot_id);
+        let scene = galgame_scene::Entity::find_by_id(scene_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let snapshot =
+            source_snapshot_chapter::Entity::find_by_id(scene.source_snapshot_chapter_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(snapshot.snapshot_id, snapshot_id);
+        #[cfg(feature = "galgame-storage")]
+        {
+            let context = a4n_db::galgame::galgame_media_target_context(
+                &db,
+                derived.id,
+                "galgame_scene",
+                scene_id,
+            )
+            .await
+            .unwrap();
+            assert_eq!(context.source_snapshot_id, snapshot_id);
+        }
     }
-    let detail = a4n_db::galgame::galgame_script_detail_read_model(&db, derived.id)
+    let lines = galgame_line::Entity::find()
+        .filter(galgame_line::Column::SceneId.is_in(scene_ids))
+        .all(&db)
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(detail.lines.len(), 1);
-    assert_eq!(detail.text_anchors[0].id, target_anchor);
-    assert_eq!(detail.lines[0].text, "第二次修改后的新旁白。");
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text_anchor_id, Some(target_anchor));
+    assert_eq!(lines[0].text, "第二次修改后的新旁白。");
+    #[cfg(feature = "galgame-storage")]
+    {
+        let detail = a4n_db::galgame::galgame_script_detail_read_model(&db, derived.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.lines.len(), 1);
+        assert_eq!(detail.text_anchors[0].id, target_anchor);
+        assert_eq!(detail.lines[0].text, "第二次修改后的新旁白。");
+    }
+
+    // Reuse the persisted project to exercise both Core lifecycle operations.
+    let reset = db.begin().await.unwrap();
+    begin_project_lifecycle_gate(&reset, derived.id, 1, ProjectLifecycleOperation::Reset)
+        .await
+        .unwrap();
+    let outcome = reset_project_generated_data_record(&reset, derived.id)
+        .await
+        .unwrap();
+    assert_eq!(outcome.result.deleted_galgame_scripts, 1);
+    assert_eq!(outcome.result.deleted_galgame_scenes, 2);
+    assert_eq!(outcome.result.deleted_galgame_lines, 1);
+    reset.rollback().await.unwrap();
+
+    begin_project_lifecycle_gate(&db, derived.id, 1, ProjectLifecycleOperation::Delete)
+        .await
+        .unwrap();
+    delete_project_cascade_record(&db, derived.id)
+        .await
+        .unwrap();
+    assert!(
+        galgame_script::Entity::find_by_id(script.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        galgame_line::Entity::find_by_id(lines[0].id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        chapter::Entity::find_by_id(chapter.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_some()
+    );
 }

@@ -6,6 +6,7 @@ mod rollback;
 mod types;
 
 pub use prompt_context::{portrait_named_prompt_profile_rows, portrait_prompt_profile_rows};
+#[cfg(any(feature = "galgame-storage", test))]
 pub(crate) use record_mapping::character_portrait_record_from_model;
 pub use records::{
     character_portrait_by_id, character_portrait_record_by_id,

@@ -48,20 +48,6 @@ where
     row.map(map_record).transpose()
 }
 
-pub async fn delete_galgame_story_graph_revisions<C>(
-    db: &C,
-    project_id: i64,
-) -> Result<u64, sea_orm::DbErr>
-where
-    C: ConnectionTrait,
-{
-    Ok(galgame_story_graph::Entity::delete_many()
-        .filter(galgame_story_graph::Column::ProjectId.eq(project_id))
-        .exec(db)
-        .await?
-        .rows_affected)
-}
-
 pub async fn save_galgame_story_graph_revision<C>(
     db: &C,
     project_id: i64,

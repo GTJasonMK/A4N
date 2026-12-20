@@ -1,10 +1,18 @@
+#[cfg(any(feature = "galgame-storage", test))]
 mod lines;
 mod project;
 mod queries;
+#[cfg(any(feature = "galgame-storage", test))]
 mod scenes;
+mod script;
 
-use a4n_db_models::models::media::media_binding;
-use sea_orm::{Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
+use a4n_db_models::models::{
+    galgame::{galgame_story_graph, galgame_story_runtime_state},
+    media::media_binding,
+};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
+};
 use std::collections::HashSet;
 
 use self::queries::{
@@ -14,12 +22,38 @@ use crate::{
     generation::delete_generation_spec_records_by_ids, media::delete_unbound_project_media_assets,
 };
 
-pub(in crate::galgame) use lines::{
+#[cfg(any(feature = "galgame-storage", test))]
+pub(super) use lines::{
     delete_galgame_line_generation_media_graph_record,
     delete_galgame_line_visual_generation_media_graph_record,
 };
 pub(crate) use project::delete_galgame_target_generation_media_graph_record;
-pub(in crate::galgame) use scenes::delete_galgame_scene_visual_generation_media_graph_record;
+pub(crate) use queries::galgame_portrait_spec_references_lines;
+#[cfg(any(feature = "galgame-storage", test))]
+pub(super) use scenes::delete_galgame_scene_visual_generation_media_graph_record;
+pub(crate) use script::{GalgameScriptCleanupResult, delete_galgame_script_records_for_project};
+
+pub(crate) async fn delete_galgame_story_runtime_states_for_project(
+    db: &impl ConnectionTrait,
+    project_id: i64,
+) -> Result<(), DbErr> {
+    galgame_story_runtime_state::Entity::delete_many()
+        .filter(galgame_story_runtime_state::Column::ProjectId.eq(project_id))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn delete_galgame_story_graph_revisions(
+    db: &impl ConnectionTrait,
+    project_id: i64,
+) -> Result<(), DbErr> {
+    galgame_story_graph::Entity::delete_many()
+        .filter(galgame_story_graph::Column::ProjectId.eq(project_id))
+        .exec(db)
+        .await?;
+    Ok(())
+}
 
 async fn delete_generation_media_graph<C>(
     db: &C,

@@ -1,5 +1,21 @@
+//! Shared project cleanup and the repositories used by the optional Galgame Worker.
+
+mod cleanup;
+pub(crate) use cleanup::{
+    GalgameScriptCleanupResult, delete_galgame_script_records_for_project,
+    delete_galgame_story_graph_revisions, delete_galgame_story_runtime_states_for_project,
+    delete_galgame_target_generation_media_graph_record, galgame_portrait_spec_references_lines,
+};
+#[cfg(any(feature = "galgame-storage", test))]
+use cleanup::{
+    delete_galgame_line_generation_media_graph_record,
+    delete_galgame_line_visual_generation_media_graph_record,
+    delete_galgame_scene_visual_generation_media_graph_record,
+};
+
 #[cfg(test)]
 use a4n_db_models::models::media::media_asset;
+#[cfg(any(feature = "galgame-storage", test))]
 use a4n_db_models::models::{
     ai::generated_image,
     character::{character_portrait, protagonist_profile},
@@ -7,30 +23,34 @@ use a4n_db_models::models::{
     generation::{generation_spec, prompt_artifact},
     project::{novel_project, source_snapshot_profile},
 };
-use a4n_domain::galgame::GalgamePromptArtifactUpsertInput;
-use a4n_domain::project::ProjectKind;
+#[cfg(any(feature = "galgame-storage", test))]
+use a4n_domain::{
+    galgame::{
+        GALGAME_ENTITY_LINE, GALGAME_ENTITY_SCENE, GalgamePromptArtifactUpsertInput,
+        LINE_TYPE_CHOICE as GALGAME_LINE_TYPE_CHOICE,
+        SCENE_ENTRY_BRANCH as GALGAME_SCENE_ENTRY_BRANCH,
+        SCENE_ENTRY_MAIN as GALGAME_SCENE_ENTRY_MAIN,
+    },
+    media::{MEDIA_KIND_IMAGE, MEDIA_STATUS_COMPLETED},
+    project::ProjectKind,
+};
+#[cfg(any(feature = "galgame-storage", test))]
 use chrono::Utc;
 #[cfg(test)]
 use sea_orm::DbErr;
+#[cfg(any(feature = "galgame-storage", test))]
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 #[cfg(test)]
 use std::collections::BTreeSet;
 
-const GALGAME_ENTITY_SCENE: &str = "galgame_scene";
-const GALGAME_ENTITY_LINE: &str = "galgame_line";
-const GALGAME_ENTITY_CHARACTER_PROFILE: &str = "character_profile";
-const GALGAME_TARGET_PORTRAIT_EXPRESSION: &str = "portrait_expression";
-const GALGAME_SCENE_ENTRY_MAIN: &str = "main";
-const GALGAME_SCENE_ENTRY_BRANCH: &str = "branch";
-const GALGAME_LINE_TYPE_CHOICE: &str = "choice";
+#[cfg(any(feature = "galgame-storage", test))]
 const GALGAME_SPEC_STATUS_DRAFT: &str = "draft";
+#[cfg(any(feature = "galgame-storage", test))]
 const GALGAME_SPEC_SOURCE_CONTEXT_SNAPSHOT_BACKED: &str = "snapshot_backed";
-const MEDIA_KIND_IMAGE: &str = "image";
-const MEDIA_BINDING_ROLE_BACKGROUND: &str = "background";
-const MEDIA_BINDING_ROLE_CG: &str = "cg";
-const MEDIA_STATUS_COMPLETED: &str = "completed";
+#[cfg(any(feature = "galgame-storage", test))]
 const GALGAME_SPEC_REF_INSERT_CHUNK_SIZE: usize = 1000;
 
+#[cfg(any(feature = "galgame-storage", test))]
 fn require_galgame_media_text<'a>(
     value: &'a str,
     field: &str,
@@ -44,6 +64,7 @@ fn require_galgame_media_text<'a>(
     Ok(value)
 }
 
+#[cfg(any(feature = "galgame-storage", test))]
 fn validate_galgame_generation_id(
     value: i64,
     field: &str,
@@ -56,6 +77,7 @@ fn validate_galgame_generation_id(
     Ok(())
 }
 
+#[cfg(any(feature = "galgame-storage", test))]
 fn require_galgame_generation_text<'a>(
     value: &'a str,
     field: &str,
@@ -69,7 +91,9 @@ fn require_galgame_generation_text<'a>(
     Ok(value)
 }
 
+#[cfg(any(feature = "galgame-storage", test))]
 mod types;
+#[cfg(any(feature = "galgame-storage", test))]
 pub use types::{
     CompletedGalgameVisualBindingRecords, GalgameAssetPlanSpecRecordError,
     GalgameAssetPlanningReadModel, GalgameAssetPlanningSceneRecord,
@@ -91,12 +115,15 @@ pub use types::{
     PersistGalgameScriptRecordInput, ReplaceGalgameChoiceRecordInput, UpdateGalgameLineRecordInput,
     UpdateGalgameSceneRecordInput,
 };
+#[cfg(any(feature = "galgame-storage", test))]
 pub(in crate::galgame) use types::{
     GalgameGenerationSpecEntityRefRecordInput, GalgameGenerationSpecRefsRecordInput,
     GalgameGenerationSpecTextAnchorRefRecordInput,
 };
 
+#[cfg(any(feature = "galgame-storage", test))]
 mod read_models;
+#[cfg(any(feature = "galgame-storage", test))]
 pub use read_models::{
     galgame_asset_planning_read_model, galgame_line_in_project_record,
     galgame_persist_validation_scope_read_model, galgame_pipeline_prompt_context_record,
@@ -105,8 +132,9 @@ pub use read_models::{
     validate_galgame_text_anchor_in_source_snapshot,
 };
 
+#[cfg(any(feature = "galgame-storage", test))]
 mod generation_specs;
-pub(crate) use generation_specs::galgame_portrait_spec_references_lines;
+#[cfg(any(feature = "galgame-storage", test))]
 pub use generation_specs::{
     completed_galgame_portrait_record, galgame_asset_generation_specs,
     galgame_generation_spec_content_changed, galgame_portrait_spec_target_profile,
@@ -119,19 +147,19 @@ pub(in crate::galgame) use generation_specs::{
     validate_galgame_asset_generation_spec_query, validate_galgame_portrait_spec_target_input,
 };
 
+#[cfg(any(feature = "galgame-storage", test))]
 mod media;
-pub(crate) use media::delete_galgame_target_generation_media_graph_record;
+#[cfg(any(feature = "galgame-storage", test))]
 pub use media::{
     bind_galgame_media_records, completed_galgame_visual_binding_records,
     galgame_generated_image_by_id, galgame_media_target_context, unbind_galgame_media_records,
     validate_galgame_portrait_position_samples,
 };
+#[cfg(any(feature = "galgame-storage", test))]
 pub(in crate::galgame) use media::{
-    delete_galgame_line_generation_media_graph_record,
-    delete_galgame_line_visual_generation_media_graph_record,
-    delete_galgame_scene_visual_generation_media_graph_record, galgame_media_binding_read_model,
-    validate_galgame_media_target_ids, validate_galgame_portrait_spec_family_context,
-    validate_galgame_portrait_spec_source_chapter, validate_galgame_portrait_spec_source_lines,
+    galgame_media_binding_read_model, validate_galgame_media_target_ids,
+    validate_galgame_portrait_spec_family_context, validate_galgame_portrait_spec_source_chapter,
+    validate_galgame_portrait_spec_source_lines,
 };
 #[cfg(test)]
 pub(in crate::galgame) use media::{
@@ -139,30 +167,33 @@ pub(in crate::galgame) use media::{
     validate_galgame_media_asset_source_context,
 };
 
+#[cfg(any(feature = "galgame-storage", test))]
 mod script_records;
-pub(crate) use script_records::{
-    GalgameScriptCleanupResult, delete_galgame_script_records_for_project, line_record,
-    scene_record,
-};
+#[cfg(any(feature = "galgame-storage", test))]
 pub use script_records::{
     delete_galgame_line_with_generation_media_graph_record, insert_galgame_line_record_transaction,
     reorder_galgame_line_records_transaction, replace_galgame_choice_records_transaction,
     replace_galgame_script_in_transaction, update_galgame_line_with_generation_cleanup_record,
     update_galgame_scene_with_generation_cleanup_record,
 };
+#[cfg(any(feature = "galgame-storage", test))]
+use script_records::{line_record, scene_record};
 
+#[cfg(any(feature = "galgame-storage", test))]
 mod story_graph;
-pub(crate) use story_graph::save_galgame_story_graph_revision_in_transaction;
+#[cfg(any(feature = "galgame-storage", test))]
+use story_graph::save_galgame_story_graph_revision_in_transaction;
+#[cfg(any(feature = "galgame-storage", test))]
 pub use story_graph::{
-    GalgameStoryGraphRecord, current_galgame_story_graph, delete_galgame_story_graph_revisions,
-    save_galgame_story_graph_revision,
+    GalgameStoryGraphRecord, current_galgame_story_graph, save_galgame_story_graph_revision,
 };
 
+#[cfg(any(feature = "galgame-storage", test))]
 mod story_runtime_state;
+#[cfg(any(feature = "galgame-storage", test))]
 pub use story_runtime_state::{
     GalgameStoryRuntimeRecord, advance_galgame_story_runtime_state,
-    create_galgame_story_runtime_state, delete_galgame_story_runtime_states_for_project,
-    galgame_story_runtime_state,
+    create_galgame_story_runtime_state, galgame_story_runtime_state,
 };
 
 #[cfg(test)]

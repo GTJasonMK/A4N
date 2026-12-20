@@ -1,4 +1,4 @@
-use crate::galgame::galgame_portrait_spec_references_lines;
+use super::queries::galgame_portrait_spec_references_lines;
 use serde_json::json;
 use std::collections::HashSet;
 

@@ -4,7 +4,6 @@ mod portraits;
 mod prompt_artifacts;
 mod records;
 
-pub(crate) use portraits::galgame_portrait_spec_references_lines;
 #[cfg(test)]
 pub(in crate::galgame) use portraits::validate_galgame_portrait_spec_target_input;
 pub use portraits::{

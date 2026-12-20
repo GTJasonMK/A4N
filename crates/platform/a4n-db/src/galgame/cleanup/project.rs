@@ -2,12 +2,12 @@ use super::{
     delete_generation_media_graph,
     queries::galgame_portrait_generation_spec_ids_for_source_lines_record,
 };
-use crate::galgame::{GALGAME_ENTITY_LINE, GALGAME_ENTITY_SCENE};
 use a4n_db_models::models::{
     galgame::{galgame_line, galgame_scene, galgame_script},
     generation::generation_spec,
     media::media_binding,
 };
+use a4n_domain::galgame::{GALGAME_ENTITY_LINE, GALGAME_ENTITY_SCENE};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
 };

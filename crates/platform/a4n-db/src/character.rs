@@ -23,6 +23,7 @@ pub use behavior::{
     implicit_review_behavior_records,
 };
 pub use blueprint_seed::{CharacterProfileSeedError, sync_character_profiles_from_blueprint};
+#[cfg(any(feature = "galgame-storage", test))]
 pub(crate) use portrait::character_portrait_record_from_model;
 pub use portrait::{
     CharacterPortraitRecordError, CharacterPortraitRollbackError, CharacterPortraitRollbackResult,

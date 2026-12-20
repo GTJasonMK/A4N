@@ -9,6 +9,7 @@ pub(crate) struct GalgameScriptCleanupResult {
     pub(crate) deleted_choices: u64,
 }
 
+/// The caller owns the transaction for the project mutation.
 pub(crate) async fn delete_galgame_script_records_for_project<C>(
     db: &C,
     project_id: i64,

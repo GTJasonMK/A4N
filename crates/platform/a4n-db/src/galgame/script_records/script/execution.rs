@@ -1,10 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use super::deletion::delete_galgame_script_records_for_project;
 use super::persistence::persist_galgame_script_record;
 use crate::galgame::{
     GalgameScriptRecordError, PersistGalgameScriptRecordInput,
-    delete_galgame_target_generation_media_graph_record,
+    delete_galgame_script_records_for_project, delete_galgame_target_generation_media_graph_record,
 };
 use crate::media_authoring::{AuthoringDocumentError, visit_adopted_authoring_dependencies};
 use a4n_db_models::models::galgame::galgame_script;
