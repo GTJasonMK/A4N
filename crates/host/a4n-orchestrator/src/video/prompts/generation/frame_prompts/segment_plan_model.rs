@@ -125,7 +125,7 @@ impl SegmentPlanHost for SegmentPlanModelHost<'_, '_, '_> {
             prepare_worker_model_call(input.prompt_renderer, input.project_id, call).await?;
         if let Some(checkpoint) = input
             .service
-            .load_completed_llm_call_checkpoint(
+            .load_timing_compatible_llm_call_checkpoint(
                 input.workflow_run_id,
                 &prepared.call_key,
                 &prepared.fingerprint,

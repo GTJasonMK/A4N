@@ -194,7 +194,7 @@ pub fn completed_llm_call_checkpoint_from_model(
     )
 }
 
-pub fn completed_llm_call_checkpoint_from_fields(
+pub fn timing_compatible_llm_call_checkpoint_from_fields(
     checkpoint_json: Option<&Value>,
     artifacts_json: Option<&Value>,
     call_key: &str,
@@ -231,6 +231,22 @@ fn decode_llm_call_checkpoint(
     completed_llm_call_checkpoint_from_json(checkpoint_json, artifacts_json.cloned(), call_key)
 }
 
+pub async fn load_timing_compatible_llm_call_checkpoint(
+    db: &crate::DbHandle,
+    workflow_run_id: i64,
+    call_key: &str,
+    input_fingerprint_json: &Value,
+) -> Result<Option<CompletedLlmCallCheckpoint>, WorkflowReadError> {
+    load_llm_call_checkpoint(
+        db,
+        workflow_run_id,
+        call_key,
+        input_fingerprint_json,
+        timing_compatible_llm_call_checkpoint_from_fields,
+    )
+    .await
+}
+
 pub async fn load_completed_llm_call_checkpoint(
     db: &crate::DbHandle,
     workflow_run_id: i64,
@@ -247,23 +263,7 @@ pub async fn load_completed_llm_call_checkpoint(
     .await
 }
 
-pub async fn load_standard_llm_call_checkpoint(
-    db: &crate::DbHandle,
-    workflow_run_id: i64,
-    call_key: &str,
-    input_fingerprint_json: &Value,
-) -> Result<Option<CompletedLlmCallCheckpoint>, WorkflowReadError> {
-    load_llm_call_checkpoint(
-        db,
-        workflow_run_id,
-        call_key,
-        input_fingerprint_json,
-        standard_llm_call_checkpoint_from_fields,
-    )
-    .await
-}
-
-pub fn standard_llm_call_checkpoint_from_fields(
+pub fn completed_llm_call_checkpoint_from_fields(
     checkpoint: Option<&Value>,
     artifacts: Option<&Value>,
     call_key: &str,
@@ -449,22 +449,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_completed_call_decoder_checks_upgrade_receipts() {
+    fn checkpoint_readers_reject_invalid_or_out_of_scope_upgrade_receipts() {
         let checkpoint = json!({"parsed_output": {}, "response_content": "{}", "usage": null, "finish_reason": "stop"});
-        completed_llm_call_checkpoint_from_json(
-            checkpoint.clone(),
+        timing_compatible_llm_call_checkpoint_from_fields(
+            Some(&checkpoint),
             None,
             "video_segment_plan.shot.1",
         )
         .unwrap();
         let receipt = json!({"shooting_timing_v2": {"version": 999}});
-        let error = completed_llm_call_checkpoint_from_json(
-            checkpoint,
-            Some(receipt),
+        let error = timing_compatible_llm_call_checkpoint_from_fields(
+            Some(&checkpoint),
+            Some(&receipt),
             "video_segment_plan.shot.1",
         )
         .unwrap_err();
         assert!(error.to_string().contains("不支持的剧本断点升级回执版本"));
+        let error = completed_llm_call_checkpoint_from_fields(
+            Some(&checkpoint),
+            Some(&receipt),
+            "manga_prompt_optimization:1",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("普通 LLM 断点含有拍摄剧本升级回执")
+        );
     }
 
     #[test]

@@ -9,7 +9,7 @@ pub(in crate::manga) async fn load_manga_restored_llm_checkpoint(
     call_key: &str,
     input_fingerprint_json: &Value,
 ) -> Result<Option<MangaRestoredLlmCheckpoint>, AppError> {
-    let Some(checkpoint) = a4n_db::workflow::load_standard_llm_call_checkpoint(
+    let Some(checkpoint) = a4n_db::workflow::load_completed_llm_call_checkpoint(
         database,
         workflow_run_id,
         call_key,

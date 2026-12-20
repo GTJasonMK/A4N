@@ -1058,27 +1058,24 @@ describe("video segment mode switching in Chromium", () => {
       assert.match(await mobileTabs.getText(), /视频/);
 
       const { dialog } = await openSegmentConfig(1);
-      const layout = await browser.execute(() => {
-        const modal = [...document.querySelectorAll('[role="dialog"]')].find(
-          (node) =>
-            node.querySelector("h3")?.textContent?.includes("片段 1 · 配置"),
-        );
-        const setup = modal?.querySelector('[aria-label="片段配置选项"]');
-        const workspace = modal?.querySelector('[aria-label="片段生成工作区"]');
-        const modalRect = modal?.getBoundingClientRect();
+      const layout = await dialog.execute(async (modal) => {
+        await Promise.all(modal.getAnimations().map((animation) => animation.finished));
+        const setup = modal.querySelector('[aria-label="片段配置选项"]');
+        const workspace = modal.querySelector('[aria-label="片段生成工作区"]');
+        const modalRect = modal.getBoundingClientRect();
         const setupRect = setup?.getBoundingClientRect();
         const workspaceRect = workspace?.getBoundingClientRect();
         return {
           viewportHeight: window.innerHeight,
-          width: modalRect?.width ?? 0,
-          height: modalRect?.height ?? 0,
-          bottom: modalRect?.bottom ?? 0,
+          width: modalRect.width,
+          height: modalRect.height,
+          bottom: modalRect.bottom,
           setupBottom: setupRect?.bottom ?? 0,
           workspaceTop: workspaceRect?.top ?? 0,
         };
       });
       assert.ok(layout.width >= 380 && layout.width <= 390);
-      assert.ok(layout.height >= layout.viewportHeight - 20);
+      assert.ok(layout.height >= layout.viewportHeight - 20, JSON.stringify(layout));
       assert.ok(layout.bottom >= layout.viewportHeight - 1);
       assert.ok(layout.setupBottom <= layout.workspaceTop + 1);
       await dialog.$('button[aria-label="关闭"]').click();

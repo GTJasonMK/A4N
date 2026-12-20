@@ -39,7 +39,7 @@ impl OrchestratorContext {
         self.mark_workflow_current_step(workflow_run_id, call_key)
             .await?;
         if let Some(checkpoint) = self
-            .load_completed_llm_call_checkpoint(workflow_run_id, call_key, fingerprint_json)
+            .load_timing_compatible_llm_call_checkpoint(workflow_run_id, call_key, fingerprint_json)
             .await?
         {
             let response_only_checkpoint = checkpoint

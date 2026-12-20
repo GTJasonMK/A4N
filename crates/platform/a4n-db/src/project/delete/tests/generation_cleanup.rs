@@ -162,7 +162,7 @@ async fn freeform_reset_rediscovers_targets_and_preserves_imported_media() {
             .unwrap()
             .unwrap()
             .lifecycle_gate,
-        "resetting"
+        crate::generation::PROJECT_GATE_ACTIVE
     );
     assert_eq!(reset.deleted_generated_images, 1);
     assert!(reset.media_paths.is_empty());

@@ -247,7 +247,7 @@ async fn preview_checkpoints(
             {
                 continue;
             }
-            let output = workflow::standard_llm_call_checkpoint_from_fields(
+            let output = workflow::completed_llm_call_checkpoint_from_fields(
                 checkpoint.checkpoint_json.as_ref(),
                 checkpoint.artifacts_json.as_ref(),
                 key,

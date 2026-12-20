@@ -115,9 +115,10 @@ pub use llm_checkpoint::{
     CompletedLlmCallCheckpoint, CompletedLlmCallCheckpointInput,
     completed_llm_call_checkpoint_from_fields, completed_llm_call_checkpoint_from_model,
     llm_call_checkpoint_fingerprint_sha256, load_completed_llm_call_checkpoint,
-    load_standard_llm_call_checkpoint, recent_custom_outputs, reject_completed_llm_call_checkpoint,
-    required_llm_call_workflow_run_id, save_completed_llm_call_checkpoint,
-    standard_llm_call_checkpoint_from_fields, validate_llm_call_output,
+    load_timing_compatible_llm_call_checkpoint, recent_custom_outputs,
+    reject_completed_llm_call_checkpoint, required_llm_call_workflow_run_id,
+    save_completed_llm_call_checkpoint, timing_compatible_llm_call_checkpoint_from_fields,
+    validate_llm_call_output,
 };
 
 // ── LLM call level checkpoint 合同（阶段 11 收口） ──────────────────────────

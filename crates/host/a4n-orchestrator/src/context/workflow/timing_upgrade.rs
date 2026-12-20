@@ -20,14 +20,27 @@ const OLD_SPLIT_RULE: &str = "可以按用户选择时长把当前镜头拆成�
 const NEW_SPLIT_RULE: &str = "每个导演镜头只生成一个 segment，时长取自导演时间轴；不得拆分或合并镜头、改写镜头顺序、把后续镜头动作提前或重新发明另一套导演方案。";
 
 impl OrchestratorContext {
-    pub(super) async fn load_timing_upgraded_checkpoint(
+    pub(crate) async fn load_timing_compatible_llm_call_checkpoint(
         &self,
         workflow_run_id: i64,
         call_key: &str,
         input: &Value,
     ) -> Result<Option<CompletedLlmCallCheckpoint>, AppError> {
         if !is_timing_upgrade_step(call_key) {
-            return Ok(None);
+            return self
+                .load_completed_llm_call_checkpoint(workflow_run_id, call_key, input)
+                .await;
+        }
+        let checkpoint = a4n_db::workflow::load_timing_compatible_llm_call_checkpoint(
+            &self.workflow.database,
+            workflow_run_id,
+            call_key,
+            input,
+        )
+        .await
+        .map_err(workflow_read_app_error)?;
+        if checkpoint.is_some() {
+            return Ok(checkpoint);
         }
         let candidate = self
             .workflow_checkpoint_summaries(workflow_run_id)
@@ -49,7 +62,7 @@ impl OrchestratorContext {
             .artifacts_json
             .as_ref()
             .expect("selected upgrade receipt");
-        let checkpoint = a4n_db::workflow::completed_llm_call_checkpoint_from_fields(
+        let checkpoint = a4n_db::workflow::timing_compatible_llm_call_checkpoint_from_fields(
             row.checkpoint_json.as_ref(),
             row.artifacts_json.as_ref(),
             call_key,

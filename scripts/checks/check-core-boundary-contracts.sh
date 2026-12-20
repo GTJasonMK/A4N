@@ -95,7 +95,8 @@ if rg -n '(^|[[:space:]])(a4n-(core|db|runtime|orchestrator)|sea-orm|sqlx|tokio|
 fi
 
 if rg -n '\b(sea_orm|DatabaseConnection|AppError|AppState|Runtime(Profile|Config))\b' \
-    crates/platform/a4n-domain/src/embedding.rs crates/platform/a4n-domain/src/image crates/platform/a4n-domain/src/json_contract \
+    crates/platform/a4n-domain/src/embedding.rs crates/platform/a4n-domain/src/image \
+    crates/prompt/a4n-prompt-value-contract/src/json_contract{,.rs} \
     crates/platform/a4n-domain/src/rag.rs crates/platform/a4n-domain/src/text_location.rs crates/platform/a4n-domain/src/profile_ownership.rs; then
     printf 'pure embedding/image domain contracts must not leak ORM or runtime types\n' >&2
     exit 1

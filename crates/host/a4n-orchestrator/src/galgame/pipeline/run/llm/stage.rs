@@ -1,5 +1,5 @@
 use a4n_api_contract::galgame::GalgameProgressReporter;
-use a4n_db::workflow::{self, load_standard_llm_call_checkpoint};
+use a4n_db::workflow::{self, load_completed_llm_call_checkpoint};
 use a4n_domain::{galgame::GalgamePipelineStartStage as Stage, media_authoring::AdaptationTarget};
 use a4n_error::AppError;
 use a4n_galgame_host_contract::pipeline::should_restore_galgame_stage_checkpoint;
@@ -126,7 +126,7 @@ impl GalgamePipelineHostPort for GalgamePipelineHost<'_> {
             stage.order(),
         ) {
             if let Some(checkpoint) =
-                load_standard_llm_call_checkpoint(&service.database, run_id, key, &fingerprint)
+                load_completed_llm_call_checkpoint(&service.database, run_id, key, &fingerprint)
                     .await?
             {
                 let validation = match validate(&checkpoint.response_content).await {

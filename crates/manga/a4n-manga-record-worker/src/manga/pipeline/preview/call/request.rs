@@ -32,7 +32,7 @@ pub(in crate::manga::pipeline::preview) async fn build_manga_preview_call(
         let workflow_run_id =
             workflow::required_llm_call_workflow_run_id(workflow_run_id, &call_key)
                 .map_err(|error| AppError::InvalidArgument(error.to_string()))?;
-        if let Some(restored) = workflow::load_standard_llm_call_checkpoint(
+        if let Some(restored) = workflow::load_completed_llm_call_checkpoint(
             database,
             workflow_run_id,
             &call_key,
