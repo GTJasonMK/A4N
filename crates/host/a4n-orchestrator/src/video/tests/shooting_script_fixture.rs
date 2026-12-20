@@ -6,7 +6,7 @@ use a4n_domain::shooting_script::{
     ShootingShotV2, ShootingSoundDesignV1, ShootingSpatialContinuityV1, ShootingViewpointModeV1,
     ShootingViewpointV1, ShootingVisualPlanSourceV1,
 };
-use a4n_video_host_contract::segment_plan::video_projection_from_shooting_script;
+use a4n_video_record_worker::video_projection_from_shooting_script;
 
 pub(in crate::video) fn test_chapter_shooting_script(
     source_span_id: &str,

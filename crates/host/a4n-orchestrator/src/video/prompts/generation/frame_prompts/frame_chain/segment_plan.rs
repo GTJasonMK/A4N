@@ -13,7 +13,7 @@ use crate::video::prompts::generation::frame_prompts::{
 };
 
 use super::contracts::SharedSegmentPlanInput;
-use super::shooting_script_projection::prepare_segment_plan_source;
+use super::shooting_script_source::prepare_segment_plan_source;
 
 pub(in crate::video::prompts::generation::frame_prompts) async fn generate_shared_segment_plan(
     input: SharedSegmentPlanInput<'_, '_>,
@@ -69,9 +69,11 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_share
             project_id,
             workflow_run_id,
             shot_ids: prepared
-                .projection
-                .shots()
-                .map(|shot| shot.source_shot_id.as_str())
+                .script
+                .scenes
+                .iter()
+                .flat_map(|scene| &scene.shots)
+                .map(|shot| shot.shot_id.as_str())
                 .collect(),
             cancel_token,
         },
@@ -95,10 +97,8 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_share
                 variables: Cow::Borrowed(variables),
                 reference_image_ids: Cow::Owned(reference_image_ids),
                 video_library_image_ids: Cow::Owned(video_library_image_ids),
-                shooting_script_identity: Cow::Borrowed(
-                    &prepared.projection.shooting_script_identity,
-                ),
-                scenes: Cow::Borrowed(&prepared.projection.scenes),
+                shooting_script_identity: Cow::Borrowed(&prepared.identity),
+                shooting_script: Cow::Borrowed(&prepared.script),
                 source_shot_order: Cow::Owned(prepared.source_shot_order),
                 source_complete: prepared.source_complete,
                 regenerate_existing,

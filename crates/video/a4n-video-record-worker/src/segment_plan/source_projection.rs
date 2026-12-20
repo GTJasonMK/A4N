@@ -1,5 +1,6 @@
-use a4n_error::AppError;
 use std::collections::HashSet;
+
+use a4n_error::AppError;
 
 use a4n_domain::shooting_script::{ChapterShootingScriptV2, ShootingCoverageV1, ShootingShotV2};
 use a4n_video_contract::{
@@ -12,6 +13,18 @@ pub fn video_projection_from_shooting_script(
     script: &ChapterShootingScriptV2,
     identity: VideoShootingScriptIdentityV1,
 ) -> Result<VideoExecutionProjectionV3, AppError> {
+    Ok(VideoExecutionProjectionV3 {
+        schema_version: VIDEO_EXECUTION_PROJECTION_V3.to_string(),
+        contract_epoch: VIDEO_EXECUTION_CONTRACT_EPOCH,
+        shooting_script_identity: identity,
+        directing_statement: script.directing_statement.clone(),
+        scenes: video_scenes_from_shooting_script(script)?,
+    })
+}
+
+pub(super) fn video_scenes_from_shooting_script(
+    script: &ChapterShootingScriptV2,
+) -> Result<Vec<VideoExecutionSceneV3>, AppError> {
     let mut scenes = Vec::with_capacity(script.scenes.len());
     for scene in &script.scenes {
         let mut shots = Vec::with_capacity(scene.shots.len());
@@ -146,13 +159,7 @@ pub fn video_projection_from_shooting_script(
             "结构化拍摄剧本没有可执行的视频镜头".to_string(),
         ));
     }
-    Ok(VideoExecutionProjectionV3 {
-        schema_version: VIDEO_EXECUTION_PROJECTION_V3.to_string(),
-        contract_epoch: VIDEO_EXECUTION_CONTRACT_EPOCH,
-        shooting_script_identity: identity,
-        directing_statement: script.directing_statement.clone(),
-        scenes,
-    })
+    Ok(scenes)
 }
 
 fn shot_participants(shot: &ShootingShotV2) -> Vec<String> {

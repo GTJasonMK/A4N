@@ -38,6 +38,7 @@ use super::{
         PublishVideoSegmentPlanInput, PublishedVideoSegmentPlan, VideoSegmentPlanPublication,
     },
     reuse::SegmentPlanStart,
+    source_projection::video_scenes_from_shooting_script,
     validate_video_segment_plan,
 };
 
@@ -116,6 +117,7 @@ impl VideoRecordApplication {
                 },
             )
             .await?;
+        let scenes = video_scenes_from_shooting_script(&input.shooting_script)?;
         let source_spans = source_spans_for_content(
             input.chapter_id,
             materials.chapter_number,
@@ -157,8 +159,7 @@ impl VideoRecordApplication {
         .await?;
         let rendered_rules = host.render_rules().await?;
 
-        let scene_contexts = input
-            .scenes
+        let scene_contexts = scenes
             .iter()
             .map(|scene| {
                 let mut context = serde_json::to_value(scene)?;
@@ -169,8 +170,7 @@ impl VideoRecordApplication {
                 Ok(context)
             })
             .collect::<Result<Vec<_>, AppError>>()?;
-        let shots = input
-            .scenes
+        let shots = scenes
             .iter()
             .zip(&scene_contexts)
             .flat_map(|(scene, context)| scene.shots.iter().map(move |shot| (shot, context)))

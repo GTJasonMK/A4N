@@ -223,10 +223,11 @@ pub fn reusable_segment_plan_from_row(
             )
         })
         && input
+            .shooting_script
             .scenes
             .iter()
             .flat_map(|scene| &scene.shots)
-            .all(|shot| covered_shots.contains(shot.source_shot_id.as_str()));
+            .all(|shot| covered_shots.contains(shot.shot_id.as_str()));
     if !plan_complete {
         return Ok(None);
     }

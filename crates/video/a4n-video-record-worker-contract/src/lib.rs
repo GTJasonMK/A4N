@@ -26,7 +26,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 pub const VIDEO_RECORD_WORKER_ID: &str = "video-record-worker";
-pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v34";
+pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v35";
 pub const VIDEO_RECORD_CAPABILITY: &str = "video.record.read";
 pub const VIDEO_RECORD_MUTATION_CAPABILITY: &str = "video.record.mutation";
 pub const VIDEO_PROMPT_CAPABILITY: &str = "video.prompt.read";

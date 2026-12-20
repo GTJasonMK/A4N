@@ -44,6 +44,7 @@ use self::frame_chain::{
 pub(in crate::video) use self::inserted_segment::generate_inserted_segment_draft;
 use self::progress::*;
 use self::render_restore::*;
-pub(in crate::video) use a4n_video_host_contract::segment_plan::video_projection_from_shooting_script;
 #[cfg(test)]
 use a4n_video_record_worker::prompt_output::frame_prompt_with_style_template;
+#[cfg(test)]
+pub(in crate::video) use a4n_video_record_worker::video_projection_from_shooting_script;

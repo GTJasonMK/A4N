@@ -1,6 +1,6 @@
 use super::*;
 use a4n_video_contract::prompt_text::InsertedSegmentDraft;
-use a4n_video_host_contract::segment_plan::video_projection_from_shooting_script;
+use a4n_video_record_worker::video_projection_from_shooting_script;
 use a4n_video_record_worker::{VideoSegmentPlanShotSource, VideoSegmentPlanValidation};
 use serde_json::{Value, json};
 use std::collections::HashMap;

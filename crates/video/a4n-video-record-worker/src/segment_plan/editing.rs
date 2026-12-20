@@ -18,9 +18,7 @@ use a4n_video_contract::{
     VideoExecutionProjectionV3, VideoSegmentPlanV2, VideoShootingScriptIdentityV1,
     propagate_adopted_video_change, validate_video_segment_recipes_for_plan,
 };
-use a4n_video_host_contract::segment_plan::{
-    video_projection_from_shooting_script, video_segment_plan_execution_identity,
-};
+use a4n_video_host_contract::segment_plan::video_segment_plan_execution_identity;
 use a4n_video_record_worker_contract::{
     UpdateVideoSegmentPlanInput, VIDEO_SEGMENT_PLAN_UPDATE_OPERATION,
 };
@@ -32,6 +30,7 @@ use crate::{WorkerState, validate_request, video_error};
 use super::{
     projection::validate_segment_plan_against_shots,
     publication::{PublishedVideoSegmentPlan, segment_plan_style},
+    source_projection::video_projection_from_shooting_script,
     validation::validate_segment_plan,
 };
 

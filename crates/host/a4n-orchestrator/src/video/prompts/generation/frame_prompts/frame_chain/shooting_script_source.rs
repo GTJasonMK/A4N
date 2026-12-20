@@ -1,11 +1,11 @@
 use crate::video::OrchestratorContext;
-use crate::video::prompts::generation::frame_prompts::video_projection_from_shooting_script;
 use a4n_domain::shooting_script::ChapterShootingScriptV2;
 use a4n_error::AppError;
-use a4n_video_contract::{VideoExecutionProjectionV3, VideoShootingScriptIdentityV1};
+use a4n_video_contract::VideoShootingScriptIdentityV1;
 
 pub(super) struct SegmentPlanSource {
-    pub projection: VideoExecutionProjectionV3,
+    pub script: ChapterShootingScriptV2,
+    pub identity: VideoShootingScriptIdentityV1,
     pub source_shot_order: Vec<String>,
     pub source_complete: bool,
 }
@@ -133,7 +133,8 @@ pub(super) async fn prepare_segment_plan_source(
         )
     };
     Ok(SegmentPlanSource {
-        projection: video_projection_from_shooting_script(&script, identity)?,
+        script,
+        identity,
         source_shot_order,
         source_complete,
     })

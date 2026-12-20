@@ -1,20 +1,18 @@
 use std::{borrow::Cow, collections::HashMap};
 
-use a4n_domain::video_prompt::PreparedVideoPromptGenerationTrace;
+use a4n_domain::{
+    shooting_script::ChapterShootingScriptV2, video_prompt::PreparedVideoPromptGenerationTrace,
+};
 use a4n_error::AppError;
 use a4n_video_contract::{
-    VIDEO_EXECUTION_CONTRACT_EPOCH, VideoExecutionSceneV3, VideoSegmentPlanV2,
-    VideoShootingScriptIdentityV1, video_segment_identities,
+    VIDEO_EXECUTION_CONTRACT_EPOCH, VideoSegmentPlanV2, VideoShootingScriptIdentityV1,
+    video_segment_identities,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::model_call::{VideoModelCall, VideoModelValidator};
 use super::preparation::VideoPromptMaterialSource;
-
-mod projection;
-
-pub use projection::video_projection_from_shooting_script;
 
 pub const VIDEO_SEGMENT_PLAN_WORKFLOW_KIND: &str = "video_segment_plan";
 pub const VIDEO_SEGMENT_PLAN_SHOT_PREFIX: &str = "video_segment_plan.shot.";
@@ -55,7 +53,7 @@ pub struct GenerateVideoSegmentPlanInput<'a> {
     pub reference_image_ids: Cow<'a, [i64]>,
     pub video_library_image_ids: Cow<'a, [i64]>,
     pub shooting_script_identity: Cow<'a, VideoShootingScriptIdentityV1>,
-    pub scenes: Cow<'a, [VideoExecutionSceneV3]>,
+    pub shooting_script: Cow<'a, ChapterShootingScriptV2>,
     pub source_shot_order: Cow<'a, [String]>,
     pub source_complete: bool,
     pub regenerate_existing: bool,

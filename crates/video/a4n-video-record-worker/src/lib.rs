@@ -53,7 +53,7 @@ mod timeline_routes;
 pub use self::prompt_context::prepare_prompt_context;
 pub use self::segment_plan::{
     VideoSegmentPlanShotSource, VideoSegmentPlanValidation, reusable_segment_plan_from_row,
-    validate_video_segment_plan,
+    validate_video_segment_plan, video_projection_from_shooting_script,
 };
 pub use self::timeline::PublishChapterVideoPromptsInput;
 

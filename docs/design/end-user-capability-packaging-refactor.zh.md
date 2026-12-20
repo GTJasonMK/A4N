@@ -2177,6 +2177,16 @@ Ubuntu 24.04 Release 实编的 24 个 Core Worker 均链接到同一份数据库
 
 远端 v33 的工作区测试缺少 Qdrant，模型验收及 Nightly 格式检查缺少 `rustfmt`。浏览器测试的 Vite 就绪检查受到彩色终端控制字符影响。Generation Web/Tauri 任务的多行命令实际未传入正确 Cargo feature，两个指定测试均要求 `embedded-capabilities`。现由同一隔离数据库与 Qdrant runner 执行该任务，构建实际需要的外部 Worker。Tauri 图片生成测试改为安装并启用 `image-generation` 和 `image-provider`，测试依赖图与产品拆包一致。旧 Host 数据库边界测试同步至 Cargo metadata 输入，构建反馈的关闭测试等待真实就绪。Windows 与 macOS 旧任务在原时间限制内未完成构建，验收预算调整至四小时，仍需在远端实测。供应链检查另报告依赖公告，尚待逐项处理；本批不调整第三方依赖版本。
 
+### 2026-12-20 Video Worker 单独持有视频执行投影
+
+`video-record-v35` 通过同一生成连接接收已解析的拍摄剧本和来源身份。Host 继续解析整章与局部拍摄设计，并从剧本直接取得模型断点所需镜头 ID。Video Worker 负责将剧本转换为视频执行场景、人物、动作节拍与导演约束。生成与手工修改共用转换函数，生成只构造实际使用的场景集合。旧 Host 内的视频执行投影实现已移除。
+
+同配置开发构建中，Control 从 255,235,288 字节降到 255,128,856 字节，Video Worker 从 59,861,536 字节降到 59,638,400 字节，合计减少 329,568 字节。Control 中涉及视频执行投影的 13 个旧函数范围合计 12,481 字节，迁移后归零。隔离数据库通过 429 项相关 Rust、45 项导演 CLI、46 项从 v34 同库升级、34 项空装 Core 和 8 项旧 Worker 拒绝检查。两轮各 57 次 Mock 请求逐项一致，升级复用原镜头断点，新增模型请求为零。配套合同须升级到 v35。[验收记录](../../data/video-projection-owner-v35-20261220/verification.json)
+
+继续核对重复链接与编译。v34 同配置的两个开发 ELF 有 19,386 个名称与大小均匹配且至少 64 字节的函数范围，合计 11,425,338 字节。其中 1,583 个地址范围的机器码逐字节相同，共 210,756 字节。数据库、领域类型、SQLx、Serde、Tokio 等均参与重复链接。实际独立选装和单块压缩仍需依据 Release 归档核算总收益。 [符号对照](../../data/video-segment-owner-v34-20261220/linkage-duplication.json)
+
+可选 Worker 与 Service 两个静态构建组有 218 个重叠依赖，其中 192 个 feature 集一致。合并会扩大 19 个 Worker 公共依赖和 9 个 Service 公共依赖的 feature 集，包括给 Service 侧 `a4n-error` 启用数据库特性，以及给 Worker 侧添加 HTTP/2 等传输能力。采用两个构建组，分别控制实际链接闭包。后续应进一步评估共享运行库及其独立升级成本。 [编译图对照](../../data/video-segment-owner-v34-20261220/build-group-feature-comparison.json)
+
 ## 12. 实施优先级
 
 按风险和收益排序：

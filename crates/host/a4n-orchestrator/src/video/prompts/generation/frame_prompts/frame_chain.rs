@@ -2,7 +2,7 @@ mod contracts;
 mod frame_model;
 mod orchestration;
 mod segment_plan;
-mod shooting_script_projection;
+mod shooting_script_source;
 
 pub(super) use self::contracts::SharedSegmentPlanInput;
 pub(super) use self::orchestration::generate_chapter_frame_prompt_chain;

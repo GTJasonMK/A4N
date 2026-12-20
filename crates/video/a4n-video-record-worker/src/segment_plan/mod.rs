@@ -2,9 +2,11 @@ pub(super) mod editing;
 mod generation;
 mod projection;
 mod reuse;
+mod source_projection;
 mod validation;
 
 pub use reuse::reusable_segment_plan_from_row;
+pub use source_projection::video_projection_from_shooting_script;
 
 use std::{borrow::Cow, collections::HashSet};
 

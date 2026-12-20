@@ -9,6 +9,8 @@ use a4n_video_record_worker::reusable_segment_plan_from_row;
 
 fn reuse_input() -> GenerateVideoSegmentPlanInput<'static> {
     let projection = shooting_script_projection();
+    let mut shooting_script = crate::video::tests::test_chapter_shooting_script("source");
+    shooting_script.scenes.clear();
     GenerateVideoSegmentPlanInput {
         project_id: 2,
         chapter_id: 1,
@@ -27,7 +29,7 @@ fn reuse_input() -> GenerateVideoSegmentPlanInput<'static> {
         reference_image_ids: Default::default(),
         video_library_image_ids: Default::default(),
         shooting_script_identity: std::borrow::Cow::Owned(projection.shooting_script_identity),
-        scenes: std::borrow::Cow::Owned(projection.scenes),
+        shooting_script: std::borrow::Cow::Owned(shooting_script),
         source_shot_order: vec!["shot-1".into()].into(),
         source_complete: true,
         regenerate_existing: false,
@@ -84,6 +86,27 @@ fn whole_plan_reuse_requires_current_shot_sources() {
         .to_mut()
         .shot_fingerprints
         .insert("shot-1".into(), "changed".into());
+    assert!(
+        reusable_segment_plan_from_row(&row, &input, &["s1".into()])
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn whole_plan_reuse_requires_all_source_shots() {
+    let row = segment_plan_row(14, Some("current-source"));
+    let mut input = reuse_input();
+    input.shooting_script =
+        std::borrow::Cow::Owned(crate::video::tests::test_chapter_shooting_script("s1"));
+    assert!(
+        input
+            .shooting_script
+            .scenes
+            .iter()
+            .flat_map(|scene| &scene.shots)
+            .any(|shot| shot.shot_id == "shot-2")
+    );
     assert!(
         reusable_segment_plan_from_row(&row, &input, &["s1".into()])
             .unwrap()
