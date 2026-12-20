@@ -78,11 +78,6 @@ client-dependency	a4n-export-client	a4n-export-contract	normal
 client-dependency	a4n-export-client	a4n-service-client	normal
 client-dependency	a4n-llm-client	a4n-model-discovery-contract	normal
 client-dependency	a4n-llm-client	a4n-llm-sidecar-contract	normal
-client-dependency	a4n-agent-worker-client	a4n-agent-runtime-contract	normal
-client-dependency	a4n-agent-worker-client	a4n-api-contract	normal
-client-dependency	a4n-agent-worker-client	a4n-error	normal
-client-dependency	a4n-agent-worker-client	a4n-worker-client	normal
-client-dependency	a4n-agent-worker-client	a4n-worker-contract	normal
 client-dependency	a4n-admin-worker-client	a4n-admin-worker-contract	normal
 client-dependency	a4n-admin-worker-client	a4n-api-contract	normal
 client-dependency	a4n-admin-worker-client	a4n-error	normal
@@ -93,11 +88,6 @@ client-dependency	a4n-artifact-media-client	a4n-api-contract	normal
 client-dependency	a4n-artifact-media-client	a4n-error	normal
 client-dependency	a4n-artifact-media-client	a4n-worker-client	normal
 client-dependency	a4n-artifact-media-client	a4n-worker-contract	normal
-client-dependency	a4n-asset-graph-worker-client	a4n-api-contract	normal
-client-dependency	a4n-asset-graph-worker-client	a4n-asset-graph-worker-contract	normal
-client-dependency	a4n-asset-graph-worker-client	a4n-error	normal
-client-dependency	a4n-asset-graph-worker-client	a4n-worker-client	normal
-client-dependency	a4n-asset-graph-worker-client	a4n-worker-contract	normal
 client-dependency	a4n-blueprint-worker-client	a4n-api-contract	normal
 client-dependency	a4n-blueprint-worker-client	a4n-blueprint-worker-contract	normal
 client-dependency	a4n-blueprint-worker-client	a4n-error	normal
@@ -133,11 +123,6 @@ client-dependency	a4n-scene-profile-worker-client	a4n-error	normal
 client-dependency	a4n-scene-profile-worker-client	a4n-scene-profile-worker-contract	normal
 client-dependency	a4n-scene-profile-worker-client	a4n-worker-client	normal
 client-dependency	a4n-scene-profile-worker-client	a4n-worker-contract	normal
-client-dependency	a4n-source-snapshot-worker-client	a4n-api-contract	normal
-client-dependency	a4n-source-snapshot-worker-client	a4n-error	normal
-client-dependency	a4n-source-snapshot-worker-client	a4n-source-snapshot-worker-contract	normal
-client-dependency	a4n-source-snapshot-worker-client	a4n-worker-client	normal
-client-dependency	a4n-source-snapshot-worker-client	a4n-worker-contract	normal
 client-dependency	a4n-worker-client	a4n-error	normal
 client-dependency	a4n-worker-client	a4n-worker-contract	normal
 client-dependency	a4n-profile-material-worker-client	a4n-api-contract	normal
@@ -155,11 +140,6 @@ client-dependency	a4n-project-read-worker-client	a4n-error	normal
 client-dependency	a4n-project-read-worker-client	a4n-project-read-worker-contract	normal
 client-dependency	a4n-project-read-worker-client	a4n-worker-client	normal
 client-dependency	a4n-project-read-worker-client	a4n-worker-contract	normal
-client-dependency	a4n-import-review-worker-client	a4n-api-contract	normal
-client-dependency	a4n-import-review-worker-client	a4n-error	normal
-client-dependency	a4n-import-review-worker-client	a4n-import-review-worker-contract	normal
-client-dependency	a4n-import-review-worker-client	a4n-worker-client	normal
-client-dependency	a4n-import-review-worker-client	a4n-worker-contract	normal
 client-dependency	a4n-inspiration-worker-client	a4n-api-contract	normal
 client-dependency	a4n-inspiration-worker-client	a4n-error	normal
 client-dependency	a4n-inspiration-worker-client	a4n-inspiration-worker-contract	normal

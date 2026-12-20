@@ -324,7 +324,7 @@ fi
 
 host_test_bin="$fixture_root/host-test-bin"
 mkdir -p "$host_test_bin"
-printf '%s\n' '#!/usr/bin/env bash' 'if [[ -f "$RUNTIME_HOST_READY_FILE" ]]; then printf 200; else printf 503; fi' > "$host_test_bin/curl"
+printf '%s\n' '#!/usr/bin/env bash' 'if [[ -f "$RUNTIME_HOST_READY_FILE" ]]; then printf 200; else printf 000; exit 7; fi' > "$host_test_bin/curl"
 chmod +x "$host_test_bin/curl"
 graceful_host="$fixture_root/graceful-host"
 printf '%s\n' \
@@ -335,6 +335,7 @@ printf '%s\n' \
     '    global stopping' \
     '    stopping = True' \
     'signal.signal(signal.SIGTERM, stop)' \
+    'time.sleep(0.2)' \
     'with open(os.environ["RUNTIME_HOST_READY_FILE"], "w", encoding="utf-8") as ready:' \
     '    ready.write("ready")' \
     'while not stopping:' \

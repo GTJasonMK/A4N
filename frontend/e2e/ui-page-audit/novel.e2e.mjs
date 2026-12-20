@@ -1729,7 +1729,7 @@ describe("Novel page audit - ordinary populated pages", function () {
       await browser.setWindowSize(width, height);
 
       let page = await project("大纲");
-      await clickText("分部大纲", page);
+      await press(await page.$('#outline-parts-tab'));
       await clickText("直接录入", page);
       let form = await dialog();
       const partNumberFields = await form.$$('input[type="number"]');

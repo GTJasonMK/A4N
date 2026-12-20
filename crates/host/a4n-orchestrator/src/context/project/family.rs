@@ -100,7 +100,7 @@ impl ProjectFamilyApplication {
         .map_err(project_family_export_error_to_app_error)
     }
 
-    pub(in crate::context) async fn export_rows(
+    async fn export_rows(
         &self,
         root_project_id: i64,
         derived_project_ids: &[i64],
@@ -741,7 +741,7 @@ impl OrchestratorContext {
         import_result_with_file_rollback(import_result, host_port).await
     }
 
-    async fn assemble_project_family_transfer_package(
+    pub(super) async fn assemble_project_family_transfer_package(
         &self,
         selection: ProjectFamilyExportSelection,
         mode: &str,

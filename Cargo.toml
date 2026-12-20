@@ -111,7 +111,6 @@ a4n-agent-runtime = { path = "crates/agent/a4n-agent-runtime" }
 a4n-agent-runtime-core = { path = "crates/agent/a4n-agent-runtime-core" }
 a4n-agent-runtime-contract = { path = "crates/agent/a4n-agent-runtime-contract" }
 a4n-agent-worker = { path = "crates/agent/a4n-agent-worker" }
-a4n-agent-worker-client = { path = "crates/agent/a4n-agent-worker-client" }
 
 # project
 a4n-novel-host-contract = { path = "crates/project/a4n-novel-host-contract" }
@@ -132,7 +131,6 @@ a4n-project-status-worker = { path = "crates/project/a4n-project-status-worker" 
 a4n-project-status-worker-client = { path = "crates/project/a4n-project-status-worker-client" }
 a4n-project-status-worker-contract = { path = "crates/project/a4n-project-status-worker-contract" }
 a4n-source-snapshot-worker = { path = "crates/project/a4n-source-snapshot-worker" }
-a4n-source-snapshot-worker-client = { path = "crates/project/a4n-source-snapshot-worker-client" }
 a4n-source-snapshot-worker-contract = { path = "crates/project/a4n-source-snapshot-worker-contract" }
 
 # planning
@@ -228,7 +226,6 @@ a4n-manga-record-worker-contract = { path = "crates/manga/a4n-manga-record-worke
 
 # canvas
 a4n-asset-graph-worker = { path = "crates/canvas/a4n-asset-graph-worker" }
-a4n-asset-graph-worker-client = { path = "crates/canvas/a4n-asset-graph-worker-client" }
 a4n-asset-graph-worker-contract = { path = "crates/canvas/a4n-asset-graph-worker-contract" }
 a4n-canvas-contract = { path = "crates/canvas/a4n-canvas-contract" }
 a4n-canvas-host-contract = { path = "crates/canvas/a4n-canvas-host-contract" }
@@ -252,7 +249,6 @@ a4n-import-contract = { path = "crates/transfer/a4n-import-contract" }
 a4n-import-core = { path = "crates/transfer/a4n-import-core" }
 a4n-import-review-core = { path = "crates/transfer/a4n-import-review-core" }
 a4n-import-review-worker = { path = "crates/transfer/a4n-import-review-worker" }
-a4n-import-review-worker-client = { path = "crates/transfer/a4n-import-review-worker-client" }
 a4n-import-review-worker-contract = { path = "crates/transfer/a4n-import-review-worker-contract" }
 
 # workflow
@@ -331,7 +327,7 @@ jsonwebtoken = "9"
 libc = "0.2"
 
 # HTTP 客户端
-reqwest = { version = "0.12", default-features = false, features = ["charset", "http2", "native-tls", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["charset", "http2", "native-tls", "system-proxy"] }
 url = "2"
 
 # UUID

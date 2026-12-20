@@ -2187,6 +2187,16 @@ Ubuntu 24.04 Release 实编的 24 个 Core Worker 均链接到同一份数据库
 
 可选 Worker 与 Service 两个静态构建组有 218 个重叠依赖，其中 192 个 feature 集一致。合并会扩大 19 个 Worker 公共依赖和 9 个 Service 公共依赖的 feature 集，包括给 Service 侧 `a4n-error` 启用数据库特性，以及给 Worker 侧添加 HTTP/2 等传输能力。采用两个构建组，分别控制实际链接闭包。后续应进一步评估共享运行库及其独立升级成本。 [编译图对照](../../data/video-segment-owner-v34-20261220/build-group-feature-comparison.json)
 
+### 2026-12-20 精简桌面 HTTP 依赖和项目归档组装
+
+通用 HTTP 依赖与 Tauri 更新器统一使用 `reqwest 0.13` 和平台 TLS。此前业务请求使用 `reqwest 0.12` 与平台 TLS，更新器单独使用 `reqwest 0.13` 与 Rustls，两份实现进入同一个桌面程序。Linux、Windows 和 macOS 的默认桌面依赖图均已收敛至一个版本和一套后端，依赖图门禁检查两种重复。更新器保留系统代理和原归档格式，依赖限定在注册更新命令的桌面目标。iOS 和 Android 的目标图已排除更新器。HTTP、mTLS 和更新下载行为以及实际安装器减量单独记录。
+
+Agent、Asset Graph、Source Snapshot 和 Import Review 已经由 Host 的包进程注册表发送 RPC。删除四个无人依赖的旧 Client，减少 978 行 Rust 及其构建目标。旧 Import Review Client 缺少当前接口，曾导致整个 workspace 无法通过编译。
+
+项目族导出和统一项目包现在共用派生项目与快照 ID 投影、行查询、媒体索引和清单组装。项目族的导入和派生复制在数据库事务内调用媒体写入或复制，失败时由文件清理流程处理。把这些调用拆成多个 RPC 会把事务结果和文件所有权分到不同进程。现有项目包导入已经通过 Import Service 传输归档和解包结果，进一步迁移应先核对大项目的载荷和回滚机制。
+
+同一份 Linux Release 桌面构建产生了 1,129,710,022 字节的 `liba4n_tauri_lib.a` 和 8,026,200 字节的 `liba4n_tauri_lib.so`。桌面安装器未交付这两份构建产物，iOS 构建脚本需要其中的静态库。后续应分别核算这些额外产物的构建成本和最终安装器的字节。
+
 ## 12. 实施优先级
 
 按风险和收益排序：

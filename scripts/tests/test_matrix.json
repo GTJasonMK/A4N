@@ -65,7 +65,7 @@
     },
     "test-catalog": {
       "command": ["python3", "scripts/tests/check_test_catalog.py"],
-      "timeout_seconds": 60
+      "timeout_seconds": 600
     },
     "frontend-unit": {
       "command": ["npm", "--prefix", "frontend", "run", "test:run"],

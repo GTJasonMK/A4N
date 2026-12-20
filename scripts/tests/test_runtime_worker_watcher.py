@@ -84,7 +84,7 @@ sys.exit(1 if os.environ.get('A4N_TEST_BUILD_FAILURE') == '1' else 0)
         for name in [
             "host/a4n-control", "host/a4n-edge", "agent/a4n-agent-worker",
             "image/a4n-image-service", "agent/a4n-agent-worker-contract",
-            "agent/a4n-agent-worker-client", "platform/a4n-domain",
+            "process/a4n-worker-client", "platform/a4n-domain",
         ]:
             with self.subTest(name=name):
                 commands, startup, reloaded, _ = self.run_watcher([ROOT / f"crates/{name}/src/lib.rs"])

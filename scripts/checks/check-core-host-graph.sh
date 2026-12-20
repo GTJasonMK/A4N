@@ -58,6 +58,13 @@ for package in a4n-server a4n-control a4n-tauri a4n-runtime a4n-orchestrator; do
         printf '%s default graph contains external ZIP decoders\n' "$package" >&2
         exit 1
     fi
+    if [[ "$package" == a4n-tauri ]]; then
+        reqwest_versions="$(awk '$1 == "reqwest" { print $2 }' <<<"$graph" | sort -u | wc -l)"
+        if (( reqwest_versions > 1 )) || rg -q '^reqwest v.*\b(native-tls.*rustls|rustls.*native-tls)\b' <<<"$graph"; then
+            printf 'Desktop updater and Host must share one reqwest version and TLS backend\n' >&2
+            exit 1
+        fi
+    fi
 done
 
 worker_args=(-p a4n-migration)

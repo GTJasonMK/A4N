@@ -16,11 +16,9 @@ use super::super::OrchestratorContext;
 use crate::project::{
     ExportedProjectPackage as InternalExportedProjectPackage, ImportMediaPayload,
     PROJECT_BUNDLE_MANIFEST_PATH, ProjectBundlePackage, ProjectBundleProviderSlot,
-    ProjectFamilyPackage, ProjectPackageMediaWriter,
-    ProjectPackageTransferError as InternalTransferError, VideoStudioProjectPackage,
-    assemble_project_bundle, assemble_project_family_export_package,
-    assemble_video_studio_export_package, index_import_media_payload, into_family_import_package,
-    project_family_export_media_files, project_package_export_input,
+    ProjectPackageMediaWriter, ProjectPackageTransferError as InternalTransferError,
+    VideoStudioProjectPackage, assemble_project_bundle, assemble_video_studio_export_package,
+    index_import_media_payload, into_family_import_package, project_package_export_input,
     validate_canvas_package_manifest, validate_family_media_manifest,
 };
 use a4n_domain::collaboration::ProjectAccessRole;
@@ -44,36 +42,16 @@ impl OrchestratorContext {
                 InternalTransferError::Message(format!("项目不存在: {}", input.project_id))
             })?;
 
-        let (family, family_project_ids, standalone_comics, mut media_files) =
+        let (family, standalone_comics) =
             if project.project_kind == crate::project::PROJECT_KIND_TEXT {
                 let selection = self
                     .project_family
                     .export_selection(project.id, input.include_derived_projects)
                     .await?;
-                let derived_ids = selection
-                    .derived_projects
-                    .iter()
-                    .map(|project| project.id)
-                    .collect::<Vec<_>>();
-                let snapshot_ids = selection
-                    .derived_projects
-                    .iter()
-                    .filter_map(|project| project.source_snapshot_id)
-                    .collect::<Vec<_>>();
-                let rows = self
-                    .project_family
-                    .export_rows(project.id, &derived_ids, &snapshot_ids)
+                let family = self
+                    .assemble_project_family_transfer_package(selection, "project_bundle_family")
                     .await?;
-                let media = project_family_export_media_files(&rows)?;
-                let package = assemble_project_family_export_package(
-                    selection.root,
-                    selection.derived_projects,
-                    "project_bundle_family",
-                    rows,
-                    media.clone(),
-                )?;
-                let project_ids = package_project_ids(&package);
-                (Some(package), project_ids, Vec::new(), media)
+                (Some(family), Vec::new())
             } else if project.project_kind == "comic" && project.root_project_id.is_none() {
                 let comic = a4n_db::project::bundle::export_standalone_comic_project_bundle(
                     self.database.executor(),
@@ -81,40 +59,23 @@ impl OrchestratorContext {
                 )
                 .await
                 .map_err(|error| InternalTransferError::Message(error.to_string()))?;
-                (None, Vec::new(), vec![comic], Vec::new())
+                (None, vec![comic])
             } else if project.root_project_id.is_some() {
                 let selection = self
                     .project_family
                     .derived_export_selection(project.id)
                     .await?;
-                let derived_ids = selection
-                    .derived_projects
-                    .iter()
-                    .map(|project| project.id)
-                    .collect::<Vec<_>>();
-                let snapshot_ids = selection
-                    .derived_projects
-                    .iter()
-                    .filter_map(|project| project.source_snapshot_id)
-                    .collect::<Vec<_>>();
-                let rows = self
-                    .project_family
-                    .export_rows(selection.root.id, &derived_ids, &snapshot_ids)
+                let family = self
+                    .assemble_project_family_transfer_package(selection, "project_bundle_derived")
                     .await?;
-                let media = project_family_export_media_files(&rows)?;
-                let package = assemble_project_family_export_package(
-                    selection.root,
-                    selection.derived_projects,
-                    "project_bundle_derived",
-                    rows,
-                    media.clone(),
-                )?;
-                let project_ids = package_project_ids(&package);
-                (Some(package), project_ids, Vec::new(), media)
+                (Some(family), Vec::new())
             } else {
-                (None, Vec::new(), Vec::new(), Vec::new())
+                (None, Vec::new())
             };
 
+        let mut media_files = family
+            .as_ref()
+            .map_or_else(Vec::new, |family| family.media_files.clone());
         let mut canvas_projects = Vec::new();
         if project.project_kind == crate::project::PROJECT_KIND_CANVAS {
             if project.root_project_id.is_some() || project.source_snapshot_id.is_some() {
@@ -138,8 +99,9 @@ impl OrchestratorContext {
             canvas_projects.push(canvas_package);
         }
 
-        let project_ids = family_project_ids
-            .into_iter()
+        let project_ids = family
+            .iter()
+            .flat_map(|family| family.projects.iter().map(|project| project.id))
             .chain(canvas_projects.iter().map(|package| package.project.id))
             .chain(standalone_comics.iter().map(|comic| comic.project.id))
             .collect::<HashSet<_>>()
@@ -533,10 +495,6 @@ impl OrchestratorContext {
             &resolutions,
         ))
     }
-}
-
-fn package_project_ids(package: &ProjectFamilyPackage) -> Vec<i64> {
-    package.projects.iter().map(|project| project.id).collect()
 }
 
 async fn validate_bundle_media(

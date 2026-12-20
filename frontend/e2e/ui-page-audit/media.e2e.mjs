@@ -200,7 +200,12 @@ const textAsset = {
 async function configureTextAssetFixtures(assets = [textAsset], projectId = 2, versions) {
   const sample = { ...textAsset, project_id: projectId };
   await browser.execute(({ assets, sample, versions }) => {
-    const project = window.__uiAudit.fixtures.byProject[sample.project_id];
+    const fixtures = window.__uiAudit.fixtures;
+    fixtures.list_package_command_availability = [
+      { command: "import_project_text_asset_upload", package_id: "external-import", category: "normal", available: true, reason_code: "allowed", status_version: 1 },
+      { command: "generate_canvas_text_asset_draft", package_id: "ai-workflow", category: "generation", available: true, reason_code: "allowed", status_version: 1 },
+    ];
+    const project = fixtures.byProject[sample.project_id];
     project.list_canvas_text_assets = assets;
     project.list_canvas_text_asset_versions = versions ?? [{
       version: 1,
@@ -2172,7 +2177,9 @@ describe("Populated media pages and task dialogs", () => {
         command: "list_canvas_text_assets", status: 503, message: "Injected post-import list read failure",
       });
     });
-    await buttonText("导入文件").click();
+    const importButton = await buttonText("导入文件");
+    await importButton.waitForClickable();
+    await importButton.click();
     await browser.execute(() => {
       const input = document.querySelector('input[type="file"]');
       if (!input) throw new Error("Text import did not create its file input");
@@ -2198,7 +2205,9 @@ describe("Populated media pages and task dialogs", () => {
     this.mediaRecord = { id: "UX-1700-1702", title: "AI文本草稿生命周期", width: 1440 };
     await browser.setWindowSize(1440, 1000);
     await openComicTextMaterials();
-    await buttonText("AI 辅助生成").click();
+    const aiButton = await buttonText("AI 辅助生成");
+    await aiButton.waitForClickable();
+    await aiButton.click();
     let assistant = await $(dialog);
     await assistant.waitForDisplayed();
     await assistant.$("textarea").setValue("补全第一章结尾");
@@ -2630,7 +2639,9 @@ describe("Populated media pages and task dialogs", () => {
       await duration.waitForDisplayed();
       const originalDuration = await duration.getText();
       await selectOption(duration, "12 秒");
-      await $(dialog).$('.//button[normalize-space()="取消"]').click();
+      const confirmation = await $('//div[@role="dialog"][.//h3[normalize-space()="视频时长"]]');
+      await confirmation.waitForDisplayed();
+      await confirmation.$('.//button[normalize-space()="取消"]').click();
       await browser.waitUntil(async () => (await duration.getText()) === originalDuration);
 
       await openVideo("片段规划");
