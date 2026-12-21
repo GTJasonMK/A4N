@@ -548,7 +548,7 @@ mod tests {
                 fs::write(
                     directory
                         .path()
-                        .join(super::executable_name(&service.launcher)),
+                        .join(super::executable_name(&service.binary)),
                     b"program",
                 )
                 .unwrap();
@@ -564,7 +564,7 @@ mod tests {
         fs::remove_file(
             directory
                 .path()
-                .join(super::executable_name(&required.launcher)),
+                .join(super::executable_name(&required.binary)),
         )
         .unwrap();
         assert!(

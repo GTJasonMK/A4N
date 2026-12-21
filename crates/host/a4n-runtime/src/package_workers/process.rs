@@ -124,7 +124,7 @@ impl PackageWorkerRegistry {
 
     fn binary(&self, metadata: &StatefulWorkerCatalogEntry) -> Result<PathBuf, String> {
         if let Some(binary) =
-            PackageStore::new(&self.config.data_dir).resolve_binary(&metadata.launcher)?
+            PackageStore::new(&self.config.data_dir).resolve_binary(&metadata.binary)?
         {
             return Ok(binary);
         }
@@ -152,7 +152,7 @@ impl PackageWorkerRegistry {
                             .join(&entry.path),
                     )
                 }
-                None => crate::sidecar_clients::bundled_binary_path(&metadata.launcher)?,
+                None => crate::sidecar_clients::bundled_binary_path(&metadata.binary)?,
             },
         }
         .ok_or_else(|| format!("Worker {} executable is missing", metadata.name))?;

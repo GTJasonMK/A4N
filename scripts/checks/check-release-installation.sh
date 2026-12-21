@@ -82,7 +82,6 @@ while IFS=$'\t' read -r service binary _rest; do
 done <<<"$catalog_rows"
 [[ -n "$selected_binary" ]] || fail "service catalog has no selected service: $SELECTED_SERVICE"
 [[ "${#unselected_service_names[@]}" -gt 0 ]] || fail "service catalog has no unselected service"
-[[ -n "$selected_binary" && "$selected_binary" != "a4n-component-host" ]] || fail "service catalog does not use an independent service binary"
 unselected_service="${unselected_service_names[0]}"
 
 tool_rows="$(ruby "$MANIFEST_TOOL" tool-rows --package-set "$PACKAGE_SET")" || fail "unable to load Core release tool catalog"

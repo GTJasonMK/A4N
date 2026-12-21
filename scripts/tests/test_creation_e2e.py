@@ -131,7 +131,7 @@ class CreationAcceptanceTest(unittest.TestCase):
         workers = json.loads((ROOT / "crates/process/a4n-process-catalog/worker-catalog.json").read_text())
         names = {tool["binary"] for tool in tools}
         self.assertEqual(len(names), len(tools))
-        self.assertTrue({worker["launcher"] for worker in workers}.issubset(names))
+        self.assertTrue({worker["binary"] for worker in workers}.issubset(names))
         self.assertTrue({"a4n-control", "a4n-edge"}.issubset(names))
         data = self.scratch()
         install_prebundled_fixture(ROOT, data)

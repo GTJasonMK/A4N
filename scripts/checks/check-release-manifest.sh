@@ -6,12 +6,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/common.sh"
 cd "$PROJECT_ROOT"
 
-sidecar_binaries="$(sidecar_catalog_binaries)"
-first_sidecar_binary="${sidecar_binaries%%$'\n'*}"
-[[ -n "$first_sidecar_binary" && "$first_sidecar_binary" != "a4n-component-host" ]] || {
-    echo "service catalog must use independent service binaries" >&2
-    exit 1
-}
 tool_binaries="$(release_tool_binaries)"
 first_tool_binary="${tool_binaries%%$'\n'*}"
 export_sidecar_binary=""

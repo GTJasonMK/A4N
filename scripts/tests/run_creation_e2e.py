@@ -137,7 +137,7 @@ def process_tools(root: Path = ROOT) -> list[dict]:
     catalog = root / "crates/process/a4n-process-catalog"
     workers = json.loads((catalog / "worker-catalog.json").read_text())
     selected = {"a4n", "a4n-server", "a4n-control", "a4n-edge", "a4n-migration"}
-    selected.update(worker["launcher"] for worker in workers)
+    selected.update(worker["binary"] for worker in workers)
     release_rows = subprocess.check_output(["ruby", root / "scripts/release_manifest.rb", "tool-rows"], text=True)
     tools = [{"package": package, "binary": binary} for package, binary in
              (row.split("\t", 1) for row in release_rows.splitlines()) if binary in selected]
@@ -846,7 +846,7 @@ def main() -> int:
             secure_mkdir(data / name)
         for worker in json.loads((source / "crates/process/a4n-process-catalog/worker-catalog.json").read_text()):
             env[worker["addr_env"]] = f"127.0.0.1:{port()}"
-            env[worker["addr_env"].removesuffix("_ADDR") + "_BINARY"] = str(binaries / worker["launcher"])
+            env[worker["addr_env"].removesuffix("_ADDR") + "_BINARY"] = str(binaries / worker["binary"])
         if args.startup_isolation:
             startup_fixtures = []
             for package_id, worker in [("lineage-view", "source-snapshot-worker"), ("canvas", "canvas-record-worker")]:

@@ -292,10 +292,10 @@ impl PackageStore {
                 }
                 package.tools.iter().any(|tool| tool == binary_name)
                     || workers.iter().any(|worker| {
-                        worker.launcher == binary_name && package.workers.contains(&worker.name)
+                        worker.binary == binary_name && package.workers.contains(&worker.name)
                     })
                     || services.iter().any(|service| {
-                        service.launcher == binary_name && package.services.contains(&service.name)
+                        service.binary == binary_name && package.services.contains(&service.name)
                     })
             })
             .map(|package| package.id)

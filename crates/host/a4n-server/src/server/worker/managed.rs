@@ -434,7 +434,7 @@ mod tests {
     #[test]
     fn shared_binary_update_rolls_back_every_role_after_partial_startup_failure() {
         let tempdir = tempfile::tempdir().unwrap();
-        let binary = tempdir.path().join("a4n-component-host");
+        let binary = tempdir.path().join("shared-fixture-worker");
         let backup_dir = tempdir.path().join("application-tmp");
         std::fs::write(&binary, b"running-version").unwrap();
         let rollback = backup_binary_in(&binary, &backup_dir).unwrap().unwrap();
@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn shared_binary_update_rotates_one_snapshot_after_all_roles_start() {
         let tempdir = tempfile::tempdir().unwrap();
-        let binary = tempdir.path().join("a4n-component-host");
+        let binary = tempdir.path().join("shared-fixture-worker");
         let backup_dir = tempdir.path().join("application-tmp");
         std::fs::write(&binary, b"running-version").unwrap();
         let rollback = backup_binary_in(&binary, &backup_dir).unwrap().unwrap();

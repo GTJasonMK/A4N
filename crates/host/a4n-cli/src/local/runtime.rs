@@ -209,7 +209,7 @@ pub(super) fn resolve_or_build_sidecars(source_root: Option<&Path>) -> Result<Pa
 pub(super) fn validate_sidecar_directory(directory: &Path) -> Result<()> {
     let missing = core_service_catalog()?
         .into_iter()
-        .filter(|service| !directory.join(executable_name(&service.launcher)).is_file())
+        .filter(|service| !directory.join(executable_name(&service.binary)).is_file())
         .map(|service| service.name)
         .collect::<Vec<_>>();
     if !missing.is_empty() {

@@ -49,7 +49,7 @@ fn fixture_binary(directory: &std::path::Path, name: &str, version: &str, compat
         .unwrap()
         .to_string_lossy()
         .replace('\'', "'\\''");
-    let binary = directory.join(&metadata.launcher);
+    let binary = directory.join(&metadata.binary);
     std::fs::write(&binary, format!(
         "#!/bin/sh\nA4N_PACKAGE_WORKER_FIXTURE_NAME='{name}' A4N_PACKAGE_WORKER_FIXTURE_VERSION='{version}' A4N_PACKAGE_WORKER_FIXTURE_COMPATIBLE='{compatible}' exec '{executable}' --exact package_workers::tests::worker_process_fixture --nocapture\n"
     )).unwrap();

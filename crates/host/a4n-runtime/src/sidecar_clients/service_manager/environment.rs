@@ -99,7 +99,7 @@ pub(super) fn apply_embedding_runtime_env(
     )
     .ok_or("embedding-local Service 不在进程 catalog 中")?;
     let installed = a4n_process_catalog::PackageStore::new(&config.data_dir)
-        .resolve_runtime_file(&spec.launcher, a4n_config::onnxruntime::library_name())?;
+        .resolve_runtime_file(&spec.binary, a4n_config::onnxruntime::library_name())?;
     let library_dir = match installed {
         Some(path) => path
             .parent()

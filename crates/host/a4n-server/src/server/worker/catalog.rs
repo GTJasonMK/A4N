@@ -29,7 +29,7 @@ pub(crate) fn catalog_worker_specs(
             }
             Ok(WorkerSpec {
                 metadata,
-                binary: child_binary(&managed_worker_env(metadata, "BINARY"), &metadata.launcher)?,
+                binary: child_binary(&managed_worker_env(metadata, "BINARY"), &metadata.binary)?,
                 address,
                 address_is_explicit,
                 control_addr,

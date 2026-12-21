@@ -7,7 +7,7 @@ pub(crate) fn bundled_prompts_dir(data_dir: &Path) -> Result<PathBuf, String> {
     let service = a4n_process_catalog::service_catalog_entry_ref("prompt")
         .ok_or("prompt Service 不在进程 catalog 中")?;
     if let Some(path) = a4n_process_catalog::PackageStore::new(data_dir)
-        .resolve_resource_directory(&service.launcher, "prompts")?
+        .resolve_resource_directory(&service.binary, "prompts")?
     {
         return require_prompt_registry(path, "installed prompt capability");
     }

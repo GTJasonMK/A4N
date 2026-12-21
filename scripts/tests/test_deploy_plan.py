@@ -67,7 +67,6 @@ class DeployPlanTest(unittest.TestCase):
                     {
                         "name": name,
                         "binary": f"a4n-{name}",
-                        "launcher": f"a4n-{name}",
                         "kind": "stateful_worker",
                         "contract_version": "worker-v1",
                         "capability_version": "fixture-v1",
@@ -81,7 +80,7 @@ class DeployPlanTest(unittest.TestCase):
         )
         services = [
             {
-                "name": name, "binary": f"a4n-{name}-service", "launcher": f"a4n-{name}-service",
+                "name": name, "binary": f"a4n-{name}-service",
                 "capability_version": "fixture-v1", "addr_env": f"A4N_{key}_ADDR",
                 "url_env": f"A4N_{key}_URL", "default_addr": f"127.0.0.1:{port}",
             }

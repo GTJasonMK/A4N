@@ -56,9 +56,6 @@ pub struct ServiceCatalogEntry {
     pub name: String,
     /// Cargo package binary used as the independently deployable process.
     pub binary: String,
-    /// Process launcher. It normally equals `binary`; a different value is
-    /// reserved for an explicitly versioned compatibility launcher.
-    pub launcher: String,
     pub capability_version: String,
     pub addr_env: String,
     pub url_env: String,
@@ -79,9 +76,6 @@ pub struct StatefulWorkerCatalogEntry {
     pub kind: ProcessKind,
     /// Cargo package binary used as the independently deployable process.
     pub binary: String,
-    /// Process launcher. It normally equals `binary`; a different value is
-    /// reserved for an explicitly versioned compatibility launcher.
-    pub launcher: String,
     pub contract_version: String,
     pub capability_version: String,
     pub addr_env: String,

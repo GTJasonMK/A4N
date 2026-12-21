@@ -2,7 +2,6 @@
   {
     "name": "prompt",
     "binary": "a4n-prompt-service",
-    "launcher": "a4n-prompt-service",
     "capability_version": "prompt-render-v16",
     "addr_env": "A4N_PROMPT_SERVICE_ADDR",
     "url_env": "A4N_PROMPT_SERVICE_URL",
@@ -22,7 +21,6 @@
   {
     "name": "llm",
     "binary": "a4n-llm-gateway",
-    "launcher": "a4n-llm-gateway",
     "capability_version": "llm-chat-v12",
     "addr_env": "A4N_LLM_GATEWAY_ADDR",
     "url_env": "A4N_LLM_GATEWAY_URL",
@@ -42,7 +40,6 @@
   {
     "name": "embedding",
     "binary": "a4n-embedding-service",
-    "launcher": "a4n-embedding-service",
     "capability_version": "embedding-v7",
     "addr_env": "A4N_EMBEDDING_SERVICE_ADDR",
     "url_env": "A4N_EMBEDDING_SERVICE_URL",
@@ -62,7 +59,6 @@
   {
     "name": "embedding-local",
     "binary": "a4n-embedding-local-service",
-    "launcher": "a4n-embedding-local-service",
     "capability_version": "embedding-local-v1",
     "addr_env": "A4N_EMBEDDING_LOCAL_SERVICE_ADDR",
     "url_env": "A4N_EMBEDDING_LOCAL_SERVICE_URL",
@@ -81,7 +77,6 @@
   {
     "name": "rag",
     "binary": "a4n-rag-service",
-    "launcher": "a4n-rag-service",
     "capability_version": "rag-index-v4",
     "addr_env": "A4N_RAG_SERVICE_ADDR",
     "url_env": "A4N_RAG_SERVICE_URL",
@@ -101,7 +96,6 @@
   {
     "name": "image",
     "binary": "a4n-image-service",
-    "launcher": "a4n-image-service",
     "capability_version": "image-provider-v6",
     "addr_env": "A4N_IMAGE_SERVICE_ADDR",
     "url_env": "A4N_IMAGE_SERVICE_URL",
@@ -121,7 +115,6 @@
   {
     "name": "video",
     "binary": "a4n-video-service",
-    "launcher": "a4n-video-service",
     "capability_version": "video-provider-v10",
     "addr_env": "A4N_VIDEO_SERVICE_ADDR",
     "url_env": "A4N_VIDEO_SERVICE_URL",
@@ -141,7 +134,6 @@
   {
     "name": "import",
     "binary": "a4n-import-service",
-    "launcher": "a4n-import-service",
     "capability_version": "import-transform-v4",
     "addr_env": "A4N_IMPORT_SERVICE_ADDR",
     "url_env": "A4N_IMPORT_SERVICE_URL",
@@ -161,7 +153,6 @@
   {
     "name": "export",
     "binary": "a4n-export-service",
-    "launcher": "a4n-export-service",
     "capability_version": "export-render-v3",
     "addr_env": "A4N_EXPORT_SERVICE_ADDR",
     "url_env": "A4N_EXPORT_SERVICE_URL",
@@ -181,7 +172,6 @@
   {
     "name": "media",
     "binary": "a4n-media-service",
-    "launcher": "a4n-media-service",
     "capability_version": "media-ffmpeg-v1",
     "addr_env": "A4N_MEDIA_SERVICE_ADDR",
     "url_env": "A4N_MEDIA_SERVICE_URL",

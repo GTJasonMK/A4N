@@ -165,8 +165,8 @@ def load_service_catalog(root)
   catalog = load_inventory(
     root.join("crates/process/a4n-process-catalog/service-catalog.json"),
     "service catalog",
-    required_fields: %w[name binary launcher capability_version addr_env url_env default_addr],
-    identifier_fields: %w[name binary launcher],
+    required_fields: %w[name binary capability_version addr_env url_env default_addr],
+    identifier_fields: %w[name binary],
     unique_fields: %w[name binary addr_env url_env]
   )
   catalog.each do |entry|
@@ -181,8 +181,8 @@ def load_worker_catalog(root)
   load_inventory(
     root.join("crates/process/a4n-process-catalog/worker-catalog.json"),
     "worker catalog",
-    required_fields: %w[name binary launcher],
-    identifier_fields: %w[name binary launcher],
+    required_fields: %w[name binary],
+    identifier_fields: %w[name binary],
     unique_fields: %w[name binary]
   )
 end
@@ -328,10 +328,6 @@ def load_release_inventories(root)
   tool_binaries = tool_catalog.map { |entry| entry.fetch("binary") }.to_h { |binary| [binary, true] }
   fail_with("combined release tool inventory contains duplicate names") unless
     tool_binaries.length == tool_catalog.length && tool_catalog.map { |entry| entry.fetch("package") }.uniq.length == tool_catalog.length
-  missing_launchers = (service_catalog + worker_catalog).map { |entry| entry.fetch("launcher") }.uniq.reject do |launcher|
-    tool_binaries[launcher]
-  end
-  fail_with("service catalog references unreleased launchers: #{missing_launchers.join(", ")}") unless missing_launchers.empty?
   [service_catalog, worker_catalog, tool_catalog]
 end
 
@@ -342,7 +338,7 @@ def print_service_rows(root, package_set)
   names = selection&.fetch(:services)
   catalog = names ? service_catalog.select { |entry| names.include?(entry.fetch("name")) } : service_catalog
   catalog.each do |entry|
-    puts (%w[name launcher addr_env url_env].map { |field| entry.fetch(field) } + [health_path]).join("\t")
+    puts (%w[name binary addr_env url_env].map { |field| entry.fetch(field) } + [health_path]).join("\t")
   end
 end
 
@@ -350,7 +346,7 @@ def print_worker_rows(root, package_set)
   services, workers, tools = load_release_inventories(root)
   selection = capability_package_selection(root, package_set, services, workers, tools)
   workers.select { |entry| selection.nil? || selection.fetch(:workers).include?(entry.fetch("name")) }.each do |entry|
-    puts %w[name launcher].map { |field| entry.fetch(field) }.join("\t")
+    puts %w[name binary].map { |field| entry.fetch(field) }.join("\t")
   end
 end
 
@@ -509,7 +505,7 @@ def generate(options)
   selected_process_binaries = tool_catalog.map { |tool| tool.fetch("binary") }
   required_process_binaries = selected_catalog.map { |entry| entry.fetch("binary") } + selected_workers.map { |entry| entry.fetch("binary") }
   missing_process_binaries = required_process_binaries - selected_process_binaries
-  fail_with("selected tools omit process launchers: #{missing_process_binaries.uniq.join(", ")}") unless missing_process_binaries.empty?
+  fail_with("selected tools omit process binaries: #{missing_process_binaries.uniq.join(", ")}") unless missing_process_binaries.empty?
   extension = binary_extension(target)
   protocol = protocol_version(root)
   schema_version = release_manifest_schema_version(root)
@@ -725,7 +721,7 @@ def verify(options)
   unknown_tools = tool_names - known_tool_names
   fail_with("manifest tools contain unknown tool: #{unknown_tools.join(", ")}") unless unknown_tools.empty?
   required_tool_names = selected_catalog.map { |entry| "#{entry.fetch("binary")}#{extension}" } + selected_workers.map { |entry| "#{entry.fetch("binary")}#{extension}" }
-  fail_with("manifest tools omit a selected process launcher") unless (required_tool_names - tool_names).empty?
+  fail_with("manifest tools omit a selected process binary") unless (required_tool_names - tool_names).empty?
   tool_catalog.each do |tool_spec|
     crate = tool_spec.fetch("package")
     name = "#{tool_spec.fetch("binary")}#{extension}"

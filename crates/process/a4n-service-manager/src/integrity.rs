@@ -74,7 +74,7 @@ impl BinaryIntegrityVerifier {
             .selected_worker_names()
             .map_err(ServiceManagerError::ReleaseManifestInvalid)?;
         if worker_catalog.iter().any(|entry| {
-            !valid_catalog_identifier(&entry.name) || !valid_catalog_identifier(&entry.launcher)
+            !valid_catalog_identifier(&entry.name) || !valid_catalog_identifier(&entry.binary)
         }) {
             return Err(ServiceManagerError::ReleaseManifestInvalid(
                 "manifest workers do not match worker catalog".to_string(),
@@ -182,17 +182,17 @@ impl BinaryIntegrityVerifier {
         let required_tool_names = selected_service_names
             .iter()
             .filter_map(|name| catalog.iter().find(|entry| &entry.name == name))
-            .map(|entry| format!("{}{extension}", entry.launcher))
+            .map(|entry| format!("{}{extension}", entry.binary))
             .chain(
                 selected_worker_names
                     .iter()
                     .filter_map(|name| worker_catalog.iter().find(|entry| &entry.name == name))
-                    .map(|entry| format!("{}{extension}", entry.launcher)),
+                    .map(|entry| format!("{}{extension}", entry.binary)),
             )
             .collect::<HashSet<_>>();
         if !required_tool_names.is_subset(&tool_names) {
             return Err(ServiceManagerError::ReleaseManifestInvalid(
-                "manifest tools omit a selected process launcher".to_string(),
+                "manifest tools omit a selected process binary".to_string(),
             ));
         }
         if host.name != expected_host_name
@@ -212,14 +212,14 @@ impl BinaryIntegrityVerifier {
             let binary = by_service
                 .get(&entry.name)
                 .expect("catalog service is checked above");
-            let launcher_tool = manifest
+            let service_tool = manifest
                 .tools
                 .iter()
                 .find(|tool| tool.name == binary_name)
-                .expect("catalog launcher is checked above");
+                .expect("catalog service binary is checked above");
             if binary.name != binary_name
                 || binary.path != expected_tool_path(tauri_app_root, &binary_name)
-                || binary.sha256 != launcher_tool.sha256
+                || binary.sha256 != service_tool.sha256
                 || binary.capability_version.as_deref() != Some(entry.capability_version.as_str())
             {
                 return Err(ServiceManagerError::ReleaseManifestInvalid(
@@ -711,7 +711,7 @@ mod tests {
             .sha256 = "d".repeat(64);
 
         let error = BinaryIntegrityVerifier::new(manifest, None)
-            .expect_err("roles sharing one launcher must share its checksum");
+            .expect_err("a service and its release tool must share the same checksum");
         assert!(error.to_string().contains("manifest service catalog entry"));
     }
 

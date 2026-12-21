@@ -334,8 +334,8 @@ mod tests {
     #[test]
     fn shared_worker_binary_group_contains_every_role_using_the_host() {
         let tempdir = tempfile::tempdir().unwrap();
-        let binary = tempdir.path().join("a4n-component-host");
-        std::fs::write(&binary, b"component-host").unwrap();
+        let binary = tempdir.path().join("shared-fixture-worker");
+        std::fs::write(&binary, b"fixture").unwrap();
         let mut workers = WorkerProcessRegistry::new(vec![
             worker_process("video-record-worker", binary.clone(), live_child()),
             worker_process("canvas-record-worker", binary.clone(), live_child()),

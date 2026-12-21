@@ -92,19 +92,17 @@ mod tests {
             !entry.capability_version.trim().is_empty()
                 && entry.default_addr.parse::<std::net::SocketAddr>().is_ok()
         }));
-        assert!(entries.iter().all(|entry| entry.launcher == entry.binary));
         assert!(
             entries
                 .iter()
                 .any(|entry| entry.name == "embedding-local" && entry.local_only)
         );
-        let workers = stateful_worker_catalog().expect("embedded worker catalog must be valid");
-        assert!(workers.iter().all(|entry| entry.launcher == entry.binary));
-        assert!(
-            workers
-                .iter()
-                .all(|entry| entry.launcher != "a4n-component-host")
-        );
+        let processes = process_catalog().expect("embedded process catalog must be valid");
+        let binaries = processes
+            .iter()
+            .map(|entry| &entry.binary)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(binaries.len(), processes.len());
     }
 
     #[test]
@@ -805,7 +803,7 @@ mod tests {
         let entry = service_catalog().unwrap().remove(0);
         for field in [
             "kind",
-            "launcher",
+            "binary",
             "contract_version",
             "data_scope",
             "dependencies",
@@ -824,7 +822,6 @@ mod tests {
             {
               "name":"prompt",
               "binary":"a4n-prompt-service",
-              "launcher":"a4n-prompt-service",
               "capability_version":"prompt-render-v16",
               "addr_env":"A4N_PROMPT_SERVICE_ADDR",
               "url_env":"A4N_PROMPT_SERVICE_URL",

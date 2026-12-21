@@ -269,10 +269,6 @@ def artifact_inventory(root, selection)
   workers, services, tools = catalog(root)
   artifacts = Hash.new { |hash, key| hash[key] = [] }
   roles = {}
-  tool_binaries = tools.map { |entry| entry.fetch("binary") }.to_h { |binary| [binary, true] }
-  launchers = (workers + services).map { |entry| entry.fetch("binary") }.uniq
-  missing_launchers = launchers.reject { |launcher| tool_binaries[launcher] }
-  fail_with("component catalog references unreleased launchers: #{missing_launchers.join(", ")}") unless missing_launchers.empty?
   tools.each do |entry|
     package = entry.fetch("package")
     next if package == "a4n-server"

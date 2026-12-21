@@ -407,15 +407,6 @@ fn spawn_child(
     }
     let mut command = Command::new(binary);
     command.env_clear();
-    if binary
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.trim_end_matches(".exe") == "a4n-component-host")
-    {
-        // Keep old packages launchable while new catalog entries execute the
-        // component binary directly.
-        command.args(["--service", config.name.as_str()]);
-    }
     command.envs(&config.env);
     if let Some(external) = config.required_external_binary {
         let integrity_failed = |reason: String| ServiceManagerError::BinaryIntegrityFailed {

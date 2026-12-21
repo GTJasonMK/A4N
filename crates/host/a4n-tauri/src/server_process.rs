@@ -128,18 +128,11 @@ impl NativeWorkerSettings {
             let binary_env = stateful_worker_binary_env(&worker.metadata.name);
             let binary = resolve_binary(
                 app,
-                &worker.metadata.launcher,
+                &worker.metadata.binary,
                 &binary_env,
                 &config.data_dir,
             )?;
             let mut command = Command::new(&binary);
-            if binary
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.trim_end_matches(".exe") == "a4n-component-host")
-            {
-                command.args(["--worker", worker.metadata.name.as_str()]);
-            }
             // Agent health reports a process identity, not the catalog service name.
             let worker_id = if worker.metadata.name == "agent-worker" {
                 let identity = format!("a4n-agent:{}", uuid::Uuid::new_v4());
@@ -393,7 +386,7 @@ impl LocalServerProcess {
                     .is_none_or(|selected| selected.contains(&worker.name))
             }) {
                 let env_name = stateful_worker_binary_env(&worker.name);
-                let binary = resolve_binary(app, &worker.launcher, &env_name, &config.data_dir)?;
+                let binary = resolve_binary(app, &worker.binary, &env_name, &config.data_dir)?;
                 command.env(env_name, binary);
             }
             resolve_binary(app, "a4n-migration", MIGRATION_BINARY_ENV, &config.data_dir)?
@@ -944,12 +937,12 @@ mod tests {
         }
 
         for worker in a4n_process_catalog::stateful_worker_catalog().unwrap() {
-            let bundled_name = format!("{}-x86_64-unknown-linux-gnu", worker.launcher);
+            let bundled_name = format!("{}-x86_64-unknown-linux-gnu", worker.binary);
             std::fs::write(directory.path().join(&bundled_name), &bundled_name)
                 .expect("suffixed worker fixture should write");
             let env_name = stateful_worker_binary_env(&worker.name);
             let resolved = resolve_binary_in_directories(
-                &worker.launcher,
+                &worker.binary,
                 &env_name,
                 [directory.path().to_path_buf()],
             )
