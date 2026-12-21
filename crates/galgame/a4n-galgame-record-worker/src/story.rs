@@ -15,6 +15,8 @@ use a4n_galgame_core::errors::{
 
 use crate::GalgameRecordWorker;
 
+mod runtime;
+
 impl GalgameRecordWorker {
     async fn save_story_graph_for_user_validated(
         &self,
@@ -106,7 +108,7 @@ impl GalgameStoryGraphMutationApplicationPort for GalgameRecordWorker {
         self.verify_project_access(user_id, project_id, ProjectAccessRole::Viewer)
             .await?;
         let graph = self.current_graph_for_runtime(project_id).await?;
-        let state = StoryRuntimeState::new(&graph).map_err(|message| AppError::InvalidState {
+        let state = runtime::start(&graph).map_err(|message| AppError::InvalidState {
             current: "story_graph_invalid".into(),
             operation: message,
         })?;
@@ -141,12 +143,12 @@ impl GalgameStoryGraphMutationApplicationPort for GalgameRecordWorker {
         .map_err(galgame_story_runtime_record_error)?
         .ok_or_else(|| AppError::NotFound(format!("存档槽不存在: {}", input.save_slot)))?;
         let mut state = record.state;
-        state
-            .advance(&graph, &input.edge_id)
-            .map_err(|message| AppError::InvalidState {
+        runtime::advance(&mut state, &graph, &input.edge_id).map_err(|message| {
+            AppError::InvalidState {
                 current: "galgame_runtime_transition_rejected".into(),
                 operation: message,
-            })?;
+            }
+        })?;
         let updated = a4n_db::galgame::advance_galgame_story_runtime_state(
             self.database.executor(),
             user_id,
@@ -174,8 +176,7 @@ fn galgame_story_runtime_view(
             current: "galgame_runtime_node_missing".into(),
             operation: "读取当前叙事节点".into(),
         })?;
-    let available_edges = state
-        .available_edges(graph)
+    let available_edges = runtime::available_edges(&state, graph)
         .map_err(|message| AppError::InvalidState {
             current: "galgame_runtime_state_invalid".into(),
             operation: message,
