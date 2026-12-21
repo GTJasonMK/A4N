@@ -4,10 +4,9 @@ use std::sync::{
 };
 
 use a4n_canvas_contract::{
-    CanvasAssembleVideosHostInput, CanvasEditingNodeApplicationInput,
-    CanvasEditingNodeApplicationPort, CanvasEditingNodeHostPort, CanvasExtractFrameHostInput,
-    CanvasGeneratedImageArtifact, CanvasGeneratedVideoArtifact, CanvasNodeRun,
-    CanvasTrimVideoHostInput,
+    CanvasAssembleVideosHostInput, CanvasEditingNodeApplicationPort, CanvasEditingNodeHostPort,
+    CanvasExtractFrameHostInput, CanvasGeneratedImageArtifact, CanvasGeneratedVideoArtifact,
+    CanvasNodeApplicationInput, CanvasNodeRun, CanvasTrimVideoHostInput,
 };
 use a4n_db::{
     DatabaseConnection,
@@ -517,7 +516,7 @@ async fn run_node(
     setup
         .context
         .run_editing(
-            CanvasEditingNodeApplicationInput {
+            CanvasNodeApplicationInput {
                 user_id: setup.user_id,
                 project_id: setup.project_id,
                 graph_id: setup.document.graph.id,

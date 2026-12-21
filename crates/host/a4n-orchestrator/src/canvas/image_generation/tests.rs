@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use a4n_canvas_contract::{CanvasImageNodeApplicationInput, CanvasNodeRun};
+use a4n_canvas_contract::{CanvasNodeApplicationInput, CanvasNodeRun};
 use a4n_canvas_host_contract::CanvasImageNodeApplicationPort;
 use a4n_db::{
     DatabaseConnection,
@@ -291,7 +291,7 @@ async fn canvas_image_application_persists_complete_artifact_chain() {
 
     let summary = context
         .run_image(
-            CanvasImageNodeApplicationInput {
+            CanvasNodeApplicationInput {
                 user_id,
                 project_id,
                 graph_id: document.graph.id,
@@ -394,7 +394,7 @@ async fn canvas_image_shared_run_completes_node_without_finalizing_graph_workflo
         .await
         .expect("共享画布 workflow 应创建成功");
     let host = TestImageHost::success();
-    let execution = CanvasImageNodeApplicationInput {
+    let execution = CanvasNodeApplicationInput {
         user_id,
         project_id,
         graph_id: document.graph.id,
@@ -461,7 +461,7 @@ async fn canvas_image_provider_failure_marks_spec_and_workflow_failed() {
 
     let summary = context
         .run_image(
-            CanvasImageNodeApplicationInput {
+            CanvasNodeApplicationInput {
                 user_id,
                 project_id,
                 graph_id: document.graph.id,

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use a4n_api_contract::canvas::{CanvasMediaAssetSummary, CanvasRunSummary};
 use a4n_canvas_contract::{
-    CanvasArtifactResult, CanvasGraphNodeExecutionInput, CanvasGraphNodeExecutionKind,
-    CanvasNodeRun, CanvasNodeTarget, CanvasNodeWorkerPort, CanvasResultNodeApplicationPort,
+    CanvasArtifactResult, CanvasNodeApplicationInput, CanvasNodeRun, CanvasNodeTarget,
+    CanvasNodeWorkerPort, CanvasResultNodeApplicationPort,
     media_node::{
         ApplyCanvasMediaArtifactInput, CanvasMediaRegistrationError, PrepareCanvasNodeInput,
         PreparedCanvasNode, PublishCanvasVideoFileInput, RegisterCanvasImportedMediaInput,
@@ -133,11 +133,8 @@ pub(super) async fn run_result_node(
     database: &Arc<DatabaseConnection>,
     target: CanvasNodeTarget,
     graph_version: i32,
-    node_kind: &str,
     missing_source_image_node: Option<i64>,
 ) -> Result<CanvasRunSummary, AppError> {
-    let kind = CanvasGraphNodeExecutionKind::from_node_kind(node_kind)
-        .map_err(AppError::InvalidArgument)?;
     let step_key = a4n_domain::canvas::canvas_node_step_key(target.node_id)
         .map_err(AppError::InvalidArgument)?;
     let mode = "single_node";
@@ -167,18 +164,16 @@ pub(super) async fn run_result_node(
     }
     context
         .run_result_node(
-            CanvasGraphNodeExecutionInput {
-                kind,
+            CanvasNodeApplicationInput {
                 user_id: 1,
                 project_id: target.project_id,
                 graph_id: target.graph_id,
-                graph_version,
                 node_id: target.node_id,
-                shared_run: CanvasNodeRun {
+                shared_run: Some(CanvasNodeRun {
                     workflow_run_id: run.id,
                     finalize_on_success: true,
                     graph_version,
-                },
+                }),
                 mode: mode.to_string(),
             },
             &canvas_worker(database),

@@ -6,7 +6,8 @@ use a4n_api_contract::{
 };
 use a4n_canvas_contract::{
     CanvasGraphExecutionApplicationPort, CanvasGraphExecutionHostPort,
-    CanvasGraphNodeExecutionInput, CanvasGraphPlanInput, PreparedCanvasGraphRun,
+    CanvasGraphNodeExecutionKind, CanvasGraphPlanInput, CanvasNodeApplicationInput,
+    PreparedCanvasGraphRun,
 };
 use a4n_canvas_record_worker::CanvasRecordWorker;
 use a4n_db::{
@@ -576,7 +577,8 @@ impl TestGraphHostPort {
 impl CanvasGraphExecutionHostPort for TestGraphHostPort {
     async fn execute_node(
         &self,
-        input: CanvasGraphNodeExecutionInput,
+        _kind: CanvasGraphNodeExecutionKind,
+        input: CanvasNodeApplicationInput,
     ) -> Result<CanvasRunSummary, String> {
         self.executed_node_ids
             .lock()
@@ -605,7 +607,10 @@ impl CanvasGraphExecutionHostPort for TestGraphHostPort {
             .map_err(|error| error.to_string())?;
         }
         Ok(CanvasRunSummary {
-            workflow_run_id: input.shared_run.workflow_run_id,
+            workflow_run_id: input
+                .shared_run
+                .expect("graph execution must share its workflow")
+                .workflow_run_id,
             project_id: input.project_id,
             graph_id: input.graph_id,
             mode: input.mode,

@@ -317,7 +317,7 @@ if rg -n 'a4n_orchestrator::canvas' \
     exit 1
 fi
 
-if ! rg -n 'pub (enum CanvasGraphNodeExecutionKind|struct CanvasGraphNodeExecutionInput|struct PreparedCanvasGraphRun)' \
+if ! rg -n 'pub (enum CanvasGraphNodeExecutionKind|struct CanvasNodeApplicationInput|struct PreparedCanvasGraphRun)' \
     crates/canvas/a4n-canvas-contract/src/lib.rs || \
    ! rg -n 'pub enum CanvasGraphPlanInput' \
     crates/canvas/a4n-canvas-contract/src/lib.rs || \

@@ -1,6 +1,6 @@
 use a4n_api_contract::canvas::CanvasRunSummary;
 use a4n_canvas_contract::{
-    CanvasNodeTarget, CanvasNodeWorkerPort,
+    CanvasNodeApplicationInput, CanvasNodeRun, CanvasNodeTarget, CanvasNodeWorkerPort,
     media_node::{ApplyCanvasMediaArtifactInput, CanvasMediaArtifactAction},
 };
 use a4n_error::AppError;
@@ -13,13 +13,6 @@ use crate::{
         WORKFLOW_STATUS_FAILED, WORKFLOW_STATUS_RUNNING, WorkflowProgressEventInput,
     },
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CanvasNodeRunHandle {
-    pub(crate) workflow_run_id: i64,
-    pub(crate) finalize_on_success: bool,
-    pub(crate) graph_version: i32,
-}
 
 #[cfg(test)]
 mod tests {
@@ -168,9 +161,9 @@ mod tests {
 }
 
 pub(crate) struct CanvasNodeLifecycle {
-    pub(crate) run: CanvasNodeRunHandle,
-    pub(crate) project_id: i64,
-    pub(crate) graph_id: i64,
+    pub(crate) run: CanvasNodeRun,
+    pub(crate) target: CanvasNodeTarget,
+    user_id: i64,
     pub(crate) mode: String,
     pub(crate) step_key: String,
     pub(crate) input_json: Value,
@@ -178,41 +171,48 @@ pub(crate) struct CanvasNodeLifecycle {
 }
 
 impl CanvasNodeLifecycle {
-    pub(crate) fn media_artifact_input(
+    fn media_artifact_input(
         &self,
-        node_id: i64,
         action: CanvasMediaArtifactAction,
     ) -> ApplyCanvasMediaArtifactInput {
         ApplyCanvasMediaArtifactInput {
-            target: CanvasNodeTarget {
-                project_id: self.project_id,
-                graph_id: self.graph_id,
-                node_id,
-            },
+            target: self.target,
             workflow_run_id: self.run.workflow_run_id,
             graph_version: self.run.graph_version,
             action,
         }
+    }
+
+    pub(crate) async fn begin_media_artifact(
+        &mut self,
+        worker: &dyn CanvasNodeWorkerPort,
+    ) -> Result<(), AppError> {
+        let started = worker
+            .apply_media_artifact(
+                self.user_id,
+                self.media_artifact_input(CanvasMediaArtifactAction::Begin),
+            )
+            .await?;
+        self.generation_spec_id = Some(started.generation_spec_id);
+        Ok(())
     }
 }
 
 impl OrchestratorContext {
     pub(crate) async fn start_canvas_node_execution(
         &self,
-        project_id: i64,
-        graph_id: i64,
+        request: &CanvasNodeApplicationInput,
         graph_version: i32,
-        mode: &str,
-        step_key: String,
         input_json: Value,
-        shared_run: Option<CanvasNodeRunHandle>,
     ) -> Result<CanvasNodeLifecycle, AppError> {
+        let step_key = a4n_domain::canvas::canvas_node_step_key(request.node_id)
+            .map_err(AppError::InvalidArgument)?;
         let mut input_json = input_json;
         let input = input_json.as_object_mut().ok_or_else(|| {
             AppError::InvalidArgument("Canvas 节点运行输入必须是 JSON object".to_string())
         })?;
         input.insert("graph_version".to_string(), Value::from(graph_version));
-        let run = if let Some(run) = shared_run {
+        let run = if let Some(run) = request.shared_run {
             if run.graph_version != graph_version {
                 return Err(AppError::InvalidState {
                     current: format!("canvas_graph_version:{}", graph_version),
@@ -223,14 +223,14 @@ impl OrchestratorContext {
         } else {
             let run = self
                 .begin_canvas_node_step_workflow_validated(
-                    project_id,
-                    graph_id,
-                    mode,
+                    request.project_id,
+                    request.graph_id,
+                    &request.mode,
                     &step_key,
                     input_json.clone(),
                 )
                 .await?;
-            CanvasNodeRunHandle {
+            CanvasNodeRun {
                 workflow_run_id: run.id,
                 finalize_on_success: true,
                 graph_version,
@@ -248,9 +248,9 @@ impl OrchestratorContext {
         .await?;
         Ok(CanvasNodeLifecycle {
             run,
-            project_id,
-            graph_id,
-            mode: mode.to_string(),
+            target: request.target(),
+            user_id: request.user_id,
+            mode: request.mode.clone(),
             step_key,
             input_json,
             generation_spec_id: None,
@@ -333,8 +333,8 @@ impl OrchestratorContext {
         }
         Ok(CanvasRunSummary {
             workflow_run_id: lifecycle.run.workflow_run_id,
-            project_id: lifecycle.project_id,
-            graph_id: lifecycle.graph_id,
+            project_id: lifecycle.target.project_id,
+            graph_id: lifecycle.target.graph_id,
             mode: lifecycle.mode.clone(),
             status: WORKFLOW_STATUS_COMPLETED.to_string(),
             error_message: None,
@@ -363,17 +363,12 @@ impl OrchestratorContext {
         &self,
         lifecycle: &CanvasNodeLifecycle,
         worker: &dyn CanvasNodeWorkerPort,
-        user_id: i64,
-        node_id: i64,
         generated_id: i64,
     ) -> Result<CanvasRunSummary, AppError> {
         let published = worker
             .apply_media_artifact(
-                user_id,
-                lifecycle.media_artifact_input(
-                    node_id,
-                    CanvasMediaArtifactAction::Publish { generated_id },
-                ),
+                lifecycle.user_id,
+                lifecycle.media_artifact_input(CanvasMediaArtifactAction::Publish { generated_id }),
             )
             .await?;
         if Some(published.generation_spec_id) != lifecycle.generation_spec_id {
@@ -435,8 +430,8 @@ impl OrchestratorContext {
         let failed = failed.expect("state_errors 为空时 workflow failure 必须存在");
         Ok(CanvasRunSummary {
             workflow_run_id: failed.id,
-            project_id: lifecycle.project_id,
-            graph_id: lifecycle.graph_id,
+            project_id: lifecycle.target.project_id,
+            graph_id: lifecycle.target.graph_id,
             mode: lifecycle.mode,
             status: failed.status,
             error_message: Some(message),
@@ -475,8 +470,8 @@ impl OrchestratorContext {
             }
             return Ok(CanvasRunSummary {
                 workflow_run_id: lifecycle.run.workflow_run_id,
-                project_id: lifecycle.project_id,
-                graph_id: lifecycle.graph_id,
+                project_id: lifecycle.target.project_id,
+                graph_id: lifecycle.target.graph_id,
                 mode: lifecycle.mode,
                 status: WORKFLOW_STATUS_CANCELLED.to_string(),
                 error_message: Some(message),

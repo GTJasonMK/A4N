@@ -105,7 +105,6 @@ async fn canvas_probe_application_persists_text_image_video_and_audio_observatio
                 node_id: node.id,
             },
             document.graph.version,
-            &node.node_kind,
             None,
         )
         .await
@@ -252,7 +251,6 @@ async fn canvas_probe_application_marks_workflow_and_checkpoint_failed_when_arti
             node_id: node.id,
         },
         document.graph.version,
-        &node.node_kind,
         Some(source.id),
     )
     .await

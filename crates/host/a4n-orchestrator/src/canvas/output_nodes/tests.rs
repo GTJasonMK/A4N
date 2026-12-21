@@ -117,7 +117,6 @@ async fn canvas_output_application_persists_text_image_audio_and_video_artifacts
                 node_id: node.id,
             },
             document.graph.version,
-            &node.node_kind,
             None,
         )
         .await
@@ -218,7 +217,6 @@ async fn canvas_output_application_marks_workflow_failed_when_artifact_is_missin
             node_id: node.id,
         },
         document.graph.version,
-        &node.node_kind,
         Some(source.id),
     )
     .await

@@ -1,7 +1,7 @@
 use a4n_api_contract::canvas::CanvasRunSummary;
 use a4n_canvas_contract::{
-    CanvasNodeTarget, CanvasNodeWorkerPort, CanvasPreviewNodeApplicationInput,
-    CanvasTextNodeApplicationInput,
+    CanvasNodeApplicationInput, CanvasNodeTarget, CanvasNodeWorkerPort,
+    CanvasPreviewNodeApplicationInput,
     text_node::{
         ApplyCanvasTextArtifactInput, CanvasTextArtifactAction, CanvasTextNodePreparation,
         PrepareCanvasTextNodeInput, PreparedCanvasTextModel,
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     OrchestratorContext,
-    canvas::{CanvasNodeRunHandle, WORKFLOW_KIND_VIDEO_CANVAS_GRAPH, canvas_node_step_key},
+    canvas::WORKFLOW_KIND_VIDEO_CANVAS_GRAPH,
     structured_llm::ensure_checkpoint_parsed_output_matches,
     workflow::{
         self, CompletedLlmCallCheckpoint, CompletedLlmCallCheckpointInput,
@@ -84,7 +84,7 @@ impl OrchestratorContext {
 impl CanvasTextNodeApplicationPort for OrchestratorContext {
     async fn run_text(
         &self,
-        input: CanvasTextNodeApplicationInput,
+        input: CanvasNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
         llm_port: Option<&dyn CanvasTextGenerationLlmPort>,
     ) -> Result<CanvasRunSummary, AppError> {
@@ -100,11 +100,7 @@ impl CanvasTextNodeApplicationPort for OrchestratorContext {
         } else {
             CanvasTextNodePreparation::Render
         };
-        let target = CanvasNodeTarget {
-            project_id: input.project_id,
-            graph_id: input.graph_id,
-            node_id: input.node_id,
-        };
+        let target = input.target();
         let prepared = worker
             .prepare_text_node(
                 input.user_id,
@@ -122,21 +118,8 @@ impl CanvasTextNodeApplicationPort for OrchestratorContext {
                 "Canvas Worker 返回了不匹配的文本节点准备结果".into(),
             ));
         }
-        let step_key = canvas_node_step_key(input.node_id).map_err(AppError::InvalidArgument)?;
         let mut lifecycle = self
-            .start_canvas_node_execution(
-                input.project_id,
-                input.graph_id,
-                prepared.graph_version,
-                &input.mode,
-                step_key,
-                prepared.input_json,
-                input.shared_run.map(|run| CanvasNodeRunHandle {
-                    workflow_run_id: run.workflow_run_id,
-                    finalize_on_success: run.finalize_on_success,
-                    graph_version: run.graph_version,
-                }),
-            )
+            .start_canvas_node_execution(&input, prepared.graph_version, prepared.input_json)
             .await?;
         let publication = ApplyCanvasTextArtifactInput {
             target,
@@ -188,7 +171,7 @@ impl CanvasTextNodeApplicationPort for OrchestratorContext {
 impl OrchestratorContext {
     async fn execute_canvas_llm_text_call(
         &self,
-        input: &CanvasTextNodeApplicationInput,
+        input: &CanvasNodeApplicationInput,
         model: PreparedCanvasTextModel,
         workflow_run_id: i64,
         step_key: &str,

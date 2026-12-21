@@ -1,9 +1,6 @@
 use a4n_canvas_contract::{
-    CanvasImageNodeApplicationInput, CanvasNodeTarget, CanvasNodeWorkerPort,
-    media_node::{
-        CANVAS_IMAGE_GENERATION_COMMAND, CanvasMediaArtifactAction, CanvasNodePreparation,
-        PrepareCanvasNodeInput, PreparedCanvasNodeInput,
-    },
+    CanvasNodeApplicationInput, CanvasNodeWorkerPort,
+    media_node::{CANVAS_IMAGE_GENERATION_COMMAND, CanvasNodePreparation, PreparedCanvasNodeInput},
 };
 use a4n_canvas_host_contract::CanvasImageNodeApplicationPort;
 use a4n_domain::image::IMAGE_TYPE_CANVAS;
@@ -13,7 +10,6 @@ use serde_json::json;
 
 use crate::{
     OrchestratorContext,
-    canvas::CanvasNodeRunHandle,
     media::{
         ImageGenerationExecutionInput, ImageGenerationHostPort, ImageGenerationProgress,
         ImageGenerationWorkflowBinding,
@@ -24,7 +20,7 @@ use crate::{
 impl CanvasImageNodeApplicationPort for OrchestratorContext {
     async fn run_image(
         &self,
-        input: CanvasImageNodeApplicationInput,
+        input: CanvasNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn ImageGenerationHostPort,
         progress: &ImageGenerationProgress<'_>,
@@ -32,16 +28,7 @@ impl CanvasImageNodeApplicationPort for OrchestratorContext {
         let prepared = worker
             .prepare_node(
                 input.user_id,
-                PrepareCanvasNodeInput {
-                    target: CanvasNodeTarget {
-                        project_id: input.project_id,
-                        graph_id: input.graph_id,
-                        node_id: input.node_id,
-                    },
-                    workflow_run_id: input.shared_run.map(|run| run.workflow_run_id),
-                    expected_graph_version: input.shared_run.map(|run| run.graph_version),
-                    preparation: CanvasNodePreparation::GenerateImage,
-                },
+                input.prepare_node(CanvasNodePreparation::GenerateImage),
             )
             .await?;
         let PreparedCanvasNodeInput::Image(image_input) = prepared.input else {
@@ -49,8 +36,6 @@ impl CanvasImageNodeApplicationPort for OrchestratorContext {
                 "Canvas Worker 返回的图片节点类型不一致".into(),
             ));
         };
-        let step_key = crate::canvas::canvas_node_step_key(input.node_id)
-            .map_err(AppError::InvalidArgument)?;
         let input_json = json!({
             "project_id": input.project_id,
             "graph_id": input.graph_id,
@@ -63,29 +48,11 @@ impl CanvasImageNodeApplicationPort for OrchestratorContext {
             "source_node_ids": image_input.source_node_ids,
         });
         let mut lifecycle = self
-            .start_canvas_node_execution(
-                input.project_id,
-                input.graph_id,
-                prepared.graph_version,
-                &input.mode,
-                step_key,
-                input_json,
-                input.shared_run.map(|run| CanvasNodeRunHandle {
-                    workflow_run_id: run.workflow_run_id,
-                    finalize_on_success: run.finalize_on_success,
-                    graph_version: run.graph_version,
-                }),
-            )
+            .start_canvas_node_execution(&input, prepared.graph_version, input_json)
             .await?;
 
         let result = async {
-            let started = worker
-                .apply_media_artifact(
-                    input.user_id,
-                    lifecycle.media_artifact_input(input.node_id, CanvasMediaArtifactAction::Begin),
-                )
-                .await?;
-            lifecycle.generation_spec_id = Some(started.generation_spec_id);
+            lifecycle.begin_media_artifact(worker).await?;
             let config = host_port
                 .resolve_image_config(image_input.config_id)
                 .await?;
@@ -132,14 +99,8 @@ impl CanvasImageNodeApplicationPort for OrchestratorContext {
                     progress,
                 )
                 .await?;
-            self.finish_canvas_media_node(
-                &lifecycle,
-                worker,
-                input.user_id,
-                input.node_id,
-                outcome.summary.id,
-            )
-            .await
+            self.finish_canvas_media_node(&lifecycle, worker, outcome.summary.id)
+                .await
         }
         .await;
 

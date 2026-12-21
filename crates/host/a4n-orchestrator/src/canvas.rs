@@ -27,8 +27,7 @@ pub(crate) use a4n_db::canvas::{
     validate_canvas_record_document_edge_contract, validate_canvas_record_document_is_dag,
     validate_canvas_record_viewport_json,
 };
-pub(crate) use a4n_domain::canvas::{WORKFLOW_KIND_VIDEO_CANVAS_GRAPH, canvas_node_step_key};
+pub(crate) use a4n_domain::canvas::WORKFLOW_KIND_VIDEO_CANVAS_GRAPH;
 pub(crate) use errors::{canvas_db_error, video_studio_project_import_error};
 pub(crate) use node_execution::CanvasNodeLifecycle;
-pub(crate) use node_execution::CanvasNodeRunHandle;
 pub(crate) use workflow_rules::{canvas_node_step_workflow_run_input, canvas_workflow_run_input};

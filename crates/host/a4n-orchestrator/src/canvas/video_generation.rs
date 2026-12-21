@@ -1,11 +1,11 @@
 use a4n_api_contract::canvas::CanvasRunSummary;
 use a4n_canvas_contract::{
-    CanvasNodeTarget, CanvasNodeWorkerPort, CanvasVideoNodeApplicationInput,
+    CanvasNodeApplicationInput, CanvasNodeRun, CanvasNodeTarget, CanvasNodeWorkerPort,
     GenerateCanvasVideoInput,
     media_node::{
-        CanvasMediaArtifactAction, CanvasNodePreparation, CanvasVideoNodeInput,
-        PrepareCanvasNodeInput, PreparedCanvasNodeInput, PublishCanvasVideoFileInput,
-        RegisterCanvasVideoGenerationInput, canvas_video_publication_cleanup_key,
+        CanvasNodePreparation, CanvasVideoNodeInput, PreparedCanvasNodeInput,
+        PublishCanvasVideoFileInput, RegisterCanvasVideoGenerationInput,
+        canvas_video_publication_cleanup_key,
     },
 };
 use a4n_canvas_host_contract::{
@@ -35,7 +35,6 @@ use serde_json::{Value, json};
 
 use crate::{
     OrchestratorContext,
-    canvas::CanvasNodeRunHandle,
     project::ProjectSourceMode,
     video::{VideoProviderPollOutcome, VideoProviderPollScope},
     workflow::{WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_FAILED, WORKFLOW_STATUS_RUNNING},
@@ -91,23 +90,14 @@ impl OrchestratorContext {
 impl CanvasVideoNodeApplicationPort for OrchestratorContext {
     async fn run_video(
         &self,
-        input: CanvasVideoNodeApplicationInput,
+        input: CanvasNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn CanvasVideoGenerationHostPort,
     ) -> Result<CanvasRunSummary, AppError> {
         let prepared = worker
             .prepare_node(
                 input.user_id,
-                PrepareCanvasNodeInput {
-                    target: CanvasNodeTarget {
-                        project_id: input.project_id,
-                        graph_id: input.graph_id,
-                        node_id: input.node_id,
-                    },
-                    workflow_run_id: input.shared_run.map(|run| run.workflow_run_id),
-                    expected_graph_version: input.shared_run.map(|run| run.graph_version),
-                    preparation: CanvasNodePreparation::GenerateVideo,
-                },
+                input.prepare_node(CanvasNodePreparation::GenerateVideo),
             )
             .await?;
         let PreparedCanvasNodeInput::Video {
@@ -119,8 +109,6 @@ impl CanvasVideoNodeApplicationPort for OrchestratorContext {
                 "Canvas Worker 返回的视频节点类型不一致".into(),
             ));
         };
-        let step_key = crate::canvas::canvas_node_step_key(input.node_id)
-            .map_err(AppError::InvalidArgument)?;
         let (request, execution) = match resume_video {
             Some(video) => (
                 canvas_video_resume_request(&video, &video_input)?,
@@ -158,28 +146,10 @@ impl CanvasVideoNodeApplicationPort for OrchestratorContext {
             "source_node_ids": video_input.source_node_ids,
         });
         let mut lifecycle = self
-            .start_canvas_node_execution(
-                input.project_id,
-                input.graph_id,
-                prepared.graph_version,
-                &input.mode,
-                step_key,
-                input_json,
-                input.shared_run.map(|run| CanvasNodeRunHandle {
-                    workflow_run_id: run.workflow_run_id,
-                    finalize_on_success: run.finalize_on_success,
-                    graph_version: run.graph_version,
-                }),
-            )
+            .start_canvas_node_execution(&input, prepared.graph_version, input_json)
             .await?;
         let result = async {
-            let started = worker
-                .apply_media_artifact(
-                    input.user_id,
-                    lifecycle.media_artifact_input(input.node_id, CanvasMediaArtifactAction::Begin),
-                )
-                .await?;
-            lifecycle.generation_spec_id = Some(started.generation_spec_id);
+            lifecycle.begin_media_artifact(worker).await?;
             let outcome = match execution {
                 CanvasVideoExecution::Resume(video) => {
                     if self
@@ -212,11 +182,7 @@ impl CanvasVideoNodeApplicationPort for OrchestratorContext {
                         worker,
                         input.user_id,
                         CanvasVideoFileInput {
-                            target: CanvasNodeTarget {
-                                project_id: input.project_id,
-                                graph_id: input.graph_id,
-                                node_id: input.node_id,
-                            },
+                            target: lifecycle.target,
                             workflow_run_id: lifecycle.run.workflow_run_id,
                             graph_version: lifecycle.run.graph_version,
                             provider_result: &result,
@@ -226,7 +192,7 @@ impl CanvasVideoNodeApplicationPort for OrchestratorContext {
                     .await?
                 }
             };
-            self.finish_canvas_video_generation(&lifecycle, &input, worker, video)
+            self.finish_canvas_video_generation(&lifecycle, worker, video)
                 .await
         }
         .await;
@@ -241,8 +207,8 @@ impl CanvasVideoNodeApplicationPort for OrchestratorContext {
 impl OrchestratorContext {
     async fn submit_canvas_video_generation(
         &self,
-        input: &CanvasVideoNodeApplicationInput,
-        run: CanvasNodeRunHandle,
+        input: &CanvasNodeApplicationInput,
+        run: CanvasNodeRun,
         config: VideoProviderConfig,
         request: VideoGenerationRequest,
         worker: &dyn CanvasNodeWorkerPort,
@@ -254,11 +220,7 @@ impl OrchestratorContext {
             .register_video_generation(
                 input.user_id,
                 RegisterCanvasVideoGenerationInput {
-                    target: CanvasNodeTarget {
-                        project_id: input.project_id,
-                        graph_id: input.graph_id,
-                        node_id: input.node_id,
-                    },
+                    target: input.target(),
                     workflow_run_id,
                     graph_version: run.graph_version,
                     config_id: config.id,
@@ -543,7 +505,6 @@ impl OrchestratorContext {
     async fn finish_canvas_video_generation(
         &self,
         lifecycle: &crate::canvas::CanvasNodeLifecycle,
-        input: &CanvasVideoNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
         video: GeneratedVideoRecord,
     ) -> Result<CanvasRunSummary, AppError> {
@@ -592,8 +553,8 @@ impl OrchestratorContext {
                     .await?;
                 Ok(CanvasRunSummary {
                     workflow_run_id: failed.id,
-                    project_id: lifecycle.project_id,
-                    graph_id: lifecycle.graph_id,
+                    project_id: lifecycle.target.project_id,
+                    graph_id: lifecycle.target.graph_id,
                     mode: lifecycle.mode.clone(),
                     status: failed.status,
                     error_message: Some(error),
@@ -617,8 +578,8 @@ impl OrchestratorContext {
                 .await?;
                 Ok(CanvasRunSummary {
                     workflow_run_id: lifecycle.run.workflow_run_id,
-                    project_id: lifecycle.project_id,
-                    graph_id: lifecycle.graph_id,
+                    project_id: lifecycle.target.project_id,
+                    graph_id: lifecycle.target.graph_id,
                     mode: lifecycle.mode.clone(),
                     status: WORKFLOW_STATUS_RUNNING.to_string(),
                     error_message: None,
@@ -634,14 +595,8 @@ impl OrchestratorContext {
                     None,
                 )
                 .await?;
-                self.finish_canvas_media_node(
-                    lifecycle,
-                    worker,
-                    input.user_id,
-                    input.node_id,
-                    video.id,
-                )
-                .await
+                self.finish_canvas_media_node(lifecycle, worker, video.id)
+                    .await
             }
             other => Err(AppError::InvalidState {
                 current: format!("generated_video_status={other}"),

@@ -90,8 +90,6 @@ pub struct CanvasNodeRun {
     pub graph_version: i32,
 }
 
-pub type CanvasEditingNodeRun = CanvasNodeRun;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CanvasGraphNodeExecutionKind {
@@ -216,22 +214,44 @@ impl PreparedCanvasGraphRun {
     }
 }
 
-pub struct CanvasGraphNodeExecutionInput {
-    pub kind: CanvasGraphNodeExecutionKind,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanvasNodeApplicationInput {
     pub user_id: i64,
     pub project_id: i64,
     pub graph_id: i64,
-    pub graph_version: i32,
     pub node_id: i64,
-    pub shared_run: CanvasNodeRun,
+    pub shared_run: Option<CanvasNodeRun>,
     pub mode: String,
+}
+
+impl CanvasNodeApplicationInput {
+    pub fn target(&self) -> CanvasNodeTarget {
+        CanvasNodeTarget {
+            project_id: self.project_id,
+            graph_id: self.graph_id,
+            node_id: self.node_id,
+        }
+    }
+
+    pub fn prepare_node(
+        &self,
+        preparation: media_node::CanvasNodePreparation,
+    ) -> media_node::PrepareCanvasNodeInput {
+        media_node::PrepareCanvasNodeInput {
+            target: self.target(),
+            workflow_run_id: self.shared_run.map(|run| run.workflow_run_id),
+            expected_graph_version: self.shared_run.map(|run| run.graph_version),
+            preparation,
+        }
+    }
 }
 
 #[async_trait]
 pub trait CanvasGraphExecutionHostPort: Send + Sync {
     async fn execute_node(
         &self,
-        input: CanvasGraphNodeExecutionInput,
+        kind: CanvasGraphNodeExecutionKind,
+        input: CanvasNodeApplicationInput,
     ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, String>;
 }
 
@@ -359,16 +379,6 @@ pub trait CanvasMediaImportAuthorizationPort: Send + Sync {
     async fn authorize_import(&self, user_id: i64, project_id: i64) -> Result<(), AppError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasEditingNodeApplicationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node_id: i64,
-    pub shared_run: Option<CanvasEditingNodeRun>,
-    pub mode: String,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanvasExtractFrameHostInput {
     pub user_id: i64,
@@ -430,30 +440,10 @@ pub trait CanvasEditingNodeHostPort: Send + Sync {
 pub trait CanvasEditingNodeApplicationPort: Send + Sync {
     async fn run_editing(
         &self,
-        input: CanvasEditingNodeApplicationInput,
+        input: CanvasNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn CanvasEditingNodeHostPort,
     ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError>;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasImageNodeApplicationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node_id: i64,
-    pub shared_run: Option<CanvasNodeRun>,
-    pub mode: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasVideoNodeApplicationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node_id: i64,
-    pub shared_run: Option<CanvasNodeRun>,
-    pub mode: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -464,21 +454,11 @@ pub struct CanvasPreviewNodeApplicationInput {
     pub node_id: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasTextNodeApplicationInput {
-    pub user_id: i64,
-    pub project_id: i64,
-    pub graph_id: i64,
-    pub node_id: i64,
-    pub shared_run: Option<CanvasNodeRun>,
-    pub mode: String,
-}
-
 #[async_trait]
 pub trait CanvasResultNodeApplicationPort: Send + Sync {
     async fn run_result_node(
         &self,
-        input: CanvasGraphNodeExecutionInput,
+        input: CanvasNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
     ) -> Result<a4n_api_contract::canvas::CanvasRunSummary, AppError>;
 }

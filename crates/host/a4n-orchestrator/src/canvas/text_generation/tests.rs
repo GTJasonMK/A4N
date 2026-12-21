@@ -4,8 +4,8 @@ use std::sync::{
 };
 
 use a4n_canvas_contract::{
-    CanvasGraphExecutionApplicationPort, CanvasGraphPlanInput, CanvasNodeRun,
-    CanvasPreviewNodeApplicationInput, CanvasTextNodeApplicationInput,
+    CanvasGraphExecutionApplicationPort, CanvasGraphPlanInput, CanvasNodeApplicationInput,
+    CanvasNodeRun, CanvasPreviewNodeApplicationInput,
 };
 use a4n_db::{
     DatabaseConnection,
@@ -254,7 +254,7 @@ async fn llm_text_application_persists_complete_trace() {
 
     let summary = context
         .run_text(
-            CanvasTextNodeApplicationInput {
+            CanvasNodeApplicationInput {
                 user_id: 1,
                 project_id,
                 graph_id: document.graph.id,
@@ -351,7 +351,7 @@ async fn cancelled_llm_call_cancels_workflow_checkpoint_and_spec() {
     let node = target_node(&document);
     let summary = context
         .run_text(
-            CanvasTextNodeApplicationInput {
+            CanvasNodeApplicationInput {
                 user_id: 1,
                 project_id,
                 graph_id: document.graph.id,
@@ -402,7 +402,7 @@ async fn failed_publication_rolls_back_and_resumes_from_the_model_checkpoint() {
     )
     .await;
     let node = target_node(&document);
-    let mut input = CanvasTextNodeApplicationInput {
+    let mut input = CanvasNodeApplicationInput {
         user_id: 1,
         project_id,
         graph_id: document.graph.id,
@@ -503,7 +503,7 @@ async fn llm_port_failure_marks_spec_and_workflow_failed() {
 
     let summary = context
         .run_text(
-            CanvasTextNodeApplicationInput {
+            CanvasNodeApplicationInput {
                 user_id: 1,
                 project_id,
                 graph_id: document.graph.id,
@@ -560,7 +560,7 @@ async fn fresh_truncated_llm_response_marks_failed_without_artifact() {
 
     let summary = context
         .run_text(
-            CanvasTextNodeApplicationInput {
+            CanvasNodeApplicationInput {
                 user_id: 1,
                 project_id,
                 graph_id: document.graph.id,
@@ -616,7 +616,7 @@ async fn render_text_application_persists_prompt_artifact() {
 
     let summary = context
         .run_text(
-            CanvasTextNodeApplicationInput {
+            CanvasNodeApplicationInput {
                 user_id: 1,
                 project_id,
                 graph_id: document.graph.id,

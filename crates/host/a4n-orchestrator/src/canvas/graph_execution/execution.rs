@@ -1,11 +1,10 @@
 use a4n_api_contract::canvas::CanvasRunSummary;
 use a4n_canvas_contract::{
-    CanvasGraphExecutionHostPort, CanvasGraphNodeExecutionInput, PreparedCanvasGraphRun,
+    CanvasGraphExecutionHostPort, CanvasNodeApplicationInput, CanvasNodeRun, PreparedCanvasGraphRun,
 };
 
 use crate::{
     OrchestratorContext,
-    canvas::CanvasNodeRunHandle,
     workflow::{
         WORKFLOW_STATUS_CANCELLED, WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_FAILED,
         WORKFLOW_STATUS_RUNNING,
@@ -58,7 +57,7 @@ impl OrchestratorContext {
         prepared: &PreparedCanvasGraphRun,
         host_port: &dyn CanvasGraphExecutionHostPort,
     ) -> Result<CanvasRunSummary, String> {
-        let shared_run = CanvasNodeRunHandle {
+        let shared_run = CanvasNodeRun {
             workflow_run_id: prepared.workflow_run_id,
             finalize_on_success: false,
             graph_version: prepared.graph_version,
@@ -75,20 +74,17 @@ impl OrchestratorContext {
             self.require_canvas_run_graph_version(prepared, "画布在工作流运行期间已更改")
                 .await?;
             let summary = host_port
-                .execute_node(CanvasGraphNodeExecutionInput {
-                    kind: node.kind,
-                    user_id: prepared.user_id,
-                    project_id: prepared.project_id,
-                    graph_id: prepared.graph_id,
-                    graph_version: prepared.graph_version,
-                    node_id: node.id,
-                    shared_run: a4n_canvas_contract::CanvasNodeRun {
-                        workflow_run_id: shared_run.workflow_run_id,
-                        finalize_on_success: shared_run.finalize_on_success,
-                        graph_version: prepared.graph_version,
+                .execute_node(
+                    node.kind,
+                    CanvasNodeApplicationInput {
+                        user_id: prepared.user_id,
+                        project_id: prepared.project_id,
+                        graph_id: prepared.graph_id,
+                        node_id: node.id,
+                        shared_run: Some(shared_run),
+                        mode: prepared.mode.clone(),
                     },
-                    mode: prepared.mode.clone(),
-                })
+                )
                 .await?;
             let should_stop = matches!(
                 summary.status.as_str(),

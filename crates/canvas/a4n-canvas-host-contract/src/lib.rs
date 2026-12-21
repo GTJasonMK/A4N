@@ -2,8 +2,7 @@
 
 use a4n_api_contract::canvas::CanvasRunSummary;
 use a4n_canvas_contract::{
-    CanvasImageNodeApplicationInput, CanvasNodeWorkerPort, CanvasPreviewNodeApplicationInput,
-    CanvasTextNodeApplicationInput, CanvasVideoNodeApplicationInput,
+    CanvasNodeApplicationInput, CanvasNodeWorkerPort, CanvasPreviewNodeApplicationInput,
 };
 use a4n_error::AppError;
 use a4n_image_host_contract::{ImageGenerationHostPort, ImageGenerationProgress};
@@ -52,7 +51,7 @@ pub trait CanvasPreviewApplicationPort: Send + Sync {
 pub trait CanvasTextNodeApplicationPort: Send + Sync {
     async fn run_text(
         &self,
-        input: CanvasTextNodeApplicationInput,
+        input: CanvasNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
         llm_port: Option<&dyn CanvasTextGenerationLlmPort>,
     ) -> Result<CanvasRunSummary, AppError>;
@@ -62,7 +61,7 @@ pub trait CanvasTextNodeApplicationPort: Send + Sync {
 pub trait CanvasImageNodeApplicationPort: Send + Sync {
     async fn run_image(
         &self,
-        input: CanvasImageNodeApplicationInput,
+        input: CanvasNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn ImageGenerationHostPort,
         progress: &ImageGenerationProgress<'_>,
@@ -113,7 +112,7 @@ pub trait CanvasVideoGenerationHostPort:
 pub trait CanvasVideoNodeApplicationPort: Send + Sync {
     async fn run_video(
         &self,
-        input: CanvasVideoNodeApplicationInput,
+        input: CanvasNodeApplicationInput,
         worker: &dyn CanvasNodeWorkerPort,
         host_port: &dyn CanvasVideoGenerationHostPort,
     ) -> Result<CanvasRunSummary, AppError>;
