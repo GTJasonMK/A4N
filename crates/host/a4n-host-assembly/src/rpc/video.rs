@@ -17,8 +17,9 @@ use a4n_video_host_contract::frame_generation::{
 use a4n_video_host_contract::model_call::VideoModelValidator;
 use a4n_video_host_contract::preparation::{
     PrepareAssemblyInsertInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
-    PreparedAssemblyInsert, PreparedChapterVideo, PreparedReferenceMediaVideo,
-    ReferenceMediaVideoTarget, ValidateChapterVideosInput, VideoPreparationPort,
+    PrepareVideoFrameImageInput, PreparedAssemblyInsert, PreparedChapterVideo,
+    PreparedReferenceMediaVideo, ReferenceMediaVideoTarget, ValidateChapterVideosInput,
+    VideoPreparationPort,
 };
 use a4n_video_host_contract::prompt_optimization::{
     VideoPromptOptimizationModelOutput, VideoPromptOptimizationRun,
@@ -821,6 +822,21 @@ impl VideoRpcClient {
 
 #[async_trait::async_trait]
 impl VideoPreparationPort for VideoRpcClient {
+    async fn prepare_frame_image(
+        &self,
+        user_id: i64,
+        input: PrepareVideoFrameImageInput,
+    ) -> Result<Vec<i64>, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_PREPARE_FRAME_IMAGE_OPERATION,
+                input,
+            )
+            .await
+    }
+
     async fn generate_final_video_prompt(
         &self,
         user_id: i64,

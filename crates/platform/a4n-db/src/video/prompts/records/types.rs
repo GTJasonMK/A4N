@@ -2,16 +2,7 @@ use a4n_video_contract::chapter_generation::PromptChainFields;
 use sea_orm::FromQueryResult;
 use serde_json::Value;
 
-#[derive(Debug, Clone, FromQueryResult, PartialEq)]
-pub struct ChapterVideoPromptTimelineRecord {
-    pub id: i64,
-    pub generated_video_id: Option<i64>,
-    pub title: Option<String>,
-    pub scene_summary: Option<String>,
-    pub visual_prompt: String,
-    pub motion_prompt: Option<String>,
-}
-
+#[cfg(any(feature = "video-storage", test))]
 #[derive(Debug, Clone, FromQueryResult, PartialEq)]
 pub(crate) struct PromptDependencyRecord {
     pub id: i64,

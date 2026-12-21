@@ -2261,9 +2261,33 @@ Linux x86_64 候选 `a111a4a8` 的临时签名安装器实测如下。`978054e6`
 
 `manga-storage` 将漫画页记录、参考图绑定、产物写入、任务登记和续跑选择限定在 Manga Worker 的仓储构建。Host 在改编工作区读取预处理产物与指纹，直接调用共用查询。创作文档删除沿用同一事务对漫画工作流加锁并使下游断点失效。单项读取与产物写入复用按作用域查找的查询，批量预处理查询直接生成按章节索引的结果。
 
-Core 默认构建与选装 Worker 构建均通过编译，依赖门禁覆盖默认 Host 与发行版共用数据库库。无选装特性的 6 项隔离 PostgreSQL 检查包含删除改编计划、保留上游断点、连接池预算和千章批量读取。有 `manga-storage` 的 27 项检查覆盖漫画仓储与断线后的工作流登记。发行版包体的这批增量待重建对照。[Core 检查](../../data/manga-storage-boundary-20261220/core-database/command.log) [选装检查](../../data/manga-storage-boundary-20261220/optional-database/command.log)
+Core 默认构建与选装 Worker 构建均通过编译，依赖门禁覆盖默认 Host 与发行版共用数据库库。无选装特性的 6 项隔离 PostgreSQL 检查包含删除改编计划、保留上游断点、连接池预算和千章批量读取。有 `manga-storage` 的 27 项检查覆盖漫画仓储与断线后的工作流登记。[Core 检查](../../data/manga-storage-boundary-20261220/core-database/command.log) [选装检查](../../data/manga-storage-boundary-20261220/optional-database/command.log)
+
+同一 Linux Release 构建分组下，Core 的共用数据库库由 31,794,736 降至 31,220,152 字节，Manga 导出代码区间由 25 降至 6。独立构建的 Manga Worker 无 Core Rust 与数据库动态库依赖。从 `a111a4a8` 的 Core DEB 以临时签名选装 `294f3840` 的 Manga Worker，通过 15 项实际 WebKit 检查。安装只引入六份归档，启动五个选装进程，并核对已安装 Worker 与独立构建产物的 SHA-256。`294f3840` 另通过 29,146 项 `model-full` 检查，包括 21 组 CLI 与 6 组 Chromium，已推到 `master`。完整离线安装器的实测仍对应上列 Galgame 批次。[Release 链接对照](../../data/manga-storage-boundary-20261220/release-linkage.json) [旧版 Core 选装回执](../../data/manga-storage-boundary-20261220/previous-core-compatibility.json) [完整验收](../../data/ms1/data/a/model-full/report.json)
 
 Nightly 的构建反馈自检曾在 Cargo 产出彩色日志时无法识别已编译的基线目标。测量命令明确关闭构建日志颜色，真实 Cargo 夹具主动带入 CI 的彩色环境，本地重跑通过。[失败复现](../../data/manga-storage-boundary-20261220/feedback-colored-before.log) [复验](../../data/manga-storage-boundary-20261220/feedback-colored-after.log)
+
+### 2026-12-21 `294f3840` 的 Linux 安装器实测
+
+同一内容树构建的五份临时签名安装器通过布局与运行检查。单选漫画的 DEB 使用正式发布入口的 `--offline-package-set manga`，只带六份能力归档及签名索引。与完整离线包和 Core 共用相同桌面程序及 33 个基础文件。
+
+| 安装器 | 字节 | MiB |
+| --- | ---: | ---: |
+| Core DEB | 36,832,852 | 35.13 |
+| Core RPM | 37,279,229 | 35.55 |
+| Manga 离线 DEB | 43,209,604 | 41.21 |
+| 完整离线 DEB | 77,849,060 | 74.24 |
+| 完整离线 RPM | 77,567,061 | 73.97 |
+
+五份安装器的签名均重新通过校验。74 项实际 WebKit 检查覆盖 Core 空装、完整包中单选漫画、完整 RPM 启用全部能力和单选漫画离线 DEB。完整包保留 22 份能力归档。完整 DEB 与 RPM 较 `a111a4a8` 分别减少 601,952 与 98,928 字节。[Linux 验收记录](../../data/release-294f3840/verification.json)
+
+### 2026-12-21 Core 的 Video 专属仓储和帧图准入
+
+`video-storage` 只为 Video Worker 构建时间线读写、片段规划草稿、素材专属投影以及视频提示词完整性校验与写入。Core 保留图片和视频通用记录、历史项目清理、生成任务与采用记录所需的共同查询。视频素材库直接返回领域记录，合并章节参考图的查询与提示词 metadata 的重复更新入口。
+
+`video-record-v36` 将通用图片链路中的视频帧准入和边界连续性参考图计算合并至一次 `video.prompt.prepare_frame_image` RPC。Worker 核验请求者项目权限、提示词所属项目及章节，再基于同一份提示词完成生成检查与参考图排序。预览继续允许已有成图；执行仍拒绝运行中或已有成图的提示词。未安装或停用 Video 时，该视频帧专用请求无法通过 Worker 准入。默认 Core 无须编译这一套视频提示词写入和编辑规则。
+
+macOS 上一批真实启动失败的原因已从 Worker 日志确认。配置读取 Worker 在启动时需要 `A4N_PROVIDER_CREDENTIAL_KEY`。隔离 Smoke 的 CI 步骤生成独立的 32 字节 Base64 主密钥并检查输入。Linux 使用发布 Worker 复现缺钥退出及有钥健康，macOS runner 的新一轮实装还需验收。[macOS 失败日志](../../data/video-storage-boundary-20261220/ci-macos-b1/artifacts/macos-tauri-smoke/launcher.log) [隔离 Worker 回执](../../data/video-storage-boundary-20261220/mac-config-key-worker-db/command.log)
 
 ## 12. 实施优先级
 

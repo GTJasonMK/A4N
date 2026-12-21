@@ -46,34 +46,4 @@ impl VideoApplication {
         .await
         .map_err(video_db_error)
     }
-
-    pub(in crate::context) async fn ensure_frame_prompt_image_generation_allowed(
-        &self,
-        prompt_id: i64,
-        generation_source: &str,
-    ) -> Result<(), AppError> {
-        a4n_db::video::prompts::consistency::ensure_frame_prompt_image_generation_allowed(
-            self.connection(),
-            prompt_id,
-            generation_source,
-        )
-        .await
-        .map_err(video_db_error)
-    }
-
-    pub(in crate::context) async fn effective_frame_prompt_image_reference_ids(
-        &self,
-        prompt_id: i64,
-        generation_source: &str,
-        requested_reference_image_ids: &[i64],
-    ) -> Result<Vec<i64>, AppError> {
-        a4n_db::video::prompts::consistency::effective_frame_prompt_image_reference_ids(
-            self.connection(),
-            prompt_id,
-            generation_source,
-            requested_reference_image_ids,
-        )
-        .await
-        .map_err(video_db_error)
-    }
 }

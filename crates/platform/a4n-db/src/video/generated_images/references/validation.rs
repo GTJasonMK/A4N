@@ -46,6 +46,7 @@ where
         .map(|mut images| images.pop().unwrap_or_default())
 }
 
+#[cfg(any(feature = "video-storage", test))]
 pub(crate) async fn validated_video_reference_image_records_batch<C>(
     db: &C,
     project_id: i64,

@@ -1,5 +1,4 @@
 use crate::video::VideoDbError;
-use a4n_db_models::models::chapter::chapter_video_prompt;
 
 pub(in crate::video::prompts::records) fn validate_chapter_video_prompt_duration(
     duration_secs: i32,
@@ -12,11 +11,12 @@ pub(in crate::video::prompts::records) fn validate_chapter_video_prompt_duration
     Ok(())
 }
 
+#[cfg(any(feature = "video-storage", test))]
 pub(crate) fn ensure_chapter_video_prompt_not_running(
-    prompt: &chapter_video_prompt::Model,
+    prompt: &a4n_db_models::models::chapter::chapter_video_prompt::Model,
     operation: &str,
 ) -> Result<(), VideoDbError> {
-    if prompt.status == chapter_video_prompt::STATUS_RUNNING {
+    if prompt.status == a4n_db_models::models::chapter::chapter_video_prompt::STATUS_RUNNING {
         return Err(VideoDbError::InvalidState {
             current: prompt.status.clone(),
             operation: operation.to_string(),

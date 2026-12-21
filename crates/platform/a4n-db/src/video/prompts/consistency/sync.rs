@@ -1,5 +1,7 @@
-use super::*;
+use crate::video::VideoDbError;
+use a4n_db_models::models::chapter::chapter_video_prompt;
 use a4n_domain::video_prompt::ChapterVideoPromptSyncDraft;
+use serde_json::Value;
 
 mod identity;
 mod orchestration;
@@ -7,6 +9,7 @@ mod persistence;
 mod preservation;
 mod validation;
 
+use identity::{PromptIdentity, PromptScope, prompt_execution_identity};
 pub(crate) use orchestration::sync_chapter_video_prompts_in_transaction;
 #[cfg(test)]
 pub use orchestration::sync_chapter_video_prompts_with_generation_runs;

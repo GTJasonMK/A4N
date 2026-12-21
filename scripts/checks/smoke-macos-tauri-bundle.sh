@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke an unsigned macOS Tauri .app with its selected sidecars and runtimes.
-# Usage: A4N_QDRANT_URL=... A4N_DATABASE_URL=... A4N_JWT_SECRET=... \
-#   ./scripts/checks/smoke-macos-tauri-bundle.sh target/.../bundle/macos/A4N.app
+# Provide A4N_DATABASE_URL, A4N_JWT_SECRET, A4N_PROVIDER_CREDENTIAL_KEY, and A4N_QDRANT_URL for RAG.
+# Usage: ./scripts/checks/smoke-macos-tauri-bundle.sh target/.../bundle/macos/A4N.app
 
 set -euo pipefail
 
@@ -16,7 +16,7 @@ package_set="${2:-full}"
     exit 2
 }
 
-for name in A4N_DATABASE_URL A4N_JWT_SECRET; do
+for name in A4N_DATABASE_URL A4N_JWT_SECRET A4N_PROVIDER_CREDENTIAL_KEY; do
     [[ -n "${!name:-}" ]] || {
         printf '%s is required for macOS Tauri smoke\n' "$name" >&2
         exit 2

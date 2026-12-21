@@ -13,6 +13,7 @@ pub use context::{
     video_asset_project_ids_record, video_chapter_number_in_project, video_chapter_record,
 };
 pub use tail_frames::delete_video_tail_frame_assets;
+#[cfg(any(feature = "video-storage", test))]
 pub(crate) use validation::validated_video_reference_image_records_batch;
 pub use validation::{
     ensure_video_reference_images_available_record, validated_video_reference_image_records,

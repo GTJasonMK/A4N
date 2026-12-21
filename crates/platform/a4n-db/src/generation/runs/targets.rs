@@ -1,6 +1,8 @@
 use super::super::*;
 use a4n_domain::generation::GenerationRunTraceTarget;
-use std::collections::{HashMap, HashSet};
+#[cfg(any(feature = "video-storage", test))]
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 pub async fn delete_generation_run_targets_for<C>(
     db: &C,
@@ -69,6 +71,7 @@ where
     }))
 }
 
+#[cfg(any(feature = "video-storage", test))]
 pub(crate) async fn generation_run_existing_target_outputs<C>(
     db: &C,
     target_table: &str,

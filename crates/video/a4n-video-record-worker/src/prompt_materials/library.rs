@@ -1,3 +1,4 @@
+use a4n_db::video::prompt_materials as records;
 use a4n_domain::media::GeneratedImageRecord;
 use std::collections::{HashMap, HashSet};
 
@@ -59,7 +60,7 @@ impl VideoRecordApplication {
                 if explicit_reference_ids.is_empty() {
                     return Ok::<Vec<GeneratedImageRecord>, AppError>(Vec::new());
                 }
-                a4n_db::video::read_models::video_library_explicit_image_records(
+                records::video_library_explicit_image_records(
                     self.database.executor(),
                     &allowed_project_ids,
                     &explicit_reference_ids,
@@ -68,7 +69,7 @@ impl VideoRecordApplication {
                 .map_err(AppError::from)
             },
             async {
-                a4n_db::video::read_models::video_library_chapter_image_records(
+                records::video_library_chapter_image_records(
                     self.database.executor(),
                     &allowed_project_ids,
                     chapter_id,
@@ -173,7 +174,7 @@ impl VideoRecordApplication {
         let mut relevant_profiles = Vec::new();
         let source_text = source_relevance_text(source);
         let read_model =
-            a4n_db::video::video_profile_material_read_model(self.database.executor(), project_ids)
+            records::video_profile_material_read_model(self.database.executor(), project_ids)
                 .await
                 .map_err(AppError::from)?;
 

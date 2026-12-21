@@ -1,6 +1,6 @@
 use a4n_db_models::models::chapter::chapter_video_prompt;
 use a4n_domain::generation::GenerationRunTraceTarget;
-use a4n_domain::video_prompt::ChapterVideoPromptPatch;
+use a4n_domain::video_prompt::{ChapterVideoPromptPatch, UpdateChapterVideoPromptRecordInput};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 
@@ -53,7 +53,15 @@ where
                 row.prompt_type
             ))
         })?;
-        row = video::update_chapter_video_prompt_metadata_record(&txn, row, metadata_json).await?;
+        row = video::update_chapter_video_prompt_record(
+            &txn,
+            row,
+            UpdateChapterVideoPromptRecordInput {
+                metadata_json: Some(metadata_json),
+                ..Default::default()
+            },
+        )
+        .await?;
     }
     if generation_run.run.project_id != row.project_id {
         return Err(VideoDbError::InvalidArgument(

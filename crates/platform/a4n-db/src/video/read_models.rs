@@ -5,13 +5,16 @@ use a4n_domain::media::{
     GeneratedVideoRecord, ImagePublicationFileFacts, UpdateGeneratedImageRecordInput,
     UpdateGeneratedVideoRecordInput, VideoFileProperties,
 };
+#[cfg(any(feature = "video-storage", test))]
 use a4n_domain::video_prompt::{
-    ChapterVideoPromptPatch, ChapterVideoPromptRecord, ChapterVideoPromptSyncDraft,
-    ChapterVideoPromptSyncPolicy, UpdateChapterVideoPromptRecordInput,
+    ChapterVideoPromptPatch, ChapterVideoPromptSyncDraft, ChapterVideoPromptSyncPolicy,
 };
+use a4n_domain::video_prompt::{ChapterVideoPromptRecord, UpdateChapterVideoPromptRecordInput};
+#[cfg(any(feature = "video-storage", test))]
+use sea_orm::DatabaseTransaction;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-    QuerySelect, TransactionTrait, sea_query::Expr,
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
+    TransactionTrait, sea_query::Expr,
 };
 use serde_json::Value;
 
@@ -38,7 +41,7 @@ pub async fn generated_images_for_video_prompt_references<C: ConnectionTrait>(
         .map_err(VideoDbError::from)
 }
 
-fn image_records(images: Vec<generated_image::Model>) -> Vec<GeneratedImageRecord> {
+pub(super) fn image_records(images: Vec<generated_image::Model>) -> Vec<GeneratedImageRecord> {
     images
         .into_iter()
         .map(generated_image_record_from_model)
@@ -61,16 +64,6 @@ fn chapter_video_prompt_records(
         .into_iter()
         .map(chapter_video_prompt_record_from_model)
         .collect()
-}
-
-pub(crate) async fn generated_images_for_chapter_by_id_desc<C: ConnectionTrait>(
-    db: &C,
-    project_id: i64,
-    chapter_id: i64,
-) -> Result<Vec<GeneratedImageReferenceRecord>, DbErr> {
-    super::generated_images_for_chapter_by_id_desc(db, project_id, chapter_id)
-        .await
-        .map(image_reference_records)
 }
 
 pub async fn generated_images_for_projects_chapter_by_id_desc<C: ConnectionTrait>(
@@ -126,26 +119,6 @@ pub async fn generated_images_for_chapter<C: ConnectionTrait>(
     chapter_id: i64,
 ) -> Result<Vec<GeneratedImageRecord>, DbErr> {
     super::generated_images_for_chapter(db, project_id, chapter_id)
-        .await
-        .map(image_records)
-}
-
-pub async fn video_library_explicit_image_records<C: ConnectionTrait>(
-    db: &C,
-    project_ids: &[i64],
-    image_ids: &[i64],
-) -> Result<Vec<GeneratedImageRecord>, DbErr> {
-    super::video_library_explicit_image_records(db, project_ids, image_ids)
-        .await
-        .map(image_records)
-}
-
-pub async fn video_library_chapter_image_records<C: ConnectionTrait>(
-    db: &C,
-    project_ids: &[i64],
-    chapter_id: i64,
-) -> Result<Vec<GeneratedImageRecord>, DbErr> {
-    super::video_library_chapter_image_records(db, project_ids, chapter_id)
         .await
         .map(image_records)
 }
@@ -556,6 +529,7 @@ pub async fn chapter_video_prompts_for_chapter<C: ConnectionTrait>(
         .map(chapter_video_prompt_records)
 }
 
+#[cfg(any(feature = "video-storage", test))]
 pub async fn sync_chapter_video_prompts_in_transaction(
     txn: &DatabaseTransaction,
     project_id: i64,
@@ -731,6 +705,7 @@ pub async fn validate_current_shared_segment_plan(
     Ok(())
 }
 
+#[cfg(any(feature = "video-storage", test))]
 pub async fn update_chapter_video_prompt_with_policy_expected<C>(
     db: &C,
     prompt_id: i64,
@@ -752,6 +727,7 @@ where
     .map(chapter_video_prompt_record_from_model)
 }
 
+#[cfg(any(feature = "video-storage", test))]
 pub async fn update_chapter_video_segment_plan_in_transaction(
     tx: &impl crate::DbTransactionExecutor,
     expected: &ChapterVideoPromptRecord,
@@ -768,6 +744,7 @@ pub async fn update_chapter_video_segment_plan_in_transaction(
         .map(chapter_video_prompt_record_from_model)
 }
 
+#[cfg(any(feature = "video-storage", test))]
 pub async fn update_chapter_video_prompt_with_generation_run_checkpoint_expected<C>(
     db: &C,
     prompt_id: i64,

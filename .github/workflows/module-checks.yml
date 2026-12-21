@@ -432,6 +432,7 @@ jobs:
           trap 'kill "$qdrant_pid" 2>/dev/null || true; wait "$qdrant_pid" 2>/dev/null || true' EXIT
           wait_for_qdrant "$qdrant_pid" "$qdrant_log"
           export A4N_JWT_SECRET="$(openssl rand -hex 32)"
+          export A4N_PROVIDER_CREDENTIAL_KEY="$(openssl rand -base64 32)"
           ./scripts/checks/smoke-macos-tauri-bundle.sh \
             target/aarch64-apple-darwin/release/bundle/macos/A4N.app
           A4N_WDIO_APP_BINARY="$GITHUB_WORKSPACE/target/aarch64-apple-darwin/release/bundle/macos/A4N.app" \

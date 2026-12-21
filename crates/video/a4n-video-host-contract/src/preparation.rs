@@ -39,6 +39,17 @@ pub struct ValidateChapterVideosInput {
     pub prompt_ids: Vec<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareVideoFrameImageInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub prompt_id: i64,
+    pub generation_source: String,
+    pub reference_image_ids: Vec<i64>,
+    pub mode: VideoProviderValidationMode,
+}
+
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoundaryFrameImageIds {
@@ -106,6 +117,12 @@ pub struct PreparedAssemblyInsert {
 
 #[async_trait::async_trait]
 pub trait VideoPreparationPort: Send + Sync {
+    async fn prepare_frame_image(
+        &self,
+        user_id: i64,
+        input: PrepareVideoFrameImageInput,
+    ) -> Result<Vec<i64>, AppError>;
+
     async fn generate_final_video_prompt(
         &self,
         user_id: i64,

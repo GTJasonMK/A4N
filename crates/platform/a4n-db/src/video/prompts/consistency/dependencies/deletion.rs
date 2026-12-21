@@ -1,8 +1,11 @@
 use super::mutability::{
-    PromptDependencyIndex, ensure_no_generated_frame_image,
-    ensure_prompt_dependencies_mutable_with_index, ensure_prompt_stage_mutability_preconditions,
+    PromptDependencyIndex, ensure_prompt_dependencies_mutable_with_index,
+    ensure_prompt_stage_mutability_preconditions,
 };
-use super::{frame_images::generated_frame_images_for_prompts, rules::prompt_stage};
+use super::{
+    frame_images::{ensure_no_generated_frame_image, generated_frame_images_for_prompts},
+    rules::prompt_stage,
+};
 use crate::video::prompts::consistency::PromptStage;
 use crate::video::{self, VideoDbError};
 use a4n_db_models::models::chapter::chapter_video_prompt;

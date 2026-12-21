@@ -50,7 +50,7 @@ for package in a4n-server a4n-control a4n-tauri a4n-runtime a4n-orchestrator; do
         printf '%s default graph contains process-owned implementation:\n%s\n' "$package" "$forbidden" >&2
         exit 1
     fi
-    if rg -q '^a4n-db v.*\b(agent-storage|galgame-storage|manga-storage)\b' <<<"$graph"; then
+    if rg -q '^a4n-db v.*\b(agent-storage|galgame-storage|manga-storage|video-storage)\b' <<<"$graph"; then
         printf '%s default graph includes optional Worker storage\n' "$package" >&2
         exit 1
     fi
@@ -74,7 +74,7 @@ done <<<"$(cut -f2 <<<"$core_worker_rows")"
 worker_graph="$(cargo tree --locked "${worker_args[@]}" \
     --features a4n-migration/desktop-shared-runtime --edges normal,build \
     --prefix none --format '{p} [{f}]')"
-if rg -q '^a4n-db v.*\b(agent-storage|galgame-storage|manga-storage|project-family-transfer)\b' <<<"$worker_graph"; then
+if rg -q '^a4n-db v.*\b(agent-storage|galgame-storage|manga-storage|project-family-transfer|video-storage)\b' <<<"$worker_graph"; then
     printf 'Shared Release database graph includes storage outside the Core worker closure\n' >&2
     exit 1
 fi

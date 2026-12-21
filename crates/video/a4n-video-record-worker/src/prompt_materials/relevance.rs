@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use a4n_db::video::VideoProfileRelevanceRow;
+use a4n_db::video::prompt_materials::VideoProfileRelevanceRow;
 
 use a4n_video_host_contract::preparation::VideoPromptMaterialSource;
 

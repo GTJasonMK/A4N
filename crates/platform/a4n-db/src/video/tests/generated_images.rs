@@ -197,9 +197,10 @@ async fn video_profile_material_read_model_returns_domain_image_records() {
         .await
         .unwrap();
 
-    let read_model = crate::video::video_profile_material_read_model(&db, &[project.id])
-        .await
-        .unwrap();
+    let read_model =
+        crate::video::prompt_materials::video_profile_material_read_model(&db, &[project.id])
+            .await
+            .unwrap();
 
     assert_eq!(read_model.material_images, vec![image]);
 }

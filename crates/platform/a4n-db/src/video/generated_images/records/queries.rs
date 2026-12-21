@@ -41,27 +41,6 @@ where
         .map_err(VideoDbError::Database)
 }
 
-pub(crate) async fn generated_images_for_chapter_by_id_desc<C>(
-    db: &C,
-    project_id: i64,
-    chapter_id: i64,
-) -> Result<Vec<generated_image::Reference>, DbErr>
-where
-    C: ConnectionTrait,
-{
-    generated_image::Entity::find()
-        .select_only()
-        .column(generated_image::Column::Id)
-        .column(generated_image::Column::ImageType)
-        .column(generated_image::Column::MetadataJson)
-        .filter(generated_image::Column::ProjectId.eq(project_id))
-        .filter(generated_image::Column::ChapterId.eq(chapter_id))
-        .order_by_desc(generated_image::Column::Id)
-        .into_model::<generated_image::Reference>()
-        .all(db)
-        .await
-}
-
 pub async fn generated_images_for_projects_chapter_by_id_desc<C>(
     db: &C,
     project_ids: &[i64],

@@ -14,7 +14,8 @@ use a4n_domain::video_timeline::{
 };
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
+    QueryFilter, QueryOrder, QuerySelect, Set,
     sea_query::{CaseStatement, Expr, OnConflict},
 };
 use serde_json::{Value, json};
@@ -34,6 +35,42 @@ pub struct CommitInsertedTimelineItemInput {
     pub gap: VideoTimelineGap,
     pub prompt: ChapterVideoPromptRecordFields,
     pub workflow_run_id: i64,
+}
+
+#[derive(Debug, Clone, FromQueryResult, PartialEq)]
+pub struct ChapterVideoPromptTimelineRecord {
+    pub id: i64,
+    pub generated_video_id: Option<i64>,
+    pub title: Option<String>,
+    pub scene_summary: Option<String>,
+    pub visual_prompt: String,
+    pub motion_prompt: Option<String>,
+}
+
+pub async fn chapter_video_prompt_timeline_records_for_chapter<C>(
+    db: &C,
+    project_id: i64,
+    chapter_id: i64,
+) -> Result<Vec<ChapterVideoPromptTimelineRecord>, DbErr>
+where
+    C: ConnectionTrait,
+{
+    chapter_video_prompt::Entity::find()
+        .select_only()
+        .column(chapter_video_prompt::Column::Id)
+        .column(chapter_video_prompt::Column::GeneratedVideoId)
+        .column(chapter_video_prompt::Column::Title)
+        .column(chapter_video_prompt::Column::SceneSummary)
+        .column(chapter_video_prompt::Column::VisualPrompt)
+        .column(chapter_video_prompt::Column::MotionPrompt)
+        .filter(chapter_video_prompt::Column::ProjectId.eq(project_id))
+        .filter(chapter_video_prompt::Column::ChapterId.eq(chapter_id))
+        .order_by_asc(chapter_video_prompt::Column::WorkflowMode)
+        .order_by_asc(chapter_video_prompt::Column::ShotNumber)
+        .order_by_asc(chapter_video_prompt::Column::Id)
+        .into_model::<ChapterVideoPromptTimelineRecord>()
+        .all(db)
+        .await
 }
 
 fn timeline_record(model: chapter_video_timeline::Model) -> VideoTimelineRecord {

@@ -6,9 +6,7 @@ mod rules;
 
 pub use deletion::delete_chapter_video_prompts_with_policy;
 pub(crate) use frame_images::generated_frame_images_for_prompts;
-pub use frame_images::{
-    effective_frame_prompt_image_reference_ids, ensure_frame_prompt_image_generation_allowed,
-};
+pub use frame_images::prepare_frame_prompt_image;
 pub use graph::prompt_downstream_dependencies;
 pub use mutability::{
     ensure_chapter_video_prompt_stage_mutable, ensure_chapter_video_prompt_stage_mutable_ignoring,

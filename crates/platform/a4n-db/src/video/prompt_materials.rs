@@ -1,9 +1,4 @@
-use super::super::{
-    VideoProfileMaterialReadModel, VideoProfilePrimaryMaterialRow, VideoProfileRelevanceRow,
-    VideoProjectContextReadModel, VideoPromptBlueprintCharacterRecord, VideoPromptBlueprintRecord,
-    VideoPromptProtagonistProfileRecord,
-};
-use crate::video::generated_image_record_from_model;
+use super::read_models::image_records;
 use a4n_db_models::models::{
     ai::generated_image,
     asset::{object_profile, profile_primary_material},
@@ -12,16 +7,84 @@ use a4n_db_models::models::{
     scene::scene_profile,
 };
 use a4n_domain::image::{IMAGE_TYPE_OBJECT_MATERIAL, IMAGE_TYPE_SCENE_MATERIAL};
+use a4n_domain::media::GeneratedImageRecord;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    sea_query::Expr,
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
+    QuerySelect, sea_query::Expr,
 };
+use serde_json::Value;
+
+#[derive(Debug, Clone)]
+pub struct VideoProfileRelevanceRow {
+    pub id: i64,
+    pub name: String,
+    pub aliases_json: Value,
+    pub first_seen_chapter: i32,
+    pub last_seen_chapter: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct VideoProfilePrimaryMaterialRow {
+    pub profile_kind: String,
+    pub profile_id: i64,
+    pub primary_image_id: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VideoProfileMaterialReadModel {
+    pub scenes: Vec<VideoProfileRelevanceRow>,
+    pub objects: Vec<VideoProfileRelevanceRow>,
+    pub primary_materials: Vec<VideoProfilePrimaryMaterialRow>,
+    pub material_images: Vec<GeneratedImageRecord>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VideoProjectContextReadModel {
+    pub blueprint: Option<VideoPromptBlueprintRecord>,
+    pub blueprint_characters: Vec<VideoPromptBlueprintCharacterRecord>,
+    pub protagonist_profiles: Vec<VideoPromptProtagonistProfileRecord>,
+}
+
+#[derive(Debug, Clone, FromQueryResult)]
+pub struct VideoPromptBlueprintRecord {
+    pub title: String,
+    pub genre: String,
+    pub style: Option<String>,
+    pub tone: Option<String>,
+    pub one_sentence_summary: Option<String>,
+    pub world_setting: Option<Value>,
+}
+
+#[derive(Debug, Clone, FromQueryResult)]
+pub struct VideoPromptBlueprintCharacterRecord {
+    pub name: String,
+    pub character_type: String,
+    pub gender: Option<String>,
+    pub age: Option<String>,
+    pub appearance: Option<String>,
+    pub personality: Option<String>,
+    pub background: Option<String>,
+    pub motivation: Option<String>,
+    pub relationship_to_protagonist: Option<String>,
+}
+
+#[derive(Debug, Clone, FromQueryResult)]
+pub struct VideoPromptProtagonistProfileRecord {
+    pub name: String,
+    pub gender: Option<String>,
+    pub age: Option<String>,
+    pub base_attributes: Value,
+    pub current_state: Value,
+    pub appearance: Option<String>,
+    pub background: Option<String>,
+    pub personality: Option<String>,
+}
 
 pub async fn video_library_explicit_image_records<C>(
     db: &C,
     project_ids: &[i64],
     image_ids: &[i64],
-) -> Result<Vec<generated_image::Model>, DbErr>
+) -> Result<Vec<GeneratedImageRecord>, DbErr>
 where
     C: ConnectionTrait,
 {
@@ -35,13 +98,14 @@ where
         .order_by_asc(generated_image::Column::Id)
         .all(db)
         .await
+        .map(image_records)
 }
 
 pub async fn video_library_chapter_image_records<C>(
     db: &C,
     project_ids: &[i64],
     chapter_id: i64,
-) -> Result<Vec<generated_image::Model>, DbErr>
+) -> Result<Vec<GeneratedImageRecord>, DbErr>
 where
     C: ConnectionTrait,
 {
@@ -58,6 +122,7 @@ where
         .order_by_asc(generated_image::Column::Id)
         .all(db)
         .await
+        .map(image_records)
 }
 
 pub async fn video_profile_material_read_model<C>(
@@ -147,10 +212,7 @@ where
             },
         )
         .collect();
-    let material_images = material_images_result?
-        .into_iter()
-        .map(generated_image_record_from_model)
-        .collect();
+    let material_images = image_records(material_images_result?);
 
     Ok(VideoProfileMaterialReadModel {
         scenes,

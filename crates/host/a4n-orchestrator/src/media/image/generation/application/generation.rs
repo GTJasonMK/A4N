@@ -397,7 +397,7 @@ impl OrchestratorContext {
         self.require_image_project_editor(user_id, input.project_id)
             .await?;
         let jobs = self
-            .build_batch_image_jobs(host, input.project_id, &input.requests, false)
+            .build_batch_image_jobs(host, user_id, input.project_id, &input.requests, false)
             .await?;
         Ok(jobs
             .into_iter()
@@ -435,7 +435,7 @@ impl OrchestratorContext {
         })?;
         progress.progress(0, total.max(1), "正在准备批量图片请求");
         let items = self
-            .build_batch_image_jobs(host, input.project_id, &input.requests, true)
+            .build_batch_image_jobs(host, user_id, input.project_id, &input.requests, true)
             .await?
             .into_iter()
             .map(|job| job.execution)
@@ -810,6 +810,7 @@ impl OrchestratorContext {
     async fn build_batch_image_jobs(
         &self,
         host: &dyn ImageGenerationHostPort,
+        user_id: i64,
         project_id: i64,
         requests: &[Value],
         enforce_generation_locks: bool,
@@ -902,23 +903,29 @@ impl OrchestratorContext {
                         generation_label, prompt_id
                     ));
                 }
-                let ensure_result = async {
-                    if enforce_generation_locks {
-                        self.ensure_frame_prompt_image_generation_allowed(*prompt_id, source)
-                            .await
-                    } else {
-                        Ok(())
-                    }
+                use a4n_video_host_contract::{
+                    VideoProviderValidationMode, preparation::PrepareVideoFrameImageInput,
                 };
-                let effective_ids_result = self.effective_frame_prompt_image_reference_ids(
-                    *prompt_id,
-                    source,
-                    &reference_image_ids,
-                );
-                let (ensure_result, effective_ids_result) =
-                    futures::join!(ensure_result, effective_ids_result);
-                ensure_result?;
-                let effective_ids = effective_ids_result?;
+                let chapter_id = chapter_id
+                    .ok_or_else(|| AppError::InvalidArgument("视频帧成图缺少章节上下文".into()))?;
+                let effective_ids = self
+                    .video_preparation
+                    .prepare_frame_image(
+                        user_id,
+                        PrepareVideoFrameImageInput {
+                            project_id,
+                            chapter_id,
+                            prompt_id: *prompt_id,
+                            generation_source: source.clone(),
+                            reference_image_ids: reference_image_ids.clone(),
+                            mode: if enforce_generation_locks {
+                                VideoProviderValidationMode::Generate
+                            } else {
+                                VideoProviderValidationMode::Preview
+                            },
+                        },
+                    )
+                    .await?;
                 if !enforce_generation_locks && effective_ids != reference_image_ids {
                     preview_notes
                         .push(format!("按边界帧连续性规则使用参考图：{:?}", effective_ids));

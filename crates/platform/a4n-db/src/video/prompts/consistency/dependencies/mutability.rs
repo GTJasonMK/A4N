@@ -1,5 +1,8 @@
 use super::{
-    frame_images::{generated_frame_images_for_prompt, generated_frame_images_for_prompts},
+    frame_images::{
+        ensure_frame_prompt_has_no_generated_image, ensure_no_generated_frame_image,
+        generated_frame_images_for_prompts,
+    },
     rules::{
         PromptDependencyFields, prompt_same_generation_chain, prompt_stage, prompt_stage_label,
     },
@@ -7,7 +10,6 @@ use super::{
 use crate::video::{self, VideoDbError, prompts::consistency::PromptStage};
 use a4n_db_models::models::chapter::chapter_video_prompt;
 use a4n_domain::image::image_generation_prompt_id;
-use a4n_domain::media::GeneratedImageReferenceRecord;
 use a4n_domain::source_spans::metadata_source_content_sha256;
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use sea_orm::ConnectionTrait;
@@ -403,44 +405,4 @@ fn ensure_no_later_prompt_dependency_indexed(
         }
         PromptStage::Video => Ok(()),
     }
-}
-
-pub(super) async fn ensure_frame_prompt_has_no_generated_image<C>(
-    db: &C,
-    prompt: &ChapterVideoPromptRecord,
-    operation: &str,
-) -> Result<(), VideoDbError>
-where
-    C: ConnectionTrait,
-{
-    ensure_no_generated_frame_image(
-        prompt,
-        operation,
-        generated_frame_images_for_prompt(db, prompt)
-            .await?
-            .into_iter()
-            .next()
-            .as_ref(),
-    )
-}
-
-pub(super) fn ensure_no_generated_frame_image(
-    prompt: &ChapterVideoPromptRecord,
-    operation: &str,
-    image: Option<&GeneratedImageReferenceRecord>,
-) -> Result<(), VideoDbError> {
-    let Some(image) = image else {
-        return Ok(());
-    };
-    let current_label = prompt_stage_label(prompt);
-    let image_label = match prompt.prompt_type.as_str() {
-        chapter_video_prompt::PROMPT_TYPE_FIRST_FRAME => "首帧图片",
-        chapter_video_prompt::PROMPT_TYPE_CHAT_VIDEO_FRAME => "Chat 首尾帧图片",
-        chapter_video_prompt::PROMPT_TYPE_STORYBOARD => "分镜板图片",
-        _ => "边界帧图片",
-    };
-    Err(VideoDbError::InvalidArgument(format!(
-        "已存在由该{current_label}生成的{image_label} #{}，不能{operation}{current_label}；请先删除对应图片",
-        image.id
-    )))
 }

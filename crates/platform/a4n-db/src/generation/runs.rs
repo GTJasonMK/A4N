@@ -15,6 +15,7 @@ pub(crate) use status::interrupt_runs_for_targets;
 pub use status::{
     cancel_runs_for_target, cancel_runs_for_targets, complete_runs_for_target, fail_runs_for_target,
 };
+#[cfg(any(feature = "video-storage", test))]
 pub(crate) use targets::generation_run_existing_target_outputs;
 pub use targets::{delete_generation_run_targets_for, generation_run_exists_for_target_output};
 pub use trace::record_llm_call_trace;

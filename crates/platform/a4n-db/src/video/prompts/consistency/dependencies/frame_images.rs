@@ -1,4 +1,3 @@
-use super::mutability::ensure_frame_prompt_has_no_generated_image;
 use super::rules::{
     ensure_frame_prompt_generation_source_matches, ensure_frame_prompt_workflow_matches_type,
     frame_image_generation_source_for_prompt, prompt_same_frame_reference_chain,
@@ -17,55 +16,43 @@ use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use sea_orm::ConnectionTrait;
 use std::collections::{HashMap, HashSet};
 
-pub async fn ensure_frame_prompt_image_generation_allowed<C>(
+pub async fn prepare_frame_prompt_image<C>(
     db: &C,
-    prompt_id: i64,
-    generation_source: &str,
-) -> Result<(), VideoDbError>
-where
-    C: ConnectionTrait,
-{
-    let prompt = video::frame_chapter_video_prompt_record(db, prompt_id).await?;
-    ensure_frame_prompt_generation_source_matches(&prompt, generation_source)?;
-    ensure_frame_prompt_workflow_matches_type(&prompt)?;
-    if prompt.status == chapter_video_prompt::STATUS_RUNNING {
-        return Err(VideoDbError::InvalidState {
-            current: prompt.status.clone(),
-            operation: format!("生成{}", prompt_stage_label(&prompt)),
-        });
-    }
-    let (project_result, generated_image_result) = futures::join!(
-        video::ensure_video_chapter_belongs_to_project_record(
-            db,
-            prompt.project_id,
-            prompt.chapter_id,
-        ),
-        ensure_frame_prompt_has_no_generated_image(db, &prompt, "成图"),
-    );
-    project_result?;
-    generated_image_result
-}
-
-pub async fn effective_frame_prompt_image_reference_ids<C>(
-    db: &C,
-    prompt_id: i64,
+    prompt: &ChapterVideoPromptRecord,
     generation_source: &str,
     requested_reference_image_ids: &[i64],
+    enforce_generation_locks: bool,
 ) -> Result<Vec<i64>, VideoDbError>
 where
     C: ConnectionTrait,
 {
-    let prompt = video::frame_chapter_video_prompt_record(db, prompt_id).await?;
-    let expected_source =
-        ensure_frame_prompt_generation_source_matches(&prompt, generation_source)?;
-    ensure_frame_prompt_workflow_matches_type(&prompt)?;
+    let expected_source = ensure_frame_prompt_generation_source_matches(prompt, generation_source)?;
+    ensure_frame_prompt_workflow_matches_type(prompt)?;
+    if enforce_generation_locks {
+        if prompt.status == chapter_video_prompt::STATUS_RUNNING {
+            return Err(VideoDbError::InvalidState {
+                current: prompt.status.clone(),
+                operation: format!("生成{}", prompt_stage_label(prompt)),
+            });
+        }
+        let (project_result, generated_image_result) = futures::join!(
+            video::ensure_video_chapter_belongs_to_project_record(
+                db,
+                prompt.project_id,
+                prompt.chapter_id
+            ),
+            ensure_frame_prompt_has_no_generated_image(db, prompt, "成图"),
+        );
+        project_result?;
+        generated_image_result?;
+    }
     if expected_source != IMAGE_GENERATION_SOURCE_VIDEO_BOUNDARY_FRAME_PROMPT
         || prompt.shot_number <= 1
     {
         return Ok(requested_reference_image_ids.to_vec());
     }
 
-    let previous_image = previous_boundary_frame_image_for_prompt(db, &prompt)
+    let previous_image = previous_boundary_frame_image_for_prompt(db, prompt)
         .await?
         .ok_or_else(|| {
             VideoDbError::InvalidArgument(format!(
@@ -78,14 +65,39 @@ where
     effective_boundary_frame_reference_image_ids(requested_reference_image_ids, previous_image.id)
 }
 
-pub(super) async fn generated_frame_images_for_prompt<C>(
+pub(super) async fn ensure_frame_prompt_has_no_generated_image<C>(
     db: &C,
     prompt: &ChapterVideoPromptRecord,
-) -> Result<Vec<GeneratedImageReferenceRecord>, VideoDbError>
+    operation: &str,
+) -> Result<(), VideoDbError>
 where
     C: ConnectionTrait,
 {
-    generated_frame_images_for_prompts(db, prompt.project_id, prompt.chapter_id, &[prompt]).await
+    let images =
+        generated_frame_images_for_prompts(db, prompt.project_id, prompt.chapter_id, &[prompt])
+            .await?;
+    ensure_no_generated_frame_image(prompt, operation, images.first())
+}
+
+pub(super) fn ensure_no_generated_frame_image(
+    prompt: &ChapterVideoPromptRecord,
+    operation: &str,
+    image: Option<&GeneratedImageReferenceRecord>,
+) -> Result<(), VideoDbError> {
+    let Some(image) = image else {
+        return Ok(());
+    };
+    let current_label = prompt_stage_label(prompt);
+    let image_label = match prompt.prompt_type.as_str() {
+        chapter_video_prompt::PROMPT_TYPE_FIRST_FRAME => "首帧图片",
+        chapter_video_prompt::PROMPT_TYPE_CHAT_VIDEO_FRAME => "Chat 首尾帧图片",
+        chapter_video_prompt::PROMPT_TYPE_STORYBOARD => "分镜板图片",
+        _ => "边界帧图片",
+    };
+    Err(VideoDbError::InvalidArgument(format!(
+        "已存在由该{current_label}生成的{image_label} #{}，不能{operation}{current_label}；请先删除对应图片",
+        image.id
+    )))
 }
 
 pub(crate) async fn generated_frame_images_for_prompts<C>(
@@ -107,10 +119,13 @@ where
         return Ok(Vec::new());
     }
 
-    let images =
-        video::read_models::generated_images_for_chapter_by_id_desc(db, project_id, chapter_id)
-            .await
-            .map_err(VideoDbError::Database)?;
+    let images = video::read_models::generated_images_for_projects_chapter_by_id_desc(
+        db,
+        &[project_id],
+        chapter_id,
+    )
+    .await
+    .map_err(VideoDbError::Database)?;
     Ok(images
         .into_iter()
         .filter(|image| {

@@ -34,6 +34,7 @@ where
 {
     chapter_video_prompt_dependency_query(project_id, chapter_id)
         .filter(chapter_video_prompt::Column::Id.ne(prompt_id))
+        .order_by_asc(chapter_video_prompt::Column::Id)
         .into_model::<PromptDependencyRecord>()
         .all(db)
         .await
@@ -48,6 +49,7 @@ where
     C: ConnectionTrait,
 {
     chapter_video_prompt_dependency_query(project_id, chapter_id)
+        .order_by_asc(chapter_video_prompt::Column::Id)
         .into_model::<PromptDependencyRecord>()
         .all(db)
         .await
@@ -69,7 +71,6 @@ fn chapter_video_prompt_dependency_query(
         .column(chapter_video_prompt::Column::MetadataJson)
         .filter(chapter_video_prompt::Column::ProjectId.eq(project_id))
         .filter(chapter_video_prompt::Column::ChapterId.eq(chapter_id))
-        .order_by_asc(chapter_video_prompt::Column::Id)
 }
 
 pub(crate) async fn chapter_video_prompt_previous_frame_candidates<C>(
@@ -83,18 +84,7 @@ pub(crate) async fn chapter_video_prompt_previous_frame_candidates<C>(
 where
     C: ConnectionTrait,
 {
-    chapter_video_prompt::Entity::find()
-        .select_only()
-        .column(chapter_video_prompt::Column::Id)
-        .column(chapter_video_prompt::Column::ProjectId)
-        .column(chapter_video_prompt::Column::ChapterId)
-        .column(chapter_video_prompt::Column::Style)
-        .column(chapter_video_prompt::Column::PromptType)
-        .column(chapter_video_prompt::Column::WorkflowMode)
-        .column(chapter_video_prompt::Column::AspectRatio)
-        .column(chapter_video_prompt::Column::MetadataJson)
-        .filter(chapter_video_prompt::Column::ProjectId.eq(project_id))
-        .filter(chapter_video_prompt::Column::ChapterId.eq(chapter_id))
+    chapter_video_prompt_dependency_query(project_id, chapter_id)
         .filter(chapter_video_prompt::Column::WorkflowMode.eq(workflow_mode))
         .filter(chapter_video_prompt::Column::PromptType.eq(prompt_type))
         .filter(chapter_video_prompt::Column::ShotNumber.eq(frame_number))

@@ -23,7 +23,7 @@ fn video_context_character_names_collects_analysis_names() {
 
 #[test]
 fn video_profile_context_is_visual_compact_without_database_metadata() {
-    let profile = a4n_db::video::VideoPromptProtagonistProfileRecord {
+    let profile = VideoPromptProtagonistProfileRecord {
         name: "林岚".to_string(),
         gender: Some("女".to_string()),
         age: Some("二十岁".to_string()),

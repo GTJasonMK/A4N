@@ -17,8 +17,8 @@ use a4n_video_contract::prompt_text::{
 use a4n_video_host_contract::model_call::{PreparedVideoModelCall, VideoModelValidator};
 use a4n_video_host_contract::preparation::{
     PrepareAssemblyInsertInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
-    PreparedAssemblyInsert, PreparedChapterVideo, PreparedReferenceMediaVideo,
-    ValidateChapterVideosInput, VideoPreparationPort,
+    PrepareVideoFrameImageInput, PreparedAssemblyInsert, PreparedChapterVideo,
+    PreparedReferenceMediaVideo, ValidateChapterVideosInput, VideoPreparationPort,
 };
 use a4n_video_host_contract::timeline::{
     GenerateInsertedSegmentInput, INSERTED_SEGMENT_PROMPT_NAME, InsertedSegmentGenerationResult,
@@ -84,6 +84,30 @@ impl VideoRecordApplication {
 
 #[async_trait::async_trait]
 impl VideoPreparationPort for VideoRecordApplication {
+    async fn prepare_frame_image(
+        &self,
+        user_id: i64,
+        input: PrepareVideoFrameImageInput,
+    ) -> Result<Vec<i64>, AppError> {
+        self.verify_editor(input.project_id, user_id).await?;
+        let db = self.database.executor();
+        let prompt = a4n_db::video::read_models::chapter_video_prompt_by_id(db, input.prompt_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("视频帧提示词不存在".into()))?;
+        if prompt.project_id != input.project_id || prompt.chapter_id != input.chapter_id {
+            return Err(AppError::InvalidArgument("视频帧提示词不属于该章节".into()));
+        }
+        a4n_db::video::prompts::consistency::prepare_frame_prompt_image(
+            db,
+            &prompt,
+            &input.generation_source,
+            &input.reference_image_ids,
+            input.mode == a4n_video_host_contract::VideoProviderValidationMode::Generate,
+        )
+        .await
+        .map_err(AppError::from)
+    }
+
     async fn generate_final_video_prompt(
         &self,
         user_id: i64,

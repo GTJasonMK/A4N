@@ -1,7 +1,7 @@
 use super::super::{
     identity::{
-        prompt_identity_for_sync_draft, prompt_identity_for_sync_row, prompt_scope_for_sync_draft,
-        should_keep_unmatched_prompt, should_prefer_existing_prompt,
+        PromptIdentity, prompt_identity_for_sync_draft, prompt_identity_for_sync_row,
+        prompt_scope_for_sync_draft, should_keep_unmatched_prompt, should_prefer_existing_prompt,
     },
     preservation::{
         generated_frame_image_prompt_ids, is_sync_frame_prompt_type,
@@ -17,7 +17,7 @@ use sea_orm::ConnectionTrait;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::video::prompts::consistency::{
-    PromptIdentity, ensure_chapter_video_prompt_stages_mutable,
+    ensure_chapter_video_prompt_stages_mutable,
     ensure_chapter_video_prompt_stages_mutable_ignoring, lock_chapter_video_prompt_scope,
 };
 use crate::video::prompts::record_mapping::chapter_video_prompt_record_from_model;

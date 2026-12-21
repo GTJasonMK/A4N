@@ -1,4 +1,3 @@
-use sea_orm::ConnectionTrait;
 /// 在同一事务中提交插入片段提示词和时间线项。
 ///
 /// 草稿阶段不会触碰 canonical 表；只有这里成功后，提示词、时间线顺序和
@@ -15,7 +14,9 @@ pub async fn commit_inserted_timeline_item(
             "workflow_run_id 必须大于 0".to_string(),
         ));
     }
-    if let Some(item) = inserted_timeline_item_model_by_workflow_run(&existing, input.workflow_run_id) {
+    if let Some(item) =
+        inserted_timeline_item_model_by_workflow_run(&existing, input.workflow_run_id)
+    {
         if item.status == TIMELINE_DELETED_STATUS {
             return Err(VideoDbError::InvalidState {
                 current: "inserted_segment_already_deleted".to_string(),

@@ -1,26 +1,27 @@
+#[cfg(any(feature = "video-storage", test))]
+pub mod prompt_materials;
 pub mod prompts;
 pub use prompts::source_sync::with_video_plan_source_sync;
 use sea_orm::{ConnectionTrait, DbErr};
 
 pub use prompts::record_mapping::chapter_video_prompt_model_from_record;
 pub use prompts::records::{
-    ChapterVideoPromptCandidateRecord, ChapterVideoPromptTimelineRecord,
-    chapter_video_boundary_frame_prompt_candidates, chapter_video_first_frame_prompt_candidates,
-    chapter_video_prompt_by_id, chapter_video_prompt_ids_for_types,
-    chapter_video_prompt_records_for_types, chapter_video_prompt_scope_by_id,
-    chapter_video_prompt_segment_plan_records, chapter_video_prompt_timeline_records_for_chapter,
+    ChapterVideoPromptCandidateRecord, chapter_video_boundary_frame_prompt_candidates,
+    chapter_video_first_frame_prompt_candidates, chapter_video_prompt_by_id,
+    chapter_video_prompt_ids_for_types, chapter_video_prompt_records_for_types,
+    chapter_video_prompt_scope_by_id, chapter_video_prompt_segment_plan_records,
     chapter_video_prompt_video_binding_records_for_chapter, chapter_video_prompt_workflow_records,
     chapter_video_prompt_workflow_shot_records, chapter_video_prompts_for_batch_generation,
     chapter_video_prompts_for_chapter, chapter_video_storyboard_prompt_candidates,
     completed_shared_segment_plan_id_for_source_hash, update_chapter_video_prompt_record,
 };
+#[cfg(any(feature = "video-storage", test))]
 pub(crate) use prompts::records::{
     PromptDependencyRecord, chapter_video_prompt_dependency_records,
     chapter_video_prompt_previous_frame_candidates, chapter_video_prompt_record,
     chapter_video_prompt_sibling_dependency_records, chapter_video_prompt_sibling_records,
     chapter_video_prompt_sync_candidates, delete_chapter_video_prompt_records,
-    ensure_chapter_video_prompt_not_running, frame_chapter_video_prompt_record,
-    replace_chapter_video_prompt_record, update_chapter_video_prompt_metadata_record,
+    ensure_chapter_video_prompt_not_running, replace_chapter_video_prompt_record,
 };
 
 mod generated_images;
@@ -31,13 +32,11 @@ pub(crate) use media_mapping::{
 pub mod read_models;
 #[cfg(any(feature = "manga-storage", test))]
 pub(crate) use generated_images::delete_generated_image_record_with_cleanup_in;
+#[cfg(any(feature = "video-storage", test))]
 pub(crate) use generated_images::validated_video_reference_image_records_batch;
 pub(crate) use generated_images::video_project_record;
 pub use generated_images::{
-    ImagePublicationRequest, VideoProfileMaterialReadModel, VideoProfilePrimaryMaterialRow,
-    VideoProfileRelevanceRow, VideoProjectContextReadModel, VideoProjectIdentity,
-    VideoPromptBlueprintCharacterRecord, VideoPromptBlueprintRecord,
-    VideoPromptProtagonistProfileRecord, create_generated_image_record,
+    ImagePublicationRequest, VideoProjectIdentity, create_generated_image_record,
     create_image_publication_intent, create_image_publication_intent_record,
     delete_generated_image_record_with_cleanup, delete_video_tail_frame_assets,
     ensure_image_chapter_belongs_to_project_record, ensure_video_chapter_belongs_to_project_record,
@@ -55,16 +54,14 @@ pub use generated_images::{
     update_image_publication_metadata, update_image_publication_metadata_record,
     validate_image_publication_record_request, validate_image_publication_request,
     validated_video_reference_image_records, video_asset_project_ids_record,
-    video_chapter_number_in_project, video_chapter_record, video_library_chapter_image_records,
-    video_library_explicit_image_records, video_profile_material_read_model,
-    video_project_context_read_model, video_reference_candidate_image_records,
+    video_chapter_number_in_project, video_chapter_record, video_reference_candidate_image_records,
 };
 pub use generated_images::{
     ImageReferenceCleanupIds, delete_generated_image_record_with_cleanup_effects,
 };
 pub(crate) use generated_images::{
-    clear_generated_image_references_record, generated_images_for_chapter_by_id_desc,
-    reclaim_image_publications_for_deleted_images, reclaim_pending_image_publications_for_project,
+    clear_generated_image_references_record, reclaim_image_publications_for_deleted_images,
+    reclaim_pending_image_publications_for_project,
 };
 pub(crate) use generated_images::{
     delete_manga_chapter_image_records_in, delete_manga_page_image_records_in,
@@ -90,16 +87,21 @@ pub use generated_videos::{
     validate_video_metadata_update_preserves_system_fields,
 };
 
+#[cfg(any(feature = "video-storage", test))]
 mod segment_plan_draft;
+#[cfg(any(feature = "video-storage", test))]
 pub use segment_plan_draft::{
     VideoSegmentPlanDraftCheckpoint, video_segment_plan_draft_checkpoints,
 };
 
+#[cfg(any(feature = "video-storage", test))]
 mod timeline;
+#[cfg(any(feature = "video-storage", test))]
 pub use timeline::{
-    CommitInsertedTimelineItemInput, TIMELINE_ACTIVE_STATUS, TIMELINE_DELETED_STATUS,
-    TIMELINE_INSERTED_KIND, TIMELINE_NATIVE_KIND, TIMELINE_NEEDS_REANCHOR_STATUS,
-    VideoTimelineSnapshot, active_timeline_order, chapter_video_timeline_by_scope,
+    ChapterVideoPromptTimelineRecord, CommitInsertedTimelineItemInput, TIMELINE_ACTIVE_STATUS,
+    TIMELINE_DELETED_STATUS, TIMELINE_INSERTED_KIND, TIMELINE_NATIVE_KIND,
+    TIMELINE_NEEDS_REANCHOR_STATUS, VideoTimelineSnapshot, active_timeline_order,
+    chapter_video_prompt_timeline_records_for_chapter, chapter_video_timeline_by_scope,
     chapter_video_timeline_snapshot, commit_inserted_timeline_item, delete_inserted_timeline_item,
     ensure_chapter_video_timeline, inserted_timeline_item_by_workflow_run,
     move_inserted_timeline_item_persisted, reconcile_native_timeline,

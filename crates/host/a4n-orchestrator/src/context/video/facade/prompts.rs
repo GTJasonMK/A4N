@@ -42,29 +42,4 @@ impl OrchestratorContext {
             )
             .await
     }
-
-    pub(crate) async fn ensure_frame_prompt_image_generation_allowed(
-        &self,
-        prompt_id: i64,
-        generation_source: &str,
-    ) -> Result<(), AppError> {
-        self.video
-            .ensure_frame_prompt_image_generation_allowed(prompt_id, generation_source)
-            .await
-    }
-
-    pub(crate) async fn effective_frame_prompt_image_reference_ids(
-        &self,
-        prompt_id: i64,
-        generation_source: &str,
-        requested_reference_image_ids: &[i64],
-    ) -> Result<Vec<i64>, AppError> {
-        self.video
-            .effective_frame_prompt_image_reference_ids(
-                prompt_id,
-                generation_source,
-                requested_reference_image_ids,
-            )
-            .await
-    }
 }

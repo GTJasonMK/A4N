@@ -26,7 +26,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 pub const VIDEO_RECORD_WORKER_ID: &str = "video-record-worker";
-pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v35";
+pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v36";
 pub const VIDEO_RECORD_CAPABILITY: &str = "video.record.read";
 pub const VIDEO_RECORD_MUTATION_CAPABILITY: &str = "video.record.mutation";
 pub const VIDEO_PROMPT_CAPABILITY: &str = "video.prompt.read";
@@ -38,6 +38,7 @@ pub const VIDEO_PROMPT_OPTIMIZE_OPERATION: &str = "video.prompt.optimize";
 pub const VIDEO_PROMPT_GENERATE_OPERATION: &str = "video.prompt.generate";
 pub const VIDEO_PROMPT_VALIDATE_SOURCE_OPERATION: &str = "video.prompt.validate_source";
 pub const VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION: &str = "video.prompt.prepare_chapter";
+pub const VIDEO_PROMPT_PREPARE_FRAME_IMAGE_OPERATION: &str = "video.prompt.prepare_frame_image";
 pub const VIDEO_REFERENCE_MEDIA_PREPARE_OPERATION: &str = "video.reference_media.prepare";
 pub const VIDEO_REFERENCE_MEDIA_IMPORT_OPERATION: &str = "video.reference_media.import";
 pub const VIDEO_PROMPT_VALIDATE_BATCH_OPERATION: &str = "video.prompt.validate_batch";

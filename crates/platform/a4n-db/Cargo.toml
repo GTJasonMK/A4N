@@ -12,6 +12,7 @@ agent-storage = []
 galgame-storage = []
 manga-storage = []
 project-family-transfer = []
+video-storage = []
 
 [dependencies]
 a4n-capability-catalog = { workspace = true }

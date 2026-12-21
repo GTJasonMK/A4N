@@ -91,6 +91,62 @@ async fn chapter_preparation_routes_require_a_user_and_matching_scope() {
     assert_eq!(envelope.error.unwrap().code, WorkerErrorCode::Unauthorized);
 }
 
+#[tokio::test]
+async fn frame_image_preparation_route_requires_user_and_matching_scope() {
+    use a4n_video_host_contract::VideoProviderValidationMode;
+    use a4n_worker_contract::WorkerErrorCode;
+
+    let worker = VideoRecordWorker::new(
+        a4n_db::DatabaseConnection::Disconnected,
+        VIDEO_RECORD_WORKER_ID,
+        "test",
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(WORKER_AUTH_HEADER, "test".parse().unwrap());
+    let input = PrepareVideoFrameImageInput {
+        project_id: 9,
+        chapter_id: 10,
+        prompt_id: 11,
+        generation_source: a4n_domain::image::IMAGE_GENERATION_SOURCE_VIDEO_BOUNDARY_FRAME_PROMPT
+            .into(),
+        reference_image_ids: vec![],
+        mode: VideoProviderValidationMode::Generate,
+    };
+    let mut request = user_request(7, 8, VIDEO_PROMPT_PREPARE_FRAME_IMAGE_OPERATION, input);
+    let response = prepare_frame_image(
+        State(worker.state.clone()),
+        HeaderMap::new(),
+        Json(request.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = prepare_frame_image(
+        State(worker.state.clone()),
+        headers.clone(),
+        Json(request.clone()),
+    )
+    .await;
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let envelope: WorkerResponse<Vec<i64>> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        envelope.error.unwrap().code,
+        WorkerErrorCode::InvalidRequest
+    );
+    request.project_id = Some(9);
+    request.principal = WorkerPrincipal {
+        kind: WorkerPrincipalKind::Service,
+        subject: "runtime".into(),
+    };
+    let response = prepare_frame_image(State(worker.state), headers, Json(request)).await;
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let envelope: WorkerResponse<Vec<i64>> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(envelope.error.unwrap().code, WorkerErrorCode::Unauthorized);
+}
+
 #[test]
 fn prompt_context_rejects_duplicate_reference_images() {
     let input = serde_json::from_value(json!({

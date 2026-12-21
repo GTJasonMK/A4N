@@ -54,6 +54,8 @@ pub(in crate::generation) use types::{
 };
 
 mod runs;
+#[cfg(any(feature = "video-storage", test))]
+pub(crate) use runs::generation_run_existing_target_outputs;
 #[cfg(test)]
 pub(in crate::generation) use runs::usage_trace_fields;
 pub use runs::{
@@ -64,8 +66,8 @@ pub use runs::{
     record_completed_run_with_checkpoint_transaction, record_llm_call_trace,
 };
 pub(crate) use runs::{
-    generation_run_existing_target_outputs, interrupt_runs_for_targets,
-    record_completed_generation_run_with_checkpoint_in, record_started_generation_run,
+    interrupt_runs_for_targets, record_completed_generation_run_with_checkpoint_in,
+    record_started_generation_run,
 };
 
 mod refs;

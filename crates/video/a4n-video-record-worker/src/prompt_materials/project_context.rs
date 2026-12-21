@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use a4n_db::video::{
+use a4n_db::video::prompt_materials::{
     VideoPromptBlueprintCharacterRecord, VideoPromptBlueprintRecord,
     VideoPromptProtagonistProfileRecord,
 };
@@ -18,10 +18,12 @@ impl VideoRecordApplication {
         let character_names = video_context_character_names(chapter_analysis);
         let filter_by_names = !character_names.is_empty();
         let mut context = Map::new();
-        let read_model =
-            a4n_db::video::video_project_context_read_model(self.database.executor(), project_id)
-                .await
-                .map_err(AppError::from)?;
+        let read_model = a4n_db::video::prompt_materials::video_project_context_read_model(
+            self.database.executor(),
+            project_id,
+        )
+        .await
+        .map_err(AppError::from)?;
 
         if let Some(blueprint) = read_model.blueprint {
             context.insert("blueprint".to_string(), video_blueprint_context(&blueprint));

@@ -6,7 +6,7 @@ use a4n_domain::media::GeneratedImageReferenceRecord;
 use a4n_domain::video_prompt::ChapterVideoPromptRecordFields;
 use a4n_domain::video_prompt::ChapterVideoPromptSyncDraft;
 use a4n_domain::video_prompt::ChapterVideoPromptSyncPolicy;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 pub(super) fn preserved_unmatched_prompt_ids_by_policy(
     existing_by_identity: &HashMap<PromptIdentity, chapter_video_prompt::Model>,

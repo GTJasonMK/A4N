@@ -14,8 +14,9 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
     PaginatorTrait, QueryFilter, Set, Statement, TransactionTrait,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::video::VideoDbError;
 use crate::video::prompts::record_mapping::chapter_video_prompt_record_from_model;
 
 async fn setup_db() -> DatabaseConnection {
