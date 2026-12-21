@@ -34,13 +34,8 @@ impl PersistentTaskQueue {
         .await
         .map_err(queue_db_error)?;
         if cancelled {
-            match self
-                .inner
-                .project_task_terminal(task_id, TaskStatus::Cancelled)
-            {
-                Ok(()) | Err(AppError::NotFound(_)) => {}
-                Err(error) => return Err(error),
-            }
+            self.inner
+                .project_task_terminal(task_id, TaskStatus::Cancelled)?;
         }
         Ok(cancelled)
     }

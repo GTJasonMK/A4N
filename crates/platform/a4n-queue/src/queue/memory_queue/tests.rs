@@ -24,6 +24,21 @@ fn pending_task(id: &str, priority: TaskPriority) -> TaskInfo {
     }
 }
 
+#[test]
+fn recovered_durable_terminal_needs_no_memory_queue_entry() {
+    let queue = MemoryTaskQueue::with_limits(1, 1, 1, 1, 1);
+    assert!(!queue.signal_task_cancel("recovered").unwrap());
+    queue
+        .project_task_terminal("recovered", TaskStatus::Interrupted { reason: None })
+        .unwrap();
+    assert!(queue.tasks.is_empty());
+    assert!(
+        queue
+            .project_task_terminal("recovered", TaskStatus::Running)
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn model_calls_use_their_own_limits_even_inside_a_workflow_slot() {
     let queue = MemoryTaskQueue::with_limits(1, 1, 1, 1, 1);

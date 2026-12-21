@@ -85,6 +85,129 @@ mod tests {
         assert_eq!(queued.status, "interrupted");
         assert_eq!(context.task_queue.queue_stats().high_priority_waiting, 0);
     }
+
+    #[tokio::test]
+    async fn recovered_generation_tasks_can_settle_without_memory_queue_entries() {
+        let db = Arc::new(a4n_migration::test_support::connect_test_database().await);
+        a4n_db::package::ensure_host_package_states(
+            db.as_ref(),
+            &["ai-workflow".into(), "video".into()],
+        )
+        .await
+        .unwrap();
+        let user_id = crate::test_support::create_test_user(db.as_ref()).await;
+        let project = a4n_db::project::create_project_record(
+            db.as_ref(),
+            a4n_db::project::CreateProjectRecordInput {
+                user_id,
+                title: "generation recovery".into(),
+                description: String::new(),
+                project_type: "novel_long".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let context = crate::test_support::TestOrchestratorBuilder::new(db.clone())
+            .build()
+            .await;
+        let mut tasks = Vec::new();
+        for (label, running) in [("restart", false), ("reserved", false), ("running", true)] {
+            let meta = GenerationStartRequestMeta {
+                start_request_id: uuid::Uuid::new_v4().to_string(),
+                retry_of_task_id: None,
+            };
+            let start = context
+                .generation
+                .reserve_root_generation_task(RootGenerationTaskReservationInput {
+                    requested_by_user_id: user_id,
+                    initiator_package_id: None,
+                    meta: &meta,
+                    business_key_json: serde_json::json!({"version": 1, "test": label}),
+                    input_fingerprint_json: serde_json::json!({"test": label}),
+                    task_kind: TaskKind::LlmCall,
+                    priority: TaskPriority::High,
+                    delivery_mode: GenerationDeliveryMode::Stream,
+                    batch_policy: None,
+                    project_id: project.id,
+                    task_scope: "director_segment_prompt",
+                    target: GenerationTargetRef {
+                        kind: "visual_plan_segment".into(),
+                        id: label.into(),
+                        revision: None,
+                    },
+                })
+                .await
+                .unwrap();
+            if running {
+                let session = context
+                    .generation
+                    .session(&start.handle.task_id, start.handle.attempt)
+                    .unwrap()
+                    .unwrap();
+                context
+                    .generation
+                    .terminal
+                    .begin_running(&session)
+                    .await
+                    .unwrap();
+            }
+            tasks.push((
+                label,
+                GenerationLifecycleTask {
+                    task_id: start.handle.task_id,
+                    attempt: start.handle.attempt,
+                    status: if running { "running" } else { "reserved" }.into(),
+                },
+            ));
+        }
+        drop(context);
+
+        let recovered = crate::test_support::TestOrchestratorBuilder::new(db.clone())
+            .build()
+            .await;
+        assert_eq!(recovered.task_queue.queue_stats().high_priority_waiting, 0);
+        for (label, task) in tasks {
+            if label == "restart" {
+                recovered
+                    .interrupt_generation_destructive_task(
+                        &task,
+                        a4n_service_protocol::InterruptionReason::HostRestartRecovery,
+                        "restart recovery".into(),
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                let persisted =
+                    a4n_db::generation::load_generation_task(db.as_ref(), &task.task_id)
+                        .await
+                        .unwrap();
+                recovered
+                    .generation
+                    .session_for_authorized_task(&persisted)
+                    .unwrap()
+                    .unwrap();
+                recovered
+                    .request_generation_destructive_cancel(&task)
+                    .await
+                    .unwrap();
+            }
+            let expected = if label == "reserved" {
+                "cancelled"
+            } else {
+                "interrupted"
+            };
+            let persisted = a4n_db::generation::load_generation_task(db.as_ref(), &task.task_id)
+                .await
+                .unwrap();
+            assert_eq!(persisted.checkpoint.status, expected, "{label}");
+            let queued = task_queue::Entity::find_by_id(&task.task_id)
+                .one(db.as_ref())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(queued.status, expected, "{label}");
+        }
+    }
 }
 
 impl GenerationApplication {
@@ -181,18 +304,19 @@ impl GenerationApplication {
                 a4n_service_protocol::CancellationReason::Superseded,
             )
             .await?;
-        self.task_queue
+        let notified = self
+            .task_queue
             .signal_generation_cancel(&task.task_id)
             .map_err(GenerationTerminalError::QueueSignal)?;
-        if was_reserved {
-            let outcome = self
-                .terminal
-                .cancel(&session, None, None, Vec::new())
-                .await?;
-            self.project_generation_queue_terminal(&session)?;
-            return Ok(outcome);
-        }
-        Ok(outcome)
+        Ok(self
+            .settle_generation_cancel(
+                &session,
+                was_reserved,
+                notified,
+                "破坏性操作时未找到 live generation execution owner",
+            )
+            .await?
+            .unwrap_or(outcome))
     }
 
     pub(crate) async fn request_generation_cancel(
@@ -243,36 +367,14 @@ impl GenerationApplication {
         let mut first_queue_error = None;
         for (target, session, _) in &live {
             match self.task_queue.signal_generation_cancel(&target.task_id) {
-                Ok(true) => {
-                    if target.status == GenerationTaskStatus::Reserved {
-                        self.terminal
-                            .cancel(session, None, None, Vec::new())
-                            .await?;
-                        self.project_generation_queue_terminal(session)?;
-                    }
-                }
-                Ok(false) | Err(AppError::NotFound(_)) => {
-                    // A snapshot-only session can outlive the in-memory queue entry.
-                    // Keep the lifecycle authoritative: reserved work can finish the
-                    // cancellation immediately; running work without an executor is
-                    // an interrupted attempt, not a request that remains cancelling.
-                    if target.status == GenerationTaskStatus::Reserved {
-                        self.terminal
-                            .cancel(session, None, None, Vec::new())
-                            .await?;
-                    } else {
-                        self.terminal
-                            .interrupt(
-                                session,
-                                a4n_service_protocol::InterruptionReason::SessionOwnerLost,
-                                Some(
-                                    "用户取消时未找到 live generation execution owner".to_string(),
-                                ),
-                                None,
-                                Vec::new(),
-                            )
-                            .await?;
-                    }
+                Ok(notified) => {
+                    self.settle_generation_cancel(
+                        session,
+                        target.status == GenerationTaskStatus::Reserved,
+                        notified,
+                        "用户取消时未找到 live generation execution owner",
+                    )
+                    .await?;
                 }
                 Err(error) => {
                     first_queue_error.get_or_insert(error);
@@ -294,6 +396,34 @@ impl GenerationApplication {
             required_public_snapshot(persisted).map_err(GenerationTerminalError::Completion)?
         };
         Ok(generation_task_handle(&snapshot))
+    }
+
+    async fn settle_generation_cancel(
+        &self,
+        session: &Arc<GenerationTaskSession>,
+        was_reserved: bool,
+        notified: bool,
+        owner_lost_summary: &str,
+    ) -> Result<Option<GenerationTerminalWriteOutcome>, GenerationTerminalError> {
+        let outcome = if was_reserved {
+            self.terminal
+                .cancel(session, None, None, Vec::new())
+                .await?
+        } else if !notified {
+            self.terminal
+                .interrupt(
+                    session,
+                    a4n_service_protocol::InterruptionReason::SessionOwnerLost,
+                    Some(owner_lost_summary.to_string()),
+                    None,
+                    Vec::new(),
+                )
+                .await?
+        } else {
+            return Ok(None);
+        };
+        self.project_generation_queue_terminal(session)?;
+        Ok(Some(outcome))
     }
 
     fn project_generation_queue_terminal(
