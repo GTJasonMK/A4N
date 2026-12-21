@@ -9,6 +9,9 @@ use sea_orm::{
 
 use super::types::GalgameStoryGraphRecordError;
 
+mod validation;
+pub use validation::validate_story_graph;
+
 #[derive(Debug, Clone)]
 pub struct GalgameStoryGraphRecord {
     pub id: i64,
@@ -45,7 +48,13 @@ where
         .order_by_desc(galgame_story_graph::Column::Revision)
         .one(db)
         .await?;
-    row.map(map_record).transpose()
+    row.map(|row| {
+        let record = decode_record(row)?;
+        validate_story_graph(&record.graph)
+            .map_err(GalgameStoryGraphRecordError::InvalidArgument)?;
+        Ok(record)
+    })
+    .transpose()
 }
 
 pub async fn save_galgame_story_graph_revision<C>(
@@ -86,9 +95,7 @@ where
             "project_id、expected_revision 或节点图状态无效".into(),
         ));
     }
-    graph
-        .validate()
-        .map_err(GalgameStoryGraphRecordError::InvalidArgument)?;
+    validate_story_graph(&graph).map_err(GalgameStoryGraphRecordError::InvalidArgument)?;
     if graph.project_id != project_id {
         return Err(GalgameStoryGraphRecordError::InvalidArgument(
             "图项目与保存上下文不一致".into(),
@@ -148,18 +155,15 @@ where
     }
     .insert(db)
     .await?;
-    map_record(row)
+    decode_record(row)
 }
 
-fn map_record(
+fn decode_record(
     row: galgame_story_graph::Model,
 ) -> Result<GalgameStoryGraphRecord, GalgameStoryGraphRecordError> {
     let graph: StoryGraph = serde_json::from_value(row.graph_json).map_err(|error| {
         GalgameStoryGraphRecordError::InvalidArgument(format!("节点图 JSON 无法解析: {error}"))
     })?;
-    graph
-        .validate()
-        .map_err(GalgameStoryGraphRecordError::InvalidArgument)?;
     Ok(GalgameStoryGraphRecord {
         id: row.id,
         project_id: row.project_id,

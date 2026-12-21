@@ -236,5 +236,13 @@ where
             .map_err(GalgameScriptRecordError::Database)?;
     }
 
+    crate::galgame::save_galgame_story_graph_revision_in_transaction(
+        db,
+        input.project_id,
+        input.expected_story_graph_revision,
+        "generated",
+        input.story_graph,
+    )
+    .await?;
     Ok(script)
 }

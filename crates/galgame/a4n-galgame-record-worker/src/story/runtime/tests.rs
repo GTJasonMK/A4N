@@ -1,3 +1,4 @@
+use a4n_db::galgame::validate_story_graph;
 use a4n_domain::galgame::{
     GALGAME_STORY_GRAPH_SCHEMA_VERSION, StoryBranchGroup, StoryLoopGroup, StoryNode, StoryNodeKind,
     StoryStateVariable,
@@ -6,7 +7,7 @@ use a4n_domain::galgame::{
 use super::*;
 
 fn initial_state(graph: &StoryGraph) -> StoryRuntimeState {
-    graph.validate().unwrap();
+    validate_story_graph(graph).unwrap();
     start(graph).unwrap()
 }
 
@@ -100,8 +101,7 @@ fn loop_iteration_limit_cannot_exceed_runtime_step_limit() {
     let mut graph = graph_with_loop();
     graph.loop_groups[0].max_iterations = Some(GALGAME_RUNTIME_MAX_STEPS + 1);
 
-    let error = graph
-        .validate()
+    let error = validate_story_graph(&graph)
         .expect_err("a loop limit above the runtime cap cannot be saved");
 
     assert!(error.contains("max_iterations 必须在 1..=10000 范围内"));
@@ -158,7 +158,7 @@ fn conditions_reject_type_mismatches() {
         Box::new(StoryExpression::Variable("flag".into())),
         Box::new(StoryExpression::Constant(StoryValue::Int(0))),
     ));
-    assert!(graph.validate().is_err());
+    assert!(validate_story_graph(&graph).is_err());
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn branch_conditions_filter_edges_and_selected_option_updates_state() {
 fn unmarked_cycle_is_rejected() {
     let mut graph = graph_with_loop();
     graph.loop_groups.clear();
-    assert!(graph.validate().is_err());
+    assert!(validate_story_graph(&graph).is_err());
 }
 
 #[test]
@@ -262,7 +262,11 @@ fn ordinary_nodes_cannot_fan_out_without_a_branch_group() {
         state_variables: Vec::new(),
     };
 
-    assert!(graph.validate().unwrap_err().contains("单进单出"));
+    assert!(
+        validate_story_graph(&graph)
+            .unwrap_err()
+            .contains("单进单出")
+    );
 }
 
 #[test]

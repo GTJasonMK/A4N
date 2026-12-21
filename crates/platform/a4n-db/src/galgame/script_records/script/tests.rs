@@ -2,7 +2,7 @@ use super::persist_galgame_script_record;
 use crate::galgame::{GalgameScriptRecordError, PersistGalgameScriptRecordInput};
 use a4n_db_models::models::{
     chapter::chapter,
-    galgame::{galgame_choice, galgame_line, galgame_scene},
+    galgame::{galgame_choice, galgame_line, galgame_scene, galgame_script},
     project::source_snapshot_chapter,
 };
 use a4n_domain::galgame::{
@@ -391,10 +391,30 @@ async fn persist_script_writes_scene_line_choice_graph_in_one_contract() {
         crate::galgame::replace_galgame_script_in_transaction(&tx, stale).await,
         Err(GalgameScriptRecordError::InvalidArgument(message)) if message.contains("本地改编单元或来源版本已变化")
     ));
-    let script = crate::galgame::replace_galgame_script_in_transaction(&tx, publication)
+    let script = crate::galgame::replace_galgame_script_in_transaction(&tx, publication.clone())
         .await
         .unwrap();
     tx.commit().await.unwrap();
+
+    let mut invalid = publication;
+    invalid.expected_story_graph_revision = 1;
+    invalid.story_graph.revision = 2;
+    invalid.story_graph.entry_node_id = "missing".into();
+    let rejected = db.begin().await.unwrap();
+    assert!(matches!(
+        crate::galgame::replace_galgame_script_in_transaction(&rejected, invalid).await,
+        Err(GalgameScriptRecordError::StoryGraph(
+            crate::galgame::GalgameStoryGraphRecordError::InvalidArgument(message)
+        )) if message == "entry_node_id 不存在"
+    ));
+    rejected.rollback().await.unwrap();
+    assert!(
+        galgame_script::Entity::find_by_id(script.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_some()
+    );
 
     let scenes = galgame_scene::Entity::find()
         .filter(galgame_scene::Column::ScriptId.eq(script.id))

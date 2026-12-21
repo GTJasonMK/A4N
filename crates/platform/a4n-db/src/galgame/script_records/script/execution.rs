@@ -20,8 +20,6 @@ pub async fn replace_galgame_script_in_transaction(
     input: PersistGalgameScriptRecordInput,
 ) -> Result<galgame_script::Model, GalgameScriptRecordError> {
     let project_id = input.project_id;
-    let expected_story_graph_revision = input.expected_story_graph_revision;
-    let story_graph = input.story_graph.clone();
     let reference = input.branch_plan.as_ref().ok_or_else(|| {
         GalgameScriptRecordError::InvalidArgument("生成游戏脚本必须记录实际采用的分支计划".into())
     })?;
@@ -94,16 +92,7 @@ pub async fn replace_galgame_script_in_transaction(
     }
     delete_galgame_target_generation_media_graph_record(tx, project_id).await?;
     delete_galgame_script_records_for_project(tx, project_id).await?;
-    let script = persist_galgame_script_record(tx, input).await?;
-    crate::galgame::save_galgame_story_graph_revision_in_transaction(
-        tx,
-        project_id,
-        expected_story_graph_revision,
-        "generated",
-        story_graph,
-    )
-    .await?;
-    Ok(script)
+    persist_galgame_script_record(tx, input).await
 }
 
 fn authoring_error(

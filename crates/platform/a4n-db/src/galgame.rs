@@ -186,6 +186,7 @@ use story_graph::save_galgame_story_graph_revision_in_transaction;
 #[cfg(any(feature = "galgame-storage", test))]
 pub use story_graph::{
     GalgameStoryGraphRecord, current_galgame_story_graph, save_galgame_story_graph_revision,
+    validate_story_graph,
 };
 
 #[cfg(any(feature = "galgame-storage", test))]

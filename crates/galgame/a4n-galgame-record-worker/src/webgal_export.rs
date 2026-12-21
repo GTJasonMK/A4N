@@ -115,7 +115,6 @@ fn webgal_detail_from_story_graph(
     source: &GalgameScriptDetail,
     graph: &StoryGraph,
 ) -> Result<GalgameScriptDetail, AppError> {
-    graph.validate().map_err(invalid_webgal)?;
     if !graph.loop_groups.is_empty()
         || !graph.state_variables.is_empty()
         || graph

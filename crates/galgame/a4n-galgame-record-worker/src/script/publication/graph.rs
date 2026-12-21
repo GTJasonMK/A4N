@@ -274,7 +274,7 @@ pub(super) fn story_graph_from_persist_plan(
         .min_by_key(|scene| scene.scene_index)
         .or_else(|| plan.scenes.iter().min_by_key(|scene| scene.scene_index))
         .ok_or_else(|| AppError::InvalidArgument("Galgame 生成计划缺少入口节点".into()))?;
-    let graph = StoryGraph {
+    Ok(StoryGraph {
         schema_version: GALGAME_STORY_GRAPH_SCHEMA_VERSION.into(),
         id: format!("galgame:{project_id}"),
         project_id,
@@ -287,9 +287,7 @@ pub(super) fn story_graph_from_persist_plan(
         branch_groups,
         loop_groups: Vec::new(),
         state_variables: Vec::new(),
-    };
-    graph.validate().map_err(AppError::InvalidArgument)?;
-    Ok(graph)
+    })
 }
 
 fn scene_node_id(scene_index: i32) -> String {
@@ -503,6 +501,7 @@ mod tests {
         };
 
         let graph = story_graph_from_persist_plan(7, 2, 9, 1, &plan).unwrap();
+        a4n_db::galgame::validate_story_graph(&graph).unwrap();
         let join = graph
             .nodes
             .iter()
