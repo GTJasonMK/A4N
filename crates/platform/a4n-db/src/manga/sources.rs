@@ -1,16 +1,16 @@
 use a4n_domain::{
     chapter::ResolvedChapterSource,
-    manga::{
-        MangaPageAdaptationV1, MangaPageContentV1, MangaPipelineArtifactStage,
-        page_contracts::{parse_manga_page_adaptation, parse_manga_page_storyboard},
-    },
+    manga::{MangaPageAdaptationV1, MangaPageContentV1, MangaPipelineArtifactStage},
     media_authoring::{AdaptationTarget, PreparedAdaptation, require_manga_adaptation},
     source_spans::{SourceSpan, source_spans_for_content},
 };
 use a4n_error::AppError;
 use serde_json::Value;
 
-use super::{current_manga_preprocessing_input_fingerprint, manga_pipeline_artifact};
+use super::{
+    current_manga_preprocessing_input_fingerprint, manga_pipeline_artifact,
+    parse_manga_page_adaptation, parse_manga_page_storyboard,
+};
 use crate::project::ResolveChapterSourceError;
 
 pub async fn manga_reference_candidate_images(

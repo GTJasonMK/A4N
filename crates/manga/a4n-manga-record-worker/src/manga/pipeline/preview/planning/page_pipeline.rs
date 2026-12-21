@@ -10,7 +10,7 @@ use super::super::call::{build_manga_preview_call, ready, reused_checkpoint};
 use super::super::contracts::{
     MangaPipelinePreviewStep, MangaPreviewCall, MangaPreviewCallInput, MangaPreviewContext,
 };
-use a4n_domain::manga::page_contracts::{
+use crate::manga::pipeline::json::{
     parse_manga_page_adaptation, parse_manga_page_slots, parse_manga_page_storyboard,
     resolve_manga_page_slots,
 };

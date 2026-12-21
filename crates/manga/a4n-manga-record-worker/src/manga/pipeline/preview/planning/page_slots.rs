@@ -1,18 +1,18 @@
 use a4n_domain::manga::{MangaPageSlotsV1, MangaPipelineArtifactStage};
 use a4n_error::AppError;
-use a4n_manga_core::pipeline::reuse_manga_page_slots;
 use serde_json::Value;
 
 use super::super::call::{build_manga_preview_call, ready, reused_checkpoint};
 use super::super::contracts::{
     MangaPipelinePreviewStep, MangaPreviewCall, MangaPreviewCallInput, MangaPreviewContext,
 };
-use a4n_domain::manga::page_contracts::{
-    parse_manga_page_content, parse_manga_page_outline, validate_manga_page_slots,
-};
 use a4n_manga_core::pipeline::adaptation::manga_page_slots_source;
 use a4n_manga_core::pipeline::prompt::{MangaPageContentMessages, manga_page_outline_user_message};
 use a4n_manga_core::pipeline::state::MangaPagePlanningStep;
+use a4n_manga_core::pipeline::{
+    parse_manga_page_content, parse_manga_page_outline, reuse_manga_page_slots,
+    validate_manga_page_slots,
+};
 
 pub(super) async fn preview_page_slots(
     context: &MangaPreviewContext<'_>,

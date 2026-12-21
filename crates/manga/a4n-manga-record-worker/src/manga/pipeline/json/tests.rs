@@ -92,6 +92,36 @@ fn page_outline_rejects_wrong_count_unknown_refs_and_missing_required_beats() {
 }
 
 #[test]
+fn archive_beat_coverage_keeps_the_existing_error_context() {
+    use a4n_domain::manga::page_contracts::validate_adaptation_beat_coverage;
+    use a4n_domain::media_authoring::AdaptationBeatRef;
+    use a4n_error::AppError;
+
+    let (adaptation, _, raw) = page_planning_fixture();
+    let first: AdaptationBeatRef =
+        serde_json::from_value(raw["pages"][0]["beat_refs"][0].clone()).unwrap();
+    let second: AdaptationBeatRef =
+        serde_json::from_value(raw["pages"][1]["beat_refs"][0].clone()).unwrap();
+    let label = "归档页面规划";
+    validate_adaptation_beat_coverage(
+        &mut [(None, &first), (None, &second)].into_iter(),
+        &adaptation,
+        label,
+    )
+    .unwrap();
+
+    let invalid = AdaptationBeatRef {
+        beat_id: "missing".into(),
+        ..first
+    };
+    assert!(matches!(
+        validate_adaptation_beat_coverage(&mut std::iter::once((None, &invalid)), &adaptation, label),
+        Err(AppError::InvalidArgument(message))
+            if message == "归档页面规划 引用了不存在的改编节拍: unit_id=unit-0, beat_id=missing"
+    ));
+}
+
+#[test]
 fn single_page_input_contains_only_allocated_source_and_beats() {
     use crate::manga::pipeline::prompt::MangaPageContentMessages;
     let (adaptation, spans, raw) = page_planning_fixture();

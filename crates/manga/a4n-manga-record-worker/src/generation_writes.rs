@@ -7,11 +7,12 @@ use a4n_domain::{
     manga::{
         MANGA_PAGE_SLOT_LIMIT, MangaPageGenerationLayoutV4, MangaPagePromptRecord,
         MangaPagePromptSyncDraft, MangaPageSlotsV1, MangaPipelineArtifactDraft,
-        MangaPipelineArtifactStage, page_contracts::validate_manga_page_slots,
+        MangaPipelineArtifactStage,
     },
     source_text_hash,
 };
 use a4n_error::AppError;
+use a4n_manga_core::pipeline::validate_manga_page_slots;
 use a4n_manga_record_worker_contract::PublishMangaPageImageInput;
 use chrono::{NaiveDateTime, Utc};
 use serde_json::Value;

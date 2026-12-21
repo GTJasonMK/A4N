@@ -1,12 +1,11 @@
 use a4n_domain::{
-    manga::{
-        MangaPageSlotsV1, MangaPipelineArtifactRecord, MangaPipelineArtifactStage,
-        page_contracts::parse_manga_page_slots,
-    },
+    manga::{MangaPageSlotsV1, MangaPipelineArtifactRecord, MangaPipelineArtifactStage},
     media_authoring::PreparedAdaptation,
     source_spans::SourceSpan,
 };
 use a4n_error::AppError;
+
+use super::page_slots::parse_manga_page_slots;
 
 pub fn manga_stage_output_exists_error(
     stage: MangaPipelineArtifactStage,

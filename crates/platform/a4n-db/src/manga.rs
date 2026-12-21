@@ -2,6 +2,8 @@ mod artifact_reads;
 #[cfg(any(feature = "manga-storage", test))]
 mod artifacts;
 #[cfg(any(feature = "manga-storage", test))]
+mod page_artifacts;
+#[cfg(any(feature = "manga-storage", test))]
 mod records;
 #[cfg(any(feature = "manga-storage", test))]
 mod sources;
@@ -20,6 +22,8 @@ pub use artifacts::{
     manga_pipeline_artifact_metadata_by_chapter, manga_pipeline_artifacts_by_chapter,
     save_manga_pipeline_artifact_with_projection, upsert_manga_pipeline_artifact,
 };
+#[cfg(any(feature = "manga-storage", test))]
+pub use page_artifacts::{parse_manga_page_adaptation, parse_manga_page_storyboard};
 #[cfg(any(feature = "manga-storage", test))]
 pub use records::{
     MangaPageImagePublication, delete_manga_page_by_number, delete_manga_prompts_by_chapter,

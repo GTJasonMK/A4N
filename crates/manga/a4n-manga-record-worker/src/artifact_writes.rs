@@ -7,12 +7,12 @@ use a4n_domain::{
         MangaPageContentV1, MangaPageDrawingPromptV2, MangaPageGenerationLayoutV4,
         MangaPagePromptRecord, MangaPageReferenceDiscoveryV1, MangaPipelineArtifactDraft,
         MangaPipelineArtifactRecord, MangaPipelineArtifactStage as Stage, MangaPreprocessingV3,
-        page_contracts::*,
     },
     project::required_text,
     source_text_hash,
 };
 use a4n_error::AppError;
+use a4n_manga_core::pipeline::{parse_manga_page_slots, resolve_manga_page_slots};
 use a4n_manga_record_worker_contract::{
     MANGA_ARTIFACT_SAVE_OPERATION, MANGA_PROMPT_UPDATE_OPERATION, MangaPagePromptSummary,
     SaveMangaPipelineArtifactInput, UpdateMangaPromptInput,
@@ -311,7 +311,7 @@ async fn apply_page_payload(
         }
         Stage::PageAdaptation => {
             let content = serde_json::from_value(stage_payload(Stage::PageContent).await?)?;
-            layout.pipeline.page_adaptation = Some(parse_manga_page_adaptation(
+            layout.pipeline.page_adaptation = Some(manga::parse_manga_page_adaptation(
                 payload,
                 &content,
                 "manga_page_adaptation_plan",
@@ -319,12 +319,12 @@ async fn apply_page_payload(
         }
         Stage::Storyboard => {
             let content = serde_json::from_value(stage_payload(Stage::PageContent).await?)?;
-            let adaptation = parse_manga_page_adaptation(
+            let adaptation = manga::parse_manga_page_adaptation(
                 &stage_payload(Stage::PageAdaptation).await?,
                 &content,
                 "manga_page_adaptation_plan",
             )?;
-            layout.pipeline.storyboard = Some(parse_manga_page_storyboard(
+            layout.pipeline.storyboard = Some(manga::parse_manga_page_storyboard(
                 payload,
                 page_number,
                 &content,
