@@ -9,6 +9,7 @@ crate-type = ["rlib", "dylib"]
 
 [features]
 agent-storage = []
+canvas-storage = []
 galgame-storage = []
 manga-storage = []
 project-family-transfer = []

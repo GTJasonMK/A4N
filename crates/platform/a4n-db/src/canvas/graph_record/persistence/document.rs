@@ -1,34 +1,14 @@
 use a4n_db_models::models::canvas::{canvas_edge, canvas_graph, canvas_node, canvas_text_asset};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
 };
 
 use super::super::records::{
     canvas_edge_record, canvas_graph_record, canvas_node_record, canvas_text_asset_record,
 };
-use super::context::{
-    CanvasProjectIdentity, default_canvas_record_graph_kind, require_canvas_project_record,
-};
 use super::media_inputs::populate_media_input_metadata;
+use super::{GRAPH_KIND_VIDEO_STUDIO, context::require_canvas_project_record};
 use crate::canvas::{CanvasDbError, CanvasGraphRecordDocument};
-
-pub async fn canvas_graph_version(
-    db: &impl ConnectionTrait,
-    project_id: i64,
-    graph_id: i64,
-) -> Result<i32, CanvasDbError> {
-    canvas_graph::Entity::find_by_id(graph_id)
-        .filter(canvas_graph::Column::ProjectId.eq(project_id))
-        .select_only()
-        .column(canvas_graph::Column::Version)
-        .into_tuple::<i32>()
-        .one(db)
-        .await?
-        .ok_or_else(|| {
-            CanvasDbError::NotFound(format!("项目 {project_id} 中的画布不存在: {graph_id}"))
-        })
-}
 
 pub async fn get_or_create_canvas_graph_record<C>(
     db: &C,
@@ -39,20 +19,19 @@ pub async fn get_or_create_canvas_graph_record<C>(
 where
     C: ConnectionTrait,
 {
-    let project = require_canvas_project_record(db, project_id).await?;
+    require_canvas_project_record(db, project_id).await?;
     let graph = match graph_id {
         Some(graph_id) => load_canvas_graph_record(db, project_id, graph_id).await?,
         None => {
-            let graph_kind = default_canvas_record_graph_kind(&project)?;
             match canvas_graph::Entity::find()
                 .filter(canvas_graph::Column::ProjectId.eq(project_id))
-                .filter(canvas_graph::Column::GraphKind.eq(graph_kind))
+                .filter(canvas_graph::Column::GraphKind.eq(GRAPH_KIND_VIDEO_STUDIO))
                 .order_by_asc(canvas_graph::Column::Id)
                 .one(db)
                 .await?
             {
                 Some(graph) => graph,
-                None => insert_default_canvas_graph_record(db, &project, now).await?,
+                None => insert_default_canvas_graph_record(db, project_id, now).await?,
             }
         }
     };
@@ -61,16 +40,16 @@ where
 
 async fn insert_default_canvas_graph_record<C>(
     db: &C,
-    project: &CanvasProjectIdentity,
+    project_id: i64,
     now: chrono::NaiveDateTime,
 ) -> Result<canvas_graph::Model, CanvasDbError>
 where
     C: ConnectionTrait,
 {
     canvas_graph::ActiveModel {
-        project_id: Set(project.id),
+        project_id: Set(project_id),
         name: Set("视频画布".to_string()),
-        graph_kind: Set(default_canvas_record_graph_kind(project)?.to_string()),
+        graph_kind: Set(GRAPH_KIND_VIDEO_STUDIO.to_string()),
         version: Set(1),
         viewport_json: Set(None),
         created_at: Set(now),

@@ -3930,6 +3930,10 @@ fn server_command(
         .env("A4N_LOG_DIR", data_dir.join("logs"))
         .env("A4N_FRONTEND_DIST", frontend_dir)
         .env("A4N_WEB_ADDR", addr.to_string())
+        .env(
+            "A4N_CONTROL_ADDR",
+            a4n_config::control_addr_from_web(addr).to_string(),
+        )
         .env("A4N_TEMP_MEDIA_UPLOAD_TOKEN", "temp-media-process-token")
         .env("A4N_PUBLIC_APP_URL", "https://media.example.test")
         .env("A4N_TEMP_MEDIA_TTL_MINUTES", "360")
@@ -3943,15 +3947,15 @@ fn server_command(
         .env("RUST_LOG", "error")
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let mut worker_listeners = Vec::new();
     for worker in a4n_process_catalog::stateful_worker_catalog().unwrap() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let worker_addr = listener.local_addr().unwrap();
-        command.env(&worker.addr_env, worker_addr.to_string()).env(
+        // The supervisor excludes Web/Control ports when assigning Worker addresses.
+        command.env_remove(&worker.addr_env).env(
             format!("{}_BINARY", worker.addr_env.strip_suffix("_ADDR").unwrap()),
             executable(&worker.binary),
         );
-        worker_listeners.push(listener);
+        if let Some(url_env) = &worker.url_env {
+            command.env_remove(url_env);
+        }
     }
     if cfg!(feature = "test-embedded-processes") {
         command.env("A4N_MANAGED_SIDECARS", "0");
@@ -3973,6 +3977,33 @@ fn unused_local_addr() -> SocketAddr {
             Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {}
             Err(error) => panic!("reserve test Control address {control_addr} failed: {error}"),
         }
+    }
+}
+
+#[test]
+fn server_process_fixture_uses_supervisor_worker_port_allocation() {
+    let temp = tempfile::tempdir().unwrap();
+    let address = unused_local_addr();
+    let command = server_command(
+        "postgres://unused@127.0.0.1/unused",
+        temp.path(),
+        temp.path(),
+        address,
+    );
+    let environment = command
+        .get_envs()
+        .collect::<std::collections::HashMap<_, _>>();
+    assert_eq!(
+        environment.get(std::ffi::OsStr::new("A4N_CONTROL_ADDR")),
+        Some(&Some(std::ffi::OsStr::new(
+            &a4n_config::control_addr_from_web(address).to_string()
+        ))),
+    );
+    for worker in a4n_process_catalog::stateful_worker_catalog().unwrap() {
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new(&worker.addr_env)),
+            Some(&None)
+        );
     }
 }
 

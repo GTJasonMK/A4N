@@ -1,9 +1,10 @@
-use a4n_domain::canvas::{CanvasEdgeRecord, CanvasGraphRecord, CanvasNodeRecord};
+use a4n_domain::canvas::{
+    CanvasEdgeRecord, CanvasGraphRecord, CanvasGraphRecordDocument, CanvasNodeRecord,
+};
 use chrono::Utc;
 use serde_json::json;
 
 use super::validate_canvas_record_document_edge_contract;
-use crate::canvas::graph_record::types::CanvasGraphRecordDocument;
 
 fn graph_document(
     nodes: Vec<CanvasNodeRecord>,

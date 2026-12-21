@@ -6,7 +6,7 @@ use super::{
     contract::validate_canvas_record_edge_contract,
     order::{canvas_record_edge_order_index, validate_canvas_record_contiguous_order_indexes},
 };
-use crate::canvas::graph_record::types::CanvasGraphRecordDocument;
+use a4n_domain::canvas::CanvasGraphRecordDocument;
 
 pub fn validate_canvas_record_document_edge_contract(
     document: &CanvasGraphRecordDocument,

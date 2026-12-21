@@ -6,7 +6,7 @@ mod types;
 
 pub use assembly::sync_canvas_assembly_contract_records;
 pub use generation::{
-    mark_canvas_generation_spec_status_record, upsert_canvas_prompt_artifact_record,
+    upsert_canvas_prompt_artifact_record,
     upsert_freeform_canvas_generation_spec_record,
 };
 pub use media::{

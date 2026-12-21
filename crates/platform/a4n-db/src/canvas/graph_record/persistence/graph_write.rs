@@ -2,14 +2,11 @@ use a4n_db_models::models::canvas::canvas_graph;
 use sea_orm::sea_query::Expr;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
 
-use super::context::{
-    CanvasProjectIdentity, default_canvas_record_graph_kind, normalize_canvas_record_graph_kind,
-};
+use super::{GRAPH_KIND_VIDEO_STUDIO, context::normalize_canvas_record_graph_kind};
 use crate::canvas::{CanvasDbError, CanvasGraphRecordInput};
 
 pub(super) async fn upsert_canvas_graph_record<C>(
     db: &C,
-    project: &CanvasProjectIdentity,
     project_id: i64,
     input: &CanvasGraphRecordInput,
     now: chrono::NaiveDateTime,
@@ -94,7 +91,7 @@ where
             }
             let graph_kind = match input.graph_kind.as_deref() {
                 Some(value) => normalize_canvas_record_graph_kind(value)?,
-                None => default_canvas_record_graph_kind(project)?,
+                None => GRAPH_KIND_VIDEO_STUDIO,
             };
             canvas_graph::ActiveModel {
                 project_id: Set(project_id),

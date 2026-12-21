@@ -1,4 +1,4 @@
-pub use a4n_domain::canvas::CanvasGraphRecordDocument;
+use a4n_domain::canvas::CanvasGraphRecordDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

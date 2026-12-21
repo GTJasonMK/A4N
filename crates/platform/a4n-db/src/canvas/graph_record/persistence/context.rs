@@ -2,60 +2,68 @@ use a4n_db_models::models::project::novel_project;
 use a4n_domain::project::ProjectSourceMode;
 use sea_orm::{ConnectionTrait, EntityTrait, FromQueryResult, QuerySelect};
 
+#[cfg(any(feature = "canvas-storage", test))]
 use super::GRAPH_KIND_VIDEO_STUDIO;
 use crate::canvas::{CanvasDbError, PROJECT_KIND_CANVAS, PROJECT_KIND_COMIC};
 
+#[cfg(any(feature = "canvas-storage", test))]
 const GRAPH_KIND_TEMPLATE: &str = "template";
 
-#[derive(Debug, Clone, FromQueryResult)]
-pub(super) struct CanvasProjectIdentity {
-    pub id: i64,
-    pub project_kind: String,
-    pub root_project_id: Option<i64>,
-    pub source_snapshot_id: Option<i64>,
+#[derive(FromQueryResult)]
+struct CanvasProjectIdentity {
+    project_kind: String,
+    root_project_id: Option<i64>,
+    source_snapshot_id: Option<i64>,
 }
 
+#[cfg(any(feature = "canvas-storage", test))]
 pub(super) async fn require_canvas_project_record<C>(
     db: &C,
     project_id: i64,
-) -> Result<CanvasProjectIdentity, CanvasDbError>
+) -> Result<(), CanvasDbError>
 where
     C: ConnectionTrait,
 {
-    let project = novel_project::Entity::find_by_id(project_id)
-        .select_only()
-        .column(novel_project::Column::Id)
-        .column(novel_project::Column::ProjectKind)
-        .column(novel_project::Column::RootProjectId)
-        .column(novel_project::Column::SourceSnapshotId)
-        .into_model::<CanvasProjectIdentity>()
-        .one(db)
-        .await?
-        .ok_or_else(|| CanvasDbError::NotFound(format!("项目不存在: {project_id}")))?;
-    if project.project_kind != PROJECT_KIND_CANVAS {
+    let mode = require_project_source_mode(
+        db,
+        project_id,
+        &[PROJECT_KIND_CANVAS],
+        "画布工作台当前只支持独立画布项目",
+    )
+    .await?;
+    if mode != ProjectSourceMode::Freeform {
         return Err(CanvasDbError::InvalidArgument(
-            "画布工作台当前只支持独立画布项目".to_string(),
+            "画布项目来源身份无效".to_string(),
         ));
     }
-    ProjectSourceMode::from_identity(
-        &project.project_kind,
-        project.root_project_id,
-        project.source_snapshot_id,
-    )
-    .map_err(|error| CanvasDbError::InvalidArgument(format!("项目 {project_id}: {error}")))?;
-    Ok(project)
+    Ok(())
 }
 
 pub(super) async fn require_canvas_text_asset_project_record<C>(
     db: &C,
     project_id: i64,
-) -> Result<CanvasProjectIdentity, CanvasDbError>
+) -> Result<(), CanvasDbError>
 where
     C: ConnectionTrait,
 {
+    require_project_source_mode(
+        db,
+        project_id,
+        &[PROJECT_KIND_CANVAS, PROJECT_KIND_COMIC],
+        "项目文本素材仅支持画布和漫画项目",
+    )
+    .await
+    .map(drop)
+}
+
+async fn require_project_source_mode(
+    db: &impl ConnectionTrait,
+    project_id: i64,
+    allowed_kinds: &[&str],
+    unsupported_message: &str,
+) -> Result<ProjectSourceMode, CanvasDbError> {
     let project = novel_project::Entity::find_by_id(project_id)
         .select_only()
-        .column(novel_project::Column::Id)
         .column(novel_project::Column::ProjectKind)
         .column(novel_project::Column::RootProjectId)
         .column(novel_project::Column::SourceSnapshotId)
@@ -63,9 +71,9 @@ where
         .one(db)
         .await?
         .ok_or_else(|| CanvasDbError::NotFound(format!("项目不存在: {project_id}")))?;
-    if project.project_kind != PROJECT_KIND_CANVAS && project.project_kind != PROJECT_KIND_COMIC {
+    if !allowed_kinds.contains(&project.project_kind.as_str()) {
         return Err(CanvasDbError::InvalidArgument(
-            "项目文本素材仅支持画布和漫画项目".to_string(),
+            unsupported_message.to_string(),
         ));
     }
     ProjectSourceMode::from_identity(
@@ -73,10 +81,10 @@ where
         project.root_project_id,
         project.source_snapshot_id,
     )
-    .map_err(|error| CanvasDbError::InvalidArgument(format!("项目 {project_id}: {error}")))?;
-    Ok(project)
+    .map_err(|error| CanvasDbError::InvalidArgument(format!("项目 {project_id}: {error}")))
 }
 
+#[cfg(any(feature = "canvas-storage", test))]
 pub(super) fn normalize_canvas_record_graph_kind(
     value: &str,
 ) -> Result<&'static str, CanvasDbError> {
@@ -87,22 +95,4 @@ pub(super) fn normalize_canvas_record_graph_kind(
             "未知画布类型: {other}"
         ))),
     }
-}
-
-pub(super) fn default_canvas_record_graph_kind(
-    project: &CanvasProjectIdentity,
-) -> Result<&'static str, CanvasDbError> {
-    if ProjectSourceMode::from_identity(
-        &project.project_kind,
-        project.root_project_id,
-        project.source_snapshot_id,
-    )
-    .map_err(|error| CanvasDbError::InvalidArgument(format!("项目 {}: {error}", project.id)))?
-        != ProjectSourceMode::Freeform
-    {
-        return Err(CanvasDbError::InvalidArgument(
-            "画布项目来源身份无效".to_string(),
-        ));
-    }
-    Ok(GRAPH_KIND_VIDEO_STUDIO)
 }

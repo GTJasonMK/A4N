@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::canvas::CanvasDbError;
 
-use super::super::types::{CanvasGraphRecordDocument, CanvasGraphRecordInput};
+#[cfg(any(feature = "canvas-storage", test))]
+use super::super::types::CanvasGraphRecordInput;
+use a4n_domain::canvas::CanvasGraphRecordDocument;
 
 pub fn validate_canvas_record_document_is_dag(
     document: &CanvasGraphRecordDocument,
@@ -38,6 +40,7 @@ pub fn canvas_record_topological_node_ids(
     topological_order(indegree, outgoing)
 }
 
+#[cfg(any(feature = "canvas-storage", test))]
 pub(super) fn validate_canvas_graph_record_is_dag(
     input: &CanvasGraphRecordInput,
 ) -> Result<(), CanvasDbError> {
