@@ -57,7 +57,17 @@ rg -Fq -- '-e normal,build' "$SCRIPT_DIR/measure-build-feedback.sh" || {
 
 tmp_dir="$(make_target_temp_dir build-feedback-tools)"
 export A4N_CACHE_TEST_ROOT="$tmp_dir"
-cleanup() { rm -rf -- "$tmp_dir"; }
+cleanup() {
+    local status=$?
+    if (( status == 0 )); then
+        rm -rf -- "$tmp_dir"
+    else
+        local failure_root="$CARGO_TARGET_DIR/build-feedback/fixture-failures"
+        mkdir -p "$failure_root"
+        mv -- "$tmp_dir" "$failure_root/"
+        printf 'build-feedback fixture failure retained: %s/%s\n' "$failure_root" "${tmp_dir##*/}" >&2
+    fi
+}
 trap cleanup EXIT
 
 cargo() {

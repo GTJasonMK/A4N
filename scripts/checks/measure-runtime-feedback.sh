@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 # Measurements must retain their own warm cache between baseline and edited builds.
 export CARGO_ARTIFACTS_DISABLED=1
@@ -28,7 +28,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/build-cache.sh
 source "$SCRIPT_DIR/../lib/build-cache.sh"
 EXPORT_WORKER_RUNTIME_SCRIPT="$SCRIPT_DIR/../tests/run_export_worker_runtime_e2e.py"
-PROTECTED_PIDS=(2377237 3425752 3424452)
+PROTECTED_PIDS=("$$" "$PPID")
+trap 'printf "runtime feedback: command failed at line %s (exit=%s)\n" "$LINENO" "$?" >&2' ERR
 
 usage() {
     cat <<'EOF'
@@ -433,7 +434,7 @@ pid_is_live() {
 }
 
 host_group_has_process() {
-    ps -e -o pgid= 2>/dev/null | awk -v expected="$1" '$1 == expected { found=1; exit } END { exit !found }'
+    ps -e -o pgid= 2>/dev/null | awk -v expected="$1" '$1 == expected { found=1 } END { exit !found }'
 }
 
 host_group_has_live_process() {
