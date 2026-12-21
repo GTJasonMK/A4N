@@ -3882,15 +3882,16 @@ fn server_command(
 ) -> Command {
     let server_binary = Path::new(env!("CARGO_BIN_EXE_a4n-server"));
     let prompts_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../prompts");
-    let binary_dir = server_binary
-        .parent()
-        .and_then(|path| {
-            (path.file_name().and_then(|name| name.to_str()) == Some("deps"))
-                .then(|| path.parent())
-                .flatten()
-        })
-        .or_else(|| server_binary.parent())
-        .expect("a4n-server test binary should have a parent directory");
+    let binary_dir = a4n_config::optional_non_empty_env_path(a4n_service_protocol::SIDECAR_BIN_DIR_ENV)
+        .unwrap()
+        .unwrap_or_else(|| {
+            let directory = server_binary.parent().unwrap();
+            if directory.ends_with("deps") {
+                directory.parent().unwrap().to_path_buf()
+            } else {
+                directory.to_path_buf()
+            }
+        });
     let executable = |name: &str| {
         if cfg!(feature = "test-embedded-processes") && name != "a4n-novel-planning-worker" {
             return server_binary.to_path_buf();
@@ -3918,9 +3919,9 @@ fn server_command(
         .env(
             "A4N_RUNTIME_PROFILE",
             if cfg!(feature = "embedded-capabilities") {
-                "full"
+                "full".into()
             } else {
-                "minimal"
+                std::env::var_os("A4N_RUNTIME_PROFILE").unwrap_or_else(|| "minimal".into())
             },
         )
         .env("A4N_PROMPT_SERVICE_PROMPTS_DIR", prompts_dir)

@@ -2289,6 +2289,52 @@ Nightly 的构建反馈自检曾在 Cargo 产出彩色日志时无法识别已�
 
 macOS 上一批真实启动失败的原因已从 Worker 日志确认。配置读取 Worker 在启动时需要 `A4N_PROVIDER_CREDENTIAL_KEY`。隔离 Smoke 的 CI 步骤生成独立的 32 字节 Base64 主密钥并检查输入。Linux 使用发布 Worker 复现缺钥退出及有钥健康，macOS runner 的新一轮实装还需验收。[macOS 失败日志](../../data/video-storage-boundary-20261220/ci-macos-b1/artifacts/macos-tauri-smoke/launcher.log) [隔离 Worker 回执](../../data/video-storage-boundary-20261220/mac-config-key-worker-db/command.log)
 
+`b72cdcfa` 的精确内容树通过 29,146 项 `model-full` 检查，覆盖 21 组 CLI 与 6 组 Chromium，已通过原有推送门禁快进至 `master`。默认 Core 和独立 Video Worker 构建、依赖图门禁及 67 项定向数据库和应用检查均已通过。最新整包体积仍以实际重建结果为准。[完整模型验收](../../data/vs6/data/a/model-full/report.json) [推送回执](../../data/video-storage-boundary-20261220/push.log)
+
+以 `294f3840` 的实际 Linux Core 共享库为基线，采用同一 Release 构建分组，`liba4n_db.so` 从 31,220,152 减至 30,798,632 字节。Video 数据库命名导出代码区间由 132 个减至 73 个，代码区间合计由 122,433 减至 44,919 字节。独立 Video Worker 为 12,397,040 字节，无 Core Rust 或数据库共享库依赖。两份文件合计较基线少 366,184 字节。完整离线安装器的实际压缩体积待重建。[Release 链接对照](../../data/video-storage-boundary-20261220/release-linkage-v36.json)
+
+### 2026-12-21 Canvas 仓储及节点运行合同
+
+`canvas-storage` 将画布创建、图拓扑保存、引用校验、媒体资产登记及节点产物发布限定在 Canvas Worker 构建。Core 仍可读取图版本、维护漫画和画布共用文本素材、导入导出项目历史，并回收失败的生成记录。图创建和文本素材读写复用同一项目身份查询，来源模式沿用领域合同校验。
+
+五类节点入口统一使用 `CanvasNodeApplicationInput` 和已有的 `CanvasNodeRun`。工作流和节点的图版本只保留一个来源，节点生命周期从同一目标身份计算断点键，并保存提交用户。图片、视频和编辑产物使用同一份生成规格登记、发布及一致性校验。删除 Runtime 到 Orchestrator 的重复运行参数和转换，无需调整公开命令、RPC 字段和数据库结构。
+
+候选 `1453f188` 的默认 DB、Control、Server、CLI、Tauri 及单独 Canvas Worker 编译通过。无选装特性的 3 项数据库检查、90 项 Canvas 仓储和 Worker 检查、69 项 Orchestrator 检查通过。覆盖图版本冲突、节点取消、导入映射、图执行续跑、项目归档与删除。首轮 Orchestrator 整组测试超过 60 秒，保留超时报告，按现有测试名称分批复验全部通过。[Core 检查](../../data/canvas-storage-boundary-20261221/core-database/command.log) [仓储和 Worker 检查](../../data/canvas-storage-boundary-20261221/canvas-database/command.log) [Orchestrator 复验](../../data/canvas-storage-boundary-20261221/orchestrator-database/command.log)
+
+同配置 Linux Release 组件中，Core 共享数据库库为 30,709,720 字节，较 Video v36 再减少 88,912 字节。以 `294f3840` 的实际 Core 库为基线，Canvas 数据库导出代码区间由 62 个减至 31 个。独立 Canvas Worker 为 8,647,072 字节，只链接系统 C、数学和 GCC 运行库。该批实际预编译程序及共享库通过 34 项空装 Core CLI 与 126 项临时签名选装 Canvas CLI。无 Video 包时正常生成和裁剪视频；登记、成片发布及音频导入的故障注入继续通过，恢复不增加供应商提交。[Release 对照](../../data/canvas-storage-boundary-20261221/release-linkage.json) [Core CLI](../../data/release-1453f188/cli-core/report.json) [Canvas CLI](../../data/release-1453f188/cli-canvas/report.json)
+
+### 2026-12-21 进程程序名的唯一来源
+
+全部 31 个 Worker 与 10 个 Service 均已由各自的 `binary` 声明独立启动。历史 `a4n-component-host` 仍是 workspace 成员，默认引用所有 Worker 和 Service，normal/build 依赖图包含 564 个包版本节点和 152 个 A4N crate，并保留三处启动分派和 41 个重复的 `launcher` 字段。删除该 crate、分派分支及字段后，程序定位、所有权、发布工具和测试夹具统一读取 `binary`。工作区成员由 219 个减至 218 个，原有进程组更新和回滚测试继续验证共用测试程序的监督行为。
+
+Core、Canvas、Manga、Video、Full 五个集合的选取结果、Worker、Service 和工具清单共 20 份输出全部逐字节一致。53 项 catalog、45 项 ServiceManager、15 项 Worker 注册和服务配置、19 项 Server、65 项 CLI 单测以及 61 项 Python 创建夹具、部署和发布检查通过。ServiceManager 六项既有忽略用例尚未执行。包含本节与 Canvas 改造的候选相对 `b72cdcfa` 涉及 73 个文件，净减少 624 行，整包发布与实际 Server 删除恢复测试仍在验证。[源代码候选](../../data/process-binary-identity-20261221/candidate.commit) [清单和验证目录](../../data/process-binary-identity-20261221/)
+
+### 2026-12-21 完整离线包的剩余载荷
+
+`294f3840` 的实际 Core DEB 解包文件共 185,992,925 字节，其中桌面程序 66,181,880 字节，共享数据库库 31,220,152 字节，独立迁移器 9,711,368 字节。22 份在线能力 ZIP 合计 67,885,246 字节，Qdrant 本机程序包和本地 Embedding 运行库包分别为 21,716,873 字节与 9,165,994 字节，合计占在线选装归档的 45.5%。完整离线 DEB 相较 Core 实际增加 41,016,208 字节，包含全部能力及本机运行依赖，也利用了外层统一压缩的跨文件去重。此后继续缩减 Core 业务编排和共享仓储，完整离线收益需结合独立程序及本地运行库的交付成本测量。[Core 文件清单](../../data/release-294f3840/core-deb-files.json) [实际安装器验收](../../data/release-294f3840/verification.json)
+
+### 2026-12-21 Canvas 选装与完整离线成品
+
+基于 `1453f188` 的实际 Linux Release，五份临时签名安装器通过校验。完整离线继续交付全部 22 份能力归档。单选 Canvas 的 DEB 由正式构建入口选出七份依赖归档，包括生成视频所需的 Provider 和裁剪所需的媒体运行时。安装后启动六个选装进程，Video Record Worker 不在交付闭包。完整包内选择 Canvas 时，落盘归属与单选 Canvas 离线包一致。同格式的所有安装器共有 33 个逐项哈希相同的 Core 文件。
+
+| 安装器 | 字节 | MiB |
+| --- | ---: | ---: |
+| Core DEB | 36,706,004 | 35.01 |
+| Core RPM | 37,179,741 | 35.46 |
+| Canvas 离线 DEB | 43,396,828 | 41.39 |
+| 完整离线 DEB | 77,792,112 | 74.19 |
+| 完整离线 RPM | 77,465,869 | 73.88 |
+
+75 项实际 WebKit 检查通过，覆盖空装 Core、Canvas 依赖选取、签名前端模块加载和完整 RPM 启用全部能力。相较 `294f3840`，Core DEB 和 RPM 分别减少 126,848 和 99,488 字节，完整离线分别减少 56,948 和 101,192 字节。本批主要缩小 Core 的依赖和业务归属，完整包仍装入同一批独立能力。生产信任根和默认线上能力索引仍待发布。[Linux 成品与验收记录](../../data/release-1453f188/verification.json)
+
+### 2026-12-21 Import ZIP 编译闭包
+
+文件、项目及主题导入均无密码输入。独立 Import Service 移除 ZIP 默认 AES 特性，保留现有非加密编解码。独立进程的 normal/build 依赖减少 10 个，Release 程序从 3,251,672 减至 3,239,992 字节。40 项导入测试与实际 Service 进程测试通过。新旧 Release 的六个归档输入响应逐项一致，其中 Stored、Deflate、Bzip2、Zstandard 成功，LZMA 对照夹具和密码 ZIP 保持原错误。XZ 另由导入测试覆盖。[Import 回执](../../data/import-zip-boundary-20261221/verification.json) [定向测试](../../data/import-zip-boundary-20261221/tests.log)
+
+### 2026-12-21 能力排空和持久恢复
+
+Host 重启后可从数据库恢复没有内存队列项的任务。持久终态已写入时，内存队列同步允许该项不存在；缺少执行者的取消通知返回未通知。用户取消和项目或功能包排空共用这一结果，预留任务取消，失去执行者的运行任务标为中断。15 项内存队列和 11 项隔离数据库检查通过，包含仅有持久快照的重启、预留、运行及工作流绑定。实际 Server 夹具可显式使用生产 Sidecar 配置与预编译程序目录，保留现行嵌入模式测试。[队列回执](../../data/generation-recovery-boundary-20261221/queue-tests.log) [数据库回执](../../data/generation-recovery-boundary-20261221/database/command.log)
+
 ## 12. 实施优先级
 
 按风险和收益排序：

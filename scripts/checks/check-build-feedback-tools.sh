@@ -247,7 +247,10 @@ cargo() {
             ;;
         clean)
             [[ "$CARGO_TARGET_DIR" == "$A4N_CACHE_TEST_ROOT/"* ]] || return 1
-            [[ "${RUNTIME_CLEAN_FAIL:-0}" != "1" ]] || return 11
+            if [[ "${RUNTIME_CLEAN_FAIL:-0}" == "1" ]]; then
+                echo "runtime fixture forced cache cleanup failure" >&2
+                return 11
+            fi
             rm -rf -- "$CARGO_TARGET_DIR"
             ;;
         *)

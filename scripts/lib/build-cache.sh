@@ -27,7 +27,7 @@ clean_build_cache() {
     fi
     # Cargo owns the build locks and knows how to remove its entire temporary target.
     CARGO_TARGET_DIR="$directory" CARGO_BUILD_BUILD_DIR="$directory" \
-        cargo clean --manifest-path "$manifest" --target-dir "$directory" || return
+        cargo clean --manifest-path "$manifest" --target-dir "$directory" || return 1
     if [[ -e "$directory" ]]; then
         printf 'A4N: cargo clean left temporary cache behind: %s\n' "$directory" >&2
         return 1
