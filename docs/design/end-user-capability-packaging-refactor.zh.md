@@ -2327,6 +2327,8 @@ Core、Canvas、Manga、Video、Full 五个集合的选取结果、Worker、Serv
 
 75 项实际 WebKit 检查通过，覆盖空装 Core、Canvas 依赖选取、签名前端模块加载和完整 RPM 启用全部能力。相较 `294f3840`，Core DEB 和 RPM 分别减少 126,848 和 99,488 字节，完整离线分别减少 56,948 和 101,192 字节。本批主要缩小 Core 的依赖和业务归属，完整包仍装入同一批独立能力。生产信任根和默认线上能力索引仍待发布。[Linux 成品与验收记录](../../data/release-1453f188/verification.json)
 
+同一空装 Core DEB 连接本机临时签名仓库，管理员在线选择 Canvas 时只发出七次归档下载，共 14,043,687 字节。落盘归属、文件哈希、WebKit 模块和六个选装进程均通过核对，新增 16 项原生检查。对 Core 的 33 个文件和全部选装归档的 167 个文件逐一比对 SHA-256，未发现内容完全相同的文件。进一步缩小完整包需要针对各进程的链接代码和 Qdrant、ONNX Runtime 等载荷测量。[在线下载回执](../../data/release-1453f188/native-core-deb-online-canvas/registry-archives.json) [文件去重核对](../../data/release-1453f188/exact-duplicate-files.json)
+
 ### 2026-12-21 Import ZIP 编译闭包
 
 文件、项目及主题导入均无密码输入。独立 Import Service 移除 ZIP 默认 AES 特性，保留现有非加密编解码。独立进程的 normal/build 依赖减少 10 个，Release 程序从 3,251,672 减至 3,239,992 字节。40 项导入测试与实际 Service 进程测试通过。新旧 Release 的六个归档输入响应逐项一致，其中 Stored、Deflate、Bzip2、Zstandard 成功，LZMA 对照夹具和密码 ZIP 保持原错误。XZ 另由导入测试覆盖。[Import 回执](../../data/import-zip-boundary-20261221/verification.json) [定向测试](../../data/import-zip-boundary-20261221/tests.log)
@@ -2334,6 +2336,34 @@ Core、Canvas、Manga、Video、Full 五个集合的选取结果、Worker、Serv
 ### 2026-12-21 能力排空和持久恢复
 
 Host 重启后可从数据库恢复没有内存队列项的任务。持久终态已写入时，内存队列同步允许该项不存在；缺少执行者的取消通知返回未通知。用户取消和项目或功能包排空共用这一结果，预留任务取消，失去执行者的运行任务标为中断。15 项内存队列和 11 项隔离数据库检查通过，包含仅有持久快照的重启、预留、运行及工作流绑定。实际 Server 夹具可显式使用生产 Sidecar 配置与预编译程序目录，保留现行嵌入模式测试。[队列回执](../../data/generation-recovery-boundary-20261221/queue-tests.log) [数据库回执](../../data/generation-recovery-boundary-20261221/database/command.log)
+
+新版 Server 在 Sidecar 模式通过实际删除排空及快照订阅恢复。旧 Release 在同一本机 Sidecar 复验也通过，原始失败来自 `b72cdcfa` 的 Nightly Workspace。构建反馈检查通过模拟夹具及真实 Cargo 构建，临时缓存清理失败会返回失败状态并保留子日志。`7ab06e48` 的精确内容树通过 29,146 项 `model-full`，包含 21 组 CLI 和 6 组 Chromium。按原门禁完成快进推送，并确认远端 `master` 提交。[Server 恢复回执](../../data/canvas-master-20261221/server-snapshot-fixed-db/command.log) [完整验收](../../data/ca1/data/a/model-full/report.json) [推送回执](../../data/canvas-master-20261221/push.log)
+
+### 2026-12-21 Galgame 试玩执行归属
+
+Galgame Worker 持有试玩初始化、分支条件运算、循环状态和推进。Core 继续共享图与存档的数据结构，以及读取已保存图时使用的结构校验。推进直接提交新状态，删去原先计算后被丢弃的可选边列表，响应基于实际保存的状态计算一次。运行时使用仓储已校验的图版本，存档继续使用原数据合同。
+
+候选 `3d20002a` 通过 12 项定向 Rust 检查。独立构建的 Release Worker 与 `1453f188` 的实际 Release Core 配套通过 105 项 CLI 检查，涵盖存档、分支推进、停用、重新启用和 WebGAL 导出。首跑缺少冻结源码的 AJV 依赖，复用已装前端依赖后重新验收通过。Worker 的动态依赖仅含系统 C、数学和 GCC 运行库。[定向检查](../../data/galgame-story-execution-20261221/tests.log) [Release CLI](../../data/galgame-story-execution-20261221/cli-r2/report.json)
+
+同配置 Core Release 中，`liba4n_db.so` 从 30,709,720 减到 30,654,760 字节，原有三个试玩方法的符号全部移除。Galgame Worker 从 8,768,400 增到 8,776,144 字节。两份文件合计少 47,216 字节，实际安装器增量待测。[Release 字节对照](../../data/galgame-story-execution-20261221/release-bytes.log)
+
+### 2026-12-21 ZIP 组件升级对照
+
+独立候选 `b338c3d5` 将项目自管 ZIP 统一到 9.10.0 的单一 Deflate 后端，Windows 更新器继续使用上游自带的 ZIP 4。71 项定向测试通过，实际 Import Service 可读取旧版拒绝的 LZMA 归档，其他五个对照输入的结果与旧版一致。桌面 Host 和独立 Import 的 normal/build 节点分别增加 3 和 2，Release Import 从 3,239,992 增至 3,459,256 字节。该升级保留在独立快照，便于继续验证旧归档和更新器兼容性。[测试记录](../../data/zip-backend-boundary-20261221/tests.log) [格式和体积对照](../../data/zip-backend-boundary-20261221/verification.json)
+
+### 2026-12-21 Galgame 图结构校验归属
+
+候选 `21dd3cac` 把节点图结构校验迁入 `galgame-storage` 仓储。读取保存的图、手工保存和自动发布都调用同一套规则。Worker 构造新图时省去重复校验和整图复制，WebGAL 使用仓储已校验的图。导出仍检查 WebGAL 能表示的节点及操作。写入结果从 PostgreSQL 返回值解码，剧本、页面关系和图版本在同一事务提交。
+
+34 项 Rust 检查和 114 项实际 Release CLI 通过，包含无效入口回滚已写入的剧本替换、发布故障后续跑、存档恢复和 WebGAL 导出。新版 Worker 与 `1453f188` 的 Release Core 配套运行。比较 `3d20002a` 的同配置产物，Core 共享库少 18,224 字节，Galgame Worker 少 9,728 字节。默认 Core 共享库的 Galgame 图校验和推进符号均已归零。[数据库回执](../../data/galgame-graph-storage-20261221/db-test/command.log) [Release CLI](../../data/galgame-graph-storage-20261221/cli/report.json) [Release 字节对照](../../data/galgame-graph-storage-20261221/release-bytes.log)
+
+### 2026-12-21 漫画页面校验归属
+
+候选 `9ed24257` 将分页、页纲、页内容解析和产物合并迁入现有 Manga Core。页面改编和分镜解析由选装的 `manga-storage` 仓储持有，阶段编辑、生成和仓储写入共用这些解析规则。Core 和归档导入继续校验作者保存的旧页面计划。旧计划与新分页共用一处节拍覆盖校验，借用节拍标识，避免复制整组标识。
+
+81 项定向 Rust 检查通过，另有 1 项既有用例忽略。实际旧版 Core `a111a4a8` 上的 15 项 WebKit 检查通过。签名索引只替换漫画条目，安装器提供漫画及依赖共六份归档，启动五个选装进程。安装的 0.1.1 Worker 哈希与本次独立 Release 构建一致，其动态依赖为系统 C、数学及 GCC 运行库。[测试回执](../../data/manga-page-boundary-20261221/db-tests/command.log) [旧 Core 实装回执](../../data/manga-page-boundary-20261221/previous-core-install.json)
+
+与 `21dd3cac` 的同配置 Core 比较，共享库从 30,636,536 减到 30,539,128 字节，七个漫画专用解析及校验符号归零，旧页面计划解析仍可用。独立 Manga Worker 较 `1453f188` 增 16,824 字节。三个文件以 `1453f188` 为共同基线合计少 155,752 字节，包括本节与 Galgame 两批的变化。Linux 安装器体积待按新源码复测。[Release 字节对照](../../data/manga-page-boundary-20261221/release-bytes.log)
 
 ## 12. 实施优先级
 
