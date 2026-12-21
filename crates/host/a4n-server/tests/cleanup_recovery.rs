@@ -3882,16 +3882,17 @@ fn server_command(
 ) -> Command {
     let server_binary = Path::new(env!("CARGO_BIN_EXE_a4n-server"));
     let prompts_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../prompts");
-    let binary_dir = a4n_config::optional_non_empty_env_path(a4n_service_protocol::SIDECAR_BIN_DIR_ENV)
-        .unwrap()
-        .unwrap_or_else(|| {
-            let directory = server_binary.parent().unwrap();
-            if directory.ends_with("deps") {
-                directory.parent().unwrap().to_path_buf()
-            } else {
-                directory.to_path_buf()
-            }
-        });
+    let binary_dir =
+        a4n_config::optional_non_empty_env_path(a4n_service_protocol::SIDECAR_BIN_DIR_ENV)
+            .unwrap()
+            .unwrap_or_else(|| {
+                let directory = server_binary.parent().unwrap();
+                if directory.ends_with("deps") {
+                    directory.parent().unwrap().to_path_buf()
+                } else {
+                    directory.to_path_buf()
+                }
+            });
     let executable = |name: &str| {
         if cfg!(feature = "test-embedded-processes") && name != "a4n-novel-planning-worker" {
             return server_binary.to_path_buf();
