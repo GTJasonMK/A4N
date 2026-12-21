@@ -126,12 +126,8 @@ impl NativeWorkerSettings {
                 continue;
             }
             let binary_env = stateful_worker_binary_env(&worker.metadata.name);
-            let binary = resolve_binary(
-                app,
-                &worker.metadata.binary,
-                &binary_env,
-                &config.data_dir,
-            )?;
+            let binary =
+                resolve_binary(app, &worker.metadata.binary, &binary_env, &config.data_dir)?;
             let mut command = Command::new(&binary);
             // Agent health reports a process identity, not the catalog service name.
             let worker_id = if worker.metadata.name == "agent-worker" {
