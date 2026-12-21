@@ -94,13 +94,17 @@ while IFS= read -r package; do
     service_args+=(-p "$package")
 done < <(sidecar_catalog_binaries)
 service_graph="$(cargo tree --locked "${service_args[@]}" --edges normal,build --prefix none --format '{p} [{f}]')"
-import_graph="$(cargo tree --locked -p a4n-import-service --edges normal,build --prefix none)"
+import_graph="$(cargo tree --locked -p a4n-import-service --edges normal,build --prefix none --format '{p} [{f}]')"
 if rg -q '^a4n-db v' <<<"$service_graph"$'\n'"$import_graph"; then
     printf 'Separately built Services link the shared database\n' >&2
     exit 1
 fi
 if rg -q "$external_zip_features" <<<"$service_graph"; then
     printf 'Service build includes Import-specific ZIP decoder features\n' >&2
+    exit 1
+fi
+if rg -q '^zip v.*\[[^]]*\baes-crypto\b' <<<"$import_graph"; then
+    printf 'Import Service includes unused encrypted ZIP support\n' >&2
     exit 1
 fi
 

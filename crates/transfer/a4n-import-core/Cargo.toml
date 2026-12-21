@@ -12,5 +12,5 @@ regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-# External ZIP documents can use the crate's extended decoders.
-zip = { workspace = true, features = ["default"] }
+# Import requests have no password field. Keep the unencrypted ZIP decoders.
+zip = { workspace = true, features = ["bzip2", "deflate64", "deflate", "lzma", "time", "zstd", "xz"] }
