@@ -17,11 +17,10 @@ pub(crate) use prompts::json::output_schema as prompt_output_schema;
 mod records;
 mod reference_media_generation;
 mod reference_media_rules;
+#[cfg(test)]
 mod source;
 mod tail_frame_rules;
 
-#[cfg(test)]
-mod facade_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -37,6 +36,7 @@ pub(crate) use a4n_video::ensure_provider_generation_run_updated;
 #[cfg(test)]
 pub(in crate::video) use a4n_video_contract::chapter_generation::BOUNDARY_FRAME_PROMPT_CONTRACT_VERSION;
 pub(in crate::video) use a4n_video_contract::chapter_generation::ProviderGenerationWorkflow;
+#[cfg(test)]
 pub(in crate::video) use contracts::ProjectChapterVideoSource;
 #[cfg(test)]
 pub(in crate::video) use contracts::{
@@ -50,7 +50,6 @@ pub(in crate::video) use contracts::{
 };
 pub(in crate::video) use job_status_rules::{
     active_provider_job_id, canvas_video_workflow_context, has_active_provider_job,
-    is_canvas_video_record,
 };
 pub(crate) use job_status_rules::{
     can_adopt_authoritative_video_completion, ensure_positive_generated_video_id,

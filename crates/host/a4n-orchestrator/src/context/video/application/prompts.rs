@@ -14,20 +14,6 @@ impl VideoApplication {
             .map_err(video_db_error)
     }
 
-    pub(in crate::context) async fn chapter_video_prompts_for_chapter(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        a4n_db::video::read_models::chapter_video_prompts_for_chapter(
-            self.connection(),
-            project_id,
-            chapter_id,
-        )
-        .await
-        .map_err(AppError::from)
-    }
-
     #[cfg(test)]
     pub(in crate::context) async fn update_chapter_video_prompt_with_policy_expected(
         &self,

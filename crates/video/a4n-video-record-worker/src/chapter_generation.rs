@@ -20,13 +20,13 @@ use a4n_video_contract::chapter_generation::{
 };
 use a4n_video_contract::{
     VIDEO_EXECUTION_CONTRACT_EPOCH, VideoSegmentExecutionRecipeV1, VideoSegmentGuidanceModeV1,
-    VideoSegmentPlanV2, validate_video_segment_recipes_for_plan,
-    video_segment_recipes_from_metadata,
+    VideoSegmentPlanV2, resolve_video_segment_number, validate_video_segment_recipes_for_plan,
+    video_segment_recipes_for_plan_from_metadata, video_segment_recipes_from_metadata,
 };
 use a4n_video_host_contract::VideoProviderValidationMode;
 use a4n_video_host_contract::preparation::{
     BoundaryFrameImageIds, PrepareChapterVideoInput, PreparedChapterVideo,
-    ValidateChapterVideosInput,
+    ResolveVideoSegmentRecipeInput, ResolvedVideoSegmentRecipe, ValidateChapterVideosInput,
 };
 use serde_json::{Value, json};
 
@@ -60,6 +60,73 @@ struct ChapterProviderReferences {
 }
 
 impl VideoRecordApplication {
+    pub(super) async fn resolve_video_segment_recipe(
+        &self,
+        user_id: i64,
+        input: ResolveVideoSegmentRecipeInput,
+    ) -> Result<ResolvedVideoSegmentRecipe, AppError> {
+        self.verify_editor(input.project_id, user_id).await?;
+        let source = self
+            .chapter_source(
+                input.project_id,
+                input.chapter_id,
+                "读取当前片段执行方案",
+                false,
+            )
+            .await?;
+        let source_hash = source_text_hash(&source.content);
+        let plan = a4n_db::video::read_models::chapter_video_prompt_by_id(
+            self.database.executor(),
+            input.segment_plan_prompt_id,
+        )
+        .await?
+        .ok_or_else(|| invalid_argument("共享片段规划不存在"))?;
+        a4n_db::video::read_models::validate_current_shared_segment_plan(
+            self.database.executor(),
+            &plan,
+            input.project_id,
+            input.chapter_id,
+            &source_hash,
+        )
+        .await?;
+        let style = plan
+            .style
+            .as_deref()
+            .map(str::trim)
+            .filter(|style| !style.is_empty())
+            .ok_or_else(|| invalid_argument("当前片段规划缺少 style"))?
+            .to_string();
+        let segment_number = resolve_video_segment_number(
+            plan.metadata_json.as_ref(),
+            &input.source_shot_id,
+            input.segment_index_in_shot,
+        )
+        .map_err(AppError::InvalidArgument)?;
+        let recipe =
+            video_segment_recipes_for_plan_from_metadata(plan.metadata_json.as_ref(), &style)
+                .map_err(AppError::InvalidArgument)?
+                .into_iter()
+                .find(|recipe| recipe.segment_number == segment_number)
+                .ok_or_else(|| {
+                    invalid_argument(format!("当前片段规划缺少片段 {segment_number} 的执行方案"))
+                })?;
+        let mut reference_ids = recipe.reference_image_ids.clone();
+        reference_ids.extend_from_slice(&recipe.video_library_image_ids);
+        reference_ids.sort_unstable();
+        reference_ids.dedup();
+        if !reference_ids.is_empty() {
+            a4n_db::video::read_models::video_reference_images_for_editor(
+                self.database.executor(),
+                user_id,
+                input.project_id,
+                Some(input.chapter_id),
+                Some(&serde_json::json!(reference_ids)),
+            )
+            .await?;
+        }
+        Ok(ResolvedVideoSegmentRecipe { style, recipe })
+    }
+
     pub(super) async fn prepare_chapter_video_from_records(
         &self,
         user_id: i64,

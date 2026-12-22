@@ -6,15 +6,21 @@ use a4n_api_contract::video::{GeneratedVideoSummary, generated_video_summary as 
 use a4n_db::DbHandle;
 use a4n_domain::collaboration::ProjectAccessRole;
 use a4n_video_host_contract::preparation::{
-    PrepareChapterVideoInput, PrepareVideoFrameImageInput, ValidateChapterVideosInput,
+    BeginVideoPromptWorkflowInput, PrepareChapterVideoInput, PrepareVideoFrameImageInput,
+    PrepareVideoPromptSourceInput, PrepareVideoSegmentPlanSourceInput,
+    ResolveVideoSegmentRecipeInput, ValidateChapterVideosInput, ValidateVideoPromptReferencesInput,
     VideoPreparationPort,
 };
 use a4n_video_record_worker_contract::{
-    ChapterVideosInput, LoadVideoSegmentPlanDraftInput, UpdateChapterVideoSegmentRecipeInput,
-    UpdateVideoSegmentPlanInput, VIDEO_PROMPT_CAPABILITY, VIDEO_PROMPT_DRAFT_CAPABILITY,
-    VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION, VIDEO_PROMPT_PREPARE_FRAME_IMAGE_OPERATION,
-    VIDEO_PROMPT_RECIPE_UPDATE_OPERATION, VIDEO_PROMPT_VALIDATE_BATCH_OPERATION,
-    VIDEO_RECORD_CAPABILITY, VIDEO_RECORD_LIST_OPERATION, VIDEO_RECORD_MUTATION_CAPABILITY,
+    ChapterVideosInput, CreateImportedAssemblyInsertVideoInput, CreateImportedChapterVideoInput,
+    LoadVideoSegmentPlanDraftInput, UpdateChapterVideoSegmentRecipeInput,
+    UpdateVideoSegmentPlanInput, VIDEO_PROMPT_BEGIN_WORKFLOW_OPERATION, VIDEO_PROMPT_CAPABILITY,
+    VIDEO_PROMPT_DRAFT_CAPABILITY, VIDEO_PROMPT_PREPARE_CHAPTER_OPERATION,
+    VIDEO_PROMPT_PREPARE_FRAME_IMAGE_OPERATION, VIDEO_PROMPT_PREPARE_SEGMENT_PLAN_SOURCE_OPERATION,
+    VIDEO_PROMPT_PREPARE_SOURCE_OPERATION, VIDEO_PROMPT_RECIPE_UPDATE_OPERATION,
+    VIDEO_PROMPT_RESOLVE_RECIPE_OPERATION, VIDEO_PROMPT_VALIDATE_BATCH_OPERATION,
+    VIDEO_PROMPT_VALIDATE_REFERENCES_OPERATION, VIDEO_RECORD_CAPABILITY,
+    VIDEO_RECORD_LIST_OPERATION, VIDEO_RECORD_MUTATION_CAPABILITY,
     VIDEO_RECORD_SELECT_SEGMENT_OPERATION, VIDEO_RECORD_WORKER_CONTRACT_VERSION,
     VIDEO_RECORD_WORKER_ID, VIDEO_TIMELINE_CAPABILITY, VideoSegmentSelectionInput,
     VideoSourceInput,
@@ -37,6 +43,7 @@ mod assembly;
 mod chapter_generation;
 mod final_prompt;
 mod frame_generation;
+mod imports;
 pub mod model_request;
 mod mutations;
 mod prompt_context;
@@ -160,6 +167,34 @@ impl VideoRecordWorker {
             .route(
                 "/v1/commands/video.prompt.validate_batch",
                 post(validate_chapter_videos),
+            )
+            .route(
+                "/v1/commands/video.prompt.resolve_recipe",
+                post(resolve_video_segment_recipe),
+            )
+            .route(
+                "/v1/commands/video.prompt.validate_references",
+                post(validate_video_prompt_references),
+            )
+            .route(
+                "/v1/commands/video.prompt.prepare_source",
+                post(prepare_video_prompt_source),
+            )
+            .route(
+                "/v1/commands/video.prompt.prepare_segment_plan_source",
+                post(prepare_video_segment_plan_source),
+            )
+            .route(
+                "/v1/commands/video.record.import_chapter",
+                post(create_imported_chapter_video_record),
+            )
+            .route(
+                "/v1/commands/video.record.import_assembly_insert",
+                post(create_imported_assembly_insert_video_record),
+            )
+            .route(
+                "/v1/commands/video.prompt.begin_workflow",
+                post(begin_video_prompt_workflow),
             )
             .merge(timeline_routes::routes())
             .merge(assembly::routes())
@@ -359,6 +394,134 @@ async fn validate_chapter_videos(
             .validate_chapter_videos(user_id, request.payload)
             .await
             .map_err(a4n_worker_db_adapter::map_app_error)
+    })
+    .await
+}
+
+async fn resolve_video_segment_recipe(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<ResolveVideoSegmentRecipeInput>>,
+) -> Response {
+    let database = &state.database;
+    command_response(&state, &headers, request, |request| async move {
+        validate_request(&request, VIDEO_PROMPT_RESOLVE_RECIPE_OPERATION)?;
+        validate_required_project_scope(&request, request.payload.project_id)?;
+        let user_id = request.principal.require_user_id()?;
+        VideoRecordApplication::new(database.clone())
+            .resolve_video_segment_recipe(user_id, request.payload)
+            .await
+            .map_err(a4n_worker_db_adapter::map_app_error)
+    })
+    .await
+}
+
+async fn validate_video_prompt_references(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<ValidateVideoPromptReferencesInput>>,
+) -> Response {
+    let database = &state.database;
+    command_response(&state, &headers, request, |request| async move {
+        validate_request(&request, VIDEO_PROMPT_VALIDATE_REFERENCES_OPERATION)?;
+        validate_required_project_scope(&request, request.payload.project_id)?;
+        let user_id = request.principal.require_user_id()?;
+        let input = request.payload;
+        let ids = serde_json::json!(input.reference_image_ids);
+        a4n_db::video::read_models::video_reference_images_for_editor(
+            database.executor(),
+            user_id,
+            input.project_id,
+            Some(input.chapter_id),
+            Some(&ids),
+        )
+        .await
+        .map_err(a4n_worker_db_adapter::map_app_error)?;
+        Ok(())
+    })
+    .await
+}
+
+async fn prepare_video_prompt_source(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<PrepareVideoPromptSourceInput>>,
+) -> Response {
+    let database = &state.database;
+    command_response(&state, &headers, request, |request| async move {
+        validate_request(&request, VIDEO_PROMPT_PREPARE_SOURCE_OPERATION)?;
+        validate_required_project_scope(&request, request.payload.project_id)?;
+        let user_id = request.principal.require_user_id()?;
+        VideoRecordApplication::new(database.clone())
+            .prepare_video_prompt_source(user_id, request.payload)
+            .await
+            .map_err(a4n_worker_db_adapter::map_app_error)
+    })
+    .await
+}
+
+async fn prepare_video_segment_plan_source(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<PrepareVideoSegmentPlanSourceInput>>,
+) -> Response {
+    let database = &state.database;
+    command_response(&state, &headers, request, |request| async move {
+        validate_request(&request, VIDEO_PROMPT_PREPARE_SEGMENT_PLAN_SOURCE_OPERATION)?;
+        validate_required_project_scope(&request, request.payload.project_id)?;
+        let user_id = request.principal.require_user_id()?;
+        VideoRecordApplication::new(database.clone())
+            .prepare_video_segment_plan_source(user_id, request.payload)
+            .await
+            .map_err(a4n_worker_db_adapter::map_app_error)
+    })
+    .await
+}
+
+async fn create_imported_chapter_video_record(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<CreateImportedChapterVideoInput<'static>>>,
+) -> Response {
+    command_response(&state, &headers, request, |request| {
+        state.create_imported_chapter_video_record(request)
+    })
+    .await
+}
+
+async fn create_imported_assembly_insert_video_record(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<CreateImportedAssemblyInsertVideoInput<'static>>>,
+) -> Response {
+    command_response(&state, &headers, request, |request| {
+        state.create_imported_assembly_insert_video_record(request)
+    })
+    .await
+}
+
+async fn begin_video_prompt_workflow(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<BeginVideoPromptWorkflowInput>>,
+) -> Response {
+    let database = state.database.clone();
+    command_response(&state, &headers, request, |request| async move {
+        validate_request(&request, VIDEO_PROMPT_BEGIN_WORKFLOW_OPERATION)?;
+        let user_id = request.principal.require_user_id()?;
+        let project_id =
+            request.payload.claim.run.project_id.ok_or_else(|| {
+                WorkerFailure::invalid_request("视频提示词 workflow 缺少 project_id")
+            })?;
+        validate_required_project_scope(&request, project_id)?;
+        verify_project_permission(&database, project_id, user_id, ProjectAccessRole::Editor)
+            .await?;
+        a4n_db::workflow::claim_exclusive_workflow_run_summary(
+            database.executor(),
+            request.payload.claim,
+        )
+        .await
+        .map_err(a4n_worker_db_adapter::map_workflow_write_error)
     })
     .await
 }

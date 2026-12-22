@@ -194,39 +194,10 @@ impl WorkerState {
         let input = request.payload;
         WorkerFailure::require_positive_id(input.project_id, "project_id")?;
         WorkerFailure::require_positive_id(input.chapter_id, "chapter_id")?;
-        verify_project_permission(
-            &self.database,
-            input.project_id,
-            user_id,
-            ProjectAccessRole::Editor,
-        )
-        .await?;
-        validate_video_source(
-            &self.database,
-            input.project_id,
-            input.chapter_id,
-            "查看视频提示词",
-            false,
-        )
-        .await?;
-        let prompts = a4n_db::video::read_models::chapter_video_prompts_for_chapter(
-            self.database.connection(),
-            input.project_id,
-            input.chapter_id,
-        )
-        .await
-        .map_err(a4n_worker_db_adapter::map_database_error)?;
-        let mut result = Vec::with_capacity(prompts.len());
-        for prompt in prompts {
-            let prompt = a4n_db::video::read_models::with_video_plan_source_sync(
-                self.database.connection(),
-                prompt,
-            )
+        VideoRecordApplication::new(self.database.clone())
+            .list_video_prompt_summaries(user_id, input.project_id, input.chapter_id)
             .await
-            .map_err(video_error)?;
-            result.push(ChapterVideoPromptSummary::from(&prompt));
-        }
-        Ok(result)
+            .map_err(a4n_worker_db_adapter::map_app_error)
     }
 
     pub(super) async fn validate_source(

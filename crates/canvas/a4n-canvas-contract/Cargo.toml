@@ -9,6 +9,7 @@ a4n-api-contract = { workspace = true }
 a4n-domain = { workspace = true }
 a4n-error = { workspace = true, default-features = true }
 a4n-media-contract = { workspace = true }
+a4n-video-host-contract = { workspace = true }
 a4n-video-sidecar-contract = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }

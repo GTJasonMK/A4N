@@ -23,6 +23,20 @@ pub trait VideoMediaApplicationPort: Send + Sync {
         video_id: i64,
         input: UpdateGeneratedVideoInput,
     ) -> Result<GeneratedVideoSummary, a4n_error::AppError>;
+
+    async fn prepare_trim(
+        &self,
+        user_id: i64,
+        video_id: i64,
+        start_secs: f32,
+        end_secs: f32,
+    ) -> Result<VideoTrimPlan, a4n_error::AppError>;
+
+    async fn create_trimmed_record(
+        &self,
+        user_id: i64,
+        plan: VideoTrimPlan,
+    ) -> Result<GeneratedVideoSummary, a4n_error::AppError>;
 }
 
 /// Chapter records and segment adoption owned by the Video capability.
@@ -53,6 +67,7 @@ pub trait VideoChapterRecordApplicationPort: Send + Sync {
 pub trait ChapterVideoImportApplicationPort: Send + Sync {
     async fn create_imported_chapter_video_record(
         &self,
+        user_id: i64,
         project_id: i64,
         chapter_id: i64,
         prompt_id: i64,
@@ -90,26 +105,10 @@ pub trait AssemblyVideoImportApplicationPort: Send + Sync {
 pub trait CanvasVideoImportApplicationPort: Send + Sync {
     async fn create_imported_canvas_video_record(
         &self,
+        user_id: i64,
         project_id: i64,
         facts: a4n_video_host_contract::ImportedVideoRecordFacts<'_>,
-    ) -> Result<VideoImportRecordSummary, a4n_error::AppError>;
-}
-
-/// Host-facing video trim boundary.
-#[async_trait::async_trait]
-pub trait VideoTrimApplicationPort: Send + Sync {
-    async fn prepare_trim(
-        &self,
-        user_id: i64,
-        video_id: i64,
-        start_secs: f32,
-        end_secs: f32,
-    ) -> Result<VideoTrimPlan, a4n_error::AppError>;
-
-    async fn create_trimmed_record(
-        &self,
-        plan: VideoTrimPlan,
-    ) -> Result<GeneratedVideoSummary, a4n_error::AppError>;
+    ) -> Result<i64, a4n_error::AppError>;
 }
 
 /// Host-facing Assembly postprocess boundary.

@@ -320,20 +320,24 @@ def verify_video_worker_lifecycle(cli: Cli, binaries: Path, video_file: Path) ->
         return operation
 
     project = call("create_canvas_project", {"input": {"title": "shared video record ownership"}})
-    imported = call("import_canvas_media", {"input": {
-        "project_id": project["id"], "media_kind": "video", "file_name": "shared-video.mp4",
-        "mime_type": "video/mp4", "data_base64": base64.b64encode(video_file.read_bytes()).decode(),
-    }})
-    video_id = imported["video"]["id"]
+    video_bytes = video_file.read_bytes()
 
-    def playback_hash():
+    def import_video(name):
+        imported = call("import_canvas_media", {"input": {
+            "project_id": project["id"], "media_kind": "video", "file_name": name,
+            "mime_type": "video/mp4", "data_base64": base64.b64encode(video_bytes).decode(),
+        }})
+        return imported["video"]["id"]
+
+    def playback_hash(video_id):
         playback = call("load_video_playback_data", {"videoId": video_id})
         content = base64.b64decode(playback["data_base64"], validate=True)
         if not content or playback["mime_type"] != "video/mp4":
             raise RunnerError("Canvas 视频没有返回有效播放数据")
         return hashlib.sha256(content).hexdigest()
 
-    expected = playback_hash()
+    video_id = import_video("shared-video.mp4")
+    expected = playback_hash(video_id)
     video_worker = binaries / "a4n-video-record-worker"
     media_worker = binaries / "a4n-artifact-media-worker"
     video_pid = unique_process_id(video_worker)
@@ -344,7 +348,10 @@ def verify_video_worker_lifecycle(cli: Cli, binaries: Path, video_file: Path) ->
     disabled = lifecycle("disable")
     secure_json(video_file.parent / "shared-video-worker-disabled.json", {**evidence, "operation": disabled})
     try:
-        actual = playback_hash()
+        actual = playback_hash(video_id)
+        imported_while_disabled = import_video("canvas-only.mp4")
+        if imported_while_disabled == video_id or playback_hash(imported_while_disabled) != hashlib.sha256(video_bytes).hexdigest():
+            raise RunnerError("停用 Video 后导入的 Canvas 视频记录或播放字节不一致")
         if process_ids(video_worker):
             raise RunnerError("停用 Video 后导演 Worker 仍然在运行")
         if actual != expected or unique_process_id(media_worker) != media_pid:
@@ -355,6 +362,7 @@ def verify_video_worker_lifecycle(cli: Cli, binaries: Path, video_file: Path) ->
     if restarted_pid == video_pid or unique_process_id(media_worker) != media_pid:
         raise RunnerError("重新启用 Video 时 Worker 生命周期错误")
     return {"success": True, "project_id": project["id"], "video_id": video_id,
+            "imported_while_disabled": imported_while_disabled,
             "playback_sha256": expected, "video_pid": video_pid, "media_pid": media_pid,
             "restarted_video_pid": restarted_pid,
             "disable_operation": disabled["operation_id"], "enable_operation": enabled["operation_id"]}

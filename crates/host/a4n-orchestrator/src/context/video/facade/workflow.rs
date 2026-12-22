@@ -3,40 +3,6 @@
 use super::*;
 
 impl OrchestratorContext {
-    /// 章节视频提示词生成：校验后创建 workflow_run（RUNNING）。
-    /// Host 仍负责 LLM 分阶段与提示词落库。
-    pub(crate) async fn begin_video_prompt_workflow_validated(
-        &self,
-        workflow_kind: &str,
-        project_id: i64,
-        chapter_id: i64,
-        workflow_mode: &str,
-        workflow_step_key: &str,
-        source: &crate::video::ChapterVideoSource,
-        options: &crate::video::ChapterVideoPromptOptions,
-        active_task_id: &str,
-        root_project_id: i64,
-        retry_of_task_id: Option<&str>,
-    ) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError> {
-        let (input, _fingerprint) = crate::video::video_prompt_workflow_run_input(
-            workflow_kind,
-            project_id,
-            chapter_id,
-            workflow_mode,
-            workflow_step_key,
-            source,
-            options,
-            active_task_id,
-            root_project_id,
-        )
-        .map_err(AppError::InvalidArgument)?;
-        self.claim_exclusive_workflow_run(crate::workflow::ClaimExclusiveWorkflowRunInput {
-            run: input,
-            resume_from_task_id: retry_of_task_id.map(str::to_owned),
-        })
-        .await
-    }
-
     /// 视频 provider 进度：校验后创建/恢复 RUNNING workflow_run。
     pub(crate) async fn begin_video_provider_progress_workflow_validated(
         &self,

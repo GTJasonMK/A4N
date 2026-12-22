@@ -59,7 +59,7 @@ pub struct PreparedAssemblyPushRecord {
     pub push_index: i32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoImportRecordSummary {
     pub id: i64,
     pub project_id: i64,
@@ -86,12 +86,12 @@ pub struct CanvasFramePlan {
     pub timestamp: f32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VideoTrimPlan {
     pub source: GeneratedVideoSummary,
     pub start_secs: f32,
     pub end_secs: f32,
-    pub target_workflow_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

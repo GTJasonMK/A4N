@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+#[cfg(test)]
 use a4n_domain::chapter::ChapterRecord;
 use a4n_domain::prompt_language::PromptOutputLanguage;
 use a4n_progress::{ProgressPhaseKind, ProgressSeverity};
@@ -115,6 +116,7 @@ pub(crate) struct ChapterVideoSource {
     pub(super) analysis: Option<Value>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectChapterVideoSource {
     pub(super) chapter: ChapterRecord,

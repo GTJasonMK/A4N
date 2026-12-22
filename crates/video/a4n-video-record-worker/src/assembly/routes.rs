@@ -2,13 +2,12 @@ use a4n_api_contract::video::{
     VideoAssemblyPlanningApplicationPort, VideoAssemblyPostprocessApplicationPort,
     VideoAssemblyPushApplicationPort,
 };
-use a4n_video_host_contract::preparation::{PrepareAssemblyInsertInput, VideoPreparationPort};
 use a4n_video_record_worker_contract::{
     AssemblyPostprocessEditRecordInput, AssemblyPushStatusInput, AssemblyRecordsInput,
     CreateAssemblyPushRecordInput, PrepareAssemblyPostprocessEditInput,
     VIDEO_ASSEMBLY_CREATE_POSTPROCESS_OPERATION, VIDEO_ASSEMBLY_CREATE_PUSH_OPERATION,
-    VIDEO_ASSEMBLY_PREPARE_INSERT_OPERATION, VIDEO_ASSEMBLY_PREPARE_POSTPROCESS_OPERATION,
-    VIDEO_ASSEMBLY_RECORDS_OPERATION, VIDEO_ASSEMBLY_UPDATE_PUSH_STATUS_OPERATION, WorkerEnvelope,
+    VIDEO_ASSEMBLY_PREPARE_POSTPROCESS_OPERATION, VIDEO_ASSEMBLY_RECORDS_OPERATION,
+    VIDEO_ASSEMBLY_UPDATE_PUSH_STATUS_OPERATION, WorkerEnvelope,
 };
 use a4n_worker_contract::validate_optional_project_scope;
 use a4n_worker_db_adapter::map_app_error;
@@ -24,10 +23,6 @@ pub(crate) fn routes() -> Router<WorkerState> {
         .route(
             &format!("/v1/commands/{VIDEO_ASSEMBLY_RECORDS_OPERATION}"),
             post(records),
-        )
-        .route(
-            &format!("/v1/commands/{VIDEO_ASSEMBLY_PREPARE_INSERT_OPERATION}"),
-            post(prepare_insert),
         )
         .route(
             &format!("/v1/commands/{VIDEO_ASSEMBLY_PREPARE_POSTPROCESS_OPERATION}"),
@@ -58,23 +53,6 @@ async fn records(
         let user_id = request.principal.require_user_id()?;
         VideoRecordApplication::new(state.database.clone())
             .assembly_records(user_id, request.payload)
-            .await
-            .map_err(map_app_error)
-    })
-    .await
-}
-
-async fn prepare_insert(
-    State(state): State<WorkerState>,
-    headers: HeaderMap,
-    Json(request): Json<WorkerEnvelope<PrepareAssemblyInsertInput>>,
-) -> Response {
-    command_response(&state, &headers, request, |request| async {
-        validate_request(&request, VIDEO_ASSEMBLY_PREPARE_INSERT_OPERATION)?;
-        validate_required_project_scope(&request, request.payload.project_id)?;
-        let user_id = request.principal.require_user_id()?;
-        VideoRecordApplication::new(state.database.clone())
-            .prepare_assembly_insert(user_id, request.payload)
             .await
             .map_err(map_app_error)
     })

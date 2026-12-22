@@ -147,6 +147,10 @@ bundle_output_dir="$CARGO_TARGET_DIR${TARGET_TRIPLE:+/$TARGET_TRIPLE}"
 if [[ -z "$TARGET_TRIPLE" ]]; then
     TARGET_TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
 fi
+if ! $BUNDLE_DEBUG && ! $BUNDLE_ONLY && [[ "$TARGET_TRIPLE" == x86_64-unknown-linux-gnu ]] \
+    && [[ -z "${CARGO_PROFILE_RELEASE_OPT_LEVEL:-}" ]]; then
+    CARGO_BUILD_ARGS+=(--config 'profile.release.opt-level="z"')
+fi
 if [[ -n "$OFFLINE_CAPABILITIES" && "$PACKAGE_SET" != core ]]; then
     die "--offline-capabilities 需要 --package-set core，以免重复交付能力程序"
 fi

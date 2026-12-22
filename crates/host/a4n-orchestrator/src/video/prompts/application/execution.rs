@@ -68,7 +68,6 @@ impl OrchestratorContext {
         chunks: Option<VideoPromptChunk<'_>>,
         cancel_token: CancellationToken,
     ) -> Result<Vec<ChapterVideoPromptSummary>, AppError> {
-        report_progress(&mut progress, 0, 100, "正在检查章节和生成参数")?;
         check_cancelled(&cancel_token)?;
         let spec = generation_spec(stage);
         let prepared = self
@@ -114,19 +113,10 @@ impl OrchestratorContext {
             current: "video_prompt_generation_without_root_project".to_string(),
             operation: "启动视频提示词工作流".to_string(),
         })?;
-        self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
+        let segment_recipe = self
+            .resolve_segment_recipe_options(user_id, project_id, chapter_id, stage, &mut options)
             .await?;
-        let (source_bundle, segment_recipe) = futures::join!(
-            self.project_chapter_video_source(project_id, chapter_id, spec.operation, true),
-            self.resolve_segment_recipe_options(project_id, chapter_id, stage, &mut options),
-        );
-        let source_bundle = source_bundle?;
-        if source_bundle.source.content.trim().is_empty() {
-            return Err(AppError::InvalidArgument(
-                spec.empty_content_message.to_string(),
-            ));
-        }
-        let segment_recipe = segment_recipe?;
+        let has_segment_recipe = segment_recipe.is_some();
         let workflow_mode = ensure_video_workflow_mode_for_stage(&options, stage)?;
         let mut options = validate_generate_prompt_options(options, &workflow_mode)?;
         options.target_shot_number = segment_recipe.as_ref().map(|recipe| recipe.segment_number);
@@ -139,38 +129,84 @@ impl OrchestratorContext {
                     Ok::<Option<VideoProviderConfig>, AppError>(None)
                 }
             },
-            self.verify_video_reference_image_access(
-                user_id,
-                project_id,
-                chapter_id,
-                &options.reference_image_ids,
-            ),
+            async {
+                if has_segment_recipe {
+                    Ok(())
+                } else {
+                    self.video_preparation
+                        .validate_video_prompt_references(
+                            user_id,
+                            a4n_video_host_contract::preparation::ValidateVideoPromptReferencesInput {
+                                project_id,
+                                chapter_id,
+                                reference_image_ids: options.reference_image_ids.clone(),
+                            },
+                        )
+                        .await
+                }
+            },
         );
         let config = config?;
         reference_access?;
         if let Some(config) = config {
             apply_duration_capability(&config, &mut options)?;
         }
-        let variables = build_video_prompt_vars(
+        let source_bundle = self
+            .video_preparation
+            .prepare_video_prompt_source(
+                user_id,
+                a4n_video_host_contract::preparation::PrepareVideoPromptSourceInput {
+                    project_id,
+                    chapter_id,
+                    writable: true,
+                    duration_secs_options: options.duration_secs_options.clone(),
+                    duration_capability: options
+                        .duration_capability
+                        .as_ref()
+                        .map(|capability| capability.to_prompt_json()),
+                    video_library_image_ids: options.video_library_image_ids.clone(),
+                },
+            )
+            .await?;
+        let source = ChapterVideoSource {
+            content: source_bundle.source.content.into_owned(),
+            summary: source_bundle.source.summary.map(|value| value.into_owned()),
+            analysis: source_bundle
+                .source
+                .analysis
+                .map(|value| value.into_owned()),
+        };
+        if source.content.trim().is_empty() {
+            return Err(AppError::InvalidArgument(
+                spec.empty_content_message.to_string(),
+            ));
+        }
+        let variables = source_bundle.variables;
+        let (workflow_input, _) = crate::video::video_prompt_workflow_run_input(
+            spec.workflow_kind,
             project_id,
             chapter_id,
-            &source_bundle.chapter,
-            &source_bundle.source,
+            &workflow_mode,
+            spec.workflow_step_key,
+            &source,
             &options,
-        )?;
+            &active_task_id,
+            root_project_id,
+        )
+        .map_err(AppError::InvalidArgument)?;
         let workflow_run = self
-            .begin_video_prompt_workflow_validated(
-                spec.workflow_kind,
-                project_id,
-                chapter_id,
-                &workflow_mode,
-                spec.workflow_step_key,
-                &source_bundle.source,
-                &options,
-                &active_task_id,
-                root_project_id,
-                retry_of_task_id.as_deref(),
+            .video_preparation
+            .begin_video_prompt_workflow(
+                user_id,
+                a4n_video_host_contract::preparation::BeginVideoPromptWorkflowInput {
+                    claim: a4n_domain::workflow::ClaimExclusiveWorkflowRunInput {
+                        run: workflow_input,
+                        resume_from_task_id: retry_of_task_id,
+                    },
+                },
             )
+            .await?;
+        self.refresh_generation_session_after_workflow_binding(&workflow_run)
             .await?;
         options.workflow_run_id = Some(workflow_run.id);
         Ok(PreparedGeneration {
@@ -178,7 +214,7 @@ impl OrchestratorContext {
             project_id,
             chapter_id,
             workflow_mode,
-            source: source_bundle.source,
+            source,
             variables,
             options,
             workflow_run_id: workflow_run.id,
@@ -187,6 +223,7 @@ impl OrchestratorContext {
 
     async fn resolve_segment_recipe_options(
         &self,
+        user_id: i64,
         project_id: i64,
         chapter_id: i64,
         stage: PromptGenerationStage,
@@ -205,35 +242,26 @@ impl OrchestratorContext {
                 "target_narrative_unit_index 只能用于生成片段规划".to_string(),
             ));
         }
-        let plan_id = options.segment_plan_prompt_id.ok_or_else(|| {
+        let segment_plan_prompt_id = options.segment_plan_prompt_id.ok_or_else(|| {
             AppError::InvalidArgument("片段卡片生成必须明确提供 segment_plan_prompt_id".to_string())
         })?;
-        let plan = self
-            .require_current_shared_segment_plan(project_id, chapter_id, plan_id)
-            .await?;
-        let plan_style = plan
-            .style
-            .as_deref()
-            .map(str::trim)
-            .filter(|style| !style.is_empty())
-            .ok_or_else(|| AppError::InvalidArgument("当前片段规划缺少 style".to_string()))?;
         let target_segment = options.target_segment.as_ref().ok_or_else(|| {
             AppError::InvalidArgument("片段卡片生成必须明确提供稳定片段目标".to_string())
         })?;
-        let target = resolve_video_segment_number(
-            plan.metadata_json.as_ref(),
-            &target_segment.source_shot_id,
-            target_segment.segment_index_in_shot,
-        )
-        .map_err(AppError::InvalidArgument)?;
-        let recipe =
-            video_segment_recipes_for_plan_from_metadata(plan.metadata_json.as_ref(), plan_style)
-                .map_err(AppError::InvalidArgument)?
-                .into_iter()
-                .find(|recipe| recipe.segment_number == target)
-                .ok_or_else(|| {
-                    AppError::InvalidArgument(format!("当前片段规划缺少片段 {target} 的执行方案"))
-                })?;
+        let resolved = self
+            .video_preparation
+            .resolve_video_segment_recipe(
+                user_id,
+                a4n_video_host_contract::preparation::ResolveVideoSegmentRecipeInput {
+                    project_id,
+                    chapter_id,
+                    segment_plan_prompt_id,
+                    source_shot_id: target_segment.source_shot_id.clone(),
+                    segment_index_in_shot: target_segment.segment_index_in_shot,
+                },
+            )
+            .await?;
+        let recipe = resolved.recipe;
         if recipe.workflow_mode == VideoSegmentWorkflowModeV1::ReferenceMedia {
             return Err(AppError::InvalidArgument(
                 "参考媒体方案应直接使用参考媒体生成入口，不能生成普通帧或视频提示词".to_string(),
@@ -260,7 +288,7 @@ impl OrchestratorContext {
             ));
         }
         options.workflow_mode = Some(recipe.workflow_mode.as_str().to_string());
-        options.style.clone_from(&recipe.style);
+        options.style = resolved.style;
         options
             .prompt_output_language
             .clone_from(&recipe.prompt_output_language);
@@ -326,41 +354,19 @@ impl OrchestratorContext {
         }
     }
 
-    pub async fn list_chapter_video_prompts_validated(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<Vec<ChapterVideoPromptSummary>, AppError> {
-        self.verify_project_permission(project_id, user_id, ProjectAccessRole::Editor)
-            .await?;
-        self.project_chapter_video_source(project_id, chapter_id, "查看视频提示词", false)
-            .await?;
-        let mut result = Vec::new();
-        for row in self
-            .chapter_video_prompts_for_chapter(project_id, chapter_id)
-            .await?
-        {
-            let row = a4n_db::video::read_models::with_video_plan_source_sync(
-                self.database.executor(),
-                row,
-            )
-            .await
-            .map_err(video_db_error)?;
-            result.push(ChapterVideoPromptSummary::from(&row));
-        }
-        Ok(result)
-    }
-
     #[cfg(test)]
     pub(in crate::video) async fn current_shared_segment_plan(
         &self,
         project_id: i64,
         chapter_id: i64,
     ) -> Result<ChapterVideoPromptRecord, AppError> {
-        let source_hash = self
-            .current_video_source_hash(project_id, chapter_id)
-            .await?;
+        let source_hash = a4n_domain::source_text_hash(
+            &self
+                .project_chapter_video_source(project_id, chapter_id, "读取当前共享片段规划", false)
+                .await?
+                .source
+                .content,
+        );
         a4n_db::video::read_models::completed_shared_segment_plan_for_source_hash(
             self.database.executor(),
             project_id,
@@ -369,76 +375,5 @@ impl OrchestratorContext {
         )
         .await?
         .ok_or_else(|| AppError::InvalidArgument("当前章节没有可用的共享片段规划".to_string()))
-    }
-
-    pub(in crate::video) async fn require_current_shared_segment_plan(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-        prompt_id: i64,
-    ) -> Result<ChapterVideoPromptRecord, AppError> {
-        let (prompt_result, current_source_hash_result) = futures::join!(
-            self.chapter_video_prompt(prompt_id),
-            self.current_video_source_hash(project_id, chapter_id),
-        );
-        let prompt = prompt_result?;
-        a4n_db::video::read_models::validate_current_shared_segment_plan(
-            self.database.executor(),
-            &prompt,
-            project_id,
-            chapter_id,
-            &current_source_hash_result?,
-        )
-        .await?;
-        self.with_video_plan_source_sync(prompt).await
-    }
-
-    async fn with_video_plan_source_sync(
-        &self,
-        row: ChapterVideoPromptRecord,
-    ) -> Result<ChapterVideoPromptRecord, AppError> {
-        a4n_db::video::read_models::with_video_plan_source_sync(self.database.executor(), row)
-            .await
-            .map_err(video_db_error)
-    }
-
-    async fn current_video_source_hash(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<String, AppError> {
-        Ok(source_content_sha256(
-            &self
-                .project_chapter_video_source(project_id, chapter_id, "读取当前共享片段规划", false)
-                .await?
-                .source
-                .content,
-        ))
-    }
-
-    async fn verify_video_reference_image_access(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        chapter_id: i64,
-        reference_image_ids: &[i64],
-    ) -> Result<(), AppError> {
-        if reference_image_ids.is_empty() {
-            return Ok(());
-        }
-        let project_ids = self
-            .validated_video_reference_images(
-                project_id,
-                Some(chapter_id),
-                Some(&json!(reference_image_ids)),
-            )
-            .await?
-            .into_iter()
-            .map(|image| image.project_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        self.verify_project_permissions(&project_ids, user_id, ProjectAccessRole::Editor)
-            .await
     }
 }

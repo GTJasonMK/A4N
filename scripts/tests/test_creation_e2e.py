@@ -35,10 +35,12 @@ class CreationAcceptanceTest(unittest.TestCase):
     def test_video_acceptance_stops_the_director_and_preserves_media_playback(self):
         directory = self.scratch()
         video = directory / "fixture.mp4"
-        video.write_bytes(b"fixture video")
+        video.write_bytes(b"video")
         responses = [{"id": 1}, {"video": {"id": 2}},
                      {"data_base64": "dmlkZW8=", "mime_type": "video/mp4"},
                      {"state": "completed", "operation_id": "disable"},
+                     {"data_base64": "dmlkZW8=", "mime_type": "video/mp4"},
+                     {"video": {"id": 3}},
                      {"data_base64": "dmlkZW8=", "mime_type": "video/mp4"},
                      {"state": "completed", "operation_id": "enable"}]
         with patch("run_creation_e2e.checked", side_effect=[({"data": value}, {}) for value in responses]) as request, \
@@ -51,7 +53,8 @@ class CreationAcceptanceTest(unittest.TestCase):
         self.assertEqual(report["restarted_video_pid"], 44)
         self.assertEqual(report["disable_operation"], "disable")
         self.assertEqual(report["enable_operation"], "enable")
-        self.assertEqual([call.args[1][1] for call in request.call_args_list].count("load_video_playback_data"), 2)
+        self.assertEqual(report["imported_while_disabled"], 3)
+        self.assertEqual([call.args[1][1] for call in request.call_args_list].count("load_video_playback_data"), 3)
 
     def test_startup_failure_wrapper_requires_explicit_repair_and_preserves_arguments(self):
         directory = self.scratch() / "worker's files"

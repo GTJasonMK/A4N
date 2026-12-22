@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use a4n_domain::source_text_hash;
 use a4n_domain::video_prompt::ChapterVideoPromptRecord;
 use a4n_error::AppError;
 use a4n_video_host_contract::segment_plan::{
@@ -13,7 +14,6 @@ use crate::video::prompts::generation::frame_prompts::{
 };
 
 use super::contracts::SharedSegmentPlanInput;
-use super::shooting_script_source::prepare_segment_plan_source;
 
 pub(in crate::video::prompts::generation::frame_prompts) async fn generate_shared_segment_plan(
     input: SharedSegmentPlanInput<'_, '_>,
@@ -46,14 +46,18 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_share
         video_library_image_ids,
         ..
     } = options;
-    let prepared = prepare_segment_plan_source(
-        service,
-        project_id,
-        chapter_id,
-        source.content,
-        target_narrative_unit_index,
-    )
-    .await?;
+    let prepared = service
+        .video_preparation
+        .prepare_video_segment_plan_source(
+            user_id,
+            a4n_video_host_contract::preparation::PrepareVideoSegmentPlanSourceInput {
+                project_id,
+                chapter_id,
+                source_content_sha256: source_text_hash(source.content),
+                target_narrative_unit_index,
+            },
+        )
+        .await?;
     let workflow_run_id = a4n_db::workflow::required_llm_call_workflow_run_id(
         workflow_run_id,
         VIDEO_SEGMENT_PLAN_WORKFLOW_KIND,
@@ -69,7 +73,7 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_share
             project_id,
             workflow_run_id,
             shot_ids: prepared
-                .script
+                .shooting_script
                 .scenes
                 .iter()
                 .flat_map(|scene| &scene.shots)
@@ -97,8 +101,8 @@ pub(in crate::video::prompts::generation::frame_prompts) async fn generate_share
                 variables: Cow::Borrowed(variables),
                 reference_image_ids: Cow::Owned(reference_image_ids),
                 video_library_image_ids: Cow::Owned(video_library_image_ids),
-                shooting_script_identity: Cow::Borrowed(&prepared.identity),
-                shooting_script: Cow::Borrowed(&prepared.script),
+                shooting_script_identity: Cow::Borrowed(&prepared.shooting_script_identity),
+                shooting_script: Cow::Borrowed(&prepared.shooting_script),
                 source_shot_order: Cow::Owned(prepared.source_shot_order),
                 source_complete: prepared.source_complete,
                 regenerate_existing,

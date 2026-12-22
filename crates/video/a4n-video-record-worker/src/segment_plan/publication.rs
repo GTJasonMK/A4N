@@ -8,7 +8,7 @@ use a4n_domain::{
         ChapterVideoPromptSyncPolicy, PROMPT_TYPE_FRAME_SEGMENT_PLAN,
         PreparedVideoPromptGenerationTrace, STATUS_COMPLETED, WORKFLOW_MODE_SHARED_SEGMENT_PLAN,
     },
-    workflow::{WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_RUNNING},
+    workflow::{WORKFLOW_STATUS_COMPLETED, WORKFLOW_STATUS_RUNNING, WorkflowRunSummary},
 };
 use a4n_error::AppError;
 use a4n_video_contract::{
@@ -139,7 +139,7 @@ pub(super) fn published_segment_plan_from_records(
 }
 
 pub(super) fn require_segment_plan_run(
-    run: &a4n_db_models::models::generation::workflow_run::Model,
+    run: &WorkflowRunSummary,
     project_id: i64,
     chapter_id: i64,
 ) -> Result<(), AppError> {
@@ -180,7 +180,7 @@ impl VideoRecordApplication {
             .map_err(VideoDbError::from)?;
         a4n_db::video::prompts::consistency::lock_chapter_video_prompt_scope(&txn, chapter_id)
             .await?;
-        let run = workflow::locked_workflow_run_by_id(&txn, workflow_run_id).await?;
+        let run = workflow::locked_workflow_run_summary_by_id(&txn, workflow_run_id).await?;
         require_segment_plan_run(&run, project_id, chapter_id)?;
         Ok(txn)
     }

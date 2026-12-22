@@ -8,7 +8,7 @@ use a4n_db::project::{
 };
 use a4n_db::scene_profile::SceneProfileDbError;
 use a4n_db::video::VideoDbError;
-use a4n_db::workflow::WorkflowReadError;
+use a4n_db::workflow::{WorkflowReadError, WorkflowWriteError};
 use a4n_error::AppError;
 use a4n_worker_contract::WorkerFailure;
 
@@ -170,6 +170,18 @@ pub fn map_workflow_read_error_as_conflict(error: WorkflowReadError) -> WorkerFa
 
 pub fn map_workflow_read_error_as_invalid_request(error: WorkflowReadError) -> WorkerFailure {
     map_workflow_read_error(error, InvalidDataPolicy::InvalidRequest)
+}
+
+pub fn map_workflow_write_error(error: WorkflowWriteError) -> WorkerFailure {
+    match error {
+        WorkflowWriteError::InvalidArgument(message) => WorkerFailure::invalid_request(message),
+        WorkflowWriteError::NotFound(message) => WorkerFailure::not_found(message),
+        WorkflowWriteError::InvalidData(message) => WorkerFailure::conflict(message),
+        WorkflowWriteError::StatusConflict { current, operation } => {
+            WorkerFailure::conflict(format!("{current}: {operation}"))
+        }
+        WorkflowWriteError::Database(error) => map_database_error(error),
+    }
 }
 
 fn map_workflow_read_error(

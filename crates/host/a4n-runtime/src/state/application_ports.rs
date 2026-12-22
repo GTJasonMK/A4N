@@ -82,6 +82,8 @@ pub struct CanvasApplicationPorts {
     pub result_node_application: Arc<dyn a4n_canvas_contract::CanvasResultNodeApplicationPort>,
     pub image_import_application: Arc<dyn a4n_canvas_contract::CanvasImageImportApplicationPort>,
     pub video_import_application: Arc<dyn a4n_canvas_contract::CanvasVideoImportApplicationPort>,
+    pub video_import_record_application:
+        Arc<dyn a4n_api_contract::video::CanvasVideoImportApplicationPort>,
     pub media_import_authorization:
         Arc<dyn a4n_canvas_contract::CanvasMediaImportAuthorizationPort>,
     pub graph_preparation_application:
@@ -102,9 +104,6 @@ pub struct VideoApplicationPorts {
         Arc<dyn a4n_api_contract::video::ReferenceMediaVideoImportApplicationPort>,
     pub assembly_import_application:
         Arc<dyn a4n_api_contract::video::AssemblyVideoImportApplicationPort>,
-    pub canvas_import_application:
-        Arc<dyn a4n_api_contract::video::CanvasVideoImportApplicationPort>,
-    pub trim_application: Arc<dyn a4n_api_contract::video::VideoTrimApplicationPort>,
     pub assembly_planning_application:
         Arc<dyn a4n_api_contract::video::VideoAssemblyPlanningApplicationPort>,
     pub assembly_push_application:

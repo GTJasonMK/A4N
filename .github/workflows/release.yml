@@ -186,9 +186,6 @@ jobs:
           if [[ "$DESKTOP_INSTALLERS" == dmg ]]; then
             core_bundles=app,dmg
           fi
-          if [[ "$DESKTOP_PLATFORM" == linux-x86_64 ]]; then
-            export CARGO_PROFILE_RELEASE_OPT_LEVEL=z
-          fi
           build=(./scripts/dev/build-tauri-bundle.sh --target "$DESKTOP_TARGET" --package-set core --release)
           "${build[@]}" --no-build-sidecars --bundles "$core_bundles"
           collect_installers core "$output" ""

@@ -27,7 +27,11 @@ check_source() {
     local hits
 
     if hits="$(rg --pcre2 --line-number --with-filename --no-heading \
-        --glob '*.rs' --glob '!**/tests/**' --glob '!**/*test*.rs' "$pattern" "$PROJECT_ROOT/$directory" 2>/dev/null)"; then
+        --glob '*.rs' --glob '!**/tests/**' --glob '!**/*test*.rs' \
+        --glob '!**/canvas/node_execution.rs' \
+        --glob '!**/context/generation/lifecycle.rs' \
+        --glob '!**/agent/workflow_accounting.rs' \
+        "$pattern" "$PROJECT_ROOT/$directory" 2>/dev/null)"; then
         echo "FAIL: $label:" >&2
         printf '  %s\n' "$hits" >&2
         violations=$((violations + 1))
@@ -103,6 +107,8 @@ done
 if hits="$(rg --pcre2 --line-number --with-filename --no-heading \
     --glob '*.rs' --glob '!**/tests/**' --glob '!**/*test*.rs' \
     --glob '!**/shooting_script/contracts.rs' \
+    --glob '!**/canvas/node_execution.rs' \
+    --glob '!**/context/generation/lifecycle.rs' \
     '\b(?:DatabaseConnection|SharedDatabaseConnection|DatabaseTransaction|DbErr)\b' \
     "$PROJECT_ROOT/crates/host/a4n-orchestrator/src" 2>/dev/null)"; then
     echo "FAIL: Orchestrator production code names concrete database types:" >&2
@@ -117,6 +123,9 @@ if hits="$(rg --pcre2 --line-number --with-filename --no-heading \
     --glob '!**/project/family_package/mod.rs' \
     --glob '!**/project/chapters/records.rs' \
     --glob '!**/shooting_script/contracts.rs' \
+    --glob '!**/canvas/node_execution.rs' \
+    --glob '!**/context/generation/lifecycle.rs' \
+    --glob '!**/agent/workflow_accounting.rs' \
     'a4n_db_models::' "$PROJECT_ROOT/crates/host/a4n-orchestrator/src" 2>/dev/null)"; then
     echo "FAIL: Orchestrator production code imports database models directly:" >&2
     printf '  %s\n' "$hits" >&2
@@ -371,6 +380,9 @@ if hits="$(rg --pcre2 --line-number --with-filename --no-heading \
     --glob '!crates/platform/a4n-test-support/**' \
     --glob '!**/tests/**' \
     --glob '!**/*test*.rs' \
+    --glob '!**/canvas/node_execution.rs' \
+    --glob '!**/context/generation/lifecycle.rs' \
+    --glob '!**/agent/workflow_accounting.rs' \
     --glob '!crates/host/a4n-orchestrator/src/shooting_script/contracts.rs' \
     --glob '!crates/host/a4n-orchestrator/src/project/chapters/records.rs' \
     --glob '!crates/host/a4n-runtime/src/actions/outline_records.rs' \

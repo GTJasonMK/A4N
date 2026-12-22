@@ -26,7 +26,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 pub const VIDEO_RECORD_WORKER_ID: &str = "video-record-worker";
-pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v36";
+pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v43";
 pub const VIDEO_RECORD_CAPABILITY: &str = "video.record.read";
 pub const VIDEO_RECORD_MUTATION_CAPABILITY: &str = "video.record.mutation";
 pub const VIDEO_PROMPT_CAPABILITY: &str = "video.prompt.read";
@@ -42,6 +42,15 @@ pub const VIDEO_PROMPT_PREPARE_FRAME_IMAGE_OPERATION: &str = "video.prompt.prepa
 pub const VIDEO_REFERENCE_MEDIA_PREPARE_OPERATION: &str = "video.reference_media.prepare";
 pub const VIDEO_REFERENCE_MEDIA_IMPORT_OPERATION: &str = "video.reference_media.import";
 pub const VIDEO_PROMPT_VALIDATE_BATCH_OPERATION: &str = "video.prompt.validate_batch";
+pub const VIDEO_PROMPT_RESOLVE_RECIPE_OPERATION: &str = "video.prompt.resolve_recipe";
+pub const VIDEO_PROMPT_VALIDATE_REFERENCES_OPERATION: &str = "video.prompt.validate_references";
+pub const VIDEO_PROMPT_PREPARE_SOURCE_OPERATION: &str = "video.prompt.prepare_source";
+pub const VIDEO_PROMPT_PREPARE_SEGMENT_PLAN_SOURCE_OPERATION: &str =
+    "video.prompt.prepare_segment_plan_source";
+pub const VIDEO_RECORD_IMPORT_CHAPTER_OPERATION: &str = "video.record.import_chapter";
+pub const VIDEO_RECORD_IMPORT_ASSEMBLY_INSERT_OPERATION: &str =
+    "video.record.import_assembly_insert";
+pub const VIDEO_PROMPT_BEGIN_WORKFLOW_OPERATION: &str = "video.prompt.begin_workflow";
 pub const VIDEO_PROMPT_DRAFT_CAPABILITY: &str = "video.prompt.draft";
 pub const VIDEO_PROMPT_DRAFT_LOAD_OPERATION: &str = "video.prompt.draft.load";
 pub const VIDEO_PROMPT_DRAFT_UPDATE_OPERATION: &str = "video.prompt.draft.update";
@@ -53,7 +62,6 @@ pub const VIDEO_TIMELINE_COMMIT_OPERATION: &str = "video.timeline.commit";
 pub const VIDEO_TIMELINE_MOVE_OPERATION: &str = "video.timeline.move";
 pub const VIDEO_TIMELINE_DELETE_OPERATION: &str = "video.timeline.delete";
 pub const VIDEO_ASSEMBLY_RECORDS_OPERATION: &str = "video.assembly.records";
-pub const VIDEO_ASSEMBLY_PREPARE_INSERT_OPERATION: &str = "video.assembly.prepare_insert";
 pub const VIDEO_ASSEMBLY_PREPARE_POSTPROCESS_OPERATION: &str = "video.assembly.prepare_postprocess";
 pub const VIDEO_ASSEMBLY_CREATE_POSTPROCESS_OPERATION: &str = "video.assembly.create_postprocess";
 pub const VIDEO_ASSEMBLY_CREATE_PUSH_OPERATION: &str = "video.assembly.create_push";
@@ -63,6 +71,31 @@ pub const VIDEO_ASSEMBLY_UPDATE_PUSH_STATUS_OPERATION: &str = "video.assembly.up
 #[serde(deny_unknown_fields)]
 pub struct CreateImportedReferenceMediaVideoInput<'a> {
     pub target: ReferenceMediaVideoTarget<'a>,
+    pub properties: ImportedVideoProperties,
+    pub source_file_name: Cow<'a, str>,
+    pub source_extension: Cow<'a, str>,
+    pub imported_at: Cow<'a, str>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateImportedChapterVideoInput<'a> {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub prompt_id: i64,
+    pub properties: a4n_video_host_contract::ImportedVideoProperties,
+    pub source_file_name: Cow<'a, str>,
+    pub source_extension: Cow<'a, str>,
+    pub imported_at: Cow<'a, str>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateImportedAssemblyInsertVideoInput<'a> {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub workflow_mode: Cow<'a, str>,
+    pub insert_after_video_id: Option<i64>,
     pub properties: ImportedVideoProperties,
     pub source_file_name: Cow<'a, str>,
     pub source_extension: Cow<'a, str>,

@@ -72,21 +72,6 @@ impl OrchestratorContext {
             .await
     }
 
-    pub(crate) async fn validated_video_reference_images(
-        &self,
-        project_id: i64,
-        chapter_id: Option<i64>,
-        reference_image_ids_json: Option<&Value>,
-    ) -> Result<Vec<GeneratedImageRecord>, AppError> {
-        self.video
-            .validated_video_reference_image_records(
-                project_id,
-                chapter_id,
-                reference_image_ids_json,
-            )
-            .await
-    }
-
     pub(crate) async fn generated_image_by_id(
         &self,
         image_id: i64,

@@ -73,16 +73,10 @@ impl AppState {
         self.video.assembly_import_application.as_ref()
     }
 
-    pub(crate) fn video_canvas_import_application(
+    pub(crate) fn canvas_video_import_record_application(
         &self,
     ) -> &dyn a4n_api_contract::video::CanvasVideoImportApplicationPort {
-        self.video.canvas_import_application.as_ref()
-    }
-
-    pub(crate) fn video_trim_application(
-        &self,
-    ) -> &dyn a4n_api_contract::video::VideoTrimApplicationPort {
-        self.video.trim_application.as_ref()
+        self.canvas.video_import_record_application.as_ref()
     }
 
     pub(crate) fn video_assembly_planning_application(

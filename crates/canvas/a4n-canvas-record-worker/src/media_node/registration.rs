@@ -1,27 +1,75 @@
 use a4n_canvas_record_worker_contract::{
     CanvasImportedMediaRegistration,
-    media_node::{CanvasImportedMediaRecord, RegisterCanvasImportedMediaInput},
+    media_node::{
+        CanvasImportedMediaRecord, CreateImportedCanvasVideoInput, RegisterCanvasImportedMediaInput,
+    },
 };
 use a4n_db::{
     DatabaseTransaction,
     canvas::{
         self, CanvasDbError, CanvasImageMediaAssetEnsureInput, CanvasVideoMediaAssetEnsureInput,
     },
+    video::read_models::create_generated_video_record,
 };
 use a4n_domain::{
     EXTERNAL_IMPORT_MODEL,
     image::IMAGE_TYPE_CANVAS,
-    media::{GeneratedImageRecord, GeneratedVideoRecord, MEDIA_ORIGIN_IMPORTED, MediaAssetRecord},
+    media::{
+        CreateGeneratedVideoRecordDraftInput, GeneratedImageRecord, GeneratedVideoRecord,
+        MEDIA_ORIGIN_IMPORTED, MediaAssetRecord,
+    },
     video_workflow::{VIDEO_TYPE_CANVAS, WORKFLOW_MODE_CANVAS_VIDEO},
     workflow::WORKFLOW_STATUS_COMPLETED,
 };
-use a4n_worker_db_adapter::map_database_error;
+use a4n_worker_db_adapter::{map_database_error, map_video_db_error};
 use serde_json::Value;
 
 use super::{CanvasRecordWorker, WorkerFailure};
 use crate::canvas_db_error;
 
 impl CanvasRecordWorker {
+    pub(crate) async fn create_imported_video_record(
+        &self,
+        user_id: i64,
+        input: CreateImportedCanvasVideoInput<'_>,
+    ) -> Result<i64, WorkerFailure> {
+        let tx = self
+            .begin_canvas_artifact_write(user_id, input.project_id)
+            .await?;
+        let metadata = serde_json::json!({
+            "canvas_import": {
+                "external": true,
+                "source_file_name": input.source_file_name,
+                "source_extension": input.source_extension,
+                "imported_at": input.imported_at,
+            }
+        });
+        let video = create_generated_video_record(
+            &tx,
+            CreateGeneratedVideoRecordDraftInput {
+                project_id: input.project_id,
+                chapter_id: None,
+                video_type: VIDEO_TYPE_CANVAS.into(),
+                workflow_mode: Some(WORKFLOW_MODE_CANVAS_VIDEO.into()),
+                prompt: input.source_file_name.into_owned(),
+                negative_prompt: None,
+                model: EXTERNAL_IMPORT_MODEL.into(),
+                width: input.properties.width,
+                height: input.properties.height,
+                duration_secs: input.properties.duration_secs,
+                fps: input.properties.fps,
+                source_video_id: None,
+                source_image_id: None,
+                provider_job_id: None,
+                metadata_json: Some(metadata),
+            },
+        )
+        .await
+        .map_err(map_video_db_error)?;
+        tx.commit().await.map_err(map_database_error)?;
+        Ok(video.id)
+    }
+
     pub async fn register_imported_media(
         &self,
         user_id: i64,

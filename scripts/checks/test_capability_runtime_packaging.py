@@ -53,6 +53,27 @@ class CapabilityRuntimePackagingTest(unittest.TestCase):
         self.assertEqual({Path(path).name for path in set(with_http) - set(native)}, HTTP_TOOLS)
         self.assertFalse(set(native) - set(with_http))
 
+    def test_linux_x86_64_desktop_defaults_to_size_optimization(self):
+        env = dict(os.environ)
+        env.pop("CARGO_PROFILE_RELEASE_OPT_LEVEL", None)
+        linux = "x86_64-unknown-linux-gnu"
+        for target, flags, override, optimized in (
+            (linux, (), None, True),
+            (linux, ("--debug",), None, False),
+            (linux, ("--bundle-only",), None, False),
+            (linux, (), "3", False),
+            ("aarch64-apple-darwin", (), None, False),
+            ("x86_64-pc-windows-msvc", (), None, False),
+        ):
+            with self.subTest(target=target, flags=flags, override=override):
+                output = self.run_script(
+                    "bash", "scripts/dev/build-tauri-bundle.sh", "--dry-run", "--target", target, *flags,
+                    env=env if override is None else dict(env, CARGO_PROFILE_RELEASE_OPT_LEVEL=override),
+                )
+                command = next(shlex.split(line) for line in output.splitlines()
+                               if line.lstrip().startswith("cargo tauri "))
+                self.assertEqual('profile.release.opt-level="z"' in command, optimized)
+
     def test_host_database_boundary_runs_with_an_empty_cargo_cache(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="cargo-home-") as directory:
             env = dict(os.environ, CARGO_HOME=directory, CARGO_NET_OFFLINE="true")

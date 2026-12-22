@@ -1,9 +1,12 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 
-use a4n_domain::video_prompt::ChapterVideoPromptRecord;
+use a4n_domain::shooting_script::ChapterShootingScriptV2;
+use a4n_domain::video_prompt::{ChapterVideoPromptRecord, ChapterVideoPromptSummary};
 use a4n_error::AppError;
-use a4n_video_contract::VideoReferenceMediaRecipeV1;
 use a4n_video_contract::chapter_generation::ProviderGenerationWorkflow;
+use a4n_video_contract::{
+    VideoReferenceMediaRecipeV1, VideoSegmentExecutionRecipeV1, VideoShootingScriptIdentityV1,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -37,6 +40,73 @@ pub struct ValidateChapterVideosInput {
     pub project_id: i64,
     pub chapter_id: i64,
     pub prompt_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveVideoSegmentRecipeInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub segment_plan_prompt_id: i64,
+    pub source_shot_id: String,
+    pub segment_index_in_shot: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedVideoSegmentRecipe {
+    pub style: String,
+    pub recipe: VideoSegmentExecutionRecipeV1,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValidateVideoPromptReferencesInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub reference_image_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareVideoPromptSourceInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub writable: bool,
+    pub duration_secs_options: Vec<i32>,
+    pub duration_capability: Option<Value>,
+    pub video_library_image_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedVideoPromptSource {
+    pub source: VideoPromptMaterialSource<'static>,
+    pub variables: HashMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeginVideoPromptWorkflowInput {
+    pub claim: a4n_domain::workflow::ClaimExclusiveWorkflowRunInput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareVideoSegmentPlanSourceInput {
+    pub project_id: i64,
+    pub chapter_id: i64,
+    pub source_content_sha256: String,
+    pub target_narrative_unit_index: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedVideoSegmentPlanSource {
+    pub shooting_script_identity: VideoShootingScriptIdentityV1,
+    pub shooting_script: ChapterShootingScriptV2,
+    pub source_shot_order: Vec<String>,
+    pub source_complete: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,23 +168,6 @@ pub struct PreparedReferenceMediaVideo {
     pub media: VideoReferenceMediaRecipeV1,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PrepareAssemblyInsertInput {
-    pub project_id: i64,
-    pub chapter_id: i64,
-    pub workflow_mode: String,
-    pub insert_after_video_id: Option<i64>,
-    pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PreparedAssemblyInsert {
-    pub workflow_mode: String,
-    pub metadata: Value,
-}
-
 #[async_trait::async_trait]
 pub trait VideoPreparationPort: Send + Sync {
     async fn prepare_frame_image(
@@ -144,12 +197,6 @@ pub trait VideoPreparationPort: Send + Sync {
         host: &mut dyn SegmentPlanHost,
     ) -> Result<Vec<ChapterVideoPromptRecord>, AppError>;
 
-    async fn prepare_assembly_insert(
-        &self,
-        user_id: i64,
-        input: PrepareAssemblyInsertInput,
-    ) -> Result<PreparedAssemblyInsert, AppError>;
-
     async fn generate_inserted_segment_draft(
         &self,
         user_id: i64,
@@ -174,12 +221,49 @@ pub trait VideoPreparationPort: Send + Sync {
         user_id: i64,
         input: ValidateChapterVideosInput,
     ) -> Result<Vec<i64>, AppError>;
+
+    async fn resolve_video_segment_recipe(
+        &self,
+        user_id: i64,
+        input: ResolveVideoSegmentRecipeInput,
+    ) -> Result<ResolvedVideoSegmentRecipe, AppError>;
+
+    async fn validate_video_prompt_references(
+        &self,
+        user_id: i64,
+        input: ValidateVideoPromptReferencesInput,
+    ) -> Result<(), AppError>;
+
+    async fn prepare_video_prompt_source(
+        &self,
+        user_id: i64,
+        input: PrepareVideoPromptSourceInput,
+    ) -> Result<PreparedVideoPromptSource, AppError>;
+
+    async fn begin_video_prompt_workflow(
+        &self,
+        user_id: i64,
+        input: BeginVideoPromptWorkflowInput,
+    ) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError>;
+
+    async fn prepare_video_segment_plan_source(
+        &self,
+        user_id: i64,
+        input: PrepareVideoSegmentPlanSourceInput,
+    ) -> Result<PreparedVideoSegmentPlanSource, AppError>;
+
+    async fn list_video_prompt_summaries(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_id: i64,
+    ) -> Result<Vec<ChapterVideoPromptSummary>, AppError>;
 }
 
 pub const MAX_VIDEO_LIBRARY_IMAGE_IDS: usize = 32;
 pub const MAX_VIDEO_PROMPT_REFERENCE_IMAGE_IDS: usize = 16;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VideoPromptMaterialSource<'a> {
     pub content: Cow<'a, str>,

@@ -11,12 +11,13 @@ use a4n_canvas_record_worker_contract::{
     CANVAS_NODE_RESULT_OPERATION, CANVAS_RECORD_WORKER_CONTRACT_VERSION, CANVAS_RECORD_WORKER_ID,
     CANVAS_TEXT_ARTIFACT_OPERATION, CANVAS_TEXT_EXECUTION_CAPABILITY,
     CANVAS_TEXT_PREPARE_OPERATION, CANVAS_VIDEO_FILE_PUBLISH_OPERATION,
-    CANVAS_VIDEO_GENERATION_REGISTER_OPERATION, CanvasGraphDocument, CanvasGraphEditResult,
-    CanvasGraphPlanInput, CanvasGraphReadResult, CanvasGraphSaveResult, EditCanvasGraphInput,
-    GetCanvasGraphInput, ReadCanvasGraphInput, SaveCanvasGraphInput,
+    CANVAS_VIDEO_GENERATION_REGISTER_OPERATION, CANVAS_VIDEO_IMPORT_OPERATION, CanvasGraphDocument,
+    CanvasGraphEditResult, CanvasGraphPlanInput, CanvasGraphReadResult, CanvasGraphSaveResult,
+    EditCanvasGraphInput, GetCanvasGraphInput, ReadCanvasGraphInput, SaveCanvasGraphInput,
     media_node::{
-        ApplyCanvasMediaArtifactInput, PrepareCanvasNodeInput, PublishCanvasVideoFileInput,
-        RegisterCanvasImportedMediaInput, RegisterCanvasVideoGenerationInput,
+        ApplyCanvasMediaArtifactInput, CreateImportedCanvasVideoInput, PrepareCanvasNodeInput,
+        PublishCanvasVideoFileInput, RegisterCanvasImportedMediaInput,
+        RegisterCanvasVideoGenerationInput,
     },
     result_node::ApplyCanvasResultNodeInput,
     text_node::{ApplyCanvasTextArtifactInput, PrepareCanvasTextNodeInput},
@@ -115,6 +116,10 @@ impl CanvasRecordWorker {
             .route(
                 "/v1/commands/canvas.video.file.publish",
                 post(publish_video_file),
+            )
+            .route(
+                "/v1/commands/canvas.video.import",
+                post(create_imported_video_record),
             )
             .route(
                 "/v1/commands/canvas.media.register_import",
@@ -434,6 +439,27 @@ async fn publish_video_file(
             request.require_project_scope(request.payload.target.project_id)?;
             CanvasRecordWorker { state }
                 .publish_video_file(user_id, request.payload)
+                .await
+        },
+    )
+    .await
+}
+
+async fn create_imported_video_record(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    Json(request): Json<WorkerEnvelope<CreateImportedCanvasVideoInput<'static>>>,
+) -> Response {
+    dispatch(
+        state,
+        headers,
+        request,
+        CANVAS_VIDEO_IMPORT_OPERATION,
+        |state, request| async move {
+            let user_id = request.principal.require_user_id()?;
+            request.require_project_scope(request.payload.project_id)?;
+            CanvasRecordWorker { state }
+                .create_imported_video_record(user_id, request.payload)
                 .await
         },
     )

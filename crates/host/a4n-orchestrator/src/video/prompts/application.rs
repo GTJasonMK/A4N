@@ -1,31 +1,25 @@
 use a4n_error::AppError;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use a4n_api_contract::video::{ChapterVideoPromptSummary, VideoPromptGenerationOptions};
-use a4n_domain::chapter::ChapterRecord;
 use a4n_domain::prompt_language::PromptOutputLanguage;
-use a4n_domain::source_text_hash as source_content_sha256;
 use a4n_domain::video_prompt as chapter_video_prompt;
 use a4n_prompt::rendering::PromptRenderer;
 use a4n_provider_contract::VideoProviderConfig;
-use a4n_video_contract::{
-    VideoSegmentExecutionRecipeV1, VideoSegmentWorkflowModeV1, resolve_video_segment_number,
-    video_segment_recipes_for_plan_from_metadata,
-};
+use a4n_video_contract::{VideoSegmentExecutionRecipeV1, VideoSegmentWorkflowModeV1};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
-
-use crate::OrchestratorContext;
-use a4n_domain::collaboration::ProjectAccessRole;
 
 use super::super::{
     ChapterVideoPromptOptions, ChapterVideoPromptStageInput, ChapterVideoSource,
     ChapterVideoSourceContext, VideoPromptChunk, VideoPromptProgress, VideoPromptProgressUpdate,
     duration_capability_for_provider_config, validate_video_duration_for_provider_config_secs,
-    video_db_error,
 };
 use super::context::validate_prompt_options_with_reference_limit;
+use crate::OrchestratorContext;
 
 const MAX_NON_CHAT_REFERENCE_IMAGE_IDS: usize = 4;
 const MAX_CHAT_REFERENCE_IMAGE_IDS: usize = 16;
@@ -57,7 +51,6 @@ enum PromptGenerationStage {
 }
 
 struct GenerationSpec {
-    operation: &'static str,
     empty_content_message: &'static str,
     workflow_kind: &'static str,
     workflow_step_key: &'static str,
@@ -79,20 +72,17 @@ mod execution;
 fn generation_spec(stage: PromptGenerationStage) -> GenerationSpec {
     match stage {
         PromptGenerationStage::Frame => GenerationSpec {
-            operation: "生成边界帧提示词",
             empty_content_message: "章节正文为空，无法生成边界帧提示词",
             workflow_kind:
                 a4n_video_host_contract::frame_generation::VIDEO_FRAME_PROMPT_WORKFLOW_KIND,
             workflow_step_key: "frame_prompts",
         },
         PromptGenerationStage::Segment => GenerationSpec {
-            operation: "生成片段规划",
             empty_content_message: "章节正文为空，无法生成片段规划",
             workflow_kind: a4n_video_host_contract::segment_plan::VIDEO_SEGMENT_PLAN_WORKFLOW_KIND,
             workflow_step_key: "segment_plan",
         },
         PromptGenerationStage::Video => GenerationSpec {
-            operation: "生成视频提示词",
             empty_content_message: "章节正文为空，无法生成视频提示词",
             workflow_kind: a4n_video_host_contract::final_prompt::VIDEO_FINAL_PROMPT_WORKFLOW_KIND,
             workflow_step_key: "video_prompts",
@@ -243,77 +233,6 @@ fn apply_duration_capability(
     capability.validate_duration_options(&options.duration_secs_options)?;
     options.duration_capability = Some(capability);
     Ok(())
-}
-
-fn build_video_prompt_vars(
-    project_id: i64,
-    chapter_id: i64,
-    chapter: &ChapterRecord,
-    source: &ChapterVideoSource,
-    options: &ChapterVideoPromptOptions,
-) -> Result<HashMap<String, Value>, AppError> {
-    let mut variables = HashMap::new();
-    variables.insert("project_id".into(), json!(project_id));
-    variables.insert("chapter_id".into(), json!(chapter_id));
-    variables.insert("chapter_number".into(), json!(chapter.chapter_number));
-    variables.insert(
-        "chapter_title".into(),
-        json!(required_chapter_title(
-            chapter.title.as_deref(),
-            chapter.chapter_number,
-        )?),
-    );
-    variables.insert("chapter_status".into(), json!(&chapter.status));
-    variables.insert(
-        "source_content_sha256".into(),
-        json!(source_content_sha256(&source.content)),
-    );
-    if let Some(summary) = source
-        .summary
-        .as_deref()
-        .map(str::trim)
-        .filter(|summary| !summary.is_empty())
-    {
-        variables.insert("chapter_summary".into(), json!(summary));
-    }
-    if let Some(analysis) = source.analysis.as_ref() {
-        variables.insert("chapter_analysis".into(), analysis.clone());
-        if let Some(compressed) = analysis
-            .get("summaries")
-            .and_then(|value| value.get("compressed"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            variables.insert("chapter_analysis_summary".into(), json!(compressed));
-        }
-    }
-    variables.insert(
-        "duration_secs_options".into(),
-        json!(&options.duration_secs_options),
-    );
-    if let Some(capability) = options.duration_capability.as_ref() {
-        variables.insert(
-            "video_duration_capability".into(),
-            capability.to_prompt_json(),
-        );
-    }
-    variables.insert(
-        "video_library_image_ids".into(),
-        json!(&options.video_library_image_ids),
-    );
-    Ok(variables)
-}
-
-fn required_chapter_title(title: Option<&str>, chapter_number: i32) -> Result<&str, AppError> {
-    title
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-        .ok_or_else(|| {
-            AppError::InvalidArgument(format!(
-                "第 {chapter_number} 章缺少标题，无法生成视频提示词"
-            ))
-        })
 }
 
 fn report_progress(

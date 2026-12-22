@@ -136,6 +136,7 @@ impl ShootingScriptApplication {
 }
 
 impl OrchestratorContext {
+    #[cfg(test)]
     pub(crate) async fn current_chapter_shooting_script_unit_progress(
         &self,
         source: ChapterShootingScriptSourceInput,
@@ -161,6 +162,7 @@ impl OrchestratorContext {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn load_current_chapter_shooting_script_source(
         &self,
         input: &ChapterShootingScriptSourceInput,
@@ -202,21 +204,7 @@ impl OrchestratorContext {
             .await
     }
 
-    pub(crate) async fn current_chapter_shooting_script(
-        &self,
-        input: ChapterShootingScriptSourceInput,
-    ) -> Result<Option<ResolvedChapterShootingScript>, AppError> {
-        let (source, shooting_script) = self
-            .load_current_chapter_shooting_script_source(&input)
-            .await?;
-        Ok(
-            shooting_script.map(|shooting_script| ResolvedChapterShootingScript {
-                source,
-                shooting_script,
-            }),
-        )
-    }
-
+    #[cfg(test)]
     pub(crate) async fn require_current_chapter_shooting_script(
         &self,
         input: ChapterShootingScriptSourceInput,
@@ -228,6 +216,7 @@ impl OrchestratorContext {
     }
 }
 
+#[cfg(test)]
 fn require_current_chapter_shooting_script(
     source: ResolvedChapterSource,
     shooting_script: Option<ParsedChapterShootingScript>,

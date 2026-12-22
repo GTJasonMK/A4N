@@ -12,22 +12,6 @@ impl VideoApplication {
             .map_err(video_db_error)
     }
 
-    pub(in crate::context) async fn validated_video_reference_image_records(
-        &self,
-        project_id: i64,
-        chapter_id: Option<i64>,
-        reference_image_ids_json: Option<&Value>,
-    ) -> Result<Vec<GeneratedImageRecord>, AppError> {
-        a4n_db::video::read_models::validated_video_reference_image_records(
-            self.database.executor(),
-            project_id,
-            chapter_id,
-            reference_image_ids_json,
-        )
-        .await
-        .map_err(video_db_error)
-    }
-
     pub(in crate::context) async fn ensure_video_reference_images_available_record(
         &self,
         project_id: i64,

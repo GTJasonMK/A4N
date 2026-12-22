@@ -665,9 +665,9 @@ if ! rg -n 'video_chapter_import_application\(\)' \
     crates/host/a4n-runtime/src/actions/video_records/imports/reference/media.rs || \
    ! rg -n 'video_assembly_import_application\(\)' \
     crates/host/a4n-runtime/src/actions/video_records/imports/reference/assembly_insert.rs || \
-   ! rg -n 'video_canvas_import_application\(\)' \
+   ! rg -n 'canvas_video_import_record_application\(\)' \
     crates/host/a4n-runtime/src/actions/video_records/imports/canvas.rs || \
-   ! rg -n 'video_trim_application\(\)' \
+   ! rg -n 'video_media_application\(\)' \
     crates/host/a4n-runtime/src/actions/video_records/imports/processing/trim.rs; then
     printf 'video imports and trims must route through media-kind-specific contracts\n' >&2
     exit 1
@@ -703,7 +703,7 @@ if ! rg -n 'video_canvas_media_application\(\)' \
     exit 1
 fi
 
-if ! rg -n 'pub trait (ChapterVideoImportApplicationPort|ReferenceMediaVideoImportApplicationPort|AssemblyVideoImportApplicationPort|CanvasVideoImportApplicationPort|VideoTrimApplicationPort)|pub trait VideoAssemblyPlanningApplicationPort|pub trait VideoAssemblyPostprocessApplicationPort|pub trait VideoAssemblyPushApplicationPort|pub trait VideoRecordCompletionApplicationPort|pub trait VideoTailFrameApplicationPort|pub trait VideoRecordFailureApplicationPort|pub trait VideoRecordLifecycleApplicationPort|pub trait VideoCanvasMediaApplicationPort' \
+if ! rg -n 'pub trait (ChapterVideoImportApplicationPort|ReferenceMediaVideoImportApplicationPort|AssemblyVideoImportApplicationPort|CanvasVideoImportApplicationPort|VideoMediaApplicationPort)|pub trait VideoAssemblyPlanningApplicationPort|pub trait VideoAssemblyPostprocessApplicationPort|pub trait VideoAssemblyPushApplicationPort|pub trait VideoRecordCompletionApplicationPort|pub trait VideoTailFrameApplicationPort|pub trait VideoRecordFailureApplicationPort|pub trait VideoRecordLifecycleApplicationPort|pub trait VideoCanvasMediaApplicationPort' \
     crates/host/a4n-api-contract/src/video.rs crates/host/a4n-api-contract/src/video/record_ports.rs; then
     printf 'split video record contracts are missing from the API contract\n' >&2
     exit 1

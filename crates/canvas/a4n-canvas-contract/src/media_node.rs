@@ -1,12 +1,24 @@
 use a4n_domain::media::GeneratedVideoRecord;
 use a4n_media_contract::VideoProbeProperties;
+use a4n_video_host_contract::ImportedVideoProperties;
 use a4n_video_sidecar_contract::VideoGenerationInput;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 
 use crate::CanvasNodeTarget;
 use crate::editing_node::CanvasEditingNodeInput;
 use crate::result_node::PreparedCanvasResultNode;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateImportedCanvasVideoInput<'a> {
+    pub project_id: i64,
+    pub properties: ImportedVideoProperties,
+    pub source_file_name: Cow<'a, str>,
+    pub source_extension: Cow<'a, str>,
+    pub imported_at: Cow<'a, str>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

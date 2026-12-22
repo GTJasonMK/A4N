@@ -92,6 +92,119 @@ async fn chapter_preparation_routes_require_a_user_and_matching_scope() {
 }
 
 #[tokio::test]
+async fn assembly_import_route_requires_a_user_and_matching_scope() {
+    use a4n_video_host_contract::ImportedVideoProperties;
+    use a4n_video_record_worker_contract::VIDEO_RECORD_IMPORT_ASSEMBLY_INSERT_OPERATION;
+    use a4n_worker_contract::{WorkerErrorCode, WorkerResponse};
+
+    let worker = VideoRecordWorker::new(
+        a4n_db::DatabaseConnection::Disconnected,
+        VIDEO_RECORD_WORKER_ID,
+        "test",
+    );
+    let input = CreateImportedAssemblyInsertVideoInput {
+        project_id: 9,
+        chapter_id: 10,
+        workflow_mode: "mixed".into(),
+        insert_after_video_id: None,
+        properties: ImportedVideoProperties {
+            width: 1920,
+            height: 1080,
+            duration_secs: 3.0,
+            fps: 24,
+        },
+        source_file_name: "clip.mp4".into(),
+        source_extension: "mp4".into(),
+        imported_at: "2026-12-22T00:00:00Z".into(),
+    };
+    let request = user_request(7, 8, VIDEO_RECORD_IMPORT_ASSEMBLY_INSERT_OPERATION, input);
+    let unauthorized = create_imported_assembly_insert_video_record(
+        State(worker.state.clone()),
+        HeaderMap::new(),
+        Json(request.clone()),
+    )
+    .await;
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(WORKER_AUTH_HEADER, "test".parse().unwrap());
+    let wrong_scope =
+        create_imported_assembly_insert_video_record(State(worker.state), headers, Json(request))
+            .await;
+    let body = axum::body::to_bytes(wrong_scope.into_body(), 4096)
+        .await
+        .unwrap();
+    let envelope: WorkerResponse<a4n_api_contract::video::VideoImportRecordSummary> =
+        serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        envelope.error.unwrap().code,
+        WorkerErrorCode::InvalidRequest
+    );
+}
+
+#[tokio::test]
+async fn assembly_import_creates_the_record_inside_the_video_worker() {
+    use a4n_db::project::{CreateProjectRecordInput, create_project_record};
+    use a4n_video_host_contract::ImportedVideoProperties;
+    use a4n_video_record_worker_contract::VIDEO_RECORD_IMPORT_ASSEMBLY_INSERT_OPERATION;
+
+    let db = a4n_migration::test_support::connect_test_database().await;
+    let owner = insert_user(&db).await;
+    let project = create_project_record(
+        &db,
+        CreateProjectRecordInput {
+            user_id: owner.id,
+            title: "Assembly 导入".into(),
+            description: String::new(),
+            project_type: "novel_long".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let chapter = insert_chapter(&db, project.id).await;
+    let worker = VideoRecordWorker::new(db.clone(), VIDEO_RECORD_WORKER_ID, "test-token");
+    let created = worker
+        .state
+        .create_imported_assembly_insert_video_record(user_request(
+            owner.id,
+            project.id,
+            VIDEO_RECORD_IMPORT_ASSEMBLY_INSERT_OPERATION,
+            CreateImportedAssemblyInsertVideoInput {
+                project_id: project.id,
+                chapter_id: chapter.id,
+                workflow_mode: "chat_video".into(),
+                insert_after_video_id: None,
+                properties: ImportedVideoProperties {
+                    width: 1280,
+                    height: 720,
+                    duration_secs: 4.0,
+                    fps: 24,
+                },
+                source_file_name: "insert.mp4".into(),
+                source_extension: "mp4".into(),
+                imported_at: "2026-12-22T00:00:00Z".into(),
+            },
+        ))
+        .await
+        .expect("Worker should validate and create the Assembly insert record");
+
+    assert_eq!(created.project_id, project.id);
+    assert_eq!(created.chapter_id, Some(chapter.id));
+    let stored = a4n_db::video::read_models::generated_video_by_id(&db, created.id)
+        .await
+        .unwrap()
+        .expect("created record should be persisted");
+    assert_eq!(
+        stored.video_type,
+        a4n_domain::video_workflow::VIDEO_TYPE_ASSEMBLY_INSERT
+    );
+    assert_eq!(
+        stored.metadata_json.unwrap()["assembly_insert"]["source_extension"],
+        "mp4"
+    );
+}
+
+#[tokio::test]
 async fn frame_image_preparation_route_requires_user_and_matching_scope() {
     use a4n_video_host_contract::VideoProviderValidationMode;
     use a4n_worker_contract::WorkerErrorCode;

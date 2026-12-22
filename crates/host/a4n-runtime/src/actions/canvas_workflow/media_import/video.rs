@@ -52,7 +52,7 @@ impl CanvasVideoImportHostPort for RuntimeCanvasVideoImportHostPort<'_> {
         &self,
         input: CanvasVideoImportHostInput,
     ) -> Result<i64, AppError> {
-        import_canvas_video(self.state, input)
+        import_canvas_video(self.state, self.user_id, input)
             .await
             .map_err(|operation| AppError::InvalidState {
                 current: "canvas_video_import_host".to_string(),

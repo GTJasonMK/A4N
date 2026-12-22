@@ -18,7 +18,7 @@ pub const ARTIFACT_MEDIA_IMAGE_LIST_CHAPTER_COMMAND: &str = "image-list-chapter"
 pub const ARTIFACT_MEDIA_IMAGE_REFERENCE_IDS_COMMAND: &str = "image-reference-ids";
 pub const ARTIFACT_MEDIA_IMAGE_UPDATE_COMMAND: &str = "image-update";
 pub const ARTIFACT_MEDIA_IMAGE_DELETE_COMMAND: &str = "image-delete";
-pub const ARTIFACT_MEDIA_CAPABILITY_VERSION: &str = "artifact-media-v2";
+pub const ARTIFACT_MEDIA_CAPABILITY_VERSION: &str = "artifact-media-v3";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ArtifactMediaContractError {

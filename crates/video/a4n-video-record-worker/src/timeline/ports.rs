@@ -16,9 +16,11 @@ use a4n_video_contract::prompt_text::{
 };
 use a4n_video_host_contract::model_call::{PreparedVideoModelCall, VideoModelValidator};
 use a4n_video_host_contract::preparation::{
-    PrepareAssemblyInsertInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
-    PrepareVideoFrameImageInput, PreparedAssemblyInsert, PreparedChapterVideo,
-    PreparedReferenceMediaVideo, ValidateChapterVideosInput, VideoPreparationPort,
+    BeginVideoPromptWorkflowInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
+    PrepareVideoFrameImageInput, PrepareVideoPromptSourceInput, PrepareVideoSegmentPlanSourceInput,
+    PreparedChapterVideo, PreparedReferenceMediaVideo, PreparedVideoPromptSource,
+    PreparedVideoSegmentPlanSource, ResolveVideoSegmentRecipeInput, ResolvedVideoSegmentRecipe,
+    ValidateChapterVideosInput, ValidateVideoPromptReferencesInput, VideoPreparationPort,
 };
 use a4n_video_host_contract::timeline::{
     GenerateInsertedSegmentInput, INSERTED_SEGMENT_PROMPT_NAME, InsertedSegmentGenerationResult,
@@ -135,14 +137,6 @@ impl VideoPreparationPort for VideoRecordApplication {
         self.run_segment_plan(user_id, input, host).await
     }
 
-    async fn prepare_assembly_insert(
-        &self,
-        user_id: i64,
-        input: PrepareAssemblyInsertInput,
-    ) -> Result<PreparedAssemblyInsert, AppError> {
-        self.prepare_assembly_insert_position(user_id, input).await
-    }
-
     async fn prepare_chapter_video(
         &self,
         user_id: i64,
@@ -166,6 +160,79 @@ impl VideoPreparationPort for VideoRecordApplication {
         input: ValidateChapterVideosInput,
     ) -> Result<Vec<i64>, AppError> {
         self.validate_chapter_video_batch(user_id, input).await
+    }
+
+    async fn resolve_video_segment_recipe(
+        &self,
+        user_id: i64,
+        input: ResolveVideoSegmentRecipeInput,
+    ) -> Result<ResolvedVideoSegmentRecipe, AppError> {
+        VideoRecordApplication::resolve_video_segment_recipe(self, user_id, input).await
+    }
+
+    async fn validate_video_prompt_references(
+        &self,
+        user_id: i64,
+        input: ValidateVideoPromptReferencesInput,
+    ) -> Result<(), AppError> {
+        self.verify_editor(input.project_id, user_id).await?;
+        if input.reference_image_ids.is_empty() {
+            return Ok(());
+        }
+        let ids = serde_json::json!(input.reference_image_ids);
+        a4n_db::video::read_models::video_reference_images_for_editor(
+            self.database.executor(),
+            user_id,
+            input.project_id,
+            Some(input.chapter_id),
+            Some(&ids),
+        )
+        .await
+        .map(|_| ())
+        .map_err(AppError::from)
+    }
+
+    async fn prepare_video_prompt_source(
+        &self,
+        user_id: i64,
+        input: PrepareVideoPromptSourceInput,
+    ) -> Result<PreparedVideoPromptSource, AppError> {
+        VideoRecordApplication::prepare_video_prompt_source(self, user_id, input).await
+    }
+
+    async fn begin_video_prompt_workflow(
+        &self,
+        user_id: i64,
+        input: BeginVideoPromptWorkflowInput,
+    ) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError> {
+        let project_id = input.claim.run.project_id.ok_or_else(|| {
+            AppError::InvalidArgument("视频提示词 workflow 缺少 project_id".into())
+        })?;
+        self.verify_editor(project_id, user_id).await?;
+        a4n_db::workflow::claim_exclusive_workflow_run_summary(
+            self.database.executor(),
+            input.claim,
+        )
+        .await
+        .map_err(AppError::from)
+    }
+
+    async fn prepare_video_segment_plan_source(
+        &self,
+        user_id: i64,
+        input: PrepareVideoSegmentPlanSourceInput,
+    ) -> Result<PreparedVideoSegmentPlanSource, AppError> {
+        VideoRecordApplication::prepare_video_segment_plan_source(self, user_id, input).await
+    }
+
+    async fn list_video_prompt_summaries(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_id: i64,
+    ) -> Result<Vec<a4n_domain::video_prompt::ChapterVideoPromptSummary>, AppError> {
+        VideoRecordApplication::list_video_prompt_summaries(self, user_id, project_id, chapter_id)
+            .await
     }
 
     async fn generate_inserted_segment_draft(

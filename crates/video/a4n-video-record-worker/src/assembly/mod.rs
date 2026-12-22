@@ -1,5 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::{
+    VideoRecordApplication,
+    timeline::{reconcile_video_timeline, shared_plan_segments},
+};
 use a4n_api_contract::video::{
     AssemblyClipRecord, AssemblyRecordsInput, AssemblyVideoRecords,
     VideoAssemblyPlanningApplicationPort,
@@ -23,12 +27,6 @@ use a4n_video_contract::{
     VideoSegmentPlanV2, timeline::current_timeline_item_video_id,
     video_execution_segment_lineage_matches, video_segment_execution_identity,
     video_segment_recipes_for_plan_from_metadata,
-};
-use a4n_video_host_contract::preparation::{PrepareAssemblyInsertInput, PreparedAssemblyInsert};
-
-use crate::{
-    VideoRecordApplication,
-    timeline::{reconcile_video_timeline, shared_plan_segments},
 };
 
 mod clips;
@@ -67,15 +65,12 @@ impl VideoRecordApplication {
     pub(super) async fn prepare_assembly_insert_position(
         &self,
         user_id: i64,
-        input: PrepareAssemblyInsertInput,
-    ) -> Result<PreparedAssemblyInsert, AppError> {
-        let PrepareAssemblyInsertInput {
-            project_id,
-            chapter_id,
-            workflow_mode,
-            insert_after_video_id,
-            metadata,
-        } = input;
+        project_id: i64,
+        chapter_id: i64,
+        workflow_mode: &str,
+        insert_after_video_id: Option<i64>,
+        metadata: serde_json::Value,
+    ) -> Result<(String, serde_json::Value), AppError> {
         self.verify_editor(project_id, user_id).await?;
         let (rows, assembly) = load_assembly(
             self.database.executor(),
@@ -123,10 +118,7 @@ impl VideoRecordApplication {
             insert_after_shot_number,
         )
         .map_err(AppError::InvalidArgument)?;
-        Ok(PreparedAssemblyInsert {
-            workflow_mode: assembly.workflow_mode,
-            metadata,
-        })
+        Ok((assembly.workflow_mode, metadata))
     }
 }
 

@@ -60,6 +60,7 @@ async fn create_imported_chapter_video(
     let record = state
         .video_chapter_import_application()
         .create_imported_chapter_video_record(
+            user_id,
             project_id,
             chapter_id,
             prompt_id,

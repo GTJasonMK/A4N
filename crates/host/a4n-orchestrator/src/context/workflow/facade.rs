@@ -284,7 +284,7 @@ impl OrchestratorContext {
         Ok(run)
     }
 
-    async fn refresh_generation_session_after_workflow_binding(
+    pub(crate) async fn refresh_generation_session_after_workflow_binding(
         &self,
         run: &WorkflowRunSummary,
     ) -> Result<(), AppError> {

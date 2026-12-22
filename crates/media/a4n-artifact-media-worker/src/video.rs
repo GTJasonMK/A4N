@@ -8,6 +8,8 @@ use a4n_worker_db_adapter::{map_app_error, map_collaboration_db_error, map_datab
 
 use super::*;
 
+mod trim;
+
 pub(super) fn routes() -> Router<WorkerState> {
     Router::new()
         .route(
@@ -21,6 +23,14 @@ pub(super) fn routes() -> Router<WorkerState> {
         .route(
             &format!("/v1/commands/{VIDEO_REFERENCE_IMAGES_OPERATION}"),
             post(reference_images),
+        )
+        .route(
+            &format!("/v1/commands/{VIDEO_PREPARE_TRIM_OPERATION}"),
+            post(trim::prepare_trim),
+        )
+        .route(
+            &format!("/v1/commands/{VIDEO_CREATE_TRIMMED_OPERATION}"),
+            post(trim::create_trimmed_record),
         )
 }
 

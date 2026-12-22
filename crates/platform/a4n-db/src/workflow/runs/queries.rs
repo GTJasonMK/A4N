@@ -575,6 +575,14 @@ pub async fn locked_workflow_run_by_id<C: ConnectionTrait>(
         .ok_or_else(|| WorkflowReadError::NotFound(format!("工作流不存在: {workflow_run_id}")))
 }
 
+pub async fn locked_workflow_run_summary_by_id<C: ConnectionTrait>(
+    db: &C,
+    workflow_run_id: i64,
+) -> Result<WorkflowRunSummary, WorkflowReadError> {
+    let run = locked_workflow_run_by_id(db, workflow_run_id).await?;
+    workflow_run_summary(run)
+}
+
 async fn workflow_checkpoint_detail_summaries<C>(
     db: &C,
     workflow_run_id: i64,

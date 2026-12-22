@@ -621,6 +621,11 @@ pub async fn initialize_runtime_with_ports(
             result_node_application: orchestrator.clone(),
             image_import_application: orchestrator.clone(),
             video_import_application: orchestrator.clone(),
+            video_import_record_application: selected_port!(
+                canvas_record_worker.clone(),
+                a4n_api_contract::video::CanvasVideoImportApplicationPort,
+                "canvas"
+            ),
             media_import_authorization: orchestrator.clone(),
             graph_preparation_application: selected_port!(
                 canvas_record_worker,
@@ -663,11 +668,9 @@ pub async fn initialize_runtime_with_ports(
         video: VideoApplicationPorts {
             media_application: Arc::new(VideoMediaRpcClient::from_catalog()),
             chapter_record_application: video_rpc.clone(),
-            chapter_import_application: orchestrator.clone(),
+            chapter_import_application: video_rpc.clone(),
             reference_media_import_application: video_rpc.clone(),
-            assembly_import_application: orchestrator.clone(),
-            canvas_import_application: orchestrator.clone(),
-            trim_application: orchestrator.clone(),
+            assembly_import_application: video_rpc.clone(),
             assembly_planning_application: video_rpc.clone(),
             assembly_push_application: video_rpc.clone(),
             assembly_postprocess_application: video_rpc.clone(),

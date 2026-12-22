@@ -15,16 +15,6 @@ impl OrchestratorContext {
             .ok_or_else(|| AppError::NotFound("视频提示词不存在".to_string()))
     }
 
-    pub(crate) async fn chapter_video_prompts_for_chapter(
-        &self,
-        project_id: i64,
-        chapter_id: i64,
-    ) -> Result<Vec<ChapterVideoPromptRecord>, AppError> {
-        self.video
-            .chapter_video_prompts_for_chapter(project_id, chapter_id)
-            .await
-    }
-
     #[cfg(test)]
     pub(crate) async fn update_chapter_video_prompt_with_policy_expected(
         &self,

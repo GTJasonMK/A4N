@@ -22,8 +22,9 @@ use a4n_api_contract::project::{
 use a4n_artifact_media_contract::{
     ARTIFACT_MEDIA_WORKER_ID,
     video::{
-        VIDEO_PLAYBACK_OPERATION, VIDEO_REFERENCE_IMAGES_OPERATION, VIDEO_UPDATE_OPERATION,
-        VideoIdInput, VideoReferenceImagesInput, VideoUpdateInput,
+        CreateTrimmedVideoInput, PrepareVideoTrimInput, VIDEO_CREATE_TRIMMED_OPERATION,
+        VIDEO_PLAYBACK_OPERATION, VIDEO_PREPARE_TRIM_OPERATION, VIDEO_REFERENCE_IMAGES_OPERATION,
+        VIDEO_UPDATE_OPERATION, VideoIdInput, VideoReferenceImagesInput, VideoUpdateInput,
     },
 };
 use a4n_asset_graph_worker_contract::{ASSET_GRAPH_NODE_DETAIL_OPERATION, ASSET_GRAPH_OPERATION};
@@ -33,12 +34,13 @@ use a4n_canvas_record_worker_contract::{
     CANVAS_MEDIA_REGISTER_IMPORT_OPERATION, CANVAS_NODE_PREPARE_OPERATION,
     CANVAS_NODE_RESULT_OPERATION, CANVAS_TEXT_ARTIFACT_OPERATION, CANVAS_TEXT_PREPARE_OPERATION,
     CANVAS_VIDEO_FILE_PUBLISH_OPERATION, CANVAS_VIDEO_GENERATION_REGISTER_OPERATION,
-    CanvasArtifactResult, CanvasGraphPlan, CanvasGraphPlanInput,
+    CANVAS_VIDEO_IMPORT_OPERATION, CanvasArtifactResult, CanvasGraphPlan, CanvasGraphPlanInput,
     CanvasGraphPreparationApplicationPort, CanvasImportedMediaRegistration,
     CanvasMediaAssetSummary, CanvasNodeWorkerPort,
     media_node::{
-        ApplyCanvasMediaArtifactInput, CanvasMediaRegistrationError, PrepareCanvasNodeInput,
-        PreparedCanvasNode, PublishCanvasVideoFileInput, RegisterCanvasImportedMediaInput,
+        ApplyCanvasMediaArtifactInput, CanvasMediaRegistrationError,
+        CreateImportedCanvasVideoInput, PrepareCanvasNodeInput, PreparedCanvasNode,
+        PublishCanvasVideoFileInput, RegisterCanvasImportedMediaInput,
         RegisterCanvasVideoGenerationInput,
     },
     result_node::ApplyCanvasResultNodeInput,
@@ -56,7 +58,8 @@ use a4n_source_snapshot_worker_contract::{
     SOURCE_SNAPSHOT_CHAPTERS_OPERATION,
 };
 use a4n_video_record_worker_contract::{
-    VIDEO_PROMPT_LIST_OPERATION, VIDEO_PROMPT_VALIDATE_SOURCE_OPERATION,
+    CreateImportedChapterVideoInput, VIDEO_PROMPT_LIST_OPERATION,
+    VIDEO_PROMPT_VALIDATE_SOURCE_OPERATION, VIDEO_RECORD_IMPORT_CHAPTER_OPERATION,
     VIDEO_RECORD_LIST_OPERATION, VIDEO_RECORD_SELECT_SEGMENT_OPERATION,
 };
 use a4n_worker_client::{
@@ -303,6 +306,31 @@ impl CanvasRpcClient {
         Self {
             rpc: WorkerRpcClient::from_registry("canvas-record-worker", registry),
         }
+    }
+}
+
+#[async_trait]
+impl a4n_api_contract::video::CanvasVideoImportApplicationPort for CanvasRpcClient {
+    async fn create_imported_canvas_video_record(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        facts: a4n_video_host_contract::ImportedVideoRecordFacts<'_>,
+    ) -> Result<i64, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(project_id),
+                CANVAS_VIDEO_IMPORT_OPERATION,
+                CreateImportedCanvasVideoInput {
+                    project_id,
+                    properties: facts.properties,
+                    source_file_name: facts.source_file_name.into(),
+                    source_extension: facts.source_extension.into(),
+                    imported_at: facts.imported_at.into(),
+                },
+            )
+            .await
     }
 }
 
@@ -581,6 +609,35 @@ impl a4n_api_contract::video::VideoChapterRecordApplicationPort for VideoRpcClie
     }
 }
 
+#[async_trait]
+impl a4n_api_contract::video::ChapterVideoImportApplicationPort for VideoRpcClient {
+    async fn create_imported_chapter_video_record(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_id: i64,
+        prompt_id: i64,
+        facts: a4n_video_host_contract::ImportedVideoRecordFacts<'_>,
+    ) -> Result<a4n_api_contract::video::VideoImportRecordSummary, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(project_id),
+                VIDEO_RECORD_IMPORT_CHAPTER_OPERATION,
+                CreateImportedChapterVideoInput {
+                    project_id,
+                    chapter_id,
+                    prompt_id,
+                    properties: facts.properties,
+                    source_file_name: facts.source_file_name.into(),
+                    source_extension: facts.source_extension.into(),
+                    imported_at: facts.imported_at.into(),
+                },
+            )
+            .await
+    }
+}
+
 pub(crate) struct VideoMediaRpcClient(WorkerRpcClient);
 
 impl VideoMediaRpcClient {
@@ -591,6 +648,47 @@ impl VideoMediaRpcClient {
 
 #[async_trait]
 impl a4n_api_contract::video::VideoMediaApplicationPort for VideoMediaRpcClient {
+    async fn prepare_trim(
+        &self,
+        user_id: i64,
+        video_id: i64,
+        start_secs: f32,
+        end_secs: f32,
+    ) -> Result<a4n_api_contract::video::VideoTrimPlan, AppError> {
+        self.0
+            .command(
+                user_id,
+                None,
+                VIDEO_PREPARE_TRIM_OPERATION,
+                PrepareVideoTrimInput {
+                    video_id,
+                    start_secs,
+                    end_secs,
+                },
+            )
+            .await
+    }
+
+    async fn create_trimmed_record(
+        &self,
+        user_id: i64,
+        plan: a4n_api_contract::video::VideoTrimPlan,
+    ) -> Result<a4n_api_contract::video::GeneratedVideoSummary, AppError> {
+        self.0
+            .command(
+                user_id,
+                Some(plan.source.project_id),
+                VIDEO_CREATE_TRIMMED_OPERATION,
+                CreateTrimmedVideoInput {
+                    project_id: plan.source.project_id,
+                    source_video_id: plan.source.id,
+                    start_secs: plan.start_secs,
+                    end_secs: plan.end_secs,
+                },
+            )
+            .await
+    }
+
     async fn playback_source(
         &self,
         user_id: i64,

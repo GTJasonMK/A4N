@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use a4n_api_contract::video::{
     CommitInsertedSegmentDraftInput, DeleteInsertedSegmentInput, GetVideoTimelineInput,
@@ -9,7 +9,7 @@ use a4n_db::video::{ChapterVideoPromptTimelineRecord, VideoTimelineSnapshot};
 use a4n_domain::chapter::ChapterRecord;
 use a4n_domain::collaboration::ProjectAccessRole;
 use a4n_domain::media::GeneratedVideoRecord;
-use a4n_domain::video_prompt as chapter_video_prompt;
+use a4n_domain::video_prompt::{self as chapter_video_prompt, ChapterVideoPromptSummary};
 use a4n_domain::video_timeline::{
     NativeVideoTimelineKey, VideoTimelineGap, VideoTimelineItemRecord, timeline_gap_index,
 };
@@ -27,6 +27,9 @@ use a4n_video_contract::{
     },
     video_segment_recipes_for_plan_from_metadata,
 };
+use a4n_video_host_contract::preparation::{
+    PrepareVideoPromptSourceInput, PreparedVideoPromptSource, VideoPromptMaterialSource,
+};
 use a4n_workflow_core::ensure_checkpoint_parsed_output_matches;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,6 +40,111 @@ mod ports;
 pub use ports::PublishChapterVideoPromptsInput;
 
 impl VideoRecordApplication {
+    pub(super) async fn list_video_prompt_summaries(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_id: i64,
+    ) -> Result<Vec<ChapterVideoPromptSummary>, AppError> {
+        self.verify_editor(project_id, user_id).await?;
+        self.chapter_source(project_id, chapter_id, "查看视频提示词", false)
+            .await?;
+        let prompts = a4n_db::video::read_models::chapter_video_prompts_for_chapter(
+            self.database.connection(),
+            project_id,
+            chapter_id,
+        )
+        .await?;
+        let mut result = Vec::with_capacity(prompts.len());
+        for prompt in prompts {
+            let prompt = a4n_db::video::read_models::with_video_plan_source_sync(
+                self.database.connection(),
+                prompt,
+            )
+            .await
+            .map_err(AppError::from)?;
+            result.push(ChapterVideoPromptSummary::from(&prompt));
+        }
+        Ok(result)
+    }
+
+    pub(super) async fn prepare_video_prompt_source(
+        &self,
+        user_id: i64,
+        input: PrepareVideoPromptSourceInput,
+    ) -> Result<PreparedVideoPromptSource, AppError> {
+        self.verify_editor(input.project_id, user_id).await?;
+        let chapter = self
+            .chapter_source(
+                input.project_id,
+                input.chapter_id,
+                "准备视频提示词章节正文",
+                input.writable,
+            )
+            .await?;
+        let title = chapter
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .ok_or_else(|| {
+                AppError::InvalidArgument(format!(
+                    "第 {} 章缺少标题，无法生成视频提示词",
+                    chapter.chapter_number
+                ))
+            })?;
+        let mut variables = HashMap::from([
+            ("project_id".into(), json!(input.project_id)),
+            ("chapter_id".into(), json!(input.chapter_id)),
+            ("chapter_number".into(), json!(chapter.chapter_number)),
+            ("chapter_title".into(), json!(title)),
+            ("chapter_status".into(), json!(&chapter.status)),
+            (
+                "source_content_sha256".into(),
+                json!(source_text_hash(&chapter.content)),
+            ),
+            (
+                "duration_secs_options".into(),
+                json!(&input.duration_secs_options),
+            ),
+            (
+                "video_library_image_ids".into(),
+                json!(&input.video_library_image_ids),
+            ),
+        ]);
+        if let Some(summary) = chapter
+            .summary
+            .as_deref()
+            .map(str::trim)
+            .filter(|summary| !summary.is_empty())
+        {
+            variables.insert("chapter_summary".into(), json!(summary));
+        }
+        if let Some(analysis) = chapter.analysis_data.as_ref() {
+            variables.insert("chapter_analysis".into(), analysis.clone());
+            if let Some(compressed) = analysis
+                .get("summaries")
+                .and_then(|value| value.get("compressed"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                variables.insert("chapter_analysis_summary".into(), json!(compressed));
+            }
+        }
+        if let Some(capability) = input.duration_capability {
+            variables.insert("video_duration_capability".into(), capability);
+        }
+        Ok(PreparedVideoPromptSource {
+            source: VideoPromptMaterialSource {
+                content: Cow::Owned(chapter.content.clone()),
+                summary: chapter.summary.clone().map(Cow::Owned),
+                analysis: chapter.analysis_data.clone().map(Cow::Owned),
+            },
+            variables,
+        })
+    }
+
     pub(super) async fn verify_editor(
         &self,
         project_id: i64,

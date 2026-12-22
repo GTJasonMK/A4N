@@ -262,7 +262,7 @@ mod tests {
             .expect("artifact media worker entry");
         assert_eq!(artifact.kind, ProcessKind::StatefulWorker);
         assert_eq!(artifact.binary, "a4n-artifact-media-worker");
-        assert_eq!(artifact.contract_version, "artifact-media-v2");
+        assert_eq!(artifact.contract_version, "artifact-media-v3");
         assert_eq!(artifact.addr_env, "A4N_ARTIFACT_MEDIA_WORKER_ADDR");
         assert_eq!(artifact.default_addr, "127.0.0.1:47652");
         assert_eq!(artifact.capabilities, vec!["artifact-media".to_string()]);
@@ -558,8 +558,8 @@ mod tests {
             .expect("video record worker entry");
         assert_eq!(video_record.kind, ProcessKind::StatefulWorker);
         assert_eq!(video_record.binary, "a4n-video-record-worker");
-        assert_eq!(video_record.contract_version, "video-record-v36");
-        assert_eq!(video_record.capability_version, "video-record-v36");
+        assert_eq!(video_record.contract_version, "video-record-v43");
+        assert_eq!(video_record.capability_version, "video-record-v43");
         assert_eq!(video_record.addr_env, "A4N_VIDEO_RECORD_WORKER_ADDR");
         assert_eq!(video_record.default_addr, "127.0.0.1:47675");
         assert_eq!(

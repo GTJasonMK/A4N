@@ -49,7 +49,6 @@ pub(in crate::workflow) use validation::{
 };
 
 mod runs;
-pub use runs::locked_workflow_run_by_id;
 pub(in crate::workflow) use runs::trim_workflow_progress_events;
 pub use runs::{
     claim_exclusive_workflow_run, claim_exclusive_workflow_run_summary,
@@ -93,6 +92,7 @@ pub(in crate::workflow) use runs::{
     validate_workflow_progress_range, validate_workflow_run_input, workflow_fingerprint_matches,
     workflow_run_progress_summary, workflow_run_summary,
 };
+pub use runs::{locked_workflow_run_by_id, locked_workflow_run_summary_by_id};
 #[cfg(feature = "manga-storage")]
 pub(crate) use runs::{require_workflow_package_admission, resume_locked_workflow_run};
 

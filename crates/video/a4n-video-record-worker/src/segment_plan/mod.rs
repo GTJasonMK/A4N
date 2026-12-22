@@ -2,6 +2,7 @@ pub(super) mod editing;
 mod generation;
 mod projection;
 mod reuse;
+mod source;
 mod source_projection;
 mod validation;
 

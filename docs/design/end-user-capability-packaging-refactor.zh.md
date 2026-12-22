@@ -2365,6 +2365,76 @@ Galgame Worker 持有试玩初始化、分支条件运算、循环状态和推�
 
 与 `21dd3cac` 的同配置 Core 比较，共享库从 30,636,536 减到 30,539,128 字节，七个漫画专用解析及校验符号归零，旧页面计划解析仍可用。独立 Manga Worker 较 `1453f188` 增 16,824 字节。三个文件以 `1453f188` 为共同基线合计少 155,752 字节，包括本节与 Galgame 两批的变化。Linux 安装器体积待按新源码复测。[Release 字节对照](../../data/manga-page-boundary-20261221/release-bytes.log)
 
+用 `a111a4a8` 的 Core，在隔离的本机签名仓库分别安装 Manga 和 Galgame 0.1.0，再升级到本批独立构建的 0.1.1。两个场景各通过 16 项真实 WebKit 检查。Manga 更新仅下载 3,198,942 字节，Galgame 更新仅下载 3,143,734 字节。两次回滚均复用原已安装归档。更新前后创建的两份漫画原稿、两个 Galgame 试玩存档分别可读，Core 33 个文件的哈希和共用供应商进程 ID 均一致。[漫画更新回滚](../../data/manga-page-boundary-20261221/live-update-manga/verification.json) [Galgame 更新回滚](../../data/galgame-graph-storage-20261221/live-update-galgame/verification.json)
+
+### 2026-12-21 Video Worker 工作流行投影边界
+
+片段规划发布原先把锁定的 SeaORM `workflow_run::Model` 传入 Video Worker 业务校验。现在由 `a4n-db::workflow::locked_workflow_run_summary_by_id` 在数据库适配层完成行锁和领域投影，Worker 只接收 `a4n_domain::workflow::WorkflowRunSummary`。锁语义不变，业务层不再依赖具体 ORM 行类型。
+
+当前工作区的 Video Worker 65 项单元和数据库回归串行通过，Orchestrator Video 过滤测试通过，`check-core-host-graph.sh`、能力边界、Worker 归属和 ORM 边界门禁通过。三个含 `#[cfg(test)]` 内联夹具的文件已加入检查器的测试例外清单，测试导入不再被误判为生产 ORM 依赖。Release 产物已按本批统一参数重建，`a4n-control` 为 110,189,008 字节，`a4n-video-record-worker` 为 23,643,344 字节。该数字用于本批同参数基线，不与历史安装器体积直接比较。
+
+### 2026-12-21 Video Worker 当前片段 recipe 归属
+
+视频提示词生成准备阶段原先在 Core 读取章节正文、校验当前共享片段规划、解析目标片段编号并提取执行 recipe。新增 `video.prompt.resolve_recipe` RPC 后，这些数据库读取和领域校验统一由 Video Worker 完成。Core 只接收已校验的 `ResolvedVideoSegmentRecipe`，继续处理帧、Chat、参考媒体和最终提示词之间的阶段差异，并负责通用模型任务生命周期。
+
+该变化删去 Core 对共享片段 metadata 和参考图权限的重复解析入口，保留源码版本、项目权限、当前规划身份、recipe 约束和参考图准入的单一来源。Worker 65 项串行数据库回归、片段卡片 Orchestrator 测试通过，核心依赖图、能力边界、ORM 边界和 Worker 归属门禁通过。
+
+视频提示词正文读取也已通过 `video.prompt.prepare_source` 归入 Worker。生成入口只接收 Worker 返回的章节领域记录和正文材料，Core 不再直接访问该生成路径的章节数据库查询。Worker 仍在同一入口检查项目编辑权限、章节归属和可写状态。
+
+视频提示词独占 workflow 的 claim 也已改由 `video.prompt.begin_workflow` 交给 Worker 持久化。Core 保留通用生成任务的 session、进度、模型调用和终态生命周期，Video Worker 负责自身 workflow 的数据库状态与排他性。
+
+### 2026-12-21 Video Worker 提示词读取与源载荷收敛
+
+片段卡片生成前的已存提示词读取现在复用 `video.prompt.list_by_chapter`，Core 不再直接查询视频提示词、执行章节来源校验或保留对应的 facade/application 读取方法。权限、章节来源、计划源同步和摘要投影由 Video Worker 的一个 owner 入口完成。`video.prompt.prepare_source` 同时删除了未被 Core 使用的完整 `ChapterRecord` 返回字段，避免正文、摘要和分析在 RPC 载荷中重复传输。
+
+Video Worker 65 项串行数据库回归、Orchestrator 片段卡片测试、核心依赖图、能力边界、Worker 归属、ORM 边界和 Worker 隔离门禁通过。
+
+### 2026-12-21 Video Worker 拍摄剧本来源准备
+
+共享片段规划的来源准备原先在 Core 读取当前拍摄剧本、确认视觉编排、处理场景级断点并计算过时镜头。新增 `video.prompt.prepare_segment_plan_source` 后，这些读取、版本匹配、回退进度和场景范围校验迁入 Video Worker。Core 只接收 `PreparedVideoSegmentPlanSource`，继续负责模型请求、流式事件和通用断点。由于新增 RPC，Video Worker 合同由 `video-record-v36` 升为 `video-record-v37`，旧 Worker 会在握手阶段被拒绝。
+
+Worker 回归、片段规划恢复测试、片段卡片测试和编译门禁通过。Core 删除该路径的拍摄剧本数据库读取及投影代码，保留通用拍摄剧本能力供其他用户流程使用。
+
+### 2026-12-22 Video Worker 导入提示词准入
+
+章节视频导入原先由 Core 直接读取 `chapter_video_prompt` 并执行项目、章节、提示词类型、运行状态和正文指纹校验。现在 Runtime 将 `user_id` 保留到章节视频导入 port，Host 通过 `video.record.import_chapter` 调用 Video Worker。Worker 统一校验提示词并创建 `generated_video` 记录，Core 只负责文件探测、复制和后续媒体处理。该 RPC 使 Video Worker 合同升至 `video-record-v39`。
+
+### 2026-12-22 删除无消费者的导入准备 RPC
+
+导入事务迁移完成后，`video.prompt.prepare_import` 只剩 Video Worker 的 `video.record.import_chapter` 内部调用。它同时存在于 Host-facing `VideoPreparationPort`、Host RPC、Worker 路由和合同输入，造成一次没有业务价值的跨进程往返，并让同一条导入规则看起来有两个入口。现已删除这条 RPC、`PrepareImportedChapterVideoPromptInput`、Host 适配方法和 Worker 路由。
+
+导入校验保留在 `a4n-video-record-worker/src/imports.rs`，由创建导入记录的 RPC 直接调用。项目和章节权限、提示词归属、类型、运行状态及正文指纹仍在写入 `generated_video` 之前校验。Core 中只供旧 facade 单测调用的字段校验 helper 及其测试一并删除，避免把已迁移规则继续留在 Core。公开章节导入入口仍是 `video.record.import_chapter`，其载荷没有变化。Worker 合同随后因 Assembly 导入入口收口升至 `video-record-v40`。
+
+这一步减少的是调用链和重复规则，不会改变最终用户可见的导入能力。验证包括受影响 crate 编译、Assembly 导入的隔离 PostgreSQL 回归、全仓格式检查、差异空白检查，以及确认旧操作名、Host 合同类型和测试 helper 不再存在。[Assembly 导入回归](../../data/video-worker-assembly-import-v40-20261222/database.json)
+
+同一轮检查还发现 Core 的 `video/source.rs` 只服务于测试夹具，却未标记为测试模块。现已将来源查询和 `ProjectChapterVideoSource` 限定在 `cfg(test)`，生产 Orchestrator 不再编译这段无消费者的数据库读取代码。
+
+Assembly 插入视频导入沿用了同一因果边界。原流程先通过 `video.assembly.prepare_insert` 在 Worker 做位置校验，再回到 Core 创建 `generated_video` 记录。现在 `video.record.import_assembly_insert` 在 Worker 内完成位置校验、metadata 编排和记录创建，Host 只转发文件事实，Core 不再持有这段写入逻辑。
+
+视频裁剪也已收口到 Video Worker。Worker 通过 `video.record.prepare_trim` 读取源记录、检查编辑权限、时间范围、源文件规格和目标工作流，再通过 `video.record.create_trimmed` 按源记录重新校验并创建裁剪记录。Runtime 继续执行 FFmpeg、文件清理、缩略图和完成状态提交。合同升至 `video-record-v41`，Core 不再编译裁剪规则和 `generated_video` 裁剪写入。
+
+Assembly 导入和裁剪的隔离 PostgreSQL 回归分别验证了 Worker 实际写入记录。[裁剪回归](../../data/video-worker-trim-v41-20261222/database.json)
+
+v42 试验把 Canvas 视频导入也交给了 Video Worker。该批的数据库单测直接启动了 Video Worker，未覆盖 Canvas 的独立安装闭包。[Canvas 导入单测](../../data/video-worker-canvas-import-v42-20261222/database.json)
+
+### 2026-12-22 只装 Canvas 时的视频导入和裁剪
+
+用 v42 Control 和只选 Canvas 的运行闭包复现 `TrimVideoNode` 缺少 Video Worker。Canvas 的视频导入也走同一个未安装的 Worker。Canvas Worker 现在接收导入事实和用户身份，在已有画布事务内校验项目编辑权限、生命周期与独立画布归属，再创建视频记录。通用裁剪由两种能力共用的 Artifact Media Worker 执行记录校验与写入，并复用原有的媒体编辑权限检查。Runtime 负责文件探测、复制、FFmpeg 和完成状态提交。
+
+Canvas 与 Video 的安装依赖保持独立。三个 Worker 的合同分别升至 `canvas-records-v12`、`video-record-v43` 和 `artifact-media-v3`。完整创作验收还在停用 Video 后实际导入一条 Canvas 视频并核对播放文件哈希。[v42 独立安装复现](../../data/v42-review.nfOV6C/repro-db/database.json)
+
+完整门禁复现了另一条状态同步缺口。Video Worker 认领提示词工作流时已在同一事务绑定任务与 workflow，Host 里的生成会话仍持有旧身份和持久化版本，发布进度时拒绝写入，任务因此无法进入终态。Host 现在沿用已有的会话刷新入口，在认领后重新读取已绑定的快照和版本，之后发布首条业务进度并执行模型步骤。[原始断点失败](../../data/v43/data/acceptance/model-full/creation/checkpoints.log)
+
+### 2026-12-22 v42 Release 字节测量
+
+按同一 Release 参数重建当前工作树的 `a4n-control` 和 Video Worker 后，Core 控制程序从 110,189,008 字节降到 95,907,616 字节，减少 14,281,392 字节，降幅 12.96%。Video Worker 从 23,643,344 字节降到 21,464,240 字节，减少 2,179,104 字节，两个程序合计减少 16,460,496 字节，降幅 12.30%。共享 `liba4n_db.so` 当前为 78,029,048 字节。[Release 字节回执](../../data/release-video-v42-20261222/release-bytes.json)
+
+能力发布回归的 7 项测试和包体统计测试通过，覆盖 Core manifest、单包 manifest、能力索引、签名校验和离线归档闭包。默认优化级别构建的 Linux x86_64 Native Core 临时签名安装器为 47,150,372 字节（DEB）和 47,487,209 字节（RPM）。这批 `a4n-tauri` 为 111,443,112 字节，不能直接与第 11 节使用 `opt-level=z` 的 67,402,368 字节样本比较。
+
+此前 Linux x86_64 发布流水线单独为 Tauri 设置 `opt-level=z`，本地从同一个打包入口构建时会走 Cargo 的默认 `opt-level=3`。现在该目标的打包入口统一设置桌面程序的体积优化默认值。调用者仍可显式指定优化级别做对照，Core Worker 和可选组件由原发布构建组独立构建。
+
+当前 Native 桌面程序通过 `a4n-host-assembly` 和 `a4n-control` 链接 Runtime、Orchestrator 与数据库实现，安装器另外交付基础 Worker 所用的 `liba4n_db.so`。后续减少这一重复成本时，须核对桌面仍调用的业务路径、共享库内部必须保留的数据库事务，以及同批完整离线安装器的净字节变化。
+
 ## 12. 实施优先级
 
 按风险和收益排序：

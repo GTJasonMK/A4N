@@ -1,10 +1,11 @@
 use a4n_api_contract::video::{
-    ReferenceMediaVideoImportApplicationPort, VideoAssemblyPlanningApplicationPort,
-    VideoAssemblyPostprocessApplicationPort, VideoAssemblyPushApplicationPort,
-    VideoPromptTimelineApplicationPort, VideoPromptUpdateResult, VideoSegmentPlanApplicationPort,
+    AssemblyVideoImportApplicationPort, ReferenceMediaVideoImportApplicationPort,
+    VideoAssemblyPlanningApplicationPort, VideoAssemblyPostprocessApplicationPort,
+    VideoAssemblyPushApplicationPort, VideoPromptTimelineApplicationPort, VideoPromptUpdateResult,
+    VideoSegmentPlanApplicationPort,
 };
 use a4n_api_contract::workflow::WorkflowCancellationSideEffectsPort;
-use a4n_domain::video_prompt::ChapterVideoPromptRecord;
+use a4n_domain::video_prompt::{ChapterVideoPromptRecord, ChapterVideoPromptSummary};
 use a4n_error::AppError;
 use a4n_llm_provider_contract::provider::{ChatRequest, is_truncated_finish_reason};
 use a4n_llm_trace::context_aware_chat_request_trace_json;
@@ -16,9 +17,11 @@ use a4n_video_host_contract::frame_generation::{
 };
 use a4n_video_host_contract::model_call::VideoModelValidator;
 use a4n_video_host_contract::preparation::{
-    PrepareAssemblyInsertInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
-    PrepareVideoFrameImageInput, PreparedAssemblyInsert, PreparedChapterVideo,
-    PreparedReferenceMediaVideo, ReferenceMediaVideoTarget, ValidateChapterVideosInput,
+    BeginVideoPromptWorkflowInput, PrepareChapterVideoInput, PrepareReferenceMediaVideoInput,
+    PrepareVideoFrameImageInput, PrepareVideoPromptSourceInput, PrepareVideoSegmentPlanSourceInput,
+    PreparedChapterVideo, PreparedReferenceMediaVideo, PreparedVideoPromptSource,
+    PreparedVideoSegmentPlanSource, ReferenceMediaVideoTarget, ResolveVideoSegmentRecipeInput,
+    ResolvedVideoSegmentRecipe, ValidateChapterVideosInput, ValidateVideoPromptReferencesInput,
     VideoPreparationPort,
 };
 use a4n_video_host_contract::prompt_optimization::{
@@ -387,6 +390,37 @@ impl ReferenceMediaVideoImportApplicationPort for VideoRpcClient {
                 VIDEO_REFERENCE_MEDIA_IMPORT_OPERATION,
                 CreateImportedReferenceMediaVideoInput {
                     target,
+                    properties: facts.properties,
+                    source_file_name: facts.source_file_name.into(),
+                    source_extension: facts.source_extension.into(),
+                    imported_at: facts.imported_at.into(),
+                },
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl AssemblyVideoImportApplicationPort for VideoRpcClient {
+    async fn create_imported_assembly_insert_video_record(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_id: i64,
+        workflow_mode: &str,
+        insert_after_video_id: Option<i64>,
+        facts: ImportedVideoRecordFacts<'_>,
+    ) -> Result<a4n_api_contract::video::VideoImportRecordSummary, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(project_id),
+                VIDEO_RECORD_IMPORT_ASSEMBLY_INSERT_OPERATION,
+                CreateImportedAssemblyInsertVideoInput {
+                    project_id,
+                    chapter_id,
+                    workflow_mode: workflow_mode.into(),
+                    insert_after_video_id,
                     properties: facts.properties,
                     source_file_name: facts.source_file_name.into(),
                     source_extension: facts.source_extension.into(),
@@ -888,21 +922,6 @@ impl VideoPreparationPort for VideoRpcClient {
         .and_then(generated_prompt_rows)
     }
 
-    async fn prepare_assembly_insert(
-        &self,
-        user_id: i64,
-        input: PrepareAssemblyInsertInput,
-    ) -> Result<PreparedAssemblyInsert, AppError> {
-        self.rpc
-            .command(
-                user_id,
-                Some(input.project_id),
-                VIDEO_ASSEMBLY_PREPARE_INSERT_OPERATION,
-                input,
-            )
-            .await
-    }
-
     async fn prepare_chapter_video(
         &self,
         user_id: i64,
@@ -944,6 +963,100 @@ impl VideoPreparationPort for VideoRpcClient {
                 Some(input.project_id),
                 VIDEO_PROMPT_VALIDATE_BATCH_OPERATION,
                 input,
+            )
+            .await
+    }
+
+    async fn resolve_video_segment_recipe(
+        &self,
+        user_id: i64,
+        input: ResolveVideoSegmentRecipeInput,
+    ) -> Result<ResolvedVideoSegmentRecipe, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_RESOLVE_RECIPE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn validate_video_prompt_references(
+        &self,
+        user_id: i64,
+        input: ValidateVideoPromptReferencesInput,
+    ) -> Result<(), AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_VALIDATE_REFERENCES_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn prepare_video_prompt_source(
+        &self,
+        user_id: i64,
+        input: PrepareVideoPromptSourceInput,
+    ) -> Result<PreparedVideoPromptSource, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_PREPARE_SOURCE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn begin_video_prompt_workflow(
+        &self,
+        user_id: i64,
+        input: BeginVideoPromptWorkflowInput,
+    ) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                input.claim.run.project_id,
+                VIDEO_PROMPT_BEGIN_WORKFLOW_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn prepare_video_segment_plan_source(
+        &self,
+        user_id: i64,
+        input: PrepareVideoSegmentPlanSourceInput,
+    ) -> Result<PreparedVideoSegmentPlanSource, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                VIDEO_PROMPT_PREPARE_SEGMENT_PLAN_SOURCE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn list_video_prompt_summaries(
+        &self,
+        user_id: i64,
+        project_id: i64,
+        chapter_id: i64,
+    ) -> Result<Vec<ChapterVideoPromptSummary>, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(project_id),
+                VIDEO_PROMPT_LIST_OPERATION,
+                ChapterVideosInput {
+                    project_id,
+                    chapter_id,
+                },
             )
             .await
     }

@@ -379,7 +379,8 @@ impl OrchestratorContext {
         cancel_token: CancellationToken,
     ) -> Result<Vec<ChapterVideoPromptSummary>, AppError> {
         let existing = self
-            .list_chapter_video_prompts_validated(user_id, project_id, chapter_id)
+            .video_preparation
+            .list_video_prompt_summaries(user_id, project_id, chapter_id)
             .await?;
         let target_identity = current_video_prompt_target_identity(&existing, &options)?;
         validate_video_prompt_task_target(
