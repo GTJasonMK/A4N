@@ -11,7 +11,7 @@ use crate::actions::video_records::{
     VideoRecordCompletionAttempt, complete_video_record, video_record_output_path,
 };
 use a4n_canvas_contract::CanvasVideoImportHostInput;
-use a4n_video_host_contract::ImportedVideoRecordFacts;
+use a4n_canvas_contract::media_node::CreateImportedCanvasVideoInput;
 use chrono::Utc;
 
 pub(crate) use assembly::assemble_canvas_videos;
@@ -65,15 +65,15 @@ async fn create_imported_canvas_video(
     let properties = probe_imported_video_properties(state, &source, "画布导入视频").await?;
     let imported_at = Utc::now().to_rfc3339();
     let video_id = state
-        .canvas_video_import_record_application()
-        .create_imported_canvas_video_record(
+        .canvas_media_record_application()
+        .create_imported_video_record(
             user_id,
-            project_id,
-            ImportedVideoRecordFacts {
+            CreateImportedCanvasVideoInput {
+                project_id,
                 properties,
-                source_file_name: &source.file_name,
-                source_extension: source.extension,
-                imported_at: &imported_at,
+                source_file_name: source.file_name.as_str().into(),
+                source_extension: source.extension.into(),
+                imported_at: imported_at.into(),
             },
         )
         .await

@@ -33,15 +33,18 @@ use a4n_canvas_record_worker_contract::{
     CANVAS_GRAPH_READ_OPERATION, CANVAS_GRAPH_SAVE_OPERATION, CANVAS_MEDIA_ARTIFACT_OPERATION,
     CANVAS_MEDIA_REGISTER_IMPORT_OPERATION, CANVAS_NODE_PREPARE_OPERATION,
     CANVAS_NODE_RESULT_OPERATION, CANVAS_TEXT_ARTIFACT_OPERATION, CANVAS_TEXT_PREPARE_OPERATION,
-    CANVAS_VIDEO_FILE_PUBLISH_OPERATION, CANVAS_VIDEO_GENERATION_REGISTER_OPERATION,
-    CANVAS_VIDEO_IMPORT_OPERATION, CanvasArtifactResult, CanvasGraphPlan, CanvasGraphPlanInput,
+    CANVAS_VIDEO_ASSEMBLY_BEGIN_OPERATION, CANVAS_VIDEO_FILE_PUBLISH_OPERATION,
+    CANVAS_VIDEO_FRAME_CREATE_OPERATION, CANVAS_VIDEO_FRAME_PREPARE_OPERATION,
+    CANVAS_VIDEO_GENERATION_REGISTER_OPERATION, CANVAS_VIDEO_IMPORT_OPERATION,
+    CanvasArtifactResult, CanvasGraphPlan, CanvasGraphPlanInput,
     CanvasGraphPreparationApplicationPort, CanvasImportedMediaRegistration,
     CanvasMediaAssetSummary, CanvasNodeWorkerPort,
     media_node::{
-        ApplyCanvasMediaArtifactInput, CanvasMediaRegistrationError,
-        CreateImportedCanvasVideoInput, PrepareCanvasNodeInput, PreparedCanvasNode,
-        PublishCanvasVideoFileInput, RegisterCanvasImportedMediaInput,
-        RegisterCanvasVideoGenerationInput,
+        ApplyCanvasMediaArtifactInput, BeginCanvasAssemblyInput, CanvasAssemblyPlan,
+        CanvasFramePlan, CanvasMediaRecordApplicationPort, CanvasMediaRegistrationError,
+        CreateCanvasFrameInput, CreateImportedCanvasVideoInput, PrepareCanvasFrameInput,
+        PrepareCanvasNodeInput, PreparedCanvasNode, PublishCanvasVideoFileInput,
+        RegisterCanvasImportedMediaInput, RegisterCanvasVideoGenerationInput,
     },
     result_node::ApplyCanvasResultNodeInput,
     text_node::{ApplyCanvasTextArtifactInput, PrepareCanvasTextNodeInput, PreparedCanvasTextNode},
@@ -310,25 +313,63 @@ impl CanvasRpcClient {
 }
 
 #[async_trait]
-impl a4n_api_contract::video::CanvasVideoImportApplicationPort for CanvasRpcClient {
-    async fn create_imported_canvas_video_record(
+impl CanvasMediaRecordApplicationPort for CanvasRpcClient {
+    async fn create_imported_video_record(
         &self,
         user_id: i64,
-        project_id: i64,
-        facts: a4n_video_host_contract::ImportedVideoRecordFacts<'_>,
+        input: CreateImportedCanvasVideoInput<'_>,
     ) -> Result<i64, AppError> {
         self.rpc
             .command(
                 user_id,
-                Some(project_id),
+                Some(input.project_id),
                 CANVAS_VIDEO_IMPORT_OPERATION,
-                CreateImportedCanvasVideoInput {
-                    project_id,
-                    properties: facts.properties,
-                    source_file_name: facts.source_file_name.into(),
-                    source_extension: facts.source_extension.into(),
-                    imported_at: facts.imported_at.into(),
-                },
+                input,
+            )
+            .await
+    }
+
+    async fn begin_video_assembly(
+        &self,
+        user_id: i64,
+        input: BeginCanvasAssemblyInput,
+    ) -> Result<CanvasAssemblyPlan, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                CANVAS_VIDEO_ASSEMBLY_BEGIN_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn prepare_video_frame(
+        &self,
+        user_id: i64,
+        input: PrepareCanvasFrameInput,
+    ) -> Result<CanvasFramePlan, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.project_id),
+                CANVAS_VIDEO_FRAME_PREPARE_OPERATION,
+                input,
+            )
+            .await
+    }
+
+    async fn create_video_frame(
+        &self,
+        user_id: i64,
+        input: CreateCanvasFrameInput,
+    ) -> Result<i64, AppError> {
+        self.rpc
+            .command(
+                user_id,
+                Some(input.frame.project_id),
+                CANVAS_VIDEO_FRAME_CREATE_OPERATION,
+                input,
             )
             .await
     }

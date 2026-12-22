@@ -1,32 +1,17 @@
 use a4n_error::AppError;
 use std::collections::HashSet;
 
-use a4n_domain::source_spans::metadata_source_content_sha256;
-use a4n_domain::{
-    CanvasFrameKind,
-    image::{
-        IMAGE_GENERATION_SOURCE_VIDEO_TAIL_FRAME_CAPTURE, IMAGE_TYPE_CANVAS_FRAME,
-        IMAGE_TYPE_VIDEO_TAIL_FRAME,
-    },
-    video_workflow::WORKFLOW_MODE_CANVAS_ASSEMBLY,
-};
-use a4n_video::{assembly_media_properties, canvas_frame_timestamp};
 use a4n_video_host_contract::VideoProviderHostPort;
-use chrono::Utc;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use a4n_api_contract::video::generated_video_summary;
-use a4n_api_contract::{
-    image::GeneratedImageSummary,
-    video::{
-        CanvasAssemblyPlan, CanvasFramePlan, ChapterVideoPromptSummary, CompleteVideoRecordInput,
-        GeneratedVideoSummary, VideoCanvasMediaApplicationPort,
-        VideoProviderExecutionApplicationPort, VideoRecordCompletion,
-        VideoRecordCompletionApplicationPort, VideoRecordCompletionError, VideoRecordDeleteResult,
-        VideoRecordFailureApplicationPort, VideoRecordLifecycleApplicationPort,
-        VideoTailFrameApplicationPort, VideoTailFrameInput, VideoTailFrameSummary,
-    },
+use a4n_api_contract::video::{
+    ChapterVideoPromptSummary, CompleteVideoRecordInput, GeneratedVideoSummary,
+    VideoProviderExecutionApplicationPort, VideoRecordCompletion,
+    VideoRecordCompletionApplicationPort, VideoRecordCompletionError, VideoRecordDeleteResult,
+    VideoRecordFailureApplicationPort, VideoRecordLifecycleApplicationPort,
+    VideoTailFrameApplicationPort, VideoTailFrameInput, VideoTailFrameSummary,
 };
 
 use super::video_shot_number;
@@ -55,7 +40,6 @@ pub struct VideoGenerationRecordInput {
     pub prompt_id: Option<i64>,
 }
 
-mod imports;
 mod lifecycle;
 mod ports;
 

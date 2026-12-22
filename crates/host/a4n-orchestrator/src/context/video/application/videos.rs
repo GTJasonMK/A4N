@@ -3,6 +3,7 @@
 use super::*;
 
 impl VideoApplication {
+    #[cfg(test)]
     pub(in crate::context) async fn create_generated_video_record(
         &self,
         input: CreateGeneratedVideoRecordDraftInput,

@@ -61,7 +61,7 @@ impl CanvasEditingNodeHostPort for RuntimeCanvasEditingNodeHostPort<'_> {
         &self,
         input: CanvasExtractFrameHostInput,
     ) -> Result<CanvasGeneratedImageArtifact, AppError> {
-        let image = self
+        let generated_image_id = self
             .run_tracked(input.project_id, input.workflow_run_id, || async {
                 extract_canvas_video_frame(
                     self.state,
@@ -74,9 +74,7 @@ impl CanvasEditingNodeHostPort for RuntimeCanvasEditingNodeHostPort<'_> {
                 .await
             })
             .await?;
-        Ok(CanvasGeneratedImageArtifact {
-            generated_image_id: image.id,
-        })
+        Ok(CanvasGeneratedImageArtifact { generated_image_id })
     }
 
     async fn trim_video(
@@ -104,7 +102,7 @@ impl CanvasEditingNodeHostPort for RuntimeCanvasEditingNodeHostPort<'_> {
         &self,
         input: CanvasAssembleVideosHostInput,
     ) -> Result<CanvasGeneratedVideoArtifact, AppError> {
-        let video = self
+        let generated_video_id = self
             .run_tracked(input.project_id, input.workflow_run_id, || async {
                 assemble_canvas_videos(
                     self.state,
@@ -116,8 +114,6 @@ impl CanvasEditingNodeHostPort for RuntimeCanvasEditingNodeHostPort<'_> {
                 .await
             })
             .await?;
-        Ok(CanvasGeneratedVideoArtifact {
-            generated_video_id: video.id,
-        })
+        Ok(CanvasGeneratedVideoArtifact { generated_video_id })
     }
 }

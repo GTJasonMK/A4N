@@ -33,4 +33,6 @@ pub(in crate::actions::video_records) use cache::{
 };
 #[cfg(test)]
 pub(in crate::actions::video_records) use contracts::AssemblyCacheManifest;
+#[cfg(test)]
 pub(in crate::actions::video_records) use contracts::AssemblyClip;
+pub(in crate::actions::video_records) use push::resolve_assembly_clips;

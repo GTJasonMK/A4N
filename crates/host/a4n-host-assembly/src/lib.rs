@@ -621,9 +621,9 @@ pub async fn initialize_runtime_with_ports(
             result_node_application: orchestrator.clone(),
             image_import_application: orchestrator.clone(),
             video_import_application: orchestrator.clone(),
-            video_import_record_application: selected_port!(
+            media_record_application: selected_port!(
                 canvas_record_worker.clone(),
-                a4n_api_contract::video::CanvasVideoImportApplicationPort,
+                a4n_canvas_record_worker_contract::media_node::CanvasMediaRecordApplicationPort,
                 "canvas"
             ),
             media_import_authorization: orchestrator.clone(),
@@ -678,7 +678,6 @@ pub async fn initialize_runtime_with_ports(
             tail_frame_application: orchestrator.clone(),
             record_failure_application: orchestrator.clone(),
             record_lifecycle_application: orchestrator.clone(),
-            canvas_media_application: orchestrator.clone(),
             prompt_read_application: video_rpc.clone(),
             prompt_mutation_application: video_prompt_mutation_application,
             prompt_timeline_application: video_rpc.clone(),

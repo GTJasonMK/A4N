@@ -100,17 +100,6 @@ pub trait AssemblyVideoImportApplicationPort: Send + Sync {
     ) -> Result<VideoImportRecordSummary, a4n_error::AppError>;
 }
 
-/// Host-facing Canvas video import-record boundary.
-#[async_trait::async_trait]
-pub trait CanvasVideoImportApplicationPort: Send + Sync {
-    async fn create_imported_canvas_video_record(
-        &self,
-        user_id: i64,
-        project_id: i64,
-        facts: a4n_video_host_contract::ImportedVideoRecordFacts<'_>,
-    ) -> Result<i64, a4n_error::AppError>;
-}
-
 /// Host-facing Assembly postprocess boundary.
 #[async_trait::async_trait]
 pub trait VideoAssemblyPostprocessApplicationPort: Send + Sync {
@@ -199,36 +188,4 @@ pub trait VideoRecordLifecycleApplicationPort: Send + Sync {
     ) -> Result<VideoRecordDeleteResult, a4n_error::AppError>;
 
     async fn delete_record_with_cleanup(&self, video_id: i64) -> Result<(), a4n_error::AppError>;
-}
-
-/// Host-facing canvas-media preparation and persistence boundary.
-#[async_trait::async_trait]
-pub trait VideoCanvasMediaApplicationPort: Send + Sync {
-    async fn prepare_canvas_assembly(
-        &self,
-        project_id: i64,
-        video_ids: Vec<i64>,
-        title: Option<&str>,
-    ) -> Result<CanvasAssemblyPlan, a4n_error::AppError>;
-
-    async fn create_canvas_assembly_record(
-        &self,
-        project_id: i64,
-        plan: CanvasAssemblyPlan,
-    ) -> Result<GeneratedVideoSummary, a4n_error::AppError>;
-
-    async fn prepare_canvas_frame(
-        &self,
-        project_id: i64,
-        video_id: i64,
-        frame_kind: CanvasFrameKind,
-        at_secs: Option<f32>,
-    ) -> Result<CanvasFramePlan, a4n_error::AppError>;
-
-    async fn create_canvas_frame_record(
-        &self,
-        plan: CanvasFramePlan,
-        file_path: String,
-        file_size: i64,
-    ) -> Result<crate::image::GeneratedImageSummary, a4n_error::AppError>;
 }

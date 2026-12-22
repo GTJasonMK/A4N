@@ -3,6 +3,7 @@
 use super::*;
 
 impl OrchestratorContext {
+    #[cfg(test)]
     pub(crate) async fn create_video_record(
         &self,
         input: CreateGeneratedVideoRecordDraftInput,
@@ -69,6 +70,15 @@ impl OrchestratorContext {
         video_id: i64,
     ) -> Result<Option<GeneratedVideoRecord>, AppError> {
         self.video.generated_video_by_id(video_id).await
+    }
+
+    pub(crate) async fn required_video_record(
+        &self,
+        video_id: i64,
+    ) -> Result<GeneratedVideoRecord, AppError> {
+        self.generated_video_by_id(video_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("视频不存在".to_string()))
     }
 
     pub(crate) async fn generated_videos_by_ids(

@@ -665,7 +665,7 @@ if ! rg -n 'video_chapter_import_application\(\)' \
     crates/host/a4n-runtime/src/actions/video_records/imports/reference/media.rs || \
    ! rg -n 'video_assembly_import_application\(\)' \
     crates/host/a4n-runtime/src/actions/video_records/imports/reference/assembly_insert.rs || \
-   ! rg -n 'canvas_video_import_record_application\(\)' \
+   ! rg -U -n 'canvas_media_record_application\(\)\s*\.create_imported_video_record\(' \
     crates/host/a4n-runtime/src/actions/video_records/imports/canvas.rs || \
    ! rg -n 'video_media_application\(\)' \
     crates/host/a4n-runtime/src/actions/video_records/imports/processing/trim.rs; then
@@ -697,13 +697,17 @@ if ! rg -n 'video_record_lifecycle_application\(\)' \
     exit 1
 fi
 
-if ! rg -n 'video_canvas_media_application\(\)' \
-    crates/host/a4n-runtime/src/actions/video_records/imports/canvas; then
-    printf 'canvas video media actions must route through VideoCanvasMediaApplicationPort\n' >&2
+if ! rg -U -n 'canvas_media_record_application\(\)\s*\.begin_video_assembly\(' \
+    crates/host/a4n-runtime/src/actions/video_records/imports/canvas/assembly.rs || \
+   ! rg -U -n 'canvas_media_record_application\(\)\s*\.prepare_video_frame\(' \
+    crates/host/a4n-runtime/src/actions/video_records/imports/canvas/frame.rs || \
+   ! rg -U -n 'canvas_media_record_application\(\)\s*\.create_video_frame\(' \
+    crates/host/a4n-runtime/src/actions/video_records/imports/canvas/frame.rs; then
+    printf 'canvas assembly and frame records must route through CanvasMediaRecordApplicationPort\n' >&2
     exit 1
 fi
 
-if ! rg -n 'pub trait (ChapterVideoImportApplicationPort|ReferenceMediaVideoImportApplicationPort|AssemblyVideoImportApplicationPort|CanvasVideoImportApplicationPort|VideoMediaApplicationPort)|pub trait VideoAssemblyPlanningApplicationPort|pub trait VideoAssemblyPostprocessApplicationPort|pub trait VideoAssemblyPushApplicationPort|pub trait VideoRecordCompletionApplicationPort|pub trait VideoTailFrameApplicationPort|pub trait VideoRecordFailureApplicationPort|pub trait VideoRecordLifecycleApplicationPort|pub trait VideoCanvasMediaApplicationPort' \
+if ! rg -n 'pub trait (ChapterVideoImportApplicationPort|ReferenceMediaVideoImportApplicationPort|AssemblyVideoImportApplicationPort|VideoMediaApplicationPort)|pub trait VideoAssemblyPlanningApplicationPort|pub trait VideoAssemblyPostprocessApplicationPort|pub trait VideoAssemblyPushApplicationPort|pub trait VideoRecordCompletionApplicationPort|pub trait VideoTailFrameApplicationPort|pub trait VideoRecordFailureApplicationPort|pub trait VideoRecordLifecycleApplicationPort' \
     crates/host/a4n-api-contract/src/video.rs crates/host/a4n-api-contract/src/video/record_ports.rs; then
     printf 'split video record contracts are missing from the API contract\n' >&2
     exit 1

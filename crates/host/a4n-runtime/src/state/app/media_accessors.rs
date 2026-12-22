@@ -73,10 +73,10 @@ impl AppState {
         self.video.assembly_import_application.as_ref()
     }
 
-    pub(crate) fn canvas_video_import_record_application(
+    pub(crate) fn canvas_media_record_application(
         &self,
-    ) -> &dyn a4n_api_contract::video::CanvasVideoImportApplicationPort {
-        self.canvas.video_import_record_application.as_ref()
+    ) -> &dyn a4n_canvas_contract::media_node::CanvasMediaRecordApplicationPort {
+        self.canvas.media_record_application.as_ref()
     }
 
     pub(crate) fn video_assembly_planning_application(
@@ -119,12 +119,6 @@ impl AppState {
         &self,
     ) -> &dyn a4n_api_contract::video::VideoRecordFailureApplicationPort {
         self.video.record_failure_application.as_ref()
-    }
-
-    pub(crate) fn video_canvas_media_application(
-        &self,
-    ) -> &dyn a4n_api_contract::video::VideoCanvasMediaApplicationPort {
-        self.video.canvas_media_application.as_ref()
     }
 
     pub(crate) fn chapter_visual_plan_read_application(

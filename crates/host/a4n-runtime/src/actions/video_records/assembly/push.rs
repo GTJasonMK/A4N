@@ -69,7 +69,7 @@ pub(super) async fn assembly_request_context(
     }))
 }
 
-pub(super) fn resolve_assembly_clips(
+pub(in crate::actions::video_records) fn resolve_assembly_clips(
     data_dir: &Path,
     records: Vec<AssemblyClipRecord>,
 ) -> Result<Vec<AssemblyClip>, String> {

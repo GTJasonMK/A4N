@@ -130,6 +130,7 @@ impl CanvasRecordWorker {
                 "/v1/commands/canvas.text.artifact",
                 post(apply_text_artifact),
             )
+            .merge(media_node::editing_record_routes())
             .with_state(self.state.clone())
     }
 

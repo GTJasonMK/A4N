@@ -546,7 +546,7 @@ def verify_canvas_media_publication(call, run, wait_for_status, database, provid
     return results
 
 
-def verify_canvas_edits(call, run, wait_for_status, database, project_id, source_video_id):
+def verify_canvas_edits(call, run, wait_for_status, database, project_id, source_video_id, probe_gate):
     graph = call("save_canvas_graph", {"input": {"project_id": project_id, "expected_version": None,
         "graph": {"name": "编辑发布验收", "graph_kind": "video_studio", "nodes": [
             {"client_id": name, "node_kind": node_kind, "config_json": config,
@@ -596,8 +596,25 @@ def verify_canvas_edits(call, run, wait_for_status, database, project_id, source
     assert edited["ExtractFrameNode"]["generated_image_id"] > 0
     assert edited["AssembleVideoNode"]["media_asset_id"] > 0
     assert int(sql("SELECT count(*) FROM assembly_clip c JOIN assembly_timeline t ON t.id=c.timeline_id WHERE t.project_id = :'project_id'::bigint;")) == 2
+    assemble, = (node for node in graph["nodes"] if node["node_kind"] == "AssembleVideoNode")
+    fault = probe_gate / "fail-assembly-probe"
+    fault.touch()
+    try:
+        started = call("run_canvas_node", {"input": {"project_id": project_id,
+                       "graph_id": graph["graph"]["id"], "node_id": assemble["id"]}})
+        failed = wait_for_status(started["workflow_run_id"], "failed")
+        assert "fixture rejects Canvas assembly audio probe" in failed["run"]["error_message"], failed["run"]
+    finally:
+        fault.unlink()
+    assembly_status = sql("""
+        SELECT status FROM generated_video
+        WHERE project_id = :'project_id'::bigint AND video_type = 'canvas_assembly'
+        ORDER BY id DESC LIMIT 1;
+    """)
+    assert assembly_status == "failed", assembly_status
     return {"asset_delta_on_failure": asset_delta, "initial_trim_id": trim_id,
-            "published_trim_id": edited["TrimVideoNode"]["generated_video_id"], "edited_nodes": sorted(edited)}
+            "published_trim_id": edited["TrimVideoNode"]["generated_video_id"],
+            "edited_nodes": sorted(edited), "assembly_probe_failure_status": assembly_status}
 
 
 def verify_canvas_result_publication(call, run, wait_for_status, database):
@@ -745,6 +762,8 @@ from pathlib import Path
 
 gate = Path(__file__).resolve().parent
 path = Path(sys.argv[-1])
+if "a:0" in sys.argv and "csv=p=0" in sys.argv and (gate / "fail-assembly-probe").exists():
+    sys.exit("fixture rejects Canvas assembly audio probe")
 if path.name.startswith(".canvas_video_") and (gate / "armed").exists():
     (gate / "entered").write_text(str(path))
     deadline = time.monotonic() + 25
@@ -1915,7 +1934,8 @@ def main():
             assert image_import["asset"]["origin"] == from_canvas["asset"]["origin"] == "imported"
             assert image_import["asset"]["media_kind"] == "image" and from_canvas["asset"]["media_kind"] == "video"
             calls_before_edit = len(provider_log_entries(log))
-            edits = verify_canvas_edits(call, run, wait_for_canvas_status, database, canvas["id"], from_canvas["video"]["id"])
+            edits = verify_canvas_edits(call, run, wait_for_canvas_status, database,
+                                       canvas["id"], from_canvas["video"]["id"], probe_gate)
             assert len(provider_log_entries(log)) == calls_before_edit
             report["canvas_edit_publication"] = edits
             assert edits["asset_delta_on_failure"] == 0 and edits["initial_trim_id"] == edits["published_trim_id"], edits

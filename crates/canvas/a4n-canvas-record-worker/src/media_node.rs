@@ -25,10 +25,13 @@ use super::{CanvasRecordWorker, ProjectAccessRole, WorkerFailure};
 mod audio_import;
 mod editing_artifact;
 mod editing_input;
+mod editing_records;
 mod publication;
 mod registration;
 mod video_file;
 mod video_generation;
+
+pub(super) use editing_records::routes as editing_record_routes;
 
 #[cfg(test)]
 mod tests;

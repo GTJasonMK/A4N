@@ -14,7 +14,6 @@ pub(crate) use a4n_image_host_contract::{PersistedGeneratedImageFile, PreparedGe
 pub(crate) use image::batch::application::{
     BatchImageExecutionItem, BatchImageGenerationApplicationInput, BatchImageGenerationOutcome,
 };
-pub(crate) use image::generation::generated_image_record_summary;
 pub(crate) use image::generation::{
     ImageGenerationExecutionInput, ImageGenerationWorkflowBinding,
     image_generation_request_trace_json,

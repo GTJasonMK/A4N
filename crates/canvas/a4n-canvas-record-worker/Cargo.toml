@@ -14,6 +14,7 @@ a4n-domain = { workspace = true }
 a4n-llm-context = { workspace = true }
 a4n-llm-provider-contract = { workspace = true }
 a4n-storage = { workspace = true }
+a4n-video = { workspace = true }
 a4n-worker-contract = { workspace = true }
 a4n-worker-db-adapter = { workspace = true }
 a4n-worker-runtime = { workspace = true }

@@ -1,7 +1,10 @@
-use a4n_domain::media::GeneratedVideoRecord;
+use a4n_api_contract::video::AssemblyClipRecord;
+use a4n_domain::{CanvasFrameKind, media::GeneratedVideoRecord};
+use a4n_error::AppError;
 use a4n_media_contract::VideoProbeProperties;
 use a4n_video_host_contract::ImportedVideoProperties;
 use a4n_video_sidecar_contract::VideoGenerationInput;
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -18,6 +21,77 @@ pub struct CreateImportedCanvasVideoInput<'a> {
     pub source_file_name: Cow<'a, str>,
     pub source_extension: Cow<'a, str>,
     pub imported_at: Cow<'a, str>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeginCanvasAssemblyInput {
+    pub project_id: i64,
+    pub video_ids: Vec<i64>,
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasAssemblyPlan {
+    pub record_id: i64,
+    pub clips: Vec<AssemblyClipRecord>,
+    pub width: i32,
+    pub height: i32,
+    pub fps: i32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareCanvasFrameInput {
+    pub project_id: i64,
+    pub video_id: i64,
+    pub frame_kind: CanvasFrameKind,
+    pub at_secs: Option<f32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasFramePlan {
+    pub source_path: String,
+    pub source_updated_at: NaiveDateTime,
+    pub timestamp: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateCanvasFrameInput {
+    pub frame: PrepareCanvasFrameInput,
+    pub source_updated_at: NaiveDateTime,
+    pub file_path: String,
+    pub file_size: i64,
+}
+
+#[async_trait::async_trait]
+pub trait CanvasMediaRecordApplicationPort: Send + Sync {
+    async fn create_imported_video_record(
+        &self,
+        user_id: i64,
+        input: CreateImportedCanvasVideoInput<'_>,
+    ) -> Result<i64, AppError>;
+
+    async fn begin_video_assembly(
+        &self,
+        user_id: i64,
+        input: BeginCanvasAssemblyInput,
+    ) -> Result<CanvasAssemblyPlan, AppError>;
+
+    async fn prepare_video_frame(
+        &self,
+        user_id: i64,
+        input: PrepareCanvasFrameInput,
+    ) -> Result<CanvasFramePlan, AppError>;
+
+    async fn create_video_frame(
+        &self,
+        user_id: i64,
+        input: CreateCanvasFrameInput,
+    ) -> Result<i64, AppError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

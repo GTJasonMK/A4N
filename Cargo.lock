@@ -394,6 +394,7 @@ dependencies = [
  "a4n-llm-context",
  "a4n-llm-provider-contract",
  "a4n-storage",
+ "a4n-video",
  "a4n-worker-contract",
  "a4n-worker-db-adapter",
  "a4n-worker-runtime",

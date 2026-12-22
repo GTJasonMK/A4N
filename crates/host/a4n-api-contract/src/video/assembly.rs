@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use a4n_domain::{AssemblyPostprocessOperation, CanvasFrameKind};
+use a4n_domain::AssemblyPostprocessOperation;
 
 use super::{GeneratedVideoSummary, VideoSegmentTarget};
 use crate::serde_update::{deserialize_non_null_update_field, deserialize_nullable_update_field};
@@ -67,23 +67,6 @@ pub struct VideoImportRecordSummary {
     pub video_type: String,
     pub workflow_mode: Option<String>,
     pub prompt_id: Option<i64>,
-}
-
-#[derive(Debug, Clone)]
-pub struct CanvasAssemblyPlan {
-    pub sources: Vec<GeneratedVideoSummary>,
-    pub title: String,
-    pub width: i32,
-    pub height: i32,
-    pub duration_secs: f32,
-    pub fps: i32,
-}
-
-#[derive(Debug, Clone)]
-pub struct CanvasFramePlan {
-    pub video: GeneratedVideoSummary,
-    pub frame_kind: CanvasFrameKind,
-    pub timestamp: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
