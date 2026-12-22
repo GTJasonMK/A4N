@@ -593,9 +593,11 @@ def main():
             preview = call("assemble_chapter_videos", assembly_scope, raw=True)
             clip_ids = [selected["id"], bridge["id"]]
             assert [clip["video_id"] for clip in preview["clips"]] == clip_ids, preview["clips"]
+            assert abs(preview["duration_secs"] - selected["duration_secs"] - bridge["duration_secs"]) < 0.0001, preview
             assert preview["cached"] is False and base64.b64decode(preview["data_base64"])
             cached = call("load_cached_assembled_chapter_video_preview", assembly_scope, raw=True)
             assert cached["cached"] is True and cached["data_base64"] == preview["data_base64"]
+            assert cached["duration_secs"] == preview["duration_secs"], cached
             report["checks"].append("mixed assembly uses the adopted timeline video and local bridge in order and reloads the real cached output")
 
             pushed = call("push_assembled_chapter_video", {**assembly_scope, "input": {}}, raw=True)

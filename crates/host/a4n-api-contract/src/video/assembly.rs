@@ -18,9 +18,13 @@ pub struct AssemblyRecordsInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AssemblyVideoRecords {
+pub struct AssemblyPreviewPlan {
     pub workflow_mode: String,
     pub clips: Vec<AssemblyClipRecord>,
+    pub width: i32,
+    pub height: i32,
+    pub fps: i32,
+    pub duration_secs: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

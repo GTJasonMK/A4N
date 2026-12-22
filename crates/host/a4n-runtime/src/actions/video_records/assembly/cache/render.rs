@@ -7,9 +7,6 @@ pub(in crate::actions::video_records) async fn run_ffmpeg_assemble_videos(
     state: &AppState,
     clips: &[AssemblyClip],
     output_path: &Path,
-    width: i32,
-    height: i32,
-    fps: i32,
     manifest: &AssemblyCacheManifest,
 ) -> Result<(), String> {
     if clips.len() != manifest.clips.len() {
@@ -20,9 +17,11 @@ pub(in crate::actions::video_records) async fn run_ffmpeg_assemble_videos(
         .zip(&manifest.clips)
         .map(|(clip, cached)| {
             Ok(MediaAssemblyClip {
-                input: state
-                    .data_media_file_ref(&clip.path, &format!("成片片段视频 #{}", clip.video_id))?,
-                duration_secs: clip.duration_secs,
+                input: state.data_media_file_ref(
+                    &clip.path,
+                    &format!("成片片段视频 #{}", clip.record.video_id),
+                )?,
+                duration_secs: clip.record.duration_secs,
                 has_audio: cached.has_audio,
             })
         })
@@ -32,9 +31,9 @@ pub(in crate::actions::video_records) async fn run_ffmpeg_assemble_videos(
         .execute_media(MediaExecuteInput::AssembleVideos {
             clips: media_clips,
             output,
-            width,
-            height,
-            fps,
+            width: manifest.width,
+            height: manifest.height,
+            fps: manifest.fps,
             audio_enabled: manifest.audio_enabled,
         })
         .await?

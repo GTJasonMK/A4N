@@ -34,10 +34,14 @@ fn assembly_video(id: i64, shot_number: i32, file_path: Option<&str>) -> Generat
 
 #[test]
 fn assembly_uses_available_videos_without_requiring_every_segment() {
+    let mut first = assembly_video(1, 1, Some("one.mp4"));
+    first.width = 1281;
+    first.height = 721;
+    first.fps = 25;
     let rows = [
         assembly_video(3, 3, Some("three.mp4")),
         assembly_video(2, 2, None),
-        assembly_video(1, 1, Some("one.mp4")),
+        first,
     ];
 
     let clips = assembly_clip_records_from_rows(&rows, 1, 2, "first_frame_chain", None, None)
@@ -46,6 +50,10 @@ fn assembly_uses_available_videos_without_requiring_every_segment() {
     assert_eq!(
         clips.iter().map(|clip| clip.video_id).collect::<Vec<_>>(),
         [1, 3]
+    );
+    assert_eq!(
+        assembly_clip_media_properties(&clips).unwrap(),
+        (1282, 722, 25, 12.0)
     );
 }
 

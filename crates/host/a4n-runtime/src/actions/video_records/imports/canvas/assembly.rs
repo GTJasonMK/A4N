@@ -94,7 +94,7 @@ async fn render_canvas_assembly(
         "mp4",
     )?;
     remove_created_file_on_error(&output, "画布成片文件", async {
-        run_ffmpeg_assemble_videos(state, &clips, &output, width, height, fps, &manifest).await?;
+        run_ffmpeg_assemble_videos(state, &clips, &output, &manifest).await?;
         data_file_record_facts(state.data_dir(), &output, "画布成片", "画布成片文件")
     })
     .await

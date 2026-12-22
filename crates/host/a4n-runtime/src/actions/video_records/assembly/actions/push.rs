@@ -86,7 +86,7 @@ async fn render_push(
                 },
             )
             .await?;
-            run_ffmpeg_assemble_videos(state, &clips, &output, width, height, fps, &manifest).await
+            run_ffmpeg_assemble_videos(state, &clips, &output, &manifest).await
         },
         "推送成片文件",
         "推送成片",

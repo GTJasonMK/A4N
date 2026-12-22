@@ -1,4 +1,5 @@
 use super::super::imports::ImportedVideoSource;
+use a4n_api_contract::video::AssemblyClipRecord;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -9,17 +10,8 @@ pub use a4n_api_contract::video::{
 
 #[derive(Debug, Clone)]
 pub(in crate::actions::video_records) struct AssemblyClip {
-    pub(in crate::actions::video_records) video_id: i64,
-    pub(in crate::actions::video_records) video_type: String,
-    pub(in crate::actions::video_records) shot_number: i32,
-    pub(in crate::actions::video_records) sort_order: f64,
-    pub(in crate::actions::video_records) insert_after_video_id: Option<i64>,
+    pub(in crate::actions::video_records) record: AssemblyClipRecord,
     pub(in crate::actions::video_records) path: PathBuf,
-    pub(in crate::actions::video_records) file_path: String,
-    pub(in crate::actions::video_records) duration_secs: f32,
-    pub(in crate::actions::video_records) width: i32,
-    pub(in crate::actions::video_records) height: i32,
-    pub(in crate::actions::video_records) fps: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

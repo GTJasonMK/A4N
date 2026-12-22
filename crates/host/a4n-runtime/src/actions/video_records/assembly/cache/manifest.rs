@@ -45,7 +45,7 @@ pub(in crate::actions::video_records) async fn build_assembly_cache_manifest(
             .probe_media_has_audio(
                 &clip.path,
                 MediaRoot::Data,
-                &format!("成片片段视频 #{}", clip.video_id),
+                &format!("成片片段视频 #{}", clip.record.video_id),
             )
             .await?;
         cached_clips.push(assembly_cache_clip_with_audio(clip, has_audio)?);
@@ -78,27 +78,28 @@ fn assembly_cache_clip_with_audio(
     clip: &AssemblyClip,
     has_audio: bool,
 ) -> Result<AssemblyCacheClip, String> {
+    let record = &clip.record;
     let metadata = std::fs::metadata(&clip.path)
-        .map_err(|e| format!("无法读取成片片段视频 #{} 文件元数据：{e}", clip.video_id))?;
+        .map_err(|e| format!("无法读取成片片段视频 #{} 文件元数据：{e}", record.video_id))?;
     if !metadata.is_file() {
-        return Err(format!("成片片段视频 #{} 不是文件", clip.video_id));
+        return Err(format!("成片片段视频 #{} 不是文件", record.video_id));
     }
     let modified_unix_millis = file_modified_unix_millis(&metadata)
-        .map_err(|e| format!("无法读取成片片段视频 #{} 修改时间：{e}", clip.video_id))?;
+        .map_err(|e| format!("无法读取成片片段视频 #{} 修改时间：{e}", record.video_id))?;
     Ok(AssemblyCacheClip {
-        video_id: clip.video_id,
-        video_type: clip.video_type.clone(),
-        shot_number: clip.shot_number,
-        sort_order: clip.sort_order,
-        insert_after_video_id: clip.insert_after_video_id,
-        file_path: clip.file_path.clone(),
+        video_id: record.video_id,
+        video_type: record.video_type.clone(),
+        shot_number: record.shot_number,
+        sort_order: record.sort_order,
+        insert_after_video_id: record.insert_after_video_id,
+        file_path: record.file_path.clone(),
         file_size: metadata.len(),
         modified_unix_millis,
         has_audio,
-        duration_secs: clip.duration_secs,
-        width: clip.width,
-        height: clip.height,
-        fps: clip.fps,
+        duration_secs: record.duration_secs,
+        width: record.width,
+        height: record.height,
+        fps: record.fps,
     })
 }
 

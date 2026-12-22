@@ -64,9 +64,6 @@ pub async fn assemble_chapter_videos(
             state,
             &context.clips,
             &context.output_path,
-            context.manifest.width,
-            context.manifest.height,
-            context.manifest.fps,
             &context.manifest,
         )
         .await?;
@@ -117,9 +114,10 @@ fn read_assembled_video_preview(
         ));
     }
     let bytes = std::fs::read(output_path).map_err(|e| format!("无法读取成片文件：{e}"))?;
-    let video_ids = clips.iter().map(|clip| clip.video_id).collect();
+    let video_ids = clips.iter().map(|clip| clip.record.video_id).collect();
     let clip_summaries = clips
         .iter()
+        .map(|clip| &clip.record)
         .map(|clip| AssembledChapterVideoClipSummary {
             video_id: clip.video_id,
             video_type: clip.video_type.clone(),

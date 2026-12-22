@@ -225,7 +225,7 @@ async fn mixed_assembly_initializes_timeline_without_opening_the_video_page() {
         .await
         .unwrap();
 
-    assert!(records.clips.is_empty());
+    assert!(records.is_none());
     let timeline = a4n_db::video::chapter_video_timeline_by_scope(
         &db,
         project.id,

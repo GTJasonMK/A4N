@@ -5,7 +5,7 @@ use crate::{
     timeline::{reconcile_video_timeline, shared_plan_segments},
 };
 use a4n_api_contract::video::{
-    AssemblyClipRecord, AssemblyRecordsInput, AssemblyVideoRecords,
+    AssemblyClipRecord, AssemblyPreviewPlan, AssemblyRecordsInput,
     VideoAssemblyPlanningApplicationPort,
 };
 use a4n_db::video::{VideoDbError, VideoTimelineSnapshot, read_models};
@@ -40,13 +40,18 @@ use clips::{
 };
 use order::{VideoTimelineAssemblyOrder, video_timeline_assembly_order_from_snapshot};
 
+struct AssemblyVideoRecords {
+    workflow_mode: String,
+    clips: Vec<AssemblyClipRecord>,
+}
+
 #[async_trait::async_trait]
 impl VideoAssemblyPlanningApplicationPort for VideoRecordApplication {
     async fn assembly_records(
         &self,
         user_id: i64,
         input: AssemblyRecordsInput,
-    ) -> Result<AssemblyVideoRecords, AppError> {
+    ) -> Result<Option<AssemblyPreviewPlan>, AppError> {
         self.verify_editor(input.project_id, user_id).await?;
         let (_, records) = load_assembly(
             self.database.executor(),
@@ -57,8 +62,34 @@ impl VideoAssemblyPlanningApplicationPort for VideoRecordApplication {
             false,
         )
         .await?;
-        Ok(records)
+        if records.clips.is_empty() {
+            return Ok(None);
+        }
+        let (width, height, fps, duration_secs) = assembly_clip_media_properties(&records.clips)?;
+        Ok(Some(AssemblyPreviewPlan {
+            workflow_mode: records.workflow_mode,
+            clips: records.clips,
+            width,
+            height,
+            fps,
+            duration_secs,
+        }))
     }
+}
+
+fn assembly_clip_media_properties(
+    clips: &[AssemblyClipRecord],
+) -> Result<(i32, i32, i32, f32), AppError> {
+    a4n_video::assembly_media_properties(clips.iter().map(|clip| {
+        (
+            clip.video_id,
+            clip.duration_secs,
+            clip.width,
+            clip.height,
+            clip.fps,
+        )
+    }))
+    .map_err(AppError::InvalidArgument)
 }
 
 impl VideoRecordApplication {

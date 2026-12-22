@@ -2,8 +2,8 @@
 
 pub use a4n_api_contract::image::GeneratedImageSummary;
 pub use a4n_api_contract::video::{
-    AssemblyPostprocessEditRecordInput, AssemblyPostprocessPlan, AssemblyRecordsInput,
-    AssemblyVideoRecords, ChapterVideoPromptSummary, CommitInsertedSegmentDraftInput,
+    AssemblyPostprocessEditRecordInput, AssemblyPostprocessPlan, AssemblyPreviewPlan,
+    AssemblyRecordsInput, ChapterVideoPromptSummary, CommitInsertedSegmentDraftInput,
     CreateAssemblyPushRecordInput, DeleteInsertedSegmentInput, GeneratedVideoSummary,
     GetVideoTimelineInput, LoadVideoSegmentPlanDraftInput, MoveInsertedSegmentInput,
     OptimizeChapterVideoPromptInput, PrepareAssemblyPostprocessEditInput,
@@ -26,7 +26,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 pub const VIDEO_RECORD_WORKER_ID: &str = "video-record-worker";
-pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v43";
+pub const VIDEO_RECORD_WORKER_CONTRACT_VERSION: &str = "video-record-v44";
 pub const VIDEO_RECORD_CAPABILITY: &str = "video.record.read";
 pub const VIDEO_RECORD_MUTATION_CAPABILITY: &str = "video.record.mutation";
 pub const VIDEO_PROMPT_CAPABILITY: &str = "video.prompt.read";

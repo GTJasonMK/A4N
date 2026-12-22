@@ -17,7 +17,7 @@ use a4n_video::assembly::push::{
 use chrono::Utc;
 use serde_json::json;
 
-use super::{load_assembly, lock_assembly_editor, required_video};
+use super::{assembly_clip_media_properties, load_assembly, lock_assembly_editor, required_video};
 use crate::{VideoRecordApplication, video_summary};
 
 #[async_trait::async_trait]
@@ -95,17 +95,7 @@ impl VideoAssemblyPushApplicationPort for VideoRecordApplication {
             .map_or(0, |push| push.push_index)
             .checked_add(1)
             .ok_or_else(|| AppError::InvalidArgument("成片推送批次序号超过 i32 上限".into()))?;
-        let (width, height, fps, duration_secs) =
-            a4n_video::assembly_media_properties(clips.iter().map(|clip| {
-                (
-                    clip.video_id,
-                    clip.duration_secs,
-                    clip.width,
-                    clip.height,
-                    clip.fps,
-                )
-            }))
-            .map_err(AppError::InvalidArgument)?;
+        let (width, height, fps, duration_secs) = assembly_clip_media_properties(&clips)?;
         let video = read_models::create_generated_video_record(
             &tx,
             CreateGeneratedVideoRecordDraftInput {

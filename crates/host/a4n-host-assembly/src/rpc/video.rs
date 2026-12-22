@@ -1094,7 +1094,7 @@ impl VideoAssemblyPlanningApplicationPort for VideoRpcClient {
         &self,
         user_id: i64,
         input: AssemblyRecordsInput,
-    ) -> Result<AssemblyVideoRecords, AppError> {
+    ) -> Result<Option<AssemblyPreviewPlan>, AppError> {
         self.rpc
             .command(
                 user_id,

@@ -116,14 +116,14 @@ pub trait VideoAssemblyPostprocessApplicationPort: Send + Sync {
     ) -> Result<PreparedAssemblyPostprocessEditRecord, a4n_error::AppError>;
 }
 
-/// Host-facing Assembly clip planning boundary.
+/// Host-facing Assembly preview planning boundary.
 #[async_trait::async_trait]
 pub trait VideoAssemblyPlanningApplicationPort: Send + Sync {
     async fn assembly_records(
         &self,
         user_id: i64,
         input: AssemblyRecordsInput,
-    ) -> Result<AssemblyVideoRecords, a4n_error::AppError>;
+    ) -> Result<Option<AssemblyPreviewPlan>, a4n_error::AppError>;
 }
 
 /// Host-facing Assembly push boundary.

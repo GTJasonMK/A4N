@@ -61,7 +61,7 @@ fn assembly_cache_matches_same_manifest_and_output() {
     std::fs::write(&output_path, b"assembled").expect("write output");
     let mut clip = assembly_clip(1, 1280, 720, 24);
     clip.path = clip_path;
-    clip.file_path = "videos/chapter_1/clip_1.mp4".to_string();
+    clip.record.file_path = "videos/chapter_1/clip_1.mp4".to_string();
     let manifest = build_test_assembly_cache_manifest(&[clip], &[]);
     write_assembly_cache_manifest(&manifest_path, &manifest).expect("write manifest");
 
@@ -80,7 +80,7 @@ fn assembly_cache_misses_after_clip_file_changes() {
     std::fs::write(&output_path, b"assembled").expect("write output");
     let mut clip = assembly_clip(1, 1280, 720, 24);
     clip.path = clip_path.clone();
-    clip.file_path = "videos/chapter_1/clip_1.mp4".to_string();
+    clip.record.file_path = "videos/chapter_1/clip_1.mp4".to_string();
     let original_manifest = build_test_assembly_cache_manifest(&[clip.clone()], &[]);
     write_assembly_cache_manifest(&manifest_path, &original_manifest).expect("write manifest");
 
@@ -107,10 +107,10 @@ fn assembly_cache_misses_after_clip_order_changes() {
     std::fs::write(&output_path, b"assembled").expect("write output");
     let mut first = assembly_clip(1, 1280, 720, 24);
     first.path = first_path;
-    first.file_path = "videos/chapter_1/clip_1.mp4".to_string();
+    first.record.file_path = "videos/chapter_1/clip_1.mp4".to_string();
     let mut second = assembly_clip(2, 1280, 720, 24);
     second.path = second_path;
-    second.file_path = "videos/chapter_1/clip_2.mp4".to_string();
+    second.record.file_path = "videos/chapter_1/clip_2.mp4".to_string();
     let original_manifest =
         build_test_assembly_cache_manifest(&[first.clone(), second.clone()], &[]);
     write_assembly_cache_manifest(&manifest_path, &original_manifest).expect("write manifest");
@@ -135,7 +135,7 @@ fn assembly_cache_rejects_invalid_manifest_shape() {
     std::fs::write(&manifest_path, br#"{"version":1}"#).expect("write invalid manifest");
     let mut clip = assembly_clip(1, 1280, 720, 24);
     clip.path = clip_path;
-    clip.file_path = "videos/chapter_1/clip_1.mp4".to_string();
+    clip.record.file_path = "videos/chapter_1/clip_1.mp4".to_string();
     let manifest = build_test_assembly_cache_manifest(&[clip], &[]);
 
     let err = assembly_cache_matches(&output_path, &manifest_path, &manifest)
