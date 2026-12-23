@@ -1,5 +1,6 @@
 use super::*;
 use sea_orm::ConnectionTrait;
+use std::collections::BTreeSet;
 
 use super::super::llm_checkpoint::inherit_completed_llm_call_checkpoints;
 use super::projections::workflow_run_summary;
@@ -10,7 +11,9 @@ use super::validation::{
     validate_workflow_run_input, validate_workflow_status_fields, workflow_fingerprint_matches,
 };
 use a4n_db_models::models::{
-    chapter::chapter, generation::generation_task_checkpoint, task::task_queue,
+    chapter::chapter,
+    generation::{generation_task_checkpoint, workflow_package_dependency},
+    task::task_queue,
 };
 use sea_orm::sea_query::LockType;
 use sea_orm::{Condition, DbBackend, DbErr, QuerySelect};
@@ -126,14 +129,16 @@ pub async fn upsert_workflow_run_summary(
         .and_then(|run| workflow_run_summary(run).map_err(WorkflowWriteError::from))
 }
 
-/// Persist routing provenance before exposing a run to an optional caller.
+/// Persist the caller and its execution dependencies before dispatch.
 pub async fn upsert_workflow_run_summary_with_initiator(
     db: &impl crate::DbExecutor,
     input: UpsertWorkflowRunInput,
     initiator: Option<&str>,
+    required_packages: &BTreeSet<&str>,
 ) -> Result<WorkflowRunSummary, WorkflowWriteError> {
     let tx = db.begin().await.map_err(WorkflowWriteError::Database)?;
     let run = upsert_workflow_run_in_transaction(&tx, input).await?;
+    replace_workflow_package_dependencies(&tx, run.id, required_packages).await?;
     let run = if run.initiator_package_id.as_deref() == initiator {
         run
     } else if run.initiator_package_id.is_some() {
@@ -563,7 +568,7 @@ pub async fn resume_workflow_run(
     db: &impl crate::DbExecutor,
     workflow_run_id: i64,
 ) -> Result<workflow_run::Model, WorkflowWriteError> {
-    resume_workflow_run_inner(db, workflow_run_id, None, None).await
+    resume_workflow_run_inner(db, workflow_run_id, None, None, None).await
 }
 
 pub async fn resume_workflow_run_summary(
@@ -579,10 +584,17 @@ pub async fn resume_workflow_run_with_step_summary(
     db: &impl crate::DbExecutor,
     workflow_run_id: i64,
     current_step_key: Option<&str>,
+    required_packages: &BTreeSet<&str>,
 ) -> Result<WorkflowRunSummary, WorkflowWriteError> {
-    resume_workflow_run_inner(db, workflow_run_id, None, current_step_key)
-        .await
-        .and_then(|run| workflow_run_summary(run).map_err(WorkflowWriteError::from))
+    resume_workflow_run_inner(
+        db,
+        workflow_run_id,
+        None,
+        current_step_key,
+        Some(required_packages),
+    )
+    .await
+    .and_then(|run| workflow_run_summary(run).map_err(WorkflowWriteError::from))
 }
 
 /// 将可恢复 workflow 绑定到已经预留的新执行任务。
@@ -596,7 +608,7 @@ pub async fn resume_workflow_run_with_active_task(
     active_task_id: &str,
 ) -> Result<workflow_run::Model, WorkflowWriteError> {
     let active_task_id = required_text(active_task_id.to_string(), "active_task_id")?;
-    resume_workflow_run_inner(db, workflow_run_id, Some(&active_task_id), None).await
+    resume_workflow_run_inner(db, workflow_run_id, Some(&active_task_id), None, None).await
 }
 
 pub async fn resume_workflow_run_with_active_task_summary(
@@ -614,6 +626,7 @@ async fn resume_workflow_run_inner(
     workflow_run_id: i64,
     active_task_id: Option<&str>,
     current_step_key: Option<&str>,
+    required_packages: Option<&BTreeSet<&str>>,
 ) -> Result<workflow_run::Model, WorkflowWriteError> {
     validate_positive_i64(workflow_run_id, "workflow_run_id")?;
     let tx = db.begin().await.map_err(WorkflowWriteError::Database)?;
@@ -638,6 +651,22 @@ async fn resume_workflow_run_inner(
     };
     let run = locked_workflow_run_by_id(&tx, workflow_run_id).await?;
     require_workflow_package_admission(&tx, &run.workflow_kind).await?;
+    if let Some(packages) = required_packages {
+        replace_workflow_package_dependencies(&tx, run.id, packages).await?;
+    } else {
+        let dependencies = workflow_package_dependency::Entity::find()
+            .select_only()
+            .column(workflow_package_dependency::Column::PackageId)
+            .filter(workflow_package_dependency::Column::WorkflowRunId.eq(run.id))
+            .order_by_asc(workflow_package_dependency::Column::PackageId)
+            .into_tuple::<String>()
+            .all(&tx)
+            .await
+            .map_err(WorkflowWriteError::Database)?;
+        for dependency in dependencies {
+            require_execution_package_admission(&tx, &dependency).await?;
+        }
+    }
     if let (Some(active_task_id), Some(active_task)) = (active_task_id, active_task.as_ref()) {
         validate_and_bind_active_task(&tx, workflow_run_id, active_task_id, active_task).await?;
     }
@@ -691,15 +720,51 @@ pub(crate) async fn require_workflow_package_admission<C: ConnectionTrait>(
     tx: &C,
     workflow_kind: &str,
 ) -> Result<(), WorkflowWriteError> {
-    if let Some(package) = a4n_capability_catalog::capability_workflow_owner(workflow_kind)
-        && let Some(reason) = crate::package::package_owner_admission_block(tx, package, false)
-            .await
-            .map_err(WorkflowWriteError::Database)?
+    if let Some(package) = a4n_capability_catalog::capability_workflow_owner(workflow_kind) {
+        require_execution_package_admission(tx, package).await?;
+    }
+    Ok(())
+}
+
+async fn require_execution_package_admission(
+    tx: &impl ConnectionTrait,
+    package: &str,
+) -> Result<(), WorkflowWriteError> {
+    if let Some(reason) = crate::package::package_owner_admission_block(tx, package, false)
+        .await
+        .map_err(WorkflowWriteError::Database)?
     {
         return Err(WorkflowWriteError::StatusConflict {
             current: format!("package_id={package} reason_code={reason}"),
             operation: "登记工作流执行".to_string(),
         });
+    }
+    Ok(())
+}
+
+async fn replace_workflow_package_dependencies(
+    tx: &impl ConnectionTrait,
+    workflow_run_id: i64,
+    required_packages: &BTreeSet<&str>,
+) -> Result<(), WorkflowWriteError> {
+    for package in required_packages {
+        require_execution_package_admission(tx, package).await?;
+    }
+    workflow_package_dependency::Entity::delete_many()
+        .filter(workflow_package_dependency::Column::WorkflowRunId.eq(workflow_run_id))
+        .exec(tx)
+        .await
+        .map_err(WorkflowWriteError::Database)?;
+    if !required_packages.is_empty() {
+        workflow_package_dependency::Entity::insert_many(required_packages.iter().map(|package| {
+            workflow_package_dependency::ActiveModel {
+                workflow_run_id: Set(workflow_run_id),
+                package_id: Set((*package).into()),
+            }
+        }))
+        .exec(tx)
+        .await
+        .map_err(WorkflowWriteError::Database)?;
     }
     Ok(())
 }

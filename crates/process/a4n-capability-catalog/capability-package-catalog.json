@@ -240,9 +240,7 @@
       "required": false,
       "workflow_kinds": ["video_canvas_graph"],
       "dependencies": [
-        "ai-workflow",
-        "image-generation",
-        "video-provider",
+        "novel-management",
         "media-runtime"
       ],
       "workers": [
@@ -296,9 +294,9 @@
     },
     {
       "id": "video-provider",
-      "kind": "runtime",
+      "kind": "user",
       "required": false,
-      "dependencies": [],
+      "dependencies": ["ai-workflow"],
       "workers": [],
       "services": [
         "video"

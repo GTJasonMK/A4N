@@ -48,7 +48,13 @@ impl CanvasImageNodeApplicationPort for OrchestratorContext {
             "source_node_ids": image_input.source_node_ids,
         });
         let mut lifecycle = self
-            .start_canvas_node_execution(&input, prepared.graph_version, input_json)
+            .start_canvas_node_execution(
+                &input,
+                prepared.graph_version,
+                input_json,
+                a4n_canvas_contract::CanvasGraphNodeExecutionKind::GenerateImage
+                    .generation_package(),
+            )
             .await?;
 
         let result = async {

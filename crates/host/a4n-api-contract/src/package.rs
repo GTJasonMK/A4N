@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const PACKAGE_CONTRACT_VERSION: u32 = 6;
+pub const PACKAGE_CONTRACT_VERSION: u32 = 7;
 pub const HOST_SCOPE: &str = "a4n-server";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Hash)]
@@ -20,6 +20,7 @@ pub enum PackageId {
     Agent,
     Manga,
     Video,
+    VideoProvider,
     Galgame,
     Canvas,
     ExternalImport,
@@ -47,6 +48,7 @@ impl PackageId {
             Self::Agent => "agent",
             Self::Manga => "manga",
             Self::Video => "video",
+            Self::VideoProvider => "video-provider",
             Self::Galgame => "galgame",
             Self::Canvas => "canvas",
             Self::ExternalImport => "external-import",
@@ -68,6 +70,7 @@ impl PackageId {
             "agent" => Some(Self::Agent),
             "manga" => Some(Self::Manga),
             "video" => Some(Self::Video),
+            "video-provider" => Some(Self::VideoProvider),
             "galgame" => Some(Self::Galgame),
             "canvas" => Some(Self::Canvas),
             "external-import" => Some(Self::ExternalImport),
@@ -535,7 +538,7 @@ mod tests {
     #[test]
     fn catalog_requires_only_platform_and_keeps_business_packages_optional() {
         let catalog = package_catalog();
-        assert_eq!(catalog.packages.len(), 16);
+        assert_eq!(catalog.packages.len(), 17);
         assert_eq!(
             catalog
                 .packages

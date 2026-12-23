@@ -49,9 +49,9 @@ export interface CommandDescriptor {
   summary: string;
 }
 
-export type PackageId = "platform" | "novel-management" | "export" | "ai-workflow" | "image-generation" | "qdrant-local" | "vector-rag" | "embedding-api" | "embedding-local" | "lineage-view" | "agent" | "manga" | "video" | "galgame" | "canvas" | "external-import";
+export type PackageId = "platform" | "novel-management" | "export" | "ai-workflow" | "image-generation" | "qdrant-local" | "vector-rag" | "embedding-api" | "embedding-local" | "lineage-view" | "agent" | "manga" | "video" | "video-provider" | "galgame" | "canvas" | "external-import";
 
-export const PACKAGE_IDS = ["platform","novel-management","export","ai-workflow","image-generation","qdrant-local","vector-rag","embedding-api","embedding-local","lineage-view","agent","manga","video","galgame","canvas","external-import"] as const satisfies readonly PackageId[];
+export const PACKAGE_IDS = ["platform","novel-management","export","ai-workflow","image-generation","qdrant-local","vector-rag","embedding-api","embedding-local","lineage-view","agent","manga","video","galgame","canvas","external-import","video-provider"] as const satisfies readonly PackageId[];
 
 export type PackageCommandCategory = "normal" | "generation" | "maintenance";
 

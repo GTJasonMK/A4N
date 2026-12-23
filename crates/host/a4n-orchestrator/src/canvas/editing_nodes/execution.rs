@@ -39,7 +39,7 @@ impl CanvasEditingNodeApplicationPort for OrchestratorContext {
         checkpoint["graph_id"] = json!(input.graph_id);
         checkpoint["node_id"] = json!(input.node_id);
         let mut lifecycle = self
-            .start_canvas_node_execution(&input, prepared.graph_version, checkpoint)
+            .start_canvas_node_execution(&input, prepared.graph_version, checkpoint, None)
             .await?;
         let result = async {
             lifecycle.begin_media_artifact(worker).await?;

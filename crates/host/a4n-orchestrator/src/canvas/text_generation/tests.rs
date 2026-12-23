@@ -84,9 +84,12 @@ impl CanvasTextGenerationLlmPort for TestLlmPort {
 
 async fn setup_context() -> (Arc<DatabaseConnection>, OrchestratorContext) {
     let database = Arc::new(a4n_migration::test_support::connect_test_database().await);
-    a4n_db::package::ensure_host_package_states(database.as_ref(), &["canvas".into()])
-        .await
-        .unwrap();
+    a4n_db::package::ensure_host_package_states(
+        database.as_ref(),
+        &["canvas".into(), "ai-workflow".into()],
+    )
+    .await
+    .unwrap();
     crate::test_support::create_test_user(database.as_ref()).await;
     let context = TestOrchestratorBuilder::new(Arc::clone(&database))
         .with_agent_task_accounting(Arc::new(

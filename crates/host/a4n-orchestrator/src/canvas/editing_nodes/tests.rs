@@ -345,6 +345,7 @@ async fn shared_graph_run_completes_editing_node_without_finalizing_workflow() {
                 "graph_version": setup.document.graph.version,
                 "runnable_node_ids": [setup.node.id],
             }),
+            None,
         )
         .await
         .expect("共享 graph workflow 应创建成功");

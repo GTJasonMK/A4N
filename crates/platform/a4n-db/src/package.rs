@@ -2,7 +2,7 @@ use a4n_capability_catalog::{capability_package_entry_ref, capability_workload_o
 use a4n_db_models::models::{
     agent::run as agent_run,
     ai::generated_video,
-    generation::{generation_task_checkpoint, workflow_run},
+    generation::{generation_task_checkpoint, workflow_package_dependency, workflow_run},
     package::{host_package_operation, host_package_state, user_package_preference},
     task::task_queue,
 };
@@ -11,7 +11,8 @@ use chrono::Utc;
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Set,
 };
 use serde_json::Value;
 
@@ -316,22 +317,28 @@ pub async fn package_workload_snapshot(
     package_id: &str,
 ) -> Result<PackageWorkloadSnapshot, AppError> {
     let mut snapshot = PackageWorkloadSnapshot::default();
+    let dependencies = workflow_package_dependency::Entity::find()
+        .select_only()
+        .column(workflow_package_dependency::Column::WorkflowRunId)
+        .filter(workflow_package_dependency::Column::PackageId.eq(package_id))
+        .into_query();
+    let mut workflows = Condition::any().add(workflow_run::Column::Id.in_subquery(dependencies));
     if let Some(package) = capability_package_entry_ref(package_id)
         && !package.workflow_kinds.is_empty()
     {
-        snapshot.workflow_run_ids = workflow_run::Entity::find()
-            .select_only()
-            .column(workflow_run::Column::Id)
-            .filter(workflow_run::Column::Status.eq(a4n_domain::workflow::WORKFLOW_STATUS_RUNNING))
-            .filter(
-                workflow_run::Column::WorkflowKind.is_in(package.workflow_kinds.iter().cloned()),
-            )
-            .order_by_asc(workflow_run::Column::Id)
-            .into_tuple::<i64>()
-            .all(db)
-            .await
-            .map_err(AppError::from)?;
+        workflows = workflows
+            .add(workflow_run::Column::WorkflowKind.is_in(package.workflow_kinds.iter().cloned()));
     }
+    snapshot.workflow_run_ids = workflow_run::Entity::find()
+        .select_only()
+        .column(workflow_run::Column::Id)
+        .filter(workflow_run::Column::Status.eq(a4n_domain::workflow::WORKFLOW_STATUS_RUNNING))
+        .filter(workflows)
+        .order_by_asc(workflow_run::Column::Id)
+        .into_tuple::<i64>()
+        .all(db)
+        .await
+        .map_err(AppError::from)?;
     if capability_workload_owner("assembly", None, None) == Some(package_id) {
         snapshot.assembly_push_ids = generated_video::Entity::find()
             .select_only()

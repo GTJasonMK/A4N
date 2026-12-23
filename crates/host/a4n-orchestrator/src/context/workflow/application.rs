@@ -1,17 +1,20 @@
 //! workflow 数据库 owner。
 
 use super::*;
+use std::collections::BTreeSet;
 
 impl WorkflowApplication {
     pub(in crate::context) async fn upsert_with_initiator(
         &self,
         input: UpsertWorkflowRunInput,
         initiator: Option<a4n_api_contract::package::PackageId>,
+        required_packages: &BTreeSet<&str>,
     ) -> Result<WorkflowRunSummary, AppError> {
         a4n_db::workflow::upsert_workflow_run_summary_with_initiator(
             self.database.executor(),
             input,
             initiator.map(|package| package.as_str()),
+            required_packages,
         )
         .await
         .map_err(workflow_write_app_error)

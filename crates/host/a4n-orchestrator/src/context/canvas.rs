@@ -2,6 +2,7 @@
 //!
 //! 保存 Canvas 工作流状态并协调 Video Studio 归档。
 
+use a4n_api_contract::package::PackageId;
 use a4n_canvas_contract::{
     CanvasGraphExecutionApplicationPort, CanvasGraphExecutionHostPort,
     CanvasGraphFailureApplicationPort, CanvasGraphPlan, CanvasNodeTarget, CanvasNodeWorkerPort,
@@ -15,6 +16,7 @@ use a4n_db::canvas::{VideoStudioProjectExportRows, VideoStudioProjectImportMedia
 use a4n_domain::canvas::{CanvasTextAssetRecord, CanvasTextAssetRecordInput};
 use a4n_error::AppError;
 use chrono::NaiveDateTime;
+use std::collections::BTreeSet;
 
 use super::OrchestratorContext;
 use crate::canvas::{
@@ -210,6 +212,7 @@ impl OrchestratorContext {
         mode: &str,
         step_key: &str,
         input_fingerprint_json: serde_json::Value,
+        generation_package: Option<PackageId>,
     ) -> Result<a4n_domain::workflow::WorkflowRunSummary, AppError> {
         let input = crate::canvas::canvas_node_step_workflow_run_input(
             project_id,
@@ -219,7 +222,12 @@ impl OrchestratorContext {
             input_fingerprint_json,
         )
         .map_err(AppError::InvalidArgument)?;
-        self.begin_workflow_run_validated(input).await
+        crate::workflow::validate_begin_workflow_run_input(&input)
+            .map_err(AppError::InvalidArgument)?;
+        let required_packages = canvas_generation_dependencies(generation_package)?;
+        self.workflow
+            .upsert_with_initiator(input, None, &required_packages)
+            .await
     }
 }
 
@@ -296,8 +304,13 @@ impl CanvasGraphExecutionApplicationPort for OrchestratorContext {
         &self,
         user_id: i64,
         plan: CanvasGraphPlan,
-        initiator_package_id: Option<a4n_api_contract::package::PackageId>,
+        initiator_package_id: Option<PackageId>,
     ) -> Result<PreparedCanvasGraphRun, AppError> {
+        let required_packages = canvas_generation_dependencies(
+            plan.runnable_nodes
+                .iter()
+                .filter_map(|node| node.kind.generation_package()),
+        )?;
         let workflow_run_id = match plan.workflow {
             CanvasWorkflowPlan::Begin {
                 business_key,
@@ -314,7 +327,7 @@ impl CanvasGraphExecutionApplicationPort for OrchestratorContext {
                 crate::workflow::validate_begin_workflow_run_input(&input)
                     .map_err(AppError::InvalidArgument)?;
                 self.workflow
-                    .upsert_with_initiator(input, initiator_package_id)
+                    .upsert_with_initiator(input, initiator_package_id, &required_packages)
                     .await?
                     .id
             }
@@ -323,6 +336,7 @@ impl CanvasGraphExecutionApplicationPort for OrchestratorContext {
                     self.database.executor(),
                     workflow_run_id,
                     plan.next_step_key.as_deref(),
+                    &required_packages,
                 )
                 .await
                 .map_err(crate::workflow::workflow_write_app_error)?;
@@ -352,6 +366,25 @@ impl CanvasGraphExecutionApplicationPort for OrchestratorContext {
         self.run_prepared_canvas_graph_validated(prepared, host_port)
             .await
     }
+}
+
+fn canvas_generation_dependencies(
+    packages: impl IntoIterator<Item = PackageId>,
+) -> Result<BTreeSet<&'static str>, AppError> {
+    let selected: BTreeSet<_> = packages.into_iter().map(PackageId::as_str).collect();
+    if selected.is_empty() {
+        return Ok(selected);
+    }
+    let requested = selected.into_iter().map(str::to_owned).collect::<Vec<_>>();
+    let closure = a4n_process_catalog::resolve_capability_package_set(&requested)
+        .map_err(AppError::ConfigError)?;
+    Ok(closure
+        .packages
+        .iter()
+        .filter_map(|id| PackageId::parse(id))
+        .filter(|id| !id.is_required())
+        .map(PackageId::as_str)
+        .collect())
 }
 
 #[async_trait::async_trait]

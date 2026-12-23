@@ -67,6 +67,7 @@ pub mod generation {
     pub mod model_usage_record;
     pub mod prompt_artifact;
     pub mod workflow_checkpoint;
+    pub mod workflow_package_dependency;
     pub mod workflow_progress_event;
     pub mod workflow_run;
 }

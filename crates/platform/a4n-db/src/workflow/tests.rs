@@ -1,5 +1,6 @@
 use super::*;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use std::collections::BTreeSet;
 
 #[tokio::test]
 async fn workflow_creation_keeps_initiator_before_optional_binding_and_rejects_rebinding() {
@@ -7,9 +8,11 @@ async fn workflow_creation_keeps_initiator_before_optional_binding_and_rejects_r
     let mut input = workflow_run_input();
     input.project_id = None;
     input.root_project_id = None;
-    let run = upsert_workflow_run_summary_with_initiator(&db, input.clone(), Some("agent"))
-        .await
-        .unwrap();
+    let packages = BTreeSet::new();
+    let run =
+        upsert_workflow_run_summary_with_initiator(&db, input.clone(), Some("agent"), &packages)
+            .await
+            .unwrap();
     assert_eq!(
         workflow_run_initiator_package_id(&db, run.id)
             .await
@@ -31,7 +34,7 @@ async fn workflow_creation_keeps_initiator_before_optional_binding_and_rejects_r
         let mut changed = input.clone();
         changed.current_step_key = Some("must rollback".into());
         assert!(
-            upsert_workflow_run_summary_with_initiator(&db, changed, source)
+            upsert_workflow_run_summary_with_initiator(&db, changed, source, &packages)
                 .await
                 .is_err()
         );
@@ -62,7 +65,7 @@ async fn workflow_creation_keeps_initiator_before_optional_binding_and_rejects_r
     );
     let mut ordinary = input;
     ordinary.business_key = "ordinary".into();
-    let ordinary = upsert_workflow_run_summary_with_initiator(&db, ordinary, None)
+    let ordinary = upsert_workflow_run_summary_with_initiator(&db, ordinary, None, &packages)
         .await
         .unwrap();
     assert_eq!(
@@ -70,6 +73,88 @@ async fn workflow_creation_keeps_initiator_before_optional_binding_and_rejects_r
             .await
             .unwrap(),
         None
+    );
+}
+
+#[tokio::test]
+async fn provider_disable_waits_for_admitted_workflows_and_blocks_new_runs() {
+    use crate::package::{
+        ensure_host_package_states, package_workload_snapshot, start_package_lifecycle,
+    };
+
+    let db = a4n_migration::test_support::connect_test_database().await;
+    ensure_host_package_states(&db, &["canvas".into(), "video-provider".into()])
+        .await
+        .unwrap();
+    let mut input = workflow_run_input();
+    input.project_id = None;
+    input.root_project_id = None;
+    input.workflow_kind = a4n_domain::canvas::WORKFLOW_KIND_VIDEO_CANVAS_GRAPH.into();
+    input.can_resume = true;
+    let packages = BTreeSet::from(["video-provider"]);
+    let leased = upsert_workflow_run_summary_with_initiator(&db, input.clone(), None, &packages)
+        .await
+        .unwrap();
+    input.business_key = "editing".into();
+    let editing =
+        upsert_workflow_run_summary_with_initiator(&db, input.clone(), None, &BTreeSet::new())
+            .await
+            .unwrap();
+
+    start_package_lifecycle(
+        &db,
+        "provider-disable",
+        "video-provider",
+        "disable",
+        None,
+        1,
+        1,
+    )
+    .await
+    .unwrap();
+    let provider = package_workload_snapshot(&db, "video-provider")
+        .await
+        .unwrap();
+    assert_eq!(provider.workflow_run_ids, [leased.id]);
+    let canvas = package_workload_snapshot(&db, "canvas").await.unwrap();
+    assert_eq!(canvas.workflow_run_ids, [leased.id, editing.id]);
+
+    input.business_key = "blocked".into();
+    let error = upsert_workflow_run_summary_with_initiator(&db, input, None, &packages)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("package_id=video-provider"));
+    assert!(
+        latest_workflow_run_summary_by_business_key(&db, "blocked")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    mark_workflow_status(
+        &db,
+        leased.id,
+        WORKFLOW_STATUS_INTERRUPTED,
+        true,
+        Some("stopped"),
+    )
+    .await
+    .unwrap();
+    assert!(resume_workflow_run(&db, leased.id).await.is_err());
+    let resumed = resume_workflow_run_with_step_summary(
+        &db,
+        leased.id,
+        Some("remaining-edit"),
+        &BTreeSet::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resumed.status, WORKFLOW_STATUS_RUNNING);
+    assert!(
+        package_workload_snapshot(&db, "video-provider")
+            .await
+            .unwrap()
+            .is_empty()
     );
 }
 

@@ -198,6 +198,7 @@ impl MigratorTrait for Migrator {
             Box::new(crate::migrations::package_artifact_identity::Migration),
             Box::new(crate::migrations::source_sync_decision_history::Migration),
             Box::new(crate::migrations::video_inserted_segment_resume_repair::Migration),
+            Box::new(crate::migrations::workflow_package_dependencies::Migration),
         ]
     }
 }

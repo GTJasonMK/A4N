@@ -119,7 +119,14 @@ impl CanvasTextNodeApplicationPort for OrchestratorContext {
             ));
         }
         let mut lifecycle = self
-            .start_canvas_node_execution(&input, prepared.graph_version, prepared.input_json)
+            .start_canvas_node_execution(
+                &input,
+                prepared.graph_version,
+                prepared.input_json,
+                llm_port.and_then(|_| {
+                    a4n_canvas_contract::CanvasGraphNodeExecutionKind::LlmText.generation_package()
+                }),
+            )
             .await?;
         let publication = ApplyCanvasTextArtifactInput {
             target,

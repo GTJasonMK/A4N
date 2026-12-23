@@ -188,9 +188,12 @@ fn image_config() -> ImageProviderConfig {
 
 async fn setup_context() -> (Arc<DatabaseConnection>, OrchestratorContext, i64) {
     let database = Arc::new(a4n_migration::test_support::connect_test_database().await);
-    a4n_db::package::ensure_host_package_states(database.as_ref(), &["canvas".into()])
-        .await
-        .unwrap();
+    a4n_db::package::ensure_host_package_states(
+        database.as_ref(),
+        &["canvas".into(), "image-generation".into()],
+    )
+    .await
+    .unwrap();
     let suffix = Uuid::new_v4().simple().to_string();
     let user = a4n_db::auth::create_user_summary(
         database.as_ref(),
@@ -390,6 +393,7 @@ async fn canvas_image_shared_run_completes_node_without_finalizing_graph_workflo
                 "graph_version": document.graph.version,
                 "runnable_node_ids": [node.id],
             }),
+            Some(a4n_api_contract::package::PackageId::ImageGeneration),
         )
         .await
         .expect("共享画布 workflow 应创建成功");

@@ -45,6 +45,7 @@ fn canvas_run_commands_require_the_graph_planning_worker() {
         let admission = command_admission(command).unwrap();
         assert_eq!(admission.package_id, crate::package::PackageId::Canvas);
         assert_eq!(admission.worker, Some("canvas-record-worker"));
+        assert!(admission.required_capabilities.is_empty());
     }
 }
 

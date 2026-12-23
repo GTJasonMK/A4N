@@ -147,6 +147,7 @@ pub(super) async fn run_result_node(
             mode,
             &step_key,
             fingerprint,
+            None,
         )
         .await?;
     if let Some(source_node_id) = missing_source_image_node {

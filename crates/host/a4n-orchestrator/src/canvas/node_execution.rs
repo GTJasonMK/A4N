@@ -1,4 +1,5 @@
 use a4n_api_contract::canvas::CanvasRunSummary;
+use a4n_api_contract::package::PackageId;
 use a4n_canvas_contract::{
     CanvasNodeApplicationInput, CanvasNodeRun, CanvasNodeTarget, CanvasNodeWorkerPort,
     media_node::{ApplyCanvasMediaArtifactInput, CanvasMediaArtifactAction},
@@ -204,6 +205,7 @@ impl OrchestratorContext {
         request: &CanvasNodeApplicationInput,
         graph_version: i32,
         input_json: Value,
+        generation_package: Option<PackageId>,
     ) -> Result<CanvasNodeLifecycle, AppError> {
         let step_key = a4n_domain::canvas::canvas_node_step_key(request.node_id)
             .map_err(AppError::InvalidArgument)?;
@@ -228,6 +230,7 @@ impl OrchestratorContext {
                     &request.mode,
                     &step_key,
                     input_json.clone(),
+                    generation_package,
                 )
                 .await?;
             CanvasNodeRun {

@@ -317,7 +317,7 @@ mod tests {
                 .any(|service| service == "llm" || service == "prompt")
         );
         assert!(!images.packages.iter().any(|id| id == "ai-workflow"));
-        for media in ["manga", "video", "galgame", "canvas"] {
+        for media in ["manga", "video", "galgame"] {
             let selected = resolve_capability_package_set(&[media.into()]).unwrap();
             assert!(
                 selected.packages.iter().any(|id| id == "image-generation"),
@@ -335,14 +335,40 @@ mod tests {
     }
 
     #[test]
+    fn canvas_installs_editing_without_generation() {
+        let selection = resolve_capability_package_set(&["canvas".into()]).unwrap();
+        assert_eq!(selection.services, ["export", "media"]);
+        assert!(
+            selection
+                .workers
+                .iter()
+                .any(|name| name == "canvas-record-worker")
+        );
+        for package in ["ai-workflow", "image-generation", "video-provider"] {
+            assert!(!selection.packages.iter().any(|id| id == package));
+        }
+        let video = resolve_capability_package_set(&["video-provider".into()]).unwrap();
+        assert_eq!(video.services, ["export", "prompt", "llm", "video"]);
+        assert!(
+            !video
+                .workers
+                .iter()
+                .any(|name| name == "video-record-worker")
+        );
+    }
+
+    #[test]
     fn only_video_installs_the_chapter_video_worker() {
-        for id in ["canvas", "galgame", "video"] {
+        for id in ["canvas", "galgame", "video", "video-provider"] {
             let selection = resolve_capability_package_set(&[id.into()]).unwrap();
             assert_eq!(
                 selection.services.iter().any(|name| name == "video"),
-                id != "galgame"
+                matches!(id, "video" | "video-provider")
             );
-            assert!(selection.services.iter().any(|name| name == "media"));
+            assert_eq!(
+                selection.services.iter().any(|name| name == "media"),
+                id != "video-provider"
+            );
             assert!(
                 selection
                     .workers

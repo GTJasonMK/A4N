@@ -32,6 +32,7 @@ impl CanvasResultNodeApplicationPort for OrchestratorContext {
                 &input,
                 prepared.graph_version,
                 result_node.input_fingerprint_json,
+                None,
             )
             .await?;
         let result = async {

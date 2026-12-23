@@ -1097,6 +1097,7 @@ def main():
                         help="export fixtures with --with-galgame or restore them with --with-import")
     args = parser.parse_args()
     media_package = "canvas" if args.with_canvas else "galgame" if args.with_galgame else None
+    canvas_generation_packages = ("ai-workflow", "video-provider", "image-generation")
     if media_package and (args.with_vector or args.with_prompts or (args.with_canvas and args.with_galgame)):
         parser.error("Canvas and Galgame each test an independent installation")
     if args.with_import and (args.with_vector or args.with_prompts or media_package):
@@ -1130,6 +1131,8 @@ def main():
         package_ids.append("ai-workflow")
     if media_package:
         package_ids.append(media_package)
+    if args.with_canvas and not args.offline_capabilities:
+        package_ids.extend(canvas_generation_packages)
     if args.with_import:
         package_ids.append("external-import")
     package_set = "core" if args.offline_capabilities else ",".join(package_ids)
@@ -1401,7 +1404,8 @@ def main():
         elif args.with_vector:
             lifecycle("disable", "embedding-api")
         if media_package and not args.offline_capabilities:
-            for package_id in (media_package, "image-generation", "ai-workflow"):
+            generation = canvas_generation_packages if args.with_canvas else ("image-generation", "ai-workflow")
+            for package_id in (media_package, *generation):
                 lifecycle("disable", package_id)
         if args.with_prompts and not args.offline_capabilities:
             lifecycle("disable", "ai-workflow")
@@ -1679,8 +1683,11 @@ def main():
             if args.offline_capabilities:
                 assert package_installation("canvas") == "missing"
                 install_offline("canvas")
-            for package_id in ("ai-workflow", "image-generation", "canvas"):
-                lifecycle("enable", package_id)
+                installed = json.loads(installed_lock_path.read_text())["packages"]
+                assert {entry["id"] for entry in installed if entry["root"] != "builtin"} == {
+                    "canvas", "media-runtime",
+                }, installed
+            lifecycle("enable", "canvas")
             if args.offline_capabilities:
                 expected_lock = json.loads(installed_lock_path.read_text())
                 assert any(entry["id"] == "canvas" and entry["root"] != "builtin"
@@ -1699,11 +1706,26 @@ def main():
                 assert overview["canvas"]["host_state"] == "enabled" and overview["canvas"]["health"] == "healthy"
             assert package_installation("video") == "missing"
             assert not list(package.rglob("a4n-video-record-worker")), "director Worker shipped with Canvas"
+            log = report_dir / "provider.jsonl"
+            editing_project = call("create_canvas_project", {"input": {"title": "独立画布剪辑"}})
+            clip = report_dir / "edit-source.mp4"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=navy:s=320x180:r=24",
+                 "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
+                check=True, timeout=20,
+            )
+            imported_edit = call("import_canvas_media", {"input": {
+                "project_id": editing_project["id"], "media_kind": "video", "file_name": clip.name,
+                "mime_type": "video/mp4", "data_base64": base64.b64encode(clip.read_bytes()).decode("ascii"),
+            }})
+            edits = verify_canvas_edits(call, run, wait_for_canvas_status, database,
+                                       editing_project["id"], imported_edit["video"]["id"], probe_gate)
+            assert not provider_log_entries(log)
+            assert edits["asset_delta_on_failure"] == 0 and edits["initial_trim_id"] == edits["published_trim_id"], edits
+            report["canvas_edit_publication"] = edits
             video_model = runtime_snapshot(provider_url)
             secure_json(report_dir / "video-model.json", {key: video_model[key] for key in (
-                "schema_version", "video", "video_configs", "video_default_source", "image",
-                "image_configs", "image_default_source", "client_context")})
-            configure_mock_models(cli, report_dir / "video-model.json")
+                "schema_version", "video", "video_configs", "video_default_source", "client_context")})
             canvas = call("create_canvas_project", {"input": {"title": "独立画布", "description": "Canvas video fixture"}})
             nodes = []
             for index, (kind, config) in enumerate((
@@ -1720,13 +1742,35 @@ def main():
                     {"source_client_id": "1", "target_client_id": "2", "source_port": "video", "target_port": "video", "role": "source_video", "config_json": {}},
                 ]}}})
             scope = {"project_id": canvas["id"], "graph_id": graph["graph"]["id"]}
-            log = report_dir / "provider.jsonl"
             video_node, = (node for node in graph["nodes"] if node["node_kind"] == "GenerateVideoNode")
+            requested = json.dumps({"input": scope})
+            refused = cli.run(["call", "run_canvas_graph", "--args", "-"], requested)
+            assert refused["exit_code"] != 0 and "package_id=ai-workflow" in command_error(refused)["message"], refused
+            started_runs = run(["workflow", "list", "--project-id", str(canvas["id"]), "--kind", "video_canvas_graph"],
+                               "verify rejected generation created no Canvas workflow")
+            assert not started_runs
+            if args.offline_capabilities:
+                install_offline("video-provider")
+                assert package_installation("ai-workflow") == "installed"
+                assert package_installation("image-generation") == "missing"
+            lifecycle("enable", "ai-workflow")
+            refused = cli.run(["call", "run_canvas_graph", "--args", "-"], requested)
+            assert refused["exit_code"] != 0 and "package_id=video-provider" in command_error(refused)["message"], refused
+            lifecycle("enable", "video-provider")
+            configure_mock_models(cli, report_dir / "video-model.json")
             video_preview = call("preview_canvas_node_request", {"input": {**scope, "node_id": video_node["id"]}})
             video_step, = video_preview["steps"]
             assert video_step["state"] == "ready" and video_step["request"]["request"]["prompt"] == "A lighthouse turns slowly in the rain."
             assert not provider_log_entries(log), "a video request preview must not submit a job"
             started = call("run_canvas_graph", {"input": scope})
+            dependency_sql = isolated_project_sql(database, canvas["id"])
+            dependencies = dependency_sql("""
+                SELECT d.package_id FROM workflow_package_dependency d
+                JOIN workflow_run w ON w.id = d.workflow_run_id
+                WHERE w.project_id = :'project_id'::bigint AND w.id = :'workflow_id'::bigint
+                ORDER BY d.package_id;
+            """, workflow_id=started["workflow_run_id"])
+            assert dependencies.splitlines() == ["ai-workflow", "video-provider"], dependencies
             deadline = time.monotonic() + 10
             while not provider_log_entries(log) and time.monotonic() < deadline:
                 time.sleep(0.1)
@@ -1734,12 +1778,11 @@ def main():
             assert submission["body"]["prompt"] == "A lighthouse turns slowly in the rain."
             operation_id = str(uuid.uuid4())
             stopping = call("start_package_lifecycle", {"input": {
-                "package_id": "canvas", "action": "disable", "operation_id": operation_id,
+                "package_id": "video-provider", "action": "disable", "operation_id": operation_id,
             }}, destructive=True)
             assert stopping["state"] == "draining", stopping
-            refused = cli.run(["call", "run_canvas_graph", "--args", "-"],
-                              json.dumps({"input": scope}))
-            assert refused["exit_code"] != 0 and command_error(refused)["code"] == "package_unavailable"
+            refused = cli.run(["call", "run_canvas_graph", "--args", "-"], requested)
+            assert refused["exit_code"] != 0 and "package_id=video-provider" in command_error(refused)["message"]
             detail = wait_for_canvas_completion(started["workflow_run_id"])
             wait_lifecycle(operation_id)
             video_ids = []
@@ -1751,9 +1794,11 @@ def main():
                 video_ids.append(checkpoint["artifacts_json"]["generated_video_id"])
             assert provider_log_entries(log) == [submission]
             verify_provider_request_history("canvas_video_generation", canvas["id"], 0, "/videos/generations")
+            lifecycle("disable", "canvas")
             unavailable, = call("list_package_command_availability", {"input": {"commands": ["run_canvas_node"]}})
             assert unavailable["package_id"] == "canvas" and not unavailable["available"], unavailable
             lifecycle("enable", "canvas")
+            lifecycle("enable", "video-provider")
             assert package_installation("video") == "missing"
             assert package_installation("external-import") == "missing"
             for video_id in video_ids:
@@ -1784,6 +1829,7 @@ def main():
             report["canvas_without_video_package"] = {
                 "project_id": canvas["id"], "video_ids": video_ids,
                 "drained_workflow_run_id": started["workflow_run_id"], "disable_operation_id": operation_id,
+                "generation_dependencies": dependencies.splitlines(),
             }
             resumed_id = call("run_canvas_graph", {"input": scope})["workflow_run_id"]
             for _ in range(40):
@@ -1827,6 +1873,12 @@ def main():
             report["canvas_video_file_publication"] = verify_canvas_video_file_publication(
                 call, run, lifecycle, wait_for_canvas_status, lambda: wait_package_startup(cli),
                 database, package, data, scope, log, probe_gate)
+            if args.offline_capabilities:
+                install_offline("image-generation")
+            lifecycle("enable", "image-generation")
+            secure_json(report_dir / "canvas-image-model.json", {key: video_model[key] for key in (
+                "schema_version", "image", "image_configs", "image_default_source", "client_context")})
+            configure_mock_models(cli, report_dir / "canvas-image-model.json")
             calls_after_video_publication = len(provider_log_entries(log))
             text_project = call("create_canvas_project", {"input": {"title": "指定节点规划", "description": ""}})
             text = "灯塔在雨中缓慢转动。"
@@ -1925,7 +1977,6 @@ def main():
             assert len(provider_log_entries(log)) == before + 1
             report["canvas_text_execution"] = {"workflow_run_id": started["workflow_run_id"],
                                                 "prompt_artifact_id": published["ref_id"], "model_calls": 1}
-            configure_mock_models(cli, report_dir / "video-model.json")
             report["canvas_media_publication"] = verify_canvas_media_publication(call, run, wait_for_canvas_status, database, log)
             assert all(result["before_resume"]["assets"] == 0 for result in report["canvas_media_publication"].values()), report["canvas_media_publication"]
             from mock_openai.protocol import PNG_1X1_BASE64
@@ -1933,12 +1984,6 @@ def main():
                 "media_kind": "image", "file_name": "existing.png", "mime_type": "image/png", "data_base64": PNG_1X1_BASE64}})
             assert image_import["asset"]["origin"] == from_canvas["asset"]["origin"] == "imported"
             assert image_import["asset"]["media_kind"] == "image" and from_canvas["asset"]["media_kind"] == "video"
-            calls_before_edit = len(provider_log_entries(log))
-            edits = verify_canvas_edits(call, run, wait_for_canvas_status, database,
-                                       canvas["id"], from_canvas["video"]["id"], probe_gate)
-            assert len(provider_log_entries(log)) == calls_before_edit
-            report["canvas_edit_publication"] = edits
-            assert edits["asset_delta_on_failure"] == 0 and edits["initial_trim_id"] == edits["published_trim_id"], edits
             report["canvas_import_registration"] = verify_canvas_import_registration(
                 cli, database, data, canvas["id"], PNG_1X1_BASE64, playback["data_base64"])
             report["checks"].append({"name": "Canvas import compensates only confirmed Worker rollbacks", "exit_code": 0})

@@ -1,3 +1,4 @@
+use a4n_api_contract::package::PackageId;
 use a4n_domain::CanvasFrameKind;
 use a4n_error::AppError;
 use async_trait::async_trait;
@@ -115,6 +116,15 @@ pub struct CanvasPlannedNode {
 }
 
 impl CanvasGraphNodeExecutionKind {
+    pub fn generation_package(self) -> Option<PackageId> {
+        match self {
+            Self::LlmText => Some(PackageId::AiWorkflow),
+            Self::GenerateImage => Some(PackageId::ImageGeneration),
+            Self::GenerateVideo => Some(PackageId::VideoProvider),
+            _ => None,
+        }
+    }
+
     pub fn from_node_kind(node_kind: &str) -> Result<Self, String> {
         match node_kind {
             "RenderTextNode" => Ok(Self::RenderText),
